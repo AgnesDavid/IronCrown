@@ -30,13 +30,13 @@ namespace IronCrown.Game
         private static readonly string[] Hex = { "F5D65A", "7FD0A0", "E8A05C", "C6CBD6", "8CC4FF" };
         private static readonly bool[] ShowIncome = { true, true, true, true, false };
 
-        // 右上角按钮：名字、显示字、距右边距
-        private static readonly string[] ButtonNames = { "暂停", "速度", "退出", "设置", "AI情报" };
-        private static readonly string[] ButtonLabels = { "暂停", "×1", "退出", "设置", "AI 情报" };
-        private static readonly float[] ButtonX = { -26f, -140f, -254f, -368f, -482f };
+        // 右上角按钮：名字、显示字、距右边距（从右往左排）
+        private static readonly string[] ButtonNames = { "暂停", "速度", "退出", "设置", "AI情报", "主菜单" };
+        private static readonly string[] ButtonLabels = { "暂停", "×1", "退出", "设置", "AI 情报", "主菜单" };
+        private static readonly float[] ButtonX = { -26f, -140f, -254f, -368f, -482f, -596f };
 
-        private static readonly Color Ink = new Color(0.90f, 0.93f, 0.98f, 1f);
-        private static readonly Color InkDim = new Color(0.60f, 0.67f, 0.78f, 1f);
+        private static readonly Color Ink = new Color(0.94f, 0.92f, 0.86f, 1f);
+        private static readonly Color InkDim = new Color(0.68f, 0.63f, 0.54f, 1f);
 
         public sealed class View
         {
@@ -48,7 +48,7 @@ namespace IronCrown.Game
             public TextMeshProUGUI Pause;
             public TextMeshProUGUI Speed;
             public RectTransform SpeedButton;
-            public Button PauseButton, QuitButton, SettingsButton, AiButton;
+            public Button PauseButton, QuitButton, SettingsButton, AiButton, MenuButton;
         }
 
         public static View Create(Transform canvas, Font font)
@@ -88,7 +88,7 @@ namespace IronCrown.Game
 
             var bg = root.gameObject.GetComponent<Image>();
             if (bg == null) bg = root.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.05f, 0.07f, 0.10f, 0.78f);
+            bg.color = new Color(0.058f, 0.050f, 0.040f, 0.82f);
             bg.raycastTarget = false;   // 顶条不能挡住下面的点击
 
             // 底边 1px 亮线：没有它，深色条和深色草地会糊成一片
@@ -100,7 +100,7 @@ namespace IronCrown.Game
             ert.offsetMin = Vector2.zero;
             ert.offsetMax = new Vector2(0f, 1f);
             var eimg = edge.AddComponent<Image>();
-            eimg.color = new Color(0.55f, 0.68f, 0.85f, 0.32f);
+            eimg.color = new Color(0.72f, 0.58f, 0.34f, 0.34f);
             eimg.raycastTarget = false;
 
             // 资源格
@@ -162,7 +162,7 @@ namespace IronCrown.Game
             var img = go.AddComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.07f, 0.09f, 0.12f, 0.92f);
+            img.color = new Color(0.085f, 0.074f, 0.058f, 0.94f);
             img.raycastTarget = true;
 
             var btn = go.AddComponent<Button>();
@@ -208,6 +208,7 @@ namespace IronCrown.Game
             v.QuitButton = ButtonOf(tr, "Top.退出");
             v.SettingsButton = ButtonOf(tr, "Top.设置");
             v.AiButton = ButtonOf(tr, "Top.AI情报");
+            v.MenuButton = ButtonOf(tr, "Top.主菜单");
             return v;
         }
 

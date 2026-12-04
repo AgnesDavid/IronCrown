@@ -110,9 +110,20 @@ namespace IronCrown.Game
             _list.SetAsLastSibling();
         }
 
+        /// <summary>
+        /// 下拉收起时的回调（只调一次）。设置面板用它把展开箭头转回朝下 ——
+        /// 没有这个回调，玩家点空白处收起后箭头会一直朝上。
+        /// </summary>
+        public static Action OnClosed;
+
         public static void Close()
         {
-            if (_canvasGo != null && _canvasGo.activeSelf) _canvasGo.SetActive(false);
+            if (_canvasGo == null || !_canvasGo.activeSelf) return;
+            _canvasGo.SetActive(false);
+
+            var cb = OnClosed;
+            OnClosed = null;
+            if (cb != null) cb();
         }
 
         public static void Toggle(RectTransform trigger, IList<string> options, int current, Action<int> onPick)

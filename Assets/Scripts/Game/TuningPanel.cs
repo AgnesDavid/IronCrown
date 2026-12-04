@@ -43,13 +43,13 @@ namespace IronCrown.Game
         private const float WindowW = 1020f;
         private const float ColumnW = 470f;
         private const float ColumnGap = 32f;
-        private const float RowH = 32f;
+        private const float RowH = 34f;
         private const float SectionHeadH = 26f;
         private const float SectionGap = 14f;
         private const float PadX = 24f;
-        private const float ValueW = 76f;
-        private const float StepW = 38f;
-        private const float StepH = 24f;
+        private const float ValueW = 96f;
+        private const float StepW = 34f;
+        private const float StepH = 26f;
         private const float FooterH = 56f;
 
         // ---- 配色 ----
@@ -64,6 +64,8 @@ namespace IronCrown.Game
         private static readonly Color Rule = new Color(1f, 1f, 1f, 0.08f);
         private static readonly Color Accent = new Color(0.29f, 0.49f, 0.66f, 1f);
         private static readonly Color StepBg = new Color(0.145f, 0.185f, 0.240f, 1f);
+        private static readonly Color ValueBg = new Color(0.055f, 0.050f, 0.042f, 1f);
+        private static readonly Color ValueFocusBg = new Color(0.130f, 0.108f, 0.074f, 1f);
         private static readonly Color ResetBg = new Color(0.150f, 0.180f, 0.230f, 1f);
         private static readonly Color ApplyBg = new Color(0.115f, 0.290f, 0.215f, 1f);
         private static readonly Color CloseBg = new Color(0.135f, 0.160f, 0.200f, 1f);
@@ -380,16 +382,31 @@ namespace IronCrown.Game
             lle.flexibleWidth = 1f;
             lle.minWidth = 90f;
 
-            var value = MakeText(row.transform, "Value", "0", 17, FontStyles.Bold, ValueInk,
-                TextAnchor.MiddleRight, font);
-            var vle = value.gameObject.AddComponent<LayoutElement>();
-            vle.preferredWidth = ValueW;
-            vle.minWidth = ValueW;
+            // 步进器：[−] 数值框 [+]，和网上那张"number stepper"的排布一致。
+            // 旧版数值是**裸文本**，点进去只有一根光标，玩家根本看不出这里能打字（截图反馈）。
+            Size(MakeButton(row.transform, "Minus", "−", StepBg, Ink, 18, font), StepW, StepH);
 
-            Size(MakeButton(row.transform, "Minus", "-", StepBg, Ink, 18, font), StepW, StepH);
+            // 数值框：外框（Image）+ 里面的文字（TMP + 运行时挂 InputField）。
+            // 不能把 Image 直接加到文字那个物体上 —— 一个物体只允许一个 Graphic，
+            // AddComponent<Image> 会返回 null（第一次生成 Prefab 就是这么炸的）。
+            var boxGo = MakeNode(row.transform, "ValueBox");
+            var box = boxGo.AddComponent<Image>();
+            box.sprite = HudUI.RoundedSprite;
+            box.type = Image.Type.Sliced;
+            box.color = ValueBg;
+            box.raycastTarget = true;       // 要能点进来打字
+            Size(boxGo, ValueW, StepH);
+
+            var value = MakeText(boxGo.transform, "Value", "0", 16, FontStyles.Bold, ValueInk,
+                TextAnchor.MiddleRight, font);
+            Stretch(value.rectTransform);
+            // 左右各留 7 px：数字贴边看起来像被裁掉
+            value.rectTransform.offsetMin = new Vector2(7f, 0f);
+            value.rectTransform.offsetMax = new Vector2(-7f, 0f);
+
             Size(MakeButton(row.transform, "Plus", "+", StepBg, Ink, 18, font), StepW, StepH);
 
-            // 字形基线偏下：+ / - 在 24px 高的圆角块里看着往下沉，往上抬 3px 才对中
+            // 字形基线偏下：+ / - 在 26 px 高的圆角块里看着往下沉，往上抬 3px 才对中
             LiftLabel(FindDeep(row.transform, "Minus"), 3f);
             LiftLabel(FindDeep(row.transform, "Plus"), 3f);
         }
@@ -442,7 +459,8 @@ namespace IronCrown.Game
                 var row = FindDeep(_root.transform, RowPrefix + Tunables.Labels[id]);
                 if (row == null) continue;
 
-                var value = Find(row, "Value");
+                // 数值现在是 Row/ValueBox/Value 的第三层，必须递归找（直接找子物体只会拿到 ValueBox）
+                var value = FindDeep(row, "Value");
                 _valueTexts[id] = value != null ? value.GetComponent<TextMeshProUGUI>() : null;
 
                 // 数值框可以直接输入（玩家要求的）：点一下就能打字，回车/失焦生效。
@@ -457,10 +475,21 @@ namespace IronCrown.Game
                     input.textViewport = value.GetComponent<RectTransform>();
                     input.textComponent = text;
                     input.fontAsset = UiFont.Asset;
-                    input.pointSize = 17;
+                    input.pointSize = 16;
                     input.lineType = TMP_InputField.LineType.SingleLine;
                     input.characterLimit = 8;
+                    // 只让输入数字/小数点：非法字符根本敲不进去，比"提交后再还原"体验好
+                    input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
                     input.caretWidth = 2;
+                    input.customCaretColor = true;
+                    input.caretColor = new Color(0.98f, 0.84f, 0.52f);
+                    input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.55f);
+
+                    // 聚焦时数值框亮起来：这是"现在可以打字"的唯一直观提示
+                    var box = value.parent != null ? value.parent.GetComponent<Image>() : null;
+                    input.onSelect.AddListener(_ => { if (box != null) box.color = ValueFocusBg; });
+                    input.onDeselect.AddListener(_ => { if (box != null) box.color = ValueBg; });
+
                     input.onEndEdit.AddListener(s => CommitTyped(id, s));
                     _valueInputs[id] = input;
                     input.text = Tunables.Format(id);   // TMP_InputField 加进来会把文本清空，立刻填回去

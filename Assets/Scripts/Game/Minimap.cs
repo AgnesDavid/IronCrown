@@ -308,8 +308,12 @@ namespace IronCrown.Game
                 {
                     Color c = TerrainColor(map.GetTerrain(x, y));
 
-                    if (!_world.ExploredCells[row + x]) c *= 0.12f;
-                    else if (!_world.VisibleCells[row + x]) c *= 0.55f;
+                    // 迷雾关掉时小地图也要整张亮起来（以前只放开了单位，地形还是一片黑）
+                    if (GameSettings.Fog)
+                    {
+                        if (!_world.ExploredCells[row + x]) c *= 0.12f;
+                        else if (!_world.VisibleCells[row + x]) c *= 0.55f;
+                    }
 
                     _pixels[row + x] = c;
                 }
@@ -319,7 +323,7 @@ namespace IronCrown.Game
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive) continue;
-                if (!Friendly(b.Team) && !_world.IsExplored(b.X, b.Z)) continue;
+                if (GameSettings.Fog && !Friendly(b.Team) && !_world.IsExplored(b.X, b.Z)) continue;
                 StampBuilding(b, SideColor(b.Team, true));
             }
 

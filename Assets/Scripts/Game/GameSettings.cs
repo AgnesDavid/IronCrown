@@ -26,6 +26,7 @@ namespace IronCrown.Game
         private const string KRecord = "IronCrown.Settings.RecordReplays";
         private const string KHealMode = "IronCrown.Settings.HealMode";
         private const string KStyle = "IronCrown.Settings.RenderStyle";
+        private const string KWindow = "IronCrown.Settings.WindowSize";
 
         /// <summary>主音量 0~1，按 0.1 一档。</summary>
         public static float Volume = 0.8f;
@@ -39,6 +40,14 @@ namespace IronCrown.Game
         public static int SpeedIndex = 1;
         /// <summary>全屏（打包后默认全屏，按 F11 切换）。</summary>
         public static bool Fullscreen = true;
+
+        /// <summary>
+        /// 窗口大小档位（只在非全屏时生效）：0 = 1280×720，1 = 1600×900，2 = 1920×1080，3 = 屏幕的 80%。
+        /// 窗口本身是**可拉伸**的（PlayerSettings.resizableWindow），拖边缘时 CanvasScaler 会按新高度重算，
+        /// 所以"整个界面按比例缩放"是引擎那边的行为，这一档只是给一个合适的起始尺寸。
+        /// </summary>
+        public static readonly string[] WindowSizeNames = { "1280 × 720", "1600 × 900", "1920 × 1080", "屏幕 80%" };
+        public static int WindowSizeIndex = 1;
 
         // ---- 自定义对局 ----
 
@@ -120,7 +129,22 @@ namespace IronCrown.Game
         public static float UiScale { get { return UiScales[Mathf.Clamp(UiScaleIndex, 0, UiScales.Length - 1)]; } }
 
         public static int MapSizeValue { get { return MapSizes[Mathf.Clamp(MapSize, 0, MapSizes.Length - 1)]; } }
-        public static float ResourceScale { get { return ResourceScales[Mathf.Clamp(ResourceIndex, 0, ResourceScales.Length - 1)]; } }
+
+        /// <summary>非全屏时的目标窗口尺寸。屏幕 80% 那档在拿不到桌面分辨率时退回 1600×900。</summary>
+        public static void TargetWindowSize(out int w, out int h)
+        {
+            switch (Mathf.Clamp(WindowSizeIndex, 0, 3))
+            {
+                case 0: w = 1280; h = 720; return;
+                case 2: w = 1920; h = 1080; return;
+                case 3:
+                    w = Mathf.RoundToInt(Display.main.systemWidth * 0.8f);
+                    h = Mathf.RoundToInt(Display.main.systemHeight * 0.8f);
+                    if (w < 640 || h < 400) { w = 1600; h = 900; }
+                    return;
+                default: w = 1600; h = 900; return;
+            }
+        }        public static float ResourceScale { get { return ResourceScales[Mathf.Clamp(ResourceIndex, 0, ResourceScales.Length - 1)]; } }
         public static float AiScale { get { return AiIncomeScale[Mathf.Clamp(AiDifficulty, 0, AiIncomeScale.Length - 1)]; } }
 
         public static readonly float[] SpeedValues = { 0.5f, 1f, 2f };
@@ -146,6 +170,7 @@ namespace IronCrown.Game
             RecordReplays = PlayerPrefs.GetInt(KRecord, 1) == 1;
             HealMode = PlayerPrefs.GetInt(KHealMode, 1);
             RenderStyle = PlayerPrefs.GetInt(KStyle, 1);
+            WindowSizeIndex = PlayerPrefs.GetInt(KWindow, 1);
             UiScaleIndex = PlayerPrefs.GetInt("IronCrown.Settings.UiScale", 1);
         }
 
@@ -168,6 +193,7 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KRecord, RecordReplays ? 1 : 0);
             PlayerPrefs.SetInt(KHealMode, HealMode);
             PlayerPrefs.SetInt(KStyle, RenderStyle);
+            PlayerPrefs.SetInt(KWindow, WindowSizeIndex);
             PlayerPrefs.SetInt("IronCrown.Settings.UiScale", UiScaleIndex);
             PlayerPrefs.Save();
         }
@@ -191,6 +217,7 @@ namespace IronCrown.Game
             RecordReplays = true;
             HealMode = 1;
             RenderStyle = 1;
+            WindowSizeIndex = 1;
             UiScaleIndex = 1;
             Save();
         }

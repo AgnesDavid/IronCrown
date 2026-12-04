@@ -45,8 +45,8 @@ PlayerSettings:
   expectedBundleIdentifier: com.DefaultCompany.IronCrown
   integrityHash: 
   m_HolographicTrackingLossScreen: {fileID: 0}
-  defaultScreenWidth: 1920
-  defaultScreenHeight: 1080
+  defaultScreenWidth: 1600
+  defaultScreenHeight: 900
   defaultScreenWidthWeb: 960
   defaultScreenHeightWeb: 600
   m_StereoRenderingPath: 0
@@ -112,7 +112,7 @@ PlayerSettings:
   bakeCollisionMeshes: 0
   forceSingleInstance: 0
   useFlipModelSwapchain: 1
-  resizableWindow: 0
+  resizableWindow: 1
   useMacAppStoreValidation: 0
   wglDisableFBODepthStencil: 0
   macAppStoreCategory: public.app-category.games
@@ -176,7 +176,7 @@ PlayerSettings:
   loadStoreDebugModeEnabled: 0
   visionOSBundleVersion: 1.0
   tvOSBundleVersion: 1.0
-  bundleVersion: 0.9.0.12
+  bundleVersion: 0.9.0.15
   preloadedAssets: []
   metroInputSource: 0
   wsaTransparentSwapchain: 0

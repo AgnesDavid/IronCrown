@@ -536,10 +536,10 @@ namespace IronCrown.Sim
             p.Stone = stone;
         }
 
-        /// <summary>某个联盟开局白送几个农民（0 = 我方，1 = AI）。</summary>
-        public static int StartPeasantsFor(int alliance)
+        /// <summary>某个槽位开局白送几个农民（0 号槽 = 玩家，其余全是 AI —— 队友 AI 也算 AI）。</summary>
+        public static int StartPeasantsFor(int slot)
         {
-            return Math.Max(0, alliance == 0 ? SimTuning.StartPeasants : SimTuning.AiStartPeasants);
+            return Math.Max(0, slot == 0 ? SimTuning.StartPeasants : SimTuning.AiStartPeasants);
         }
 
         /// <summary>
@@ -555,7 +555,9 @@ namespace IronCrown.Sim
 
             for (int i = 0; i < PlayerCount; i++)
             {
-                bool ai = Alliance[i] != 0;
+                // 只有 0 号槽是玩家。队友 AI（2v2/3v3 的 1、2 号槽）也必须吃「AI」那套 ——
+                // 以前按联盟分支，结果队友拿的是玩家的开局资源，看起来就像"自定义参数套到了每个 AI 头上"。
+                bool ai = i != 0;
                 SetStartResources((Team)i,
                     (int)Math.Round((ai ? SimTuning.AiStartGold : SimTuning.StartGold) * scale),
                     (int)Math.Round((ai ? SimTuning.AiStartWood : SimTuning.StartWood) * scale),
@@ -564,7 +566,13 @@ namespace IronCrown.Sim
             }
         }
 
-        /// <summary>每个参战槽位在主城旁刷开局农民，数量按该槽位的联盟取（见 <see cref="StartPeasantsFor"/>）。</summary>
+        /// <summary>
+        /// 每个参战槽位在主城旁刷开局农民（数量见 <see cref="StartPeasantsFor"/>）。
+        ///
+        /// 用"补到目标数"而不是"直接刷 target 个"：队伍对战是先在 1v1 世界上刷过一遍、
+        /// 再把红方基地过户给 2 号槽的，直接刷会让 0 号槽和过户过去的槽位都拿双份
+        /// （2v2 实测玩家 4 个农民、敌方第一个槽 14 个）。
+        /// </summary>
         public void SpawnStartingPeasants()
         {
             for (int i = 0; i < PlayerCount; i++)
@@ -572,7 +580,15 @@ namespace IronCrown.Sim
                 var team = (Team)i;
                 var c = NearestCastle(team, 0f, 0f);
                 if (c == null) continue;
-                SpawnPeasantsAround(team, c.CellX, c.CellZ, StartPeasantsFor(Alliance[i]));
+
+                int want = StartPeasantsFor(i);
+                int have = 0;
+                for (int u = 0; u < Units.Count; u++)
+                {
+                    var unit = Units[u];
+                    if (unit.Alive && unit.Team == team && unit.Type == UnitType.Peasant) have++;
+                }
+                if (have < want) SpawnPeasantsAround(team, c.CellX, c.CellZ, want - have);
             }
         }
 

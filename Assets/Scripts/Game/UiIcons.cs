@@ -1,0 +1,55 @@
+using UnityEngine;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 运行时代码画的小图标（不引资源、不依赖字体）。
+    ///
+    /// 为什么不用字符：UI 字体是子集化的楷体 SDF，**连 ▼ / ▲ / ▾ 都没有字形**
+    /// （`UiLayoutCheck` 的 [字形] 一栏会把这件事打出来）。用字形画三角，
+    /// 一旦字体缺字就是一个方框，而且换字体又会再坏一次；用 Image + 程序生成的 Sprite
+    /// 则永远是清晰的实心三角，缩放也不糊。
+    /// </summary>
+    public static class UiIcons
+    {
+        private static Sprite _triangleDown;
+
+        /// <summary>向下的实心三角（展开标记）。32×32 纹理，边缘 1px 抗锯齿。</summary>
+        public static Sprite TriangleDown
+        {
+            get
+            {
+                if (_triangleDown != null) return _triangleDown;
+
+                const int size = 32;
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.name = "IronCrown.TriangleDown";
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+
+                float cx = (size - 1) * 0.5f;
+                float maxHalf = size * 0.5f - 2f;
+
+                for (int y = 0; y < size; y++)
+                {
+                    // y 向上：t=0 在顶部（宽边），t=1 在底部（顶点）
+                    float t = (size - 1 - y) / (float)(size - 1);
+                    float halfW = (1f - t) * maxHalf;
+
+                    for (int x = 0; x < size; x++)
+                    {
+                        float d = halfW - Mathf.Abs(x - cx);
+                        float a = Mathf.Clamp01(d + 0.5f);
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                    }
+                }
+
+                tex.Apply();
+                _triangleDown = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f),
+                    100f, 0, SpriteMeshType.FullRect);
+                _triangleDown.name = "IronCrown.TriangleDown";
+                return _triangleDown;
+            }
+        }
+    }
+}

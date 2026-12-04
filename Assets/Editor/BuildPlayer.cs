@@ -39,6 +39,14 @@ namespace IronCrown.EditorTools
         {
             EnsureScene();
             EnsureRuntimeShaders();
+
+            // 窗口可拉伸：非全屏时玩家拖边缘就能改大小，界面按比例缩放（WindowFit 重算 CanvasScaler）。
+            // 引擎默认是**不可**拉伸的 —— 不加这一行，窗口模式只能固定在打包时那个尺寸。
+            PlayerSettings.resizableWindow = true;
+            PlayerSettings.defaultScreenWidth = 1600;
+            PlayerSettings.defaultScreenHeight = 900;
+            PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
+
             string version = BumpVersion();
 
             var options = new BuildPlayerOptions

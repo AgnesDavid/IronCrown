@@ -300,9 +300,17 @@ namespace IronCrown.Game
                 fillGo.transform.rotation = Quaternion.Euler(28f, 145f, 0f);
             }
 
-            // 引擎层面的全局设置：环境光、抗锯齿、帧率
+            // 引擎层面的全局设置：环境光、雾、抗锯齿、帧率
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.36f, 0.39f, 0.46f);
+
+            // 远景雾：地图边缘不再"一刀切"到背景色，远处的山和树会慢慢融进天色里。
+            // 密度刻意压得很低（0.0035）：RTS 是俯视，雾一浓就看不清远处的兵。
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.13f, 0.16f, 0.18f);
+            RenderSettings.fogDensity = 0.0035f;
+
             QualitySettings.antiAliasing = 4;
             QualitySettings.shadows = ShadowQuality.All;
             Application.targetFrameRate = 120;
@@ -328,6 +336,7 @@ namespace IronCrown.Game
             _hud.OnTogglePause = TogglePause;
             _hud.OnSpeed = SetSpeed;
             _hud.OnQuit = QuitGame;
+            _hud.OnMainMenu = ReturnToMenu;
             _hud.OnSelectArmy = SelectAllArmy;
             _hud.OnSelectOnScreen = SelectArmyOnScreen;
             _hud.OnCycleLabels = CycleLabels;
@@ -358,10 +367,13 @@ namespace IronCrown.Game
             if (_sfx == null) _sfx = gameObject.AddComponent<SfxManager>();
             _sfx.Init();
 
-            // 背景音乐：代码合成的 16 秒循环，音量跟主音量走
+            // 背景音乐：和平用合成分轨，交战优先用玩家自己放进 Music\ 的曲子
             _music = GetComponent<MusicPlayer>();
             if (_music == null) _music = gameObject.AddComponent<MusicPlayer>();
             _music.Init();
+
+            // 窗口拉伸后重算所有画布的缩放（拖动窗口边缘时界面按比例走）
+            if (GetComponent<WindowFit>() == null) gameObject.AddComponent<WindowFit>();
 
             _fx = GetComponent<ParticleFx>();
             if (_fx == null) _fx = gameObject.AddComponent<ParticleFx>();
@@ -441,7 +453,7 @@ namespace IronCrown.Game
                 // 启动页进来的（_waitingForStart）会先按当前设置开一局；对局中打开设置则直接进
                 OpenEditorFromMenu();
             };
-            _settings.OnMainMenu = ReturnToMenu;
+            // 设置面板里不再有「回主菜单」：它和「关闭」在玩家看来是同一件事，只留关闭。
             // 设置里切"画面风格"：重建单位/建筑的网格批次，立刻生效（不用重开一局）
             _settings.OnRenderStyleChanged = ApplyRenderStyle;
             _settings.ApplyAll();
@@ -738,6 +750,13 @@ namespace IronCrown.Game
         /// </summary>
         private float _moodTimer;
 
+        /// <summary>
+        /// 打完最后一下之后还保持"战斗气氛"几秒。没有这个，最后一个小兵死掉的那一拍
+        /// 音乐立刻切回和平曲 —— 改完 2.5 秒淡化之后这种"刚打完就松"反而更明显。
+        /// </summary>
+        private float _combatHold;
+        private int _lastMood = MusicPlayer.MoodPeace;
+
         private void UpdateMusicMood()
         {
             if (_music == null || _world == null) return;
@@ -766,6 +785,18 @@ namespace IronCrown.Game
                 }
             }
 
+            // 战斗结束后多压 6 秒（避免两波之间音乐来回跳）
+            if (mood != MusicPlayer.MoodPeace)
+            {
+                _combatHold = 6f;
+            }
+            else if (_combatHold > 0f)
+            {
+                _combatHold -= 0.25f;
+                if (_combatHold > 0f) mood = _lastMood;
+            }
+
+            _lastMood = mood;
             _music.SetMood(mood);
         }
 
@@ -809,6 +840,10 @@ namespace IronCrown.Game
                 if (Input.GetKeyDown(KeyCode.F3) && _hud != null) _hud.ToggleAiPanel();
                 if (Input.GetKeyDown(KeyCode.F4)) ToggleTuning();
             }
+
+            // 截图：F12 存到 persistentDataPath\Screenshots\（不进项目目录）。
+            // 看模型/地形/UI 改动到底长什么样时，比"打包再找别人截图"快得多。
+            if (Input.GetKeyDown(KeyCode.F12)) CaptureScreenshot();
 
             // 回放专用按键：1/2/3 换倍速，Esc 退出。平时这些键不占用。
             if (_replay != null && !modal && !_waitingForStart)
@@ -993,7 +1028,9 @@ namespace IronCrown.Game
             {
                 var n = _world.Nodes[i];
                 if (!n.Alive) continue;
-                if (!editorView && !_world.IsExplored(n.X, n.Z)) continue;
+                // 资源点也要服从"迷雾关掉"：以前漏了这一处，关掉迷雾后兵和建筑都看得见、
+                // 只有地图上的金矿/树/石料还是不出现（玩家实测）。
+                if (!editorView && !FogOff && !_world.IsExplored(n.X, n.Z)) continue;
 
                 int batch = n.Kind == ResType.Gold ? BatchGold
                           : (n.Kind == ResType.Wood ? BatchWood : BatchStone);
@@ -1129,8 +1166,12 @@ namespace IronCrown.Game
             var verts = new System.Collections.Generic.List<Vector3>(cellCount * 4);
             var normals = new System.Collections.Generic.List<Vector3>(cellCount * 4);
             var uvs = new System.Collections.Generic.List<Vector2>(cellCount * 4);
-            var tris = new System.Collections.Generic.List<int>[6];
-            for (int i = 0; i < 6; i++) tris[i] = new System.Collections.Generic.List<int>(cellCount * 6);
+
+            // 每种地形 3 个色阶（深/中/浅），格子和格子之间就有明暗差，不再是一整块纯色。
+            // 6 种 × 3 档 = 18 个 submesh；地形本来就只有 1 个物体，多 12 个 draw call 可以忽略。
+            const int Tones = 3;
+            var tris = new System.Collections.Generic.List<int>[6 * Tones];
+            for (int i = 0; i < tris.Length; i++) tris[i] = new System.Collections.Generic.List<int>(cellCount * 2);
 
             float half = size * 0.5f;
 
@@ -1143,17 +1184,28 @@ namespace IronCrown.Game
                     float z0 = y - half;
                     float z1 = z0 + 1f;
 
+                    // 每格一个稳定的"随机"值：同一张图每次生成的颜色/法线完全一样（录像回放要稳）
+                    uint h = Hash(x, y);
+
+                    // 法线轻微扰动（±3°）：平行光打上去，格子之间就有了像低多边形地形那样的细微明暗
+                    float tiltX = ((h & 0xFF) / 255f - 0.5f) * 0.10f;
+                    float tiltZ = (((h >> 8) & 0xFF) / 255f - 0.5f) * 0.10f;
+                    Vector3 n = new Vector3(tiltX, 1f, tiltZ).normalized;
+
                     int baseIndex = verts.Count;
                     verts.Add(new Vector3(x0, 0f, z0));
                     verts.Add(new Vector3(x0, 0f, z1));
                     verts.Add(new Vector3(x1, 0f, z1));
                     verts.Add(new Vector3(x1, 0f, z0));
-                    for (int k = 0; k < 4; k++) { normals.Add(Vector3.up); uvs.Add(Vector2.zero); }
+                    for (int k = 0; k < 4; k++) { normals.Add(n); uvs.Add(Vector2.zero); }
 
                     IronCrown.Sim.Terrain t = map.GetTerrain(x, y);
                     int ti = (int)t;
                     if (ti < 0 || ti > 5) ti = 0;
-                    var list = tris[ti];
+
+                    // 色阶按 2×2 格成块（不是逐格随机）：逐格随机会像噪点，成块才像草地/土地的深浅斑
+                    int tone = (int)((Hash(x >> 1, y >> 1) >> 16) & 0xFF) % Tones;
+                    var list = tris[ti * Tones + tone];
                     list.Add(baseIndex);
                     list.Add(baseIndex + 1);
                     list.Add(baseIndex + 2);
@@ -1170,7 +1222,7 @@ namespace IronCrown.Game
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
 
-            Color[] colors = new Color[6]
+            Color[] baseColors = new Color[6]
             {
                 new Color(0.30f, 0.42f, 0.24f),
                 new Color(0.32f, 0.31f, 0.30f),
@@ -1180,15 +1232,25 @@ namespace IronCrown.Game
                 new Color(0.50f, 0.46f, 0.36f),
             };
 
+            // 三个色阶的亮度系数：中档就是原来的颜色，深 0.88、浅 1.10
+            float[] toneK = { 0.88f, 1.00f, 1.10f };
+
             var shader = FindLitShader();
 
-            var materials = new Material[6];
-            mesh.subMeshCount = 6;
+            var materials = new Material[6 * Tones];
+            mesh.subMeshCount = 6 * Tones;
             for (int i = 0; i < 6; i++)
             {
-                mesh.SetTriangles(tris[i], i);
-                materials[i] = new Material(shader);
-                materials[i].color = colors[i];
+                for (int k = 0; k < Tones; k++)
+                {
+                    int m = i * Tones + k;
+                    mesh.SetTriangles(tris[m], m);
+
+                    Color c = baseColors[i] * toneK[k];
+                    c.a = 1f;
+                    materials[m] = new Material(shader);
+                    materials[m].color = c;
+                }
             }
 
             var go = new GameObject("Terrain");
@@ -1203,6 +1265,16 @@ namespace IronCrown.Game
             if (_terrainGo != null) Destroy(_terrainGo);
             _terrainGo = null;
             BuildTerrainMesh();
+        }
+
+        /// <summary>格子的稳定哈希：地形色阶和法线扰动都用它，保证同一张图每次生成一模一样。</summary>
+        private static uint Hash(int x, int y)
+        {
+            uint h = (uint)(x * 73856093) ^ (uint)(y * 19349663);
+            h ^= h >> 13;
+            h *= 0x5bd1e995u;
+            h ^= h >> 15;
+            return h == 0u ? 1u : h;
         }
 
         // ---------------- 外部入口（HUD 调用） ----------------
@@ -1530,6 +1602,29 @@ namespace IronCrown.Game
 #else
             Application.Quit();
 #endif
+        }
+
+        /// <summary>
+        /// F12 截图 → `%USERPROFILE%\AppData\LocalLow\DefaultCompany\IronCrown\Screenshots\`。
+        /// 文件名带时间戳，连拍不会互相覆盖；日志里会打出完整路径，方便直接打开。
+        /// </summary>
+        private void CaptureScreenshot()
+        {
+            try
+            {
+                string dir = System.IO.Path.Combine(Application.persistentDataPath, "Screenshots");
+                if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+
+                string name = "IronCrown_" + System.DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png";
+                string path = System.IO.Path.Combine(dir, name);
+                ScreenCapture.CaptureScreenshot(path);
+                Debug.Log("[截图] " + path);
+                if (_hud != null) _hud.FlashMessage("已截图：" + name);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("[截图] 失败：" + e.Message);
+            }
         }
 
         private void Restart()

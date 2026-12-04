@@ -41,7 +41,7 @@ namespace IronCrown.EditorTools
         {
             "TopBar", "CommandBar", "SelPanel", "AlertBanner", "TrainPanel", "MinimapFrame", "AiPanel",
             "Chip.金", "Chip.木", "Chip.食", "Chip.石", "Chip.人",
-            "Top.暂停", "Top.速度", "Top.退出", "Top.设置",
+            "Top.暂停", "Top.速度", "Top.退出", "Top.设置", "Top.AI情报", "Top.主菜单",
         };
 
         /// <summary>
@@ -84,6 +84,7 @@ namespace IronCrown.EditorTools
             int problems = 0;
 
             problems += MainPass(log);
+            problems += FontGlyphPass(log);
             problems += SelectionPass(log);
             problems += SplashPass(log);
             problems += ReplayPass(log);
@@ -96,8 +97,53 @@ namespace IronCrown.EditorTools
             return problems;
         }
 
-        // ---------------- 10.7 新手教程 ----------------
+        /// <summary>
+        /// 字形覆盖：UI 文案里用到的非 ASCII 符号必须在字体资产里真的有字形。
+        /// 玩家已经撞到过一次：`▾`（U+25BE）在楷体 SDF 里没有，展开标记直接显示成一个方框。
+        /// 这种错误在画面上只是"一个框"，代码里完全看不出来 —— 只能查表。
+        ///
+        /// 分两档：**必须有**的（乘号/间隔点/括号/破折号/省略号，文案里到处在用）缺了就是 FAIL；
+        /// **有则更好**的（▼▲ 展开三角）缺了只打一行提示 —— 界面对它们有 ASCII 兜底。
+        /// </summary>
+        private static int FontGlyphPass(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[字形]";
 
+            var font = UiFont.Asset;
+            if (font == null)
+            {
+                log.AppendLine(tag + " 没有字体资产，跳过字形检查");
+                return 0;
+            }
+
+            const string required = "×·（）「」—…";
+            const string optional = "▼▲▾";
+
+            var missing = new StringBuilder();
+            for (int i = 0; i < required.Length; i++)
+            {
+                if (UiFont.Has(required[i])) continue;
+                problems++;
+                missing.Append(' ').Append(required[i]).Append("(U+").Append(((int)required[i]).ToString("X4")).Append(')');
+            }
+
+            if (missing.Length > 0)
+                log.AppendLine(tag + " 文案必用符号缺字形：" + missing);
+
+            var soft = new StringBuilder();
+            for (int i = 0; i < optional.Length; i++)
+            {
+                if (UiFont.Has(optional[i])) soft.Append(' ').Append(optional[i]);
+            }
+
+            log.AppendLine(tag + " 文案符号 " + required.Length + " 个齐全；可用装饰三角："
+                + (soft.Length > 0 ? soft.ToString() : "无（展开标记改用 UiIcons 画出来的三角形）"));
+
+            return problems;
+        }
+
+        // ---------------- 10.7 新手教程 ----------------
         /// <summary>
         /// 教程条：能打开、第一步文案非空、「跳过」真的能点（点了要关掉并回调）。
         /// 教程的"条件检测"没法在这里验 —— 那要真的玩一局；这里只管界面和接线。
@@ -545,7 +591,7 @@ namespace IronCrown.EditorTools
                 }
 
                 // 底部四个按钮也量进来：它们是最容易被新行压住/压住别人的
-                string[] footers = { "自定义参数", "恢复默认", "关  闭", "回主菜单" };
+                string[] footers = { "自定义参数", "恢复默认", "关  闭" };
                 for (int i = 0; i < footers.Length; i++)
                 {
                     var b = Find(win, "Btn." + footers[i]) as RectTransform;
@@ -577,7 +623,7 @@ namespace IronCrown.EditorTools
                     float bottom = 0f;
                     for (int i = 0; i < boxes.Count; i++) bottom = Mathf.Min(bottom, boxes[i].Value.yMin);
 
-                    log.AppendLine(string.Format("{0} 共 {1} 项（{2} 行 + 4 底部），无重叠；"
+                    log.AppendLine(string.Format("{0} 共 {1} 项（{2} 行 + 3 底部），无重叠；"
                         + "最低点 y {3:0}，窗体底 y {4:0}，余量 {5:0}",
                         tag, boxes.Count, rows.Length, bottom, wb.min.y, bottom - wb.min.y));
                 }
@@ -1440,6 +1486,7 @@ namespace IronCrown.EditorTools
             hud.OnTogglePause = () => _clicks++;
             hud.OnSpeed = f => _clicks++;
             hud.OnQuit = () => _clicks++;
+            hud.OnMainMenu = () => _clicks++;
             hud.OnSelectArmy = () => _clicks++;
             hud.OnSelectOnScreen = () => _clicks++;
             hud.OnCycleLabels = () => _clicks++;

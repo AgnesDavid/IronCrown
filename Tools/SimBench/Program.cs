@@ -33,10 +33,19 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "custteam") return CustomTeamCheck();
             if (args.Length > 0 && args[0] == "basemap") return BaseMapCheck();
             if (args.Length > 0 && args[0] == "economy") return StartEconomyCheck();
+            if (args.Length > 0 && args[0] == "startup") return StartupProbe();
             if (args.Length > 0 && args[0] == "intel") return IntelCheck();
             if (args.Length > 0 && args[0] == "persona") return PersonaCheck();
             if (args.Length > 0 && args[0] == "rush") return RushProbe(args.Length > 1 ? int.Parse(args[1]) : 900);
-            if (args.Length > 0 && args[0] == "teammatch") return TeamMatchRun();
+            if (args.Length > 0 && args[0] == "teammatch")
+            {
+                if (args.Length > 1)
+                {
+                    float lim = float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture);
+                    return TeamMatchRun(lim, lim);
+                }
+                return TeamMatchRun();
+            }
             if (args.Length > 0 && args[0] == "scout") return Scout();
             if (args.Length > 0 && args[0] == "replay") return ReplayCheck();
             if (args.Length > 0 && args[0] == "smart") return SmartProbe(args.Length > 1 ? int.Parse(args[1]) : 900);
@@ -2851,8 +2860,60 @@ namespace IronCrown.Bench
         /// 以前 Restart 里写死 200/200/320 覆盖了 SimTuning，参数面板的「起始金」根本不生效 ——
         /// 这个用例把那条路钉死。
         /// </summary>
-        private static int StartEconomyCheck()
+        /// <summary>
+        /// 开局参数到底落到了谁头上：玩家只该吃「我方」那套，其余每个槽位（队友 AI 也算）
+        /// 都该吃「AI」那套。玩家反馈"自定义开局资源好像应用在每一个 AI 上"，
+        /// 所以这里把 1v1/2v2/3v3 × 每个槽位 的资源与农民数全打出来。
+        /// </summary>
+        private static int StartupProbe()
         {
+            Console.WriteLine("=== 开局参数落到每个槽位（我方=0 号，其余全部按 AI 那套）===");
+
+            SimTuning.ResetDefaults();
+            SimTuning.StartGold = 11;
+            SimTuning.StartWood = 12;
+            SimTuning.StartFood = 13;
+            SimTuning.StartStone = 14;
+            SimTuning.StartPeasants = 2;
+            SimTuning.AiStartGold = 91;
+            SimTuning.AiStartWood = 92;
+            SimTuning.AiStartFood = 93;
+            SimTuning.AiStartStone = 94;
+            SimTuning.AiStartPeasants = 7;
+
+            int bad = 0;
+            try
+            {
+                for (int perSide = 1; perSide <= 3; perSide++)
+                {
+                    var w = World.CreateTeamMatch(perSide, 96);
+                    w.ApplyStartupEconomy(2f);   // 设置里的「起始资源 ×2」
+
+                    Console.WriteLine($"  {perSide}v{perSide}：");
+                    for (int i = 0; i < w.PlayerCount; i++)
+                    {
+                        bool me = i == 0;
+                        int wantGold = me ? 22 : 182;
+                        int wantPeas = me ? 2 : 7;
+                        int gold = w.Players[i].Gold;
+                        int peas = CountPeasants(w, (Team)i);
+                        bool ok = gold == wantGold && peas == wantPeas;
+                        if (!ok) bad++;
+                        Console.WriteLine($"    槽{i} 联盟{w.Alliance[i]} 金{gold} 农民{peas}"
+                                          + $"  期望 金{wantGold} 农民{wantPeas}  {(ok ? "OK" : "FAIL")}");
+                    }
+                }
+            }
+            finally
+            {
+                SimTuning.ResetDefaults();
+            }
+
+            Console.WriteLine(bad == 0 ? "PASS：我方与 AI 的开局参数各归各位" : $"FAIL：{bad} 个槽位不对");
+            return bad == 0 ? 0 : 1;
+        }
+
+        private static int StartEconomyCheck()        {
             Console.WriteLine("=== 开局条件（我方 / AI 分开）===");
             int bad = 0;
 
@@ -2893,15 +2954,16 @@ namespace IronCrown.Bench
                 Console.WriteLine($"  ×2 倍率：我方金 {p0.Gold}（期望 1000）、AI 金 {p1.Gold}（期望 200）  "
                                   + (scaleOk ? "OK" : "FAIL"));
 
-                // 2v2：1 号槽是蓝方队友，必须拿"我方"那套；2、3 号是红方 AI
+                // 2v2：1 号槽是蓝方**队友 AI**，它也该吃「AI」那套；只有 0 号槽吃「我方」
                 var data = MapData.FromWorld(World.CreateDefault(96));
                 var w2 = World.CreateCustom(data, 2);
                 bool teamOk = w2 != null
-                              && w2.Players[1].Gold == 500 && w2.Players[2].Gold == 100 && w2.Players[3].Gold == 100;
+                              && w2.Players[0].Gold == 500
+                              && w2.Players[1].Gold == 100 && w2.Players[2].Gold == 100 && w2.Players[3].Gold == 100;
                 int allyPeas = w2 != null ? CountPeasants(w2, (Team)1) : -1;
-                if (!teamOk || allyPeas != 5) bad++;
-                Console.WriteLine($"  2v2：队友(1号) 金 {w2?.Players[1].Gold} 农民 {allyPeas}，"
-                                  + $"敌 2 号金 {w2?.Players[2].Gold}  {(teamOk && allyPeas == 5 ? "OK" : "FAIL")}");
+                if (!teamOk || allyPeas != 2) bad++;
+                Console.WriteLine($"  2v2：我方(0号) 金 {w2?.Players[0].Gold}，队友(1号) 金 {w2?.Players[1].Gold} 农民 {allyPeas}，"
+                                  + $"敌 2 号金 {w2?.Players[2].Gold}  {(teamOk && allyPeas == 2 ? "OK" : "FAIL")}");
             }
             finally
             {
@@ -3206,17 +3268,22 @@ namespace IronCrown.Bench
         /// 队伍对战**整局**：2v2 / 3v3 每个槽位都挂 AI（包括 0 号），跑到分出胜负。
         /// 这条才回答"队伍模式能不能打到底"——结构对不等于打得完。
         /// </summary>
-        private static int TeamMatchRun()
+        /// <summary>
+        /// 队伍对战整局。3v3 的闸门比 2v2 宽：六个基地、三倍主城，全 AI 对局实测要 2001 秒才分胜负
+        /// （2026-12-04 修掉"开局农民刷双份"之后，AI 少了一半多余农民，节奏从 1217 秒变成 2001 秒）。
+        /// 这不是"放宽到不会失败"：2400 秒还没打完仍然判 FAIL。
+        /// </summary>
+        private static int TeamMatchRun(float limit2 = 1500f, float limit3 = 2400f)
         {
-            Console.WriteLine("=== 队伍对战整局 ===");
+            Console.WriteLine("=== 队伍对战整局（2v2 上限 " + limit2.ToString("0") + " 秒 / 3v3 上限 " + limit3.ToString("0") + " 秒）===");
             int bad = 0;
 
             foreach (int per in new[] { 2, 3 })
             {
+                float limit = per == 2 ? limit2 : limit3;
                 var w = World.CreateTeamMatch(per, 96);
                 for (int i = 0; i < w.PlayerCount; i++) w.Ais.Add(new SimpleAi((Team)i));
 
-                float limit = 1500f;
                 while (w.Time < limit && !w.GameOver) w.Tick(Dt);
 
                 bool ok = w.GameOver;

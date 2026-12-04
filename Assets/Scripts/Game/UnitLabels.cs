@@ -170,7 +170,8 @@ namespace IronCrown.Game
             {
                 var n = _world.Nodes[i];
                 if (!n.Alive || n.Amount <= 0.5f) continue;
-                if (!_world.IsExplored(n.X, n.Z)) continue;
+                // 迷雾关掉时资源点的名字/储量也要显示（和场景里的资源点渲染保持一致）
+                if (GameSettings.Fog && !_world.IsExplored(n.X, n.Z)) continue;
 
                 if (!TryPlace(n.X, 1.6f, n.Z, used, out var label)) continue;
 

@@ -40,6 +40,22 @@ namespace IronCrown.Game
         }
 
         /// <summary>
+        /// 这个字符在字体资产里有没有字形。
+        ///
+        /// 为什么需要：字体是**子集化/动态**的楷体 SDF，楷体并不覆盖所有装饰符号 ——
+        /// 之前用 `▾`（U+25BE）当展开标记，玩家看到的是一个方框。UI 里凡是"不是汉字也不是 ASCII"
+        /// 的字符，都应该先问一句，再决定用不用。
+        /// </summary>
+        public static bool Has(char c)
+        {
+            var font = Asset;
+            if (font == null) return false;
+
+            TMP_Character ch;
+            return font.characterLookupTable != null && font.characterLookupTable.TryGetValue(c, out ch);
+        }
+
+        /// <summary>
         /// uGUI 的 `TextAnchor` → TMP 的 `TextAlignmentOptions`。
         /// 保留自己的锚点枚举做参数，是为了让布局组（`childAlignment`）继续用 `TextAnchor`，两边不混。
         /// </summary>

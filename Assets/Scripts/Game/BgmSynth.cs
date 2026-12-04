@@ -42,34 +42,33 @@ namespace IronCrown.Game
 
         public static int SampleCount { get { return Mathf.RoundToInt(LoopSeconds * Rate); } }
 
-        /// <summary>四个小节的和弦（根音、三音、五音，单位 Hz）。8 小节 = 这一套走两遍。</summary>
+        /// <summary>
+        /// 四个小节的和弦（根音、三音、五音、七音，单位 Hz）。8 小节 = 这一套走两遍。
+        /// 加七音是为了让铺底不那么"空五度"——只有三音的和弦听久了像练习曲。
+        /// </summary>
         private static readonly float[][] Chords =
         {
-            new[] { 110.00f, 261.63f, 329.63f },   // Am
-            new[] { 87.31f, 220.00f, 261.63f },    // F
-            new[] { 130.81f, 164.81f, 196.00f },   // C
-            new[] { 98.00f, 246.94f, 293.66f },    // G
+            new[] { 110.00f, 261.63f, 329.63f, 392.00f },   // Am7
+            new[] { 87.31f, 220.00f, 261.63f, 329.63f },    // Fmaj7
+            new[] { 130.81f, 164.81f, 196.00f, 246.94f },   // Cmaj7
+            new[] { 98.00f, 246.94f, 293.66f, 392.00f },    // G
         };
 
-        /// <summary>A 小调五声音阶（A C D E G），旋律只用这几个音，怎么排都不会刺耳。</summary>
+        /// <summary>A 小调五声音阶（A C D E G），长音只用这几个，怎么排都不会刺耳。</summary>
         private static readonly float[] Pentatonic = { 440.00f, 523.25f, 587.33f, 659.25f, 783.99f };
 
         /// <summary>
-        /// 旋律动机：(小节, 拍, 音阶下标, 时值拍)。8 小节一遍，留白比音符多 ——
-        /// 音乐和"音阶练习"的区别就在留白上。
+        /// 竖琴琶音的音序（和弦音下标）。0-1-2-3 上行、再 2-1 回落，
+        /// 每半拍一个音 —— 这是"有人在弹琴"和"音阶练习"的分界线：
+        /// 有方向、有回落，而且永远落在和弦音上。
         /// </summary>
-        private static readonly int[][] Motif =
-        {
-            // 小节 拍×2（半拍精度） 音 时值×2
-            new[] { 0, 0, 0, 2 }, new[] { 0, 3, 1, 1 }, new[] { 0, 4, 3, 2 },
-            new[] { 1, 0, 2, 1 }, new[] { 1, 2, 1, 1 },
-            new[] { 2, 0, 3, 3 },
-            new[] { 3, 0, 4, 1 }, new[] { 3, 2, 3, 2 },
-            new[] { 4, 0, 0, 2 }, new[] { 4, 2, 1, 1 }, new[] { 4, 6, 2, 1 },
-            new[] { 5, 0, 3, 2 },
-            new[] { 6, 0, 2, 1 }, new[] { 6, 2, 1, 2 },
-            new[] { 7, 0, 0, 4 },
-        };
+        private static readonly int[] ArpOrder = { 0, 1, 2, 3, 2, 1, 0, 1 };
+
+        /// <summary>
+        /// 长音（每两小节一个，高八度）。它才是玩家能跟着哼的那条线；
+        /// 琶音只是把和声铺开。以前旋律层只有零散动机，听起来像随机按了几个音。
+        /// </summary>
+        private static readonly int[] LongTone = { 3, 4, 2, 3 };
 
         /// <summary>合成一条分轨，返回长度为 <see cref="SampleCount"/> 的缓冲区。</summary>
         public static float[] Render(int layer)
@@ -113,7 +112,7 @@ namespace IronCrown.Game
                 float freq = chord[k];
                 if (bar >= 4 && k == 2) freq *= 2f;
 
-                float amp = k == 0 ? 0.16f : 0.11f;
+                float amp = k == 0 ? 0.15f : (k == 3 ? 0.07f : 0.10f);
                 for (int i = 0; i < len; i++)
                 {
                     float t = (float)i / Rate;
@@ -151,36 +150,51 @@ namespace IronCrown.Game
             }
         }
 
-        /// <summary>旋律：固定动机，每个音一个"拨了一下"的衰减包络。</summary>
+        /// <summary>旋律：竖琴琶音 + 每两小节一个长音。</summary>
         private static void AddMelody(float[] buf, int bar)
         {
-            for (int m = 0; m < Motif.Length; m++)
+            var chord = Chords[bar % Chords.Length];
+
+            // 每半拍一个和弦音（高八度），力度轻轻起伏：第 1、3 拍重一点，听起来有呼吸
+            const int steps = 8;
+            float stepSeconds = BarSeconds / steps;
+            for (int s = 0; s < steps; s++)
             {
-                var note = Motif[m];
-                if (note[0] != bar) continue;
+                int idx = ArpOrder[s % ArpOrder.Length];
+                if (idx >= chord.Length) idx = chord.Length - 1;
 
-                float beat = note[1] * 0.5f;                 // 半拍精度
-                float durBeats = note[3] * 0.5f;
-                float freq = Pentatonic[note[2] % Pentatonic.Length];
+                float accent = (s % 4 == 0) ? 0.26f : (s % 2 == 0 ? 0.19f : 0.14f);
+                float freq = chord[idx] * 2f;
+                int at = Mathf.RoundToInt((bar * BarSeconds + s * stepSeconds) * Rate);
+                AddPluck(buf, at, freq, accent, 0.85f);
+            }
 
-                int at = Mathf.RoundToInt((bar * BarSeconds + beat * (BarSeconds / 4f)) * Rate);
-                float dur = Mathf.Max(0.35f, durBeats * (BarSeconds / 4f) * 1.6f);
-                int len = Mathf.RoundToInt(dur * Rate);
+            // 长音：两小节一个，落在第 4 拍上，把琶音"收"住
+            if (bar % 2 == 0)
+            {
+                float freq = Pentatonic[LongTone[(bar / 2) % LongTone.Length] % Pentatonic.Length];
+                int at = Mathf.RoundToInt((bar * BarSeconds + 3f) * Rate);
+                AddPluck(buf, at, freq, 0.30f, 1.8f);
+            }
+        }
 
-                for (int i = 0; i < len; i++)
-                {
-                    float t = (float)i / Rate;
-                    if (t >= dur) break;
+        /// <summary>拨弦：6 ms 起音 + 指数衰减，泛音比正弦厚一点。写满 buffer 时取模回绕。</summary>
+        private static void AddPluck(float[] buf, int at, float freq, float amp, float decay)
+        {
+            float dur = Mathf.Min(3.2f, decay * 3.2f);
+            int len = Mathf.RoundToInt(dur * Rate);
 
-                    // 起音 8 ms（避免"啪"一下），之后指数衰减。
-                    // 同样不能用 env 判 break：t=0 时 env 就是 0（挂音从零开始）。
-                    float attack = t < 0.008f ? t / 0.008f : 1f;
-                    float env = attack * Mathf.Exp(-2.2f * t) * 0.40f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / Rate;
+                if (t >= dur) break;
 
-                    float phase = 2f * Mathf.PI * freq * t;
-                    float v = Mathf.Sin(phase) + 0.22f * Mathf.Sin(phase * 2f) + 0.08f * Mathf.Sin(phase * 4f);
-                    buf[(at + i) % buf.Length] += v * env;
-                }
+                float attack = t < 0.006f ? t / 0.006f : 1f;
+                float env = attack * Mathf.Exp(-t / Mathf.Max(0.08f, decay)) * amp;
+
+                float phase = 2f * Mathf.PI * freq * t;
+                float v = Mathf.Sin(phase) + 0.20f * Mathf.Sin(phase * 2f) + 0.07f * Mathf.Sin(phase * 3f);
+                buf[(at + i) % buf.Length] += v * env;
             }
         }
 

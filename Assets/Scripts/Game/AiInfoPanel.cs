@@ -59,6 +59,15 @@ namespace IronCrown.Game
 
         private TextMeshProUGUI _trendText, _scoutText;
 
+        // ---- 多对手（2v2/3v3）：贴一排名次按钮，点谁看谁 ----
+        // 以前只显示"找到的第一个敌方 AI"，3v3 里另外两个对手完全看不到（玩家实测）。
+        private readonly System.Collections.Generic.List<SimpleAi> _foes =
+            new System.Collections.Generic.List<SimpleAi>(3);
+        private int _foeIndex;
+        private readonly Image[] _foeChip = new Image[3];
+        private readonly TextMeshProUGUI[] _foeChipText = new TextMeshProUGUI[3];
+        private TextMeshProUGUI _f3Hint;
+
         // 颜色板：资源和顶部资源栏保持一致，减少学习成本
         private static readonly string[] ResHex = { "F5D65A", "7FD0A0", "E8A05C", "C6CBD6" };
         private static readonly string[] ResName = { "金", "木", "食", "石" };
@@ -104,8 +113,39 @@ namespace IronCrown.Game
             _diffText = MakeLabel(go.transform, font, "", 11, FontStyles.Normal, Dim,
                 Pad + 230f, -14f, 160f, 18f);
 
-            MakeLabel(go.transform, font, "F3 隐藏", 11, FontStyles.Normal, Dim,
+            _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 11, FontStyles.Normal, Dim,
                 PanelW - Pad - 70f, -14f, 70f, 18f, TextAnchor.MiddleRight);
+
+            // 对手切换：只在多 AI 的局里出现（1v1 时三个 chip 全部隐藏）
+            for (int i = 0; i < _foeChip.Length; i++)
+            {
+                var chipGo = new GameObject("Foe" + i, typeof(RectTransform), typeof(Image));
+                chipGo.transform.SetParent(go.transform, false);
+
+                var crt = chipGo.GetComponent<RectTransform>();
+                crt.anchorMin = new Vector2(0f, 1f);
+                crt.anchorMax = new Vector2(0f, 1f);
+                crt.pivot = new Vector2(0f, 1f);
+                crt.anchoredPosition = new Vector2(PanelW - Pad - 96f + i * 32f, -11f);
+                crt.sizeDelta = new Vector2(28f, 22f);
+
+                var img = chipGo.GetComponent<Image>();
+                img.sprite = HudRounded;
+                img.type = Image.Type.Sliced;
+                img.color = new Color(0.20f, 0.26f, 0.34f, 0.90f);
+                img.raycastTarget = true;
+
+                var btn = chipGo.AddComponent<Button>();
+                btn.targetGraphic = img;
+                int index = i;
+                btn.onClick.AddListener(() => SelectFoe(index));
+
+                _foeChip[i] = img;
+                _foeChipText[i] = MakeLabel(chipGo.transform, font, (i + 1).ToString(), 12,
+                    FontStyles.Bold, Ink, 0f, 0f, 28f, 22f, TextAnchor.MiddleCenter, true);
+
+                chipGo.SetActive(false);
+            }
 
             MakeRule(go.transform, -44f);
 
@@ -219,15 +259,16 @@ namespace IronCrown.Game
         {
             if (_root == null || _world == null) return;
 
-            var ai = EnemyAi();
-            if (ai == null)
+            RebuildFoes();
+            if (_foes.Count == 0)
             {
                 NoAiState();
                 return;
             }
 
+            var ai = _foes[_foeIndex];
             var s = ai.Capture(_world);
-            var p = _world.Players[(int)Team.Enemy];
+            var p = _world.Players[(int)ai.Team];
 
             _stanceText.text = s.Stance;
             _phaseText.text = s.PhaseName;
@@ -246,10 +287,10 @@ namespace IronCrown.Game
             _peasantText.text = "农民 " + s.Peasants;
             _planText.text = "计划 " + s.Plan;
 
-            SetRes(0, p.Gold, _world.Income[(int)Team.Enemy, 0]);
-            SetRes(1, p.Wood, _world.Income[(int)Team.Enemy, 1]);
-            SetRes(2, p.Food, _world.Income[(int)Team.Enemy, 3]);
-            SetRes(3, p.Stone, _world.Income[(int)Team.Enemy, 2]);
+            SetRes(0, p.Gold, _world.Income[(int)ai.Team, 0]);
+            SetRes(1, p.Wood, _world.Income[(int)ai.Team, 1]);
+            SetRes(2, p.Food, _world.Income[(int)ai.Team, 3]);
+            SetRes(3, p.Stone, _world.Income[(int)ai.Team, 2]);
 
             _buildingText.text = "建筑 " + BuildingBreakdown();
             _armyCompText.text = "军队 " + ArmyBreakdown();
@@ -258,11 +299,14 @@ namespace IronCrown.Game
             _mottoText.color = StanceInk(s.Stance);
             _stanceDetailText.text = s.StanceDetail;
 
-            // 3v3 里敌方有两个 AI：标题标出数量，否则会让人以为只有一个对手在动
-            int foes = 0;
-            for (int i = 0; i < _world.Ais.Count; i++)
-                if (_world.Ais[i] != null && _world.Ais[i].Team != Team.Player) foes++;
-            if (_titleText != null) _titleText.text = foes > 1 ? "敌方 AI ×" + foes : "敌方 AI";
+            // 多对手：标题带上"第几个/共几个"，右边三名次按钮点谁看谁
+            if (_titleText != null)
+            {
+                _titleText.text = _foes.Count > 1
+                    ? "敌方 AI " + (_foeIndex + 1) + "/" + _foes.Count
+                    : "敌方 AI";
+            }
+            UpdateFoeChips();
 
             // 决策占比条：四段横向铺开，谁多谁长
             int t = s.TicksDefend + s.TicksEconomy + s.TicksProduction + s.TicksMilitary;
@@ -339,6 +383,11 @@ namespace IronCrown.Game
 
         private void NoAiState()
         {
+            if (_titleText != null) _titleText.text = "敌方 AI";
+            for (int i = 0; i < _foeChip.Length; i++)
+                if (_foeChip[i] != null && _foeChip[i].gameObject.activeSelf) _foeChip[i].gameObject.SetActive(false);
+            if (_f3Hint != null) _f3Hint.gameObject.SetActive(true);
+
             _stanceText.text = "无";
             _phaseText.text = "—";
             _diffText.text = "";
@@ -486,24 +535,62 @@ namespace IronCrown.Game
         }
 
         /// <summary>
-        /// 面板盯的是**敌方** AI。这里必须按联盟找：2v2/3v3 里 Ais 里第一个不是玩家槽
+        /// 面板盯的是**敌方** AI。必须按联盟找：2v2/3v3 里 Ais 里第一个不是玩家槽
         /// 的往往是**队友**（1 号槽），按"第一个非玩家"取会把这个队友当成敌方来显示。
+        /// 3v3 有三个敌人，全部收进 _foes，用名次按钮切换。
         /// </summary>
-        private SimpleAi EnemyAi()
+        private void RebuildFoes()
         {
-            if (_world == null) return null;
+            _foes.Clear();
+            if (_world == null) return;
 
             for (int i = 0; i < _world.Ais.Count; i++)
             {
                 var ai = _world.Ais[i];
-                if (ai != null && _world.IsFoe(Team.Player, ai.Team)) return ai;
+                if (ai != null && _world.IsFoe(Team.Player, ai.Team)) _foes.Add(ai);
             }
-            for (int i = 0; i < _world.Ais.Count; i++)
+
+            // 没有敌对 AI（编辑器试玩之类）：退回"任何非玩家 AI"，至少面板不空
+            if (_foes.Count == 0)
             {
-                var ai = _world.Ais[i];
-                if (ai != null && ai.Team != Team.Player) return ai;
+                for (int i = 0; i < _world.Ais.Count; i++)
+                {
+                    var ai = _world.Ais[i];
+                    if (ai != null && ai.Team != Team.Player) _foes.Add(ai);
+                }
             }
-            return null;
+
+            if (_foeIndex >= _foes.Count) _foeIndex = 0;
+            if (_foeIndex < 0) _foeIndex = 0;
+        }
+
+        private void SelectFoe(int index)
+        {
+            if (index < 0 || index >= _foes.Count || index == _foeIndex) return;
+            _foeIndex = index;
+            Refresh();
+        }
+
+        /// <summary>名次按钮：选中金色、其余灰；只有一个对手时全藏起来，把位置还给 F3 提示。</summary>
+        private void UpdateFoeChips()
+        {
+            bool multi = _foes.Count > 1;
+            if (_f3Hint != null) _f3Hint.gameObject.SetActive(!multi);
+
+            for (int i = 0; i < _foeChip.Length; i++)
+            {
+                bool use = multi && i < _foes.Count;
+                if (_foeChip[i] != null && _foeChip[i].gameObject.activeSelf != use)
+                    _foeChip[i].gameObject.SetActive(use);
+                if (!use) continue;
+
+                bool on = i == _foeIndex;
+                _foeChip[i].color = on
+                    ? new Color(0.78f, 0.61f, 0.33f, 0.95f)
+                    : new Color(0.20f, 0.26f, 0.34f, 0.90f);
+                if (_foeChipText[i] != null)
+                    _foeChipText[i].color = on ? new Color(0.10f, 0.09f, 0.06f, 1f) : Dim;
+            }
         }
 
         private static Color HexColor(string hex)

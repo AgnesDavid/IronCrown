@@ -23,10 +23,11 @@ namespace IronCrown.Game
         private const int RefWidth = 1920;
         private const int RefHeight = 1080;
 
-        private static readonly Color Panel = new Color(0.07f, 0.09f, 0.12f, 0.92f);
-        private static readonly Color Ink = new Color(0.90f, 0.93f, 0.98f, 1f);
-        private static readonly Color InkDim = new Color(0.60f, 0.67f, 0.78f, 1f);
-        private static readonly Color Warn = new Color(1f, 0.78f, 0.42f, 1f);
+        // 统一的暖深色调（和设置/参数面板同一套）：冷蓝灰在草地上显脏，暖黑 + 米白更像"羊皮纸/irow"那一类中世纪 UI。
+        private static readonly Color Panel = new Color(0.075f, 0.066f, 0.052f, 0.94f);
+        private static readonly Color Ink = new Color(0.94f, 0.92f, 0.86f, 1f);
+        private static readonly Color InkDim = new Color(0.68f, 0.63f, 0.54f, 1f);
+        private static readonly Color Warn = new Color(1f, 0.80f, 0.46f, 1f);
 
         private World _world;
         private SelectionSystem _selection;
@@ -153,6 +154,8 @@ namespace IronCrown.Game
         public Action OnTogglePause;
         public Action<float> OnSpeed;
         public Action OnQuit;
+        /// <summary>回主菜单：回到启动页，模拟停住（不是退出游戏）。</summary>
+        public Action OnMainMenu;
         public Action OnSelectArmy;
         public Action OnSelectOnScreen;
         public Action OnCycleLabels;
@@ -445,6 +448,8 @@ namespace IronCrown.Game
             }
             if (v.QuitButton != null)
                 v.QuitButton.onClick.AddListener(() => { if (OnQuit != null) OnQuit(); });
+            if (v.MenuButton != null)
+                v.MenuButton.onClick.AddListener(() => { if (OnMainMenu != null) OnMainMenu(); });
             if (v.SettingsButton != null)
                 v.SettingsButton.onClick.AddListener(() => { if (OnOpenSettings != null) OnOpenSettings(); });
             if (v.AiButton != null)
@@ -1375,27 +1380,31 @@ namespace IronCrown.Game
             _trainTimeText.text = b.QueueTimer.ToString("0.0") + " / " + total.ToString("0.0") + " 秒";
             _trainBarFill.fillAmount = progress;
 
-            // 队列按兵种归并成"步兵 ×3、弓兵 ×1"，比一个个念名字清楚
+            // 队列：**始终**写总数。以前只有一个在造时走 else 分支写"队列：无"，
+            // 结果点了"农民"（队列里就 1 个）反而显示无，玩家以为没排上。
+            var q = new System.Text.StringBuilder("队列 ");
+            q.Append(b.Queue.Count).Append('/').Append(Defs.QueueCapacity);
             if (b.Queue.Count > 1)
             {
                 int[] counts = new int[5];
                 for (int i = 1; i < b.Queue.Count; i++) counts[(int)b.Queue[i]]++;
 
-                var sb = new System.Text.StringBuilder("队列：");
+                q.Append("（后面 ");
                 bool first = true;
                 for (int k = 0; k < counts.Length; k++)
                 {
                     if (counts[k] <= 0) continue;
-                    if (!first) sb.Append("   ");
-                    sb.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(counts[k]);
+                    if (!first) q.Append("   ");
+                    q.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(counts[k]);
                     first = false;
                 }
-                _trainQueueText.text = sb.ToString();
+                q.Append("）");
             }
             else
             {
-                _trainQueueText.text = "队列：无";
+                q.Append("　后面没有排队的");
             }
+            _trainQueueText.text = q.ToString();
         }
 
         // ---------------- AI 情报面板 ----------------
