@@ -1,0 +1,668 @@
+using System;
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 自定义参数面板（F4，或设置面板里的「自定义参数」）。
+    ///
+    /// 结构和别的界面一样是"容器套容器"，但这里多了一层分工：
+    ///
+    ///   1. **结构（有资源就用资源）**：`Assets/Resources/UI/TuningPanel.prefab` 由
+    ///      `IronCrown.EditorTools.TuningPrefabBuilder` 用同一份 `BuildHierarchy` 代码生成。
+    ///      有它就直接 `Instantiate`，美术/策划可以在编辑器里改间距、配色、层级；
+    ///   2. **行为（永远在代码里）**：文字内容、± 的回调、脏值变色、字体 —— 由 `Bind()` 绑上去。
+    ///      这样 Prefab 才能随便改而不会把逻辑改坏（回调 lambda 本来也存不进 Prefab）。
+    ///
+    /// 层级：
+    ///   TuningPanel               整屏根
+    ///     Dim                     全屏遮罩（吃点击 → 模态）
+    ///     Window                  不透明窗体（ContentSizeFitter 算高度）
+    ///       Header                色条 + 标题 + ×
+    ///       Subtitle / Divider
+    ///       Body                  两栏
+    ///         Col.左/右 → Sec.xxx → Row.xxx（Label / Value / Minus / Plus）
+    ///       Footer                Hint + 恢复默认 / 应用并重开 / 关闭
+    ///
+    /// 上一版的教训：行用「左上锚点」，坐标却按「窗体中心」算，整列被推到屏幕外。
+    /// 现在位置全交给 LayoutGroup，手算坐标这类错误在结构上不可能再出现。
+    /// </summary>
+    public sealed class TuningPanel : MonoBehaviour
+    {
+        public const string RootName = "TuningPanel";
+        public const string WindowName = "Window";
+        public const string RowPrefix = "Row.";
+
+        /// <summary>Resources 下的路径（不带扩展名）。编辑器生成 Prefab 时会写到这里。</summary>
+        public const string PrefabPath = "UI/TuningPanel";
+
+        // ---- 尺寸（画布参考分辨率 1920×1080；内容宽 972 = 470×2 + 32）----
+        private const float WindowW = 1020f;
+        private const float ColumnW = 470f;
+        private const float ColumnGap = 32f;
+        private const float RowH = 32f;
+        private const float SectionHeadH = 26f;
+        private const float SectionGap = 14f;
+        private const float PadX = 24f;
+        private const float ValueW = 76f;
+        private const float StepW = 38f;
+        private const float StepH = 24f;
+        private const float FooterH = 56f;
+
+        // ---- 配色 ----
+        private static readonly Color WindowBg = new Color(0.070f, 0.090f, 0.118f, 1f);   // 不透明：不许透出后面的 HUD
+        private static readonly Color DimBg = new Color(0f, 0f, 0f, 0.72f);
+        private static readonly Color Ink = new Color(0.86f, 0.90f, 0.95f, 1f);
+        private static readonly Color Muted = new Color(0.53f, 0.60f, 0.69f, 1f);
+        private static readonly Color SectionInk = new Color(0.50f, 0.67f, 0.82f, 1f);
+        private static readonly Color ValueInk = new Color(0.92f, 0.95f, 0.99f, 1f);
+        private static readonly Color ValueDirty = new Color(1.00f, 0.78f, 0.36f, 1f);   // 改过的值用暖色标出来
+        private static readonly Color Band = new Color(1f, 1f, 1f, 0.035f);
+        private static readonly Color Rule = new Color(1f, 1f, 1f, 0.08f);
+        private static readonly Color Accent = new Color(0.29f, 0.49f, 0.66f, 1f);
+        private static readonly Color StepBg = new Color(0.145f, 0.185f, 0.240f, 1f);
+        private static readonly Color ResetBg = new Color(0.150f, 0.180f, 0.230f, 1f);
+        private static readonly Color ApplyBg = new Color(0.115f, 0.290f, 0.215f, 1f);
+        private static readonly Color CloseBg = new Color(0.135f, 0.160f, 0.200f, 1f);
+
+        /// <summary>
+        /// 31 个参数分 7 组：左栏「双方开局 + 开局农民 + AI 策略」，右栏「采集产出 + 单位体质 + 战斗数值」。
+        ///
+        /// "我方 / AI 分两套"是 2026-12-03 加的：想试"我 3 个农民、AI 5 个"这种平衡时，
+        /// 只用一个全局数做不到。分组标题里写清楚阵营，行名就不用每条都带前缀。
+        /// 「AI 策略」那 5 项是给性格打底的基准值（性格再按系数缩放，见 SimpleAi.ApplyStance）。
+        /// </summary>
+        private static readonly int[][] Groups =
+        {
+            new[] { Tunables.IdStartGold, Tunables.IdStartWood, Tunables.IdStartFood, Tunables.IdStartStone },
+            new[] { Tunables.IdStartPeasants, Tunables.IdAiStartPeasants },
+            new[] { Tunables.IdCarry, Tunables.IdRateGold, Tunables.IdRateWood, Tunables.IdRateStone,
+                    Tunables.IdRegen, Tunables.IdFarmFood },
+            new[] { Tunables.IdAiStartGold, Tunables.IdAiStartWood, Tunables.IdAiStartFood, Tunables.IdAiStartStone },
+            new[] { Tunables.IdAiPushArmy, Tunables.IdAiPushAdvantage, Tunables.IdAiPeasantCap,
+                    Tunables.IdAiTowerTarget, Tunables.IdAiScoutInterval },
+            new[] { Tunables.IdQueueCap, Tunables.IdHpPeasant, Tunables.IdHpSoldier, Tunables.IdHpArcher,
+                    Tunables.IdHpSpear, Tunables.IdHpCavalry },
+            new[] { Tunables.IdAtkSoldier, Tunables.IdAtkArcher, Tunables.IdSpeedCavalry, Tunables.IdAtkCavalry },
+        };
+
+        private static readonly string[] GroupNames =
+        {
+            "我方开局", "开局农民", "采集与产出", "AI 开局", "AI 策略", "单位体质", "战斗数值",
+        };
+
+        /// <summary>每栏放哪几组。左 15 行 + 4 个标题、右 16 行 + 3 个标题，两栏高度接近。</summary>
+        private static readonly int[][] ColumnGroups =
+        {
+            new[] { 0, 3, 1, 4 },
+            new[] { 2, 5, 6 },
+        };
+
+        private Font _font;
+        private GameObject _root;
+        private bool _open;
+        private bool _bound;
+        private readonly TextMeshProUGUI[] _valueTexts = new TextMeshProUGUI[Tunables.Count];
+        private readonly TMP_InputField[] _valueInputs = new TMP_InputField[Tunables.Count];
+
+        /// <summary>点「应用并重开」时回调，由 BattleBootstrap 注入。</summary>
+        public Action OnApplyRestart;
+
+        public bool IsOpen { get { return _open; } }
+
+        /// <summary>这个面板是从 Prefab 装起来的，还是代码现搭的（自检会打出来）。</summary>
+        public bool LoadedFromPrefab { get; private set; }
+
+        // ==================== 装配 ====================
+
+        public void Build(Transform canvas, Font font)
+        {
+            _font = font;
+
+            var prefab = Resources.Load<GameObject>(PrefabPath);
+            if (prefab != null)
+            {
+                _root = Instantiate(prefab, canvas, false);
+                _root.name = RootName;
+                LoadedFromPrefab = true;
+            }
+            else
+            {
+                // Prefab 还没生成（第一次跑、或者被人删了）：用同一份代码现搭，界面一模一样
+                _root = new GameObject(RootName, typeof(RectTransform));
+                _root.transform.SetParent(canvas, false);
+                BuildHierarchy(_root.transform, font);
+                LoadedFromPrefab = false;
+            }
+
+            ApplyFont(_root.transform, font);
+
+            // 独立画布层：F4 可能在启动页(100)上、也可能在设置面板(200)上打开，参数面板必须都在上面
+            var layer = _root.GetComponent<Canvas>();
+            if (layer == null) layer = _root.AddComponent<Canvas>();
+            layer.overrideSorting = true;
+            layer.sortingOrder = 210;
+            if (_root.GetComponent<GraphicRaycaster>() == null) _root.AddComponent<GraphicRaycaster>();
+
+            Bind();
+            _root.SetActive(false);
+            RefreshAll();
+        }
+
+        /// <summary>
+        /// 只搭结构、不绑行为。**编辑器生成 Prefab 也调这里**，所以 Prefab 和代码永远不会走样。
+        /// font 传 null 时文字不带字体 —— Prefab 里字体是运行时补的（动态字体存不进资源）。
+        /// </summary>
+        public static void BuildHierarchy(Transform root, Font font)
+        {
+            Stretch((RectTransform)root);
+
+            // ---- 遮罩：整屏压暗 + 吃掉所有点击 ----
+            var dim = MakeNode(root, "Dim");
+            var dimImg = dim.AddComponent<Image>();
+            dimImg.color = DimBg;
+            dimImg.raycastTarget = true;
+            Stretch((RectTransform)dim.transform);
+
+            var dimBtn = dim.AddComponent<Button>();
+            dimBtn.transition = Selectable.Transition.None;   // 只有点击语义，不要高亮闪一下
+            dimBtn.targetGraphic = dimImg;
+
+            // ---- 窗体 ----
+            var win = MakeNode(root, WindowName);
+            var wrt = (RectTransform)win.transform;
+            wrt.anchorMin = new Vector2(0.5f, 0.5f);
+            wrt.anchorMax = new Vector2(0.5f, 0.5f);
+            wrt.pivot = new Vector2(0.5f, 0.5f);
+            wrt.anchoredPosition = Vector2.zero;
+
+            var winImg = win.AddComponent<Image>();
+            winImg.sprite = HudUI.RoundedSprite;
+            winImg.type = Image.Type.Sliced;
+            winImg.color = WindowBg;
+            winImg.raycastTarget = true;
+
+            var shadow = win.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.55f);
+            shadow.effectDistance = new Vector2(0f, -6f);
+
+            var v = win.AddComponent<VerticalLayoutGroup>();
+            v.padding = new RectOffset((int)PadX, (int)PadX, 20, 18);
+            v.spacing = 0f;
+            v.childAlignment = TextAnchor.UpperLeft;
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            var fitter = win.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var wle = win.AddComponent<LayoutElement>();
+            wle.preferredWidth = WindowW;
+
+            // ---- 标题行 ----
+            var header = MakeNode(win.transform, "Header");
+            var h = header.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = 10f;
+            h.childAlignment = TextAnchor.MiddleLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+            Size(header, -1f, 34f);
+
+            var accent = MakeNode(header.transform, "Accent");
+            var accentImg = accent.AddComponent<Image>();
+            accentImg.color = Accent;
+            accentImg.raycastTarget = false;
+            Size(accent, 4f, 22f);
+
+            var title = MakeText(header.transform, "Title", "自定义参数", 22, FontStyles.Bold, Ink,
+                TextAnchor.MiddleLeft, font);
+            var tle = title.gameObject.AddComponent<LayoutElement>();
+            tle.flexibleWidth = 1f;
+            tle.minWidth = 120f;
+
+            var close = MakeButton(header.transform, "Close", "×", CloseBg, Muted, 20, font);
+            Size(close, 30f, 30f);
+            LiftLabel(close.transform, 2.5f);   // × 同样偏下（字形基线问题）
+
+            MakeGap(win.transform, "Gap4", 4f);
+
+            // ---- 说明 ----
+            var sub = MakeText(win.transform, "Subtitle",
+                "改动只对下一局生效 —— 场上的兵不会中途变强 · F4 开关", 13, FontStyles.Normal, Muted,
+                TextAnchor.MiddleLeft, font);
+            Size(sub.gameObject, -1f, 18f);
+
+            MakeGap(win.transform, "Gap12", 12f);
+
+            var divider = MakeNode(win.transform, "Divider");
+            var divImg = divider.AddComponent<Image>();
+            divImg.color = Rule;
+            divImg.raycastTarget = false;
+            Size(divider, -1f, 1f);
+
+            MakeGap(win.transform, "Gap12b", 12f);
+
+            // ---- 正文：两栏 ----
+            var body = MakeNode(win.transform, "Body");
+            var bh = body.AddComponent<HorizontalLayoutGroup>();
+            bh.spacing = ColumnGap;
+            bh.childAlignment = TextAnchor.UpperLeft;
+            bh.childControlWidth = true;
+            bh.childControlHeight = true;
+            bh.childForceExpandWidth = false;
+            bh.childForceExpandHeight = false;
+
+            BuildColumn(body.transform, "Col.左", 0, font);
+            BuildColumn(body.transform, "Col.右", 1, font);
+
+            MakeGap(win.transform, "Gap18", 18f);
+
+            // ---- 底栏 ----
+            var footer = MakeNode(win.transform, "Footer");
+            var fh = footer.AddComponent<HorizontalLayoutGroup>();
+            fh.spacing = 10f;
+            fh.childAlignment = TextAnchor.MiddleLeft;
+            fh.childControlWidth = true;
+            fh.childControlHeight = true;
+            fh.childForceExpandWidth = false;
+            fh.childForceExpandHeight = false;
+            Size(footer, -1f, FooterH);
+
+            var hint = MakeText(footer.transform, "Hint",
+                "共 " + Tunables.Count + " 项 · 步长见数值 · 改过的值会变黄", 13, FontStyles.Normal, Muted,
+                TextAnchor.MiddleLeft, font);
+            var hle = hint.gameObject.AddComponent<LayoutElement>();
+            hle.flexibleWidth = 1f;
+            hle.minWidth = 180f;
+
+            Size(MakeButton(footer.transform, "Reset", "恢复默认", ResetBg, Ink, 15, font), 150f, 34f);
+            Size(MakeButton(footer.transform, "Apply", "应用并重开", ApplyBg,
+                new Color(0.85f, 0.96f, 0.89f, 1f), 15, font), 190f, 34f);
+            Size(MakeButton(footer.transform, "CloseAll", "关  闭", CloseBg, Ink, 15, font), 120f, 34f);
+        }
+
+        /// <summary>一栏 = 若干组（见 ColumnGroups），每组 = 小标题 + 若干行。</summary>
+        private static void BuildColumn(Transform parent, string name, int col, Font font)
+        {
+            var go = MakeNode(parent, name);
+
+            var v = go.AddComponent<VerticalLayoutGroup>();
+            v.spacing = SectionGap;
+            v.childAlignment = TextAnchor.UpperLeft;
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            var le = go.AddComponent<LayoutElement>();
+            le.preferredWidth = ColumnW;
+            le.minWidth = ColumnW;
+
+            if (col < 0 || col >= ColumnGroups.Length) return;
+            var cols = ColumnGroups[col];
+            for (int c = 0; c < cols.Length; c++)
+            {
+                int g = cols[c];
+                if (g < 0 || g >= Groups.Length) continue;
+                BuildSection(go.transform, GroupNames[g], Groups[g], font);
+            }
+        }
+
+        private static void BuildSection(Transform parent, string title, int[] ids, Font font)
+        {
+            var sec = MakeNode(parent, "Sec." + title);
+
+            var v = sec.AddComponent<VerticalLayoutGroup>();
+            v.spacing = 0f;
+            v.childAlignment = TextAnchor.UpperLeft;
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            // 小标题：一条竖色条 + 组名
+            var head = MakeNode(sec.transform, "Head");
+            var h = head.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(14, 10, 0, 0);
+            h.spacing = 8f;
+            h.childAlignment = TextAnchor.MiddleLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+            Size(head, -1f, SectionHeadH);
+
+            var bar = MakeNode(head.transform, "Accent");
+            var barImg = bar.AddComponent<Image>();
+            barImg.color = Accent;
+            barImg.raycastTarget = false;
+            Size(bar, 3f, 13f);
+
+            var titleText = MakeText(head.transform, "Title", title, 13, FontStyles.Bold, SectionInk,
+                TextAnchor.MiddleLeft, font);
+            var tle = titleText.gameObject.AddComponent<LayoutElement>();
+            tle.flexibleWidth = 1f;
+            tle.minWidth = 60f;
+
+            for (int i = 0; i < ids.Length; i++) BuildRow(sec.transform, ids[i], i % 2 == 1, font);
+        }
+
+        private static void BuildRow(Transform parent, int id, bool band, Font font)
+        {
+            var row = MakeNode(parent, RowPrefix + Tunables.Labels[id]);
+
+            // 隔行底色：长列表里眼睛不会串行
+            var bg = row.AddComponent<Image>();
+            bg.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            bg.raycastTarget = false;
+
+            var h = row.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(14, 10, 0, 0);
+            h.spacing = 6f;
+            h.childAlignment = TextAnchor.MiddleLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+            Size(row, -1f, RowH);
+
+            var label = MakeText(row.transform, "Label", Tunables.Labels[id], 16, FontStyles.Normal, Ink,
+                TextAnchor.MiddleLeft, font);
+            var lle = label.gameObject.AddComponent<LayoutElement>();
+            lle.flexibleWidth = 1f;
+            lle.minWidth = 90f;
+
+            var value = MakeText(row.transform, "Value", "0", 17, FontStyles.Bold, ValueInk,
+                TextAnchor.MiddleRight, font);
+            var vle = value.gameObject.AddComponent<LayoutElement>();
+            vle.preferredWidth = ValueW;
+            vle.minWidth = ValueW;
+
+            Size(MakeButton(row.transform, "Minus", "-", StepBg, Ink, 18, font), StepW, StepH);
+            Size(MakeButton(row.transform, "Plus", "+", StepBg, Ink, 18, font), StepW, StepH);
+
+            // 字形基线偏下：+ / - 在 24px 高的圆角块里看着往下沉，往上抬 3px 才对中
+            LiftLabel(FindDeep(row.transform, "Minus"), 3f);
+            LiftLabel(FindDeep(row.transform, "Plus"), 3f);
+        }
+
+        /// <summary>把按钮里的文字整体上移一点（修正字体基线造成的视觉偏下）。</summary>
+        private static void LiftLabel(Transform button, float dy)
+        {
+            if (button == null) return;
+            var t = button.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (t == null) return;
+
+            var rt = t.rectTransform;
+            rt.offsetMin = new Vector2(rt.offsetMin.x, rt.offsetMin.y + dy);
+            rt.offsetMax = new Vector2(rt.offsetMax.x, rt.offsetMax.y + dy);
+        }
+
+        // ==================== 绑行为 ====================
+
+        /// <summary>把回调、字体、数值引用接到搭好的层级上。**唯一**该写行为的地方。</summary>
+        private void Bind()
+        {
+            if (_bound || _root == null) return;
+            _bound = true;
+
+            // 遮罩 / 标题 × / 关闭：都是"关掉面板"
+            WireButton(Find(_root.transform, "Dim"), () => SetOpen(false));
+            WireButton(Find(_root.transform, WindowName, "Header", "Close"), () => SetOpen(false));
+            WireButton(Find(_root.transform, WindowName, "Footer", "CloseAll"), () => SetOpen(false));
+
+            WireButton(Find(_root.transform, WindowName, "Footer", "Reset"), () =>
+            {
+                Tunables.ResetToDefaults();
+                RefreshAll();
+            });
+
+            WireButton(Find(_root.transform, WindowName, "Footer", "Apply"), () =>
+            {
+                Tunables.Save();
+                Tunables.Apply();
+                if (OnApplyRestart != null) OnApplyRestart();
+                SetOpen(false);
+            });
+
+            // 20 行：数值引用 + 两个加减按钮
+            for (int i = 0; i < Tunables.Count; i++)
+            {
+                int id = i;   // 闭包捕获，别直接用循环变量
+
+                // 行在 Window/Body/Col/Sec 下面，不是根的直接子物体 → 必须递归找
+                var row = FindDeep(_root.transform, RowPrefix + Tunables.Labels[id]);
+                if (row == null) continue;
+
+                var value = Find(row, "Value");
+                _valueTexts[id] = value != null ? value.GetComponent<TextMeshProUGUI>() : null;
+
+                // 数值框可以直接输入（玩家要求的）：点一下就能打字，回车/失焦生效。
+                // 用的是 TMP_InputField 直接复用现成的 Value 文本当编辑区，不再套一层子物体。
+                if (value != null)
+                {
+                    var text = value.GetComponent<TextMeshProUGUI>();
+                    if (text != null) text.raycastTarget = true;
+
+                    var input = value.gameObject.GetComponent<TMP_InputField>();
+                    if (input == null) input = value.gameObject.AddComponent<TMP_InputField>();
+                    input.textViewport = value.GetComponent<RectTransform>();
+                    input.textComponent = text;
+                    input.fontAsset = UiFont.Asset;
+                    input.pointSize = 17;
+                    input.lineType = TMP_InputField.LineType.SingleLine;
+                    input.characterLimit = 8;
+                    input.caretWidth = 2;
+                    input.onEndEdit.AddListener(s => CommitTyped(id, s));
+                    _valueInputs[id] = input;
+                    input.text = Tunables.Format(id);   // TMP_InputField 加进来会把文本清空，立刻填回去
+                }
+
+                WireButton(Find(row, "Minus"), () => Step(id, -1));
+                WireButton(Find(row, "Plus"), () => Step(id, +1));
+            }
+        }
+
+        /// <summary>输入框提交：解析不了就还原显示，解析得了就夹到范围内并立刻生效。</summary>
+        private void CommitTyped(int id, string s)
+        {
+            float v;
+            if (!float.TryParse(s, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out v))
+            {
+                RefreshOne(id);
+                return;
+            }
+
+            Tunables.Value[id] = Mathf.Clamp(v, Tunables.Min[id], Tunables.Max[id]);
+            Tunables.Apply();
+            RefreshOne(id);
+        }
+
+        private static void WireButton(Transform t, Action onClick)
+        {
+            if (t == null) return;
+            var b = t.GetComponent<Button>();
+            if (b == null || onClick == null) return;
+            b.onClick.AddListener(() => onClick());
+        }
+
+        private static void ApplyFont(Transform root, Font font)
+        {
+            if (font == null) return;
+            var texts = root.GetComponentsInChildren<TextMeshProUGUI>(true);
+            for (int i = 0; i < texts.Length; i++) texts[i].font = UiFont.Asset;
+        }
+
+        // ==================== 交互 ====================
+
+        public void SetOpen(bool open)
+        {
+            _open = open;
+            if (_root == null) return;
+
+            if (open)
+            {
+                _root.transform.SetAsLastSibling();   // 压在所有 HUD 之上（小地图、警报是后来建的）
+                RefreshAll();
+            }
+
+            if (_root.activeSelf != open) _root.SetActive(open);
+        }
+
+        public void Toggle() { SetOpen(!_open); }
+
+        private void Step(int id, int direction)
+        {
+            Tunables.Add(id, direction);
+            Tunables.Apply();
+            RefreshOne(id);
+        }
+
+        private void RefreshAll()
+        {
+            for (int i = 0; i < _valueTexts.Length; i++) RefreshOne(i);
+        }
+
+        private void RefreshOne(int id)
+        {
+            var t = _valueTexts[id];
+            if (t == null) return;
+
+            var input = _valueInputs[id];
+            string text = Tunables.Format(id);
+
+            // 正在输入的那一格不要覆盖，否则光标会跳
+            if (input != null)
+            {
+                if (!input.isFocused && input.text != text) input.text = text;
+            }
+            else if (t.text != text)
+            {
+                t.text = text;
+            }
+
+            bool dirty = Mathf.Abs(Tunables.Value[id] - Tunables.Default[id]) > 0.0005f;
+            t.color = dirty ? ValueDirty : ValueInk;
+        }
+
+        // ==================== 小工具 ====================
+
+        /// <summary>按名字逐级找**直接**子物体（路径写清楚更好读）。</summary>
+        private static Transform Find(Transform root, params string[] path)
+        {
+            var t = root;
+            for (int i = 0; i < path.Length && t != null; i++)
+            {
+                Transform next = null;
+                for (int k = 0; k < t.childCount; k++)
+                {
+                    if (t.GetChild(k).name != path[i]) continue;
+                    next = t.GetChild(k);
+                    break;
+                }
+                t = next;
+            }
+            return t;
+        }
+
+        /// <summary>整棵树里按名字找第一个（行藏在 4 层容器下面，只能递归）。</summary>
+        private static Transform FindDeep(Transform root, string name)
+        {
+            if (root.name == name) return root;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                var hit = FindDeep(root.GetChild(i), name);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        private static GameObject MakeNode(Transform parent, string name)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            return go;
+        }
+
+        private static void Stretch(RectTransform rt)
+        {
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+        }
+
+        /// <summary>给容器定死尺寸（交给父级 LayoutGroup 用）。w 或 h &lt; 0 表示这一维不指定。</summary>
+        private static LayoutElement Size(GameObject go, float w, float h)
+        {
+            var le = go.GetComponent<LayoutElement>();
+            if (le == null) le = go.AddComponent<LayoutElement>();
+            le.preferredWidth = w;
+            le.preferredHeight = h;
+            le.minWidth = w;
+            le.minHeight = h;
+            le.flexibleWidth = 0f;
+            le.flexibleHeight = 0f;
+            return le;
+        }
+
+        private static void MakeGap(Transform parent, string name, float height)
+        {
+            var go = MakeNode(parent, name);
+            Size(go, -1f, height);
+        }
+
+        private static TextMeshProUGUI MakeText(Transform parent, string name, string text, int size, FontStyles style,
+                                     Color color, TextAnchor anchor, Font font)
+        {
+            var go = MakeNode(parent, name);
+
+            var t = go.AddComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.fontStyle = style;
+            t.text = text;
+            t.color = color;
+            t.alignment = UiFont.Align(anchor);
+            t.richText = true;
+            t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
+            t.raycastTarget = false;
+            return t;
+        }
+
+        private static GameObject MakeButton(Transform parent, string name, string label, Color bg, Color ink,
+                                             int fontSize, Font font)
+        {
+            var go = MakeNode(parent, name);
+
+            var img = go.AddComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = bg;
+            img.raycastTarget = true;   // 按钮必须能被射线命中
+
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = img;
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.20f, 1.20f, 1.24f, 1f);
+            colors.pressedColor = new Color(1.40f, 1.40f, 1.46f, 1f);
+            colors.fadeDuration = 0.05f;
+            btn.colors = colors;
+
+            var t = MakeText(go.transform, "Label", label, fontSize, FontStyles.Bold, ink,
+                TextAnchor.MiddleCenter, font);
+            Stretch(t.rectTransform);
+            return go;
+        }
+    }
+}

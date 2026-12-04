@@ -1,0 +1,34 @@
+# Unity / Tuanjie
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.csproj
+*.sln
+*.user
+*.suo
+# …但引擎外的测试工程是**源码**，要进仓库（否则 clone 下来跑不了 SimBench）
+!Tools/SimBench/SimBench.csproj
+
+# 商业字体：不进仓库
+# 运行时用的是 Assets/Resources/TMP/Kaiti SDF.asset（由这个 ttf 生成），游戏本身不需要 ttf。
+# 华文楷体是商业字体，公开分发 .ttf 文件本身不在授权范围内。
+# 要重新生成 SDF：把 STKaiti 装进系统（C:\Windows\Fonts），TmpSetup 会从那里兜底。
+Assets/Art/Fonts/STKAITI.ttf
+
+# dotnet bench
+Tools/SimBench/bin/
+Tools/SimBench/obj/
+
+# OS
+Thumbs.db
+.DS_Store

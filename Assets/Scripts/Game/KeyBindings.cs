@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace IronCrown.Game
+{
+    /// <summary>可以重新绑定的操作。</summary>
+    public enum GameAction
+    {
+        PanLeft = 0,
+        PanRight,
+        PanUp,
+        PanDown,
+        Pause,
+        SelectArmy,
+        SelectOnScreen,
+        ToggleLabels,
+        AllAttack,
+        /// <summary>全军撤退：所有作战单位回主城附近。</summary>
+        AllRetreat,
+        Cancel,
+    }
+
+    /// <summary>
+    /// 键位表：玩家改过的键存 PlayerPrefs，没改过用默认值。
+    ///
+    /// 为什么不用 Input System 包：那需要把工程的输入后端整体切到新系统，
+    /// 再把所有 Input.GetKey 调用改成 action 绑定，改动面比这个功能本身大得多。
+    /// 这一层只做"查表和存盘"，调用方仍然读键码，风险小、行为可预期。
+    /// </summary>
+    public static class KeyBindings
+    {
+        private const string Prefix = "IronCrown.Key.";
+
+        private static readonly Dictionary<GameAction, KeyCode> Defaults =
+            new Dictionary<GameAction, KeyCode>
+            {
+                { GameAction.PanLeft, KeyCode.A },
+                { GameAction.PanRight, KeyCode.D },
+                { GameAction.PanUp, KeyCode.W },
+                { GameAction.PanDown, KeyCode.S },
+                { GameAction.Pause, KeyCode.P },
+                { GameAction.SelectArmy, KeyCode.R },
+                { GameAction.SelectOnScreen, KeyCode.T },
+                { GameAction.ToggleLabels, KeyCode.L },
+                // 进攻用 G，不用 A —— A 已经是"镜头左移"，抢了会很难受
+                { GameAction.AllAttack, KeyCode.G },
+                // 撤退用 X：G 旁边、不用抬手，而且不和镜头 W/A/S/D 冲突
+                { GameAction.AllRetreat, KeyCode.X },
+                { GameAction.Cancel, KeyCode.Escape },
+            };
+
+        private static readonly Dictionary<GameAction, string> Labels =
+            new Dictionary<GameAction, string>
+            {
+                { GameAction.PanLeft, "镜头左移" },
+                { GameAction.PanRight, "镜头右移" },
+                { GameAction.PanUp, "镜头上移" },
+                { GameAction.PanDown, "镜头下移" },
+                { GameAction.Pause, "暂停 / 继续" },
+                { GameAction.SelectArmy, "选中全军" },
+                { GameAction.SelectOnScreen, "选中屏幕内" },
+                { GameAction.ToggleLabels, "血条文字" },
+                { GameAction.AllAttack, "全军进攻" },
+                { GameAction.AllRetreat, "全军撤退" },
+                { GameAction.Cancel, "取消 / 关闭" },
+            };
+
+        /// <summary>键位变化时触发，界面用它刷新显示。</summary>
+        public static event Action Changed;
+
+        public static KeyCode Get(GameAction action)
+        {
+            int stored = PlayerPrefs.GetInt(Prefix + action, -1);
+            if (stored >= 0) return (KeyCode)stored;
+            return Defaults[action];
+        }
+
+        public static void Set(GameAction action, KeyCode key)
+        {
+            PlayerPrefs.SetInt(Prefix + action, (int)key);
+            PlayerPrefs.Save();
+            if (Changed != null) Changed();
+        }
+
+        public static void ResetAll()
+        {
+            foreach (var kv in Defaults) PlayerPrefs.DeleteKey(Prefix + kv.Key);
+            PlayerPrefs.Save();
+            if (Changed != null) Changed();
+        }
+
+        public static bool IsDown(GameAction action)
+        {
+            return Input.GetKeyDown(Get(action));
+        }
+
+        public static bool IsHeld(GameAction action)
+        {
+            return Input.GetKey(Get(action));
+        }
+
+        public static string LabelOf(GameAction action)
+        {
+            return Labels[action];
+        }
+
+        public static KeyCode DefaultOf(GameAction action)
+        {
+            return Defaults[action];
+        }
+
+        public static Array AllActions()
+        {
+            return Enum.GetValues(typeof(GameAction));
+        }
+    }
+}

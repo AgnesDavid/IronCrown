@@ -1,0 +1,198 @@
+using System;
+using UnityEngine;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 玩家设置（存 PlayerPrefs，不写文件、不用 Addressables）。
+    /// 纯静态：读的地方直接 GameSettings.Volume，不需要到处传引用。
+    /// </summary>
+    public static class GameSettings
+    {
+        private const string KVolume = "IronCrown.Settings.Volume";
+        private const string KShadows = "IronCrown.Settings.Shadows";
+        private const string KMinimap = "IronCrown.Settings.Minimap";
+        private const string KLabels = "IronCrown.Settings.Labels";
+        private const string KSpeed = "IronCrown.Settings.SpeedIndex";
+        private const string KFullscreen = "IronCrown.Settings.Fullscreen";
+        private const string KMapSize = "IronCrown.Settings.MapSize";
+        private const string KResIndex = "IronCrown.Settings.ResourceIndex";
+        private const string KAiDiff = "IronCrown.Settings.AiDifficulty";
+        private const string KFog = "IronCrown.Settings.Fog";
+        private const string KMapPreset = "IronCrown.Settings.MapPreset";
+        private const string KMatchMode = "IronCrown.Settings.MatchMode";
+        private const string KAllyDiff = "IronCrown.Settings.AllyDifficulty";
+        private const string KAiPersona = "IronCrown.Settings.AiPersona";
+        private const string KRecord = "IronCrown.Settings.RecordReplays";
+        private const string KHealMode = "IronCrown.Settings.HealMode";
+        private const string KStyle = "IronCrown.Settings.RenderStyle";
+
+        /// <summary>主音量 0~1，按 0.1 一档。</summary>
+        public static float Volume = 0.8f;
+        /// <summary>阴影开关。</summary>
+        public static bool Shadows = true;
+        /// <summary>小地图显示。</summary>
+        public static bool Minimap = true;
+        /// <summary>0=全部 1=仅受伤/选中 2=关闭。</summary>
+        public static int LabelMode = 0;
+        /// <summary>默认倍速档位：0=×0.5 1=×1 2=×2。</summary>
+        public static int SpeedIndex = 1;
+        /// <summary>全屏（打包后默认全屏，按 F11 切换）。</summary>
+        public static bool Fullscreen = true;
+
+        // ---- 自定义对局 ----
+
+        /// <summary>地图边长（重开时生效）。</summary>
+        public static int MapSize = 96;
+        /// <summary>起始资源档位：0=0.5× 1=1× 2=2×。</summary>
+        public static int ResourceIndex = 1;
+        /// <summary>AI 难度：0 简单 1 普通 2 困难（影响 AI 的收入倍率）。</summary>
+        public static int AiDifficulty = 1;
+        /// <summary>战争迷雾开关。</summary>
+        public static bool Fog = true;
+        /// <summary>内置地图下标：0 = 随机，其余见 Sim.MapLibrary.Presets。</summary>
+        public static int MapPreset = 0;
+
+        /// <summary>对局规模：0 = 1v1，1 = 2v2，2 = 3v3。</summary>
+        public static int MatchMode = 0;
+        /// <summary>蓝方队友的 AI 难度（玩家自己在 0 号槽，永远 1.0 倍）。</summary>
+        public static int AllyDifficulty = 1;
+
+        /// <summary>
+        /// AI 性格：0 = 随机（按主城坐标抽签），1 = 激进，2 = 均衡，3 = 龟缩。
+        /// 敌我通用 —— 玩家自己的那一边永远不挂 AI（0 号槽），所以实际影响的是所有 AI 槽位。
+        /// </summary>
+        public static int AiPersona = 0;
+
+        public static readonly string[] PersonaNames = { "随机", "激进", "均衡", "龟缩" };
+
+        /// <summary>
+        /// 打完一局要不要存回放。关掉就一个字节都不写盘（不是"存了再隐藏"）。
+        /// 一份 10 分钟的 1v1 约 15~35 KB，60 份上限大约 1~2 MB —— 硬盘不心疼，
+        /// 但有人就是不想要这些文件，给个开关。
+        /// </summary>
+        public static bool RecordReplays = true;
+
+        /// <summary>
+        /// 治疗方式：0 = 关闭，1 = 主城光环（免费），2 = 花资源换血。
+        /// 直接映射到 `SimTuning.HealMode`；改完立刻生效（不用重开一局）。
+        /// </summary>
+        public static int HealMode = 1;
+
+        public static readonly string[] HealModeNames = { "关闭", "主城光环", "花资源" };
+
+        /// <summary>
+        /// 画面风格：0 = 极简（每个兵一个几何体，和以前一样）/ 1 = 精细（多部件剪影）。
+        /// 两档都走实例化渲染，切换是**立刻生效**（重建批次），不用重开一局。
+        /// 详见 <see cref="RenderStyle"/>。
+        /// </summary>
+        public static int RenderStyle = 1;
+
+        public static readonly int[] ModePlayersPerSide = { 1, 2, 3 };
+        public static readonly string[] ModeNames = { "1v1", "2v2", "3v3" };
+
+        /// <summary>本局每边几个玩家。</summary>
+        public static int PlayersPerSide
+        {
+            get { return ModePlayersPerSide[Mathf.Clamp(MatchMode, 0, ModePlayersPerSide.Length - 1)]; }
+        }
+
+        public static string ModeName
+        {
+            get { return ModeNames[Mathf.Clamp(MatchMode, 0, ModeNames.Length - 1)]; }
+        }
+
+        /// <summary>蓝方队友的收入倍率（和红方同一张表，只是单独一档）。</summary>
+        public static float AllyScale
+        {
+            get { return AiIncomeScale[Mathf.Clamp(AllyDifficulty, 0, AiIncomeScale.Length - 1)]; }
+        }
+
+        public static readonly int[] MapSizes = { 64, 96, 128 };
+        public static readonly float[] ResourceScales = { 0.5f, 1f, 2f };
+        public static readonly float[] AiIncomeScale = { 0.8f, 1f, 1.3f };
+
+        /// <summary>界面整体大小（0.8~1.2）。1600p 屏上默认 0.9，字不会显得又大又糊。</summary>
+        public static readonly float[] UiScales = { 0.8f, 0.9f, 1.0f, 1.1f, 1.2f };
+        public static readonly string[] UiScaleNames = { "80%", "90%", "100%", "110%", "120%" };
+        public static int UiScaleIndex = 1;
+
+        public static float UiScale { get { return UiScales[Mathf.Clamp(UiScaleIndex, 0, UiScales.Length - 1)]; } }
+
+        public static int MapSizeValue { get { return MapSizes[Mathf.Clamp(MapSize, 0, MapSizes.Length - 1)]; } }
+        public static float ResourceScale { get { return ResourceScales[Mathf.Clamp(ResourceIndex, 0, ResourceScales.Length - 1)]; } }
+        public static float AiScale { get { return AiIncomeScale[Mathf.Clamp(AiDifficulty, 0, AiIncomeScale.Length - 1)]; } }
+
+        public static readonly float[] SpeedValues = { 0.5f, 1f, 2f };
+
+        public static float Speed { get { return SpeedValues[Mathf.Clamp(SpeedIndex, 0, SpeedValues.Length - 1)]; } }
+
+        public static void Load()
+        {
+            Volume = PlayerPrefs.GetFloat(KVolume, 0.8f);
+            Shadows = PlayerPrefs.GetInt(KShadows, 1) == 1;
+            Minimap = PlayerPrefs.GetInt(KMinimap, 1) == 1;
+            LabelMode = PlayerPrefs.GetInt(KLabels, 0);
+            SpeedIndex = PlayerPrefs.GetInt(KSpeed, 1);
+            Fullscreen = PlayerPrefs.GetInt(KFullscreen, 1) == 1;
+            MapSize = PlayerPrefs.GetInt(KMapSize, 1);
+            ResourceIndex = PlayerPrefs.GetInt(KResIndex, 1);
+            AiDifficulty = PlayerPrefs.GetInt(KAiDiff, 1);
+            Fog = PlayerPrefs.GetInt(KFog, 1) == 1;
+            MapPreset = PlayerPrefs.GetInt(KMapPreset, 0);
+            MatchMode = PlayerPrefs.GetInt(KMatchMode, 0);
+            AllyDifficulty = PlayerPrefs.GetInt(KAllyDiff, 1);
+            AiPersona = PlayerPrefs.GetInt(KAiPersona, 0);
+            RecordReplays = PlayerPrefs.GetInt(KRecord, 1) == 1;
+            HealMode = PlayerPrefs.GetInt(KHealMode, 1);
+            RenderStyle = PlayerPrefs.GetInt(KStyle, 1);
+            UiScaleIndex = PlayerPrefs.GetInt("IronCrown.Settings.UiScale", 1);
+        }
+
+        public static void Save()
+        {
+            PlayerPrefs.SetFloat(KVolume, Volume);
+            PlayerPrefs.SetInt(KShadows, Shadows ? 1 : 0);
+            PlayerPrefs.SetInt(KMinimap, Minimap ? 1 : 0);
+            PlayerPrefs.SetInt(KLabels, LabelMode);
+            PlayerPrefs.SetInt(KSpeed, SpeedIndex);
+            PlayerPrefs.SetInt(KFullscreen, Fullscreen ? 1 : 0);
+            PlayerPrefs.SetInt(KMapSize, MapSize);
+            PlayerPrefs.SetInt(KResIndex, ResourceIndex);
+            PlayerPrefs.SetInt(KAiDiff, AiDifficulty);
+            PlayerPrefs.SetInt(KFog, Fog ? 1 : 0);
+            PlayerPrefs.SetInt(KMapPreset, MapPreset);
+            PlayerPrefs.SetInt(KMatchMode, MatchMode);
+            PlayerPrefs.SetInt(KAllyDiff, AllyDifficulty);
+            PlayerPrefs.SetInt(KAiPersona, AiPersona);
+            PlayerPrefs.SetInt(KRecord, RecordReplays ? 1 : 0);
+            PlayerPrefs.SetInt(KHealMode, HealMode);
+            PlayerPrefs.SetInt(KStyle, RenderStyle);
+            PlayerPrefs.SetInt("IronCrown.Settings.UiScale", UiScaleIndex);
+            PlayerPrefs.Save();
+        }
+
+        public static void ResetToDefaults()
+        {
+            Volume = 0.8f;
+            Shadows = true;
+            Minimap = true;
+            LabelMode = 0;
+            SpeedIndex = 1;
+            Fullscreen = true;
+            MapSize = 1;
+            ResourceIndex = 1;
+            AiDifficulty = 1;
+            Fog = true;
+            MapPreset = 0;
+            MatchMode = 0;
+            AllyDifficulty = 1;
+            AiPersona = 0;
+            RecordReplays = true;
+            HealMode = 1;
+            RenderStyle = 1;
+            UiScaleIndex = 1;
+            Save();
+        }
+    }
+}

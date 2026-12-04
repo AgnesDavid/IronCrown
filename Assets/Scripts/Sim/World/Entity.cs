@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Generic;
+
+namespace IronCrown.Sim
+{
+    public enum GameEventType
+    {
+        Attack = 0,
+        UnitDied = 1,
+        BuildingDone = 2,
+        UnitTrained = 3,
+        BuildingDestroyed = 4,
+        Upgrade = 5,
+        /// <summary>弓箭手/箭塔射了一箭。纯表现用：伤害早就结算完了，这个事件只为了让箭飞出去。</summary>
+        ArrowShot = 6,
+    }
+
+    /// <summary>给表现层（音效/粒子）消费的轻量事件，结构体，不产生 GC。</summary>
+    public struct GameEvent
+    {
+        public GameEventType Type;
+        public float X;
+        public float Z;
+        public Team Team;
+
+        /// <summary>射箭的起点（只有 ArrowShot 用）。X/Z 记的是落点。</summary>
+        public float FromX;
+        public float FromZ;
+    }
+
+    public abstract class Entity
+    {
+        public int Id = -1;
+        public Team Team;
+        public float X;
+        public float Z;
+        public float PrevX;
+        public float PrevZ;
+        public float Hp;
+        public float MaxHp;
+        public float Radius;
+        public bool Alive = true;
+
+        /// <summary>
+        /// 最后一次被击中的游戏时间（秒）。表现层靠它做"基地被攻击"警报，
+        /// 不用额外维护事件队列，也不用关心是箭塔还是骑兵打的。
+        /// </summary>
+        public float LastHurtAt = -999f;
+
+        public virtual bool IsBuilding { get { return false; } }
+
+        public float DistTo(Entity other)
+        {
+            float dx = other.X - X;
+            float dz = other.Z - Z;
+            return (float)Math.Sqrt(dx * dx + dz * dz);
+        }
+
+        public float DistTo(float x, float z)
+        {
+            float dx = x - X;
+            float dz = z - Z;
+            return (float)Math.Sqrt(dx * dx + dz * dz);
+        }
+    }
+
+    public sealed class Unit : Entity
+    {
+        public UnitType Type;
+        public UnitState State = UnitState.Idle;
+        public UnitDef Def;
+
+        // 当前要去的地方（世界坐标），移动逻辑只认这个
+        public float GoalX;
+        public float GoalZ;
+        public float StopRange;
+
+        // 目标实体（攻击/采集/建造对象）
+        public int TargetId = -1;
+
+        public float Timer;        // 攻击冷却 / 采集计时
+        public float Carry;        // 身上携带的资源
+        public ResType CarryKind;
+
+        public float RetargetTimer;
+        public float RepathTimer;
+        public float StuckTime;
+        public bool DirectOk = true;
+
+        // 攻击移动：打完继续走向原目标
+        public bool AttackMove;
+        public float ResumeX;
+        public float ResumeZ;
+
+        /// <summary>
+        /// 这一次交战是"被动卷入"还是"玩家点名"。被动的只许追 LeashRange 就走回去，
+        /// 否则一个小兵能被弓兵钓着跑遍全图；玩家点名的（Leashed=false）不管多远都追。
+        /// 起点必须单独存：Resume 是"打完回哪"，两者语义不同（曾经混用，导致下令攻击当场放弃）。
+        /// </summary>
+        public bool Leashed;
+        public float LeashX;
+        public float LeashZ;
+
+        /// <summary>
+        /// 航点（世界坐标的拐点，已经由 PathService 拉直过）。
+        /// PathLen：0 = 还没算，-1 = 走不到，&gt;0 = 拐点数量。
+        /// </summary>
+        public readonly float[] PathX = new float[PathService.MaxWaypoints];
+        public readonly float[] PathZ = new float[PathService.MaxWaypoints];
+        public int PathLen;
+        public int PathIdx;
+        public int PathGoalX = -1;
+        public int PathGoalZ = -1;
+
+        /// <summary>这条航点是按哪一版地图算的。地图/建筑一变就作废，不用谁记得清缓存。</summary>
+        public int PathVersion;
+
+        public bool IsMilitary { get { return Type != UnitType.Peasant; } }
+    }
+
+    public sealed class Building : Entity
+    {
+        public BuildingType Type;
+        public BuildingDef Def;
+
+        /// <summary>0 = 刚放下，1 = 建成。</summary>
+        public float Progress;
+
+        public readonly List<UnitType> Queue = new List<UnitType>(4);
+        public float QueueTimer;
+
+        public int CellX;
+        public int CellZ;
+
+        /// <summary>建筑等级 1~3，花资源升级，不加时代。</summary>
+        public int Level = 1;
+
+        /// <summary>正在这座农场里打工的农民数（每 0.2 秒刷新一次），只有农场会用。</summary>
+        public int FarmWorkers;
+
+        public bool Complete { get { return Progress >= 1f; } }
+
+        public override bool IsBuilding { get { return true; } }
+
+        public void SetProgress(float p)
+        {
+            Progress = Math.Min(1f, Math.Max(0f, p));
+            // 施工中的建筑血量按比例上涨，建好就是满血。
+            Hp = MaxHp * (0.2f + 0.8f * Progress);
+        }
+    }
+
+    public sealed class ResNode : Entity
+    {
+        public ResType Kind;
+        public float Amount;
+        public float MaxAmount;
+        /// <summary>当前有几个农民在采这一格（每 0.2 秒刷新），用于边际递减。</summary>
+        public int Gatherers;
+    }
+}

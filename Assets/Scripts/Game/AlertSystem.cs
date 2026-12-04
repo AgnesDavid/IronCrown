@@ -1,0 +1,298 @@
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 警报：己方建筑挨打时，屏幕四边泛红 + 顶部横幅（点一下跳过去）。
+    ///
+    /// 只读 <see cref="Entity.LastHurtAt"/> 这个时间戳，不订阅事件、不改任何模拟状态，
+    /// 所以它怎么改都不会影响 <see cref="World"/> 的确定性。
+    /// 小地图的红框读的是同一个时间戳和同一个 AlertWindow，两边不会出现"横幅说有、地图说没有"。
+    /// </summary>
+    public sealed class AlertSystem : MonoBehaviour
+    {
+        /// <summary>挨打后警报持续多少秒。小地图共用这个值。</summary>
+        public const float AlertWindow = 5f;
+
+        /// <summary>
+        /// 部队的警报窗口，比建筑短得多。
+        ///
+        /// 建筑挨打要留 5 秒，让你有时间看是哪儿；但"部队正在交战"要是也留 5 秒，
+        /// 对面那个兵已经死了，横幅还挂在那儿一两秒 —— 玩家会以为自己的兵还在打空气。
+        /// 1.2 秒刚好盖住两次攻击之间的间隔（攻速 1.0~1.4 秒），又不拖尾。
+        /// </summary>
+        public const float UnitAlertWindow = 1.2f;
+
+        /// <summary>新挨一下时的强闪衰减速度（每秒）。</summary>
+        private const float FlashDecay = 2.0f;
+
+        private World _world;
+
+        /// <summary>玩家自己或队友（2v2/3v3）的建筑/单位挨打都要报。</summary>
+        private bool Friendly(Team t)
+        {
+            return _world != null && _world.IsAlly(Team.Player, t);
+        }
+        private CameraRig _rig;
+        private SfxManager _sfx;
+
+        private Image _glow;
+        private GameObject _banner;
+        private Image _bannerBg;
+        private TextMeshProUGUI _bannerText;
+
+        private float _pulse;
+        private float _flash;
+        private float _lastSeenHurt = -999f;
+        private float _targetX;
+        private float _targetZ;
+        private bool _bannerShown;
+
+        public void Init(World world, CameraRig rig, SfxManager sfx, Transform canvasRoot, Font font)
+        {
+            _world = world;
+            _rig = rig;
+            _sfx = sfx;
+
+            BuildGlow(canvasRoot);
+            BuildBanner(canvasRoot, font);
+        }
+
+        /// <summary>换局时重新绑定，别把上一局的"已看过的时间戳"带过来。</summary>
+        public void Bind(World world)
+        {
+            if (world == null) return;
+            _world = world;
+            _lastSeenHurt = -999f;
+            _flash = 0f;
+        }
+
+        // ---------------- 每帧 ----------------
+
+        private void Update()
+        {
+            if (_world == null || _glow == null) return;
+
+            float dt = Time.unscaledDeltaTime;
+            _pulse += dt;
+            _flash = Mathf.Max(0f, _flash - dt * FlashDecay);
+
+            float now = _world.Time;
+            Building worstB = null;
+            Unit worstU = null;
+            float worstBT = -999f, worstUT = -999f;
+            int hurtBuildings = 0, hurtUnits = 0;
+            bool castleHurt = false;
+
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || !Friendly(b.Team)) continue;
+                if (now - b.LastHurtAt >= AlertWindow) continue;
+
+                hurtBuildings++;
+                if (b.Type == BuildingType.Castle) castleHurt = true;
+                if (b.LastHurtAt > worstBT) { worstBT = b.LastHurtAt; worstB = b; }
+            }
+
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                var u = _world.Units[i];
+                if (!u.Alive || !Friendly(u.Team)) continue;
+                if (now - u.LastHurtAt >= UnitAlertWindow) continue;
+
+                hurtUnits++;
+                if (u.LastHurtAt > worstUT) { worstUT = u.LastHurtAt; worstU = u; }
+            }
+
+            // 新的一下：闪一下 + 响一声（同一个时间戳只触发一次，
+            // 否则持续挨打时会每帧放音，听起来就是噪音）
+            float newest = Mathf.Max(worstBT, worstUT);
+            if (newest > _lastSeenHurt + 0.001f)
+            {
+                _lastSeenHurt = newest;
+                _flash = 1f;
+                if (_sfx != null) _sfx.PlayAlert();
+            }
+
+            UpdateGlow(hurtBuildings, hurtUnits, castleHurt);
+            UpdateBanner(hurtBuildings, hurtUnits, worstB, worstU);
+        }
+
+        private void UpdateGlow(int hurtBuildings, int hurtUnits, bool castleHurt)
+        {
+            bool any = hurtBuildings > 0 || hurtUnits > 0;
+
+            float baseAlpha = 0f;
+            if (any)
+            {
+                float pulse = 0.5f + 0.5f * Mathf.Sin(_pulse * 5.5f);
+                baseAlpha = 0.09f + 0.07f * pulse;
+                if (castleHurt) baseAlpha *= 1.6f;   // 主城挨打，红得更明显
+            }
+
+            float alpha = Mathf.Clamp01(baseAlpha + _flash * 0.45f);
+            bool show = alpha > 0.005f;
+            if (_glow.gameObject.activeSelf != show) _glow.gameObject.SetActive(show);
+            if (!show) return;
+
+            var c = new Color(1f, 0.25f, 0.18f, alpha);
+            if (_glow.color != c) _glow.color = c;
+        }
+
+        private void UpdateBanner(int hurtBuildings, int hurtUnits, Building worstB, Unit worstU)
+        {
+            if (hurtBuildings == 0 && hurtUnits == 0)
+            {
+                if (_bannerShown) { _banner.SetActive(false); _bannerShown = false; }
+                return;
+            }
+
+            string msg;
+            if (worstB != null)
+            {
+                _targetX = worstB.X;
+                _targetZ = worstB.Z;
+                msg = hurtBuildings == 1
+                    ? "^ " + worstB.Def.Name + " 遭到攻击"
+                    : "^ " + hurtBuildings + " 处建筑遭到攻击（" + worstB.Def.Name + "）";
+                if (hurtUnits > 0) msg += "　我方部队也在战斗";
+            }
+            else
+            {
+                _targetX = worstU.X;
+                _targetZ = worstU.Z;
+                // 只有我方部队挨打，不写"两支队伍正在交战" —— 很多时候对面只有一个兵甚至已经死了
+                msg = hurtUnits == 1 ? "^ 我方 1 个兵在战斗" : "^ 我方 " + hurtUnits + " 个兵在战斗";
+            }
+
+            _bannerText.text = msg + "　<size=13><color=#FFD9A8>点击跳转</color></size>";
+
+            if (!_bannerShown) { _banner.SetActive(true); _bannerShown = true; }
+
+            float k = 0.5f + 0.5f * Mathf.Sin(_pulse * 5.5f);
+            _bannerBg.color = Color.Lerp(new Color(0.42f, 0.07f, 0.06f, 0.94f),
+                                         new Color(0.76f, 0.15f, 0.11f, 0.96f), k);
+        }
+
+        private void JumpToAlert()
+        {
+            if (_rig != null) _rig.FrameAt(_targetX, _targetZ, _rig.Zoom);
+        }
+
+        // ---------------- 构建 ----------------
+
+        private void BuildGlow(Transform parent)
+        {
+            var go = new GameObject("AlertGlow", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+
+            _glow = go.GetComponent<Image>();
+            _glow.sprite = EdgeGlowSprite;
+            _glow.type = Image.Type.Sliced;   // 九宫格：四角不拉伸，边缘按需拉长
+            _glow.color = new Color(1f, 0.25f, 0.18f, 0f);
+            _glow.raycastTarget = false;      // 绝对不能吃掉世界点击
+
+            go.SetActive(false);
+        }
+
+        private void BuildBanner(Transform parent, Font font)
+        {
+            var go = new GameObject("AlertBanner", typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 1f);
+            rt.anchorMax = new Vector2(0.5f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -94f);   // 让开顶部资源栏和下面那行调试信息
+            rt.sizeDelta = new Vector2(560f, 46f);
+
+            _bannerBg = go.GetComponent<Image>();
+            _bannerBg.sprite = HudUI.RoundedSprite;
+            _bannerBg.type = Image.Type.Sliced;
+            _bannerBg.color = new Color(0.52f, 0.10f, 0.09f, 0.94f);
+
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = _bannerBg;
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.30f, 1.30f, 1.30f, 1f);
+            colors.pressedColor = new Color(1.55f, 1.55f, 1.55f, 1f);
+            colors.fadeDuration = 0.06f;
+            btn.colors = colors;
+            btn.onClick.AddListener(JumpToAlert);
+
+            var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            textGo.transform.SetParent(go.transform, false);
+            var trt = textGo.GetComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = new Vector2(14f, 0f);
+            trt.offsetMax = new Vector2(-14f, 0f);
+
+            _bannerText = textGo.GetComponent<TextMeshProUGUI>();
+            _bannerText.font = UiFont.Asset;
+            _bannerText.fontSize = 19;
+            _bannerText.fontStyle = FontStyles.Bold;
+            _bannerText.alignment = TextAlignmentOptions.Center;
+            _bannerText.color = new Color(1f, 0.94f, 0.88f);
+            _bannerText.richText = true;
+            _bannerText.raycastTarget = false;
+
+            var shadow = textGo.GetComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            shadow.effectDistance = new Vector2(1f, -1f);
+
+            go.SetActive(false);
+            _banner = go;
+        }
+
+        // ---------------- 屏幕边缘红光贴图（运行时生成） ----------------
+
+        private static Sprite _edge;
+
+        private static Sprite EdgeGlowSprite
+        {
+            get
+            {
+                if (_edge != null) return _edge;
+
+                const int size = 64;
+                const int border = 26;
+
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.name = "IronCrown.EdgeGlow";
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        // 到最近一条边的距离 → 边缘不透明、向内 26 像素渐隐
+                        int d = Mathf.Min(Mathf.Min(x, size - 1 - x), Mathf.Min(y, size - 1 - y));
+                        float a = 1f - Mathf.Clamp01(d / (float)border);
+                        a = Mathf.Pow(a, 1.7f);
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                    }
+                }
+                tex.Apply();
+
+                _edge = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f),
+                    100f, 0, SpriteMeshType.FullRect, new Vector4(border, border, border, border));
+                _edge.name = "IronCrown.EdgeGlow";
+                return _edge;
+            }
+        }
+    }
+}

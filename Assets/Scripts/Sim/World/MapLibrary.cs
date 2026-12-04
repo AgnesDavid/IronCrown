@@ -1,0 +1,373 @@
+using System;
+using System.Collections.Generic;
+
+namespace IronCrown.Sim
+{
+    /// <summary>
+    /// 内置地图库：每张图有明确的战术意图，不是"随机撒点"。
+    ///
+    /// 三条硬规则，任何一张图都不能破：
+    ///   1. **180° 旋转对称**：每个特征都按 (x,y) → (n-1-x, n-1-y) 画两遍，
+    ///      双方到资源的距离、到隘口的距离完全一致，没有"运气好的一边"。
+    ///   2. **两个主城必须连通**：否则谁也打不到谁，对局永远打不完。
+    ///      所有障碍都留了明确的缺口，`SimBench maps` 会逐张验证连通性。
+    ///   3. **主城脚下留空**：3×3 主城 + 一圈走位空间，不能把城摆进山里。
+    ///
+    /// 为什么用代码生成而不是存成地图文件：这些图是**规则**（一道山脊、两条河），
+    /// 不是手绘像素。代码生成能同时适配 64/96/128 三种地图尺寸，
+    /// 也不会因为改一个数字就要重画一张图。
+    /// </summary>
+    public static class MapLibrary
+    {
+        public struct Preset
+        {
+            public string Name;
+            public string Intent;   // 一句话说明这张图想考什么
+        }
+
+        /// <summary>下标 0 是"随机（程序生成）"，其余是内置图。顺序要和设置面板的循环顺序一致。</summary>
+        public static readonly Preset[] Presets =
+        {
+            new Preset { Name = "随机",       Intent = "程序生成，每局地形不同" },
+            new Preset { Name = "峡口会战",   Intent = "一道山脊把地图分成两半，只有一个缺口——逼出正面决战" },
+            new Preset { Name = "双河渡口",   Intent = "两条河、四个渡口，谁控住渡口谁控住战场" },
+            new Preset { Name = "密林绕行",   Intent = "大片森林切成迷宫，木材管够但视野和行军都受限" },
+            new Preset { Name = "中央金矿",   Intent = "金矿几乎全在地图中央，不出去抢就养不起军队" },
+            new Preset { Name = "环形要塞",   Intent = "每个基地被山环住，只有一个朝内的城门——守方占便宜" },
+            new Preset { Name = "开阔平原",   Intent = "几乎没有障碍，纯拼兵种搭配和操作，骑兵最强" },
+        };
+
+        public static int Count { get { return Presets.Length; } }
+
+        /// <summary>0 = 随机（返回 null，调用方走 World.CreateDefault）。</summary>
+        public static MapData Build(int preset, int size)
+        {
+            if (preset <= 0 || preset >= Presets.Length) return null;
+
+            int n = Math.Max(48, size);
+            var data = new MapData(n);
+            int b = n / 4;                       // 基地中心
+            data.AddBase(b, b, 0);               // 蓝方（我方）
+            data.AddBase(n - 1 - b, n - 1 - b, 1);   // 红方（AI），180° 对称
+
+            switch (preset)
+            {
+                case 1: BuildChokepoint(data, n, b); break;
+                case 2: BuildRiver(data, n, b); break;
+                case 3: BuildForestMaze(data, n, b); break;
+                case 4: BuildCenterGold(data, n, b); break;
+                case 5: BuildRingFortress(data, n, b); break;
+                default: BuildOpenPlain(data, n, b); break;
+            }
+
+            // 主城脚下和出生点必须干净：3×3 城 + 农民站位 + 一圈活动空间
+            var home = data.BaseAt(0, 0);
+            var foe = data.BaseAt(1, 0);
+            Clear(data, home.X, home.Y, 4);
+            Clear(data, foe.X, foe.Y, 4);
+
+            AddStandardNodes(data, preset, n, b);
+            return data;
+        }
+
+        // ==================== 各张地图 ====================
+
+        /// <summary>峡口：竖直山脊 + 正中一个缺口。</summary>
+        private static void BuildChokepoint(MapData d, int n, int b)
+        {
+            int mid = n / 2;
+            int gap = Math.Max(3, n / 18);          // 缺口半宽
+            int half = Math.Max(1, n / 64);         // 山脊半厚
+
+            // 山脊：x 在 mid 附近，y 除去缺口
+            for (int y = 0; y < n; y++)
+            {
+                if (Math.Abs(y - mid) <= gap) continue;
+                for (int x = mid - half; x < mid + half; x++)
+                    d.Set(x, y, Terrain.Mountain);
+            }
+
+            // 缺口铺一条横路：让玩家一眼看出"这里能过"
+            for (int y = mid - gap; y <= mid + gap; y++)
+                for (int x = mid - half - 1; x <= mid + half; x++)
+                    if (d.Get(x, y) == Terrain.Grass) d.Set(x, y, Terrain.Road);
+
+            // 两侧林地，给弓兵一点掩体（同时也是木材点位置）
+            Disc(d, b + 6, b - 8, Math.Max(2, n / 24), Terrain.Forest);
+            Disc(d, n - 1 - b - 6, n - 1 - b + 8, Math.Max(2, n / 24), Terrain.Forest);
+            Disc(d, mid - n / 6, mid + n / 6, Math.Max(2, n / 28), Terrain.Forest);
+            Disc(d, n - 1 - (mid - n / 6), n - 1 - (mid + n / 6), Math.Max(2, n / 28), Terrain.Forest);
+        }
+
+        /// <summary>双河：两条横河，各自两个渡口。</summary>
+        private static void BuildRiver(MapData d, int n, int b)
+        {
+            int r1 = n / 3, r2 = 2 * n / 3;
+            int thick = Math.Max(2, n / 32);
+            int fordW = Math.Max(2, n / 24);
+            int f1 = n / 4, f2 = 3 * n / 4;
+
+            for (int y = -thick; y <= thick; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    bool ford = Math.Abs(x - f1) <= fordW || Math.Abs(x - f2) <= fordW;
+                    if (ford) continue;
+                    d.Set(x, r1 + y, Terrain.Water);
+                    d.Set(x, r2 - y, Terrain.Water);   // 镜像画另一条，保证对称
+                }
+            }
+
+            // 渡口铺石板路
+            for (int y = r1 - thick - 1; y <= r1 + thick + 1; y++)
+                for (int x = 0; x < n; x++)
+                    if (Math.Abs(x - f1) <= fordW || Math.Abs(x - f2) <= fordW)
+                        if (d.Get(x, y) == Terrain.Grass) d.Set(x, y, Terrain.Road);
+
+            for (int y = r2 - thick - 1; y <= r2 + thick + 1; y++)
+                for (int x = 0; x < n; x++)
+                    if (Math.Abs(x - f1) <= fordW || Math.Abs(x - f2) <= fordW)
+                        if (d.Get(x, y) == Terrain.Grass) d.Set(x, y, Terrain.Road);
+
+            // 河间沙洲上零星林地
+            Disc(d, n / 2, n / 2, Math.Max(2, n / 30), Terrain.Marsh);
+            Disc(d, n / 2 - 1, n / 2 - 1, Math.Max(2, n / 30), Terrain.Marsh);
+        }
+
+        /// <summary>密林迷宫：4×4 网格上的林块，留出斜向通道。</summary>
+        private static void BuildForestMaze(MapData d, int n, int b)
+        {
+            int cells = 4;
+            int step = n / cells;
+            int r = Math.Max(3, n / 22);
+
+            for (int gy = 0; gy < cells; gy++)
+            {
+                for (int gx = 0; gx < cells; gx++)
+                {
+                    int cx = step / 2 + gx * step;
+                    int cy = step / 2 + gy * step;
+
+                    // 中间两格留空，形成"中间开阔、四周林地"的结构
+                    if (gx >= 1 && gx <= cells - 2 && gy >= 1 && gy <= cells - 2) continue;
+
+                    Disc(d, cx, cy, r, Terrain.Forest);
+                    Disc(d, n - 1 - cx, n - 1 - cy, r, Terrain.Forest);
+                }
+            }
+
+            // 一条斜向空走廊：保证两个基地一定连通（斜线在 180° 旋转下自映射）
+            for (int i = 0; i < n; i++)
+            {
+                for (int w = -1; w <= 1; w++)
+                {
+                    int x = i + w;
+                    int y = i;
+                    if (x >= 0 && y >= 0 && x < n && y < n && d.Get(x, y) == Terrain.Forest)
+                        d.Set(x, y, Terrain.Grass);
+                }
+            }
+        }
+
+        /// <summary>中央金矿：金矿集中在中心，各自基地只有一小块。</summary>
+        private static void BuildCenterGold(MapData d, int n, int b)
+        {
+            int mid = n / 2;
+
+            // 中心一圈石山（留两个对称的入口）
+            int rOuter = Math.Max(6, n / 10);
+            int rInner = Math.Max(4, n / 16);
+            for (int y = -rOuter; y <= rOuter; y++)
+            {
+                for (int x = -rOuter; x <= rOuter; x++)
+                {
+                    int d2 = x * x + y * y;
+                    if (d2 > rOuter * rOuter || d2 < rInner * rInner) continue;
+                    // 留出朝两个基地的缺口（±x 与 ±y 各留一条）
+                    if (Math.Abs(y) <= 2 || Math.Abs(x) <= 2) continue;
+                    d.Set(mid + x, mid + y, Terrain.Mountain);
+                }
+            }
+
+            // 中心地面压成石头色（视觉上区分"金矿区"）
+            Disc(d, mid, mid, rInner - 1, Terrain.Marsh);
+
+            // 外围零散林地
+            Disc(d, b + 8, b + 10, Math.Max(2, n / 26), Terrain.Forest);
+            Disc(d, n - 1 - b - 8, n - 1 - b - 10, Math.Max(2, n / 26), Terrain.Forest);
+        }
+
+        /// <summary>环形要塞：每个基地被山围住，城门朝向地图中心。</summary>
+        private static void BuildRingFortress(MapData d, int n, int b)
+        {
+            RingWithGate(d, b, b, Math.Max(6, n / 12), Math.Max(1, n / 64), 45f, 0.55f, Terrain.Mountain);
+            RingWithGate(d, n - 1 - b, n - 1 - b, Math.Max(6, n / 12), Math.Max(1, n / 64), 45f, 0.55f, Terrain.Mountain);
+
+            // 城外零星林地（对称）
+            Disc(d, n / 2, n / 6, Math.Max(2, n / 26), Terrain.Forest);
+            Disc(d, n - 1 - n / 2, n - 1 - n / 6, Math.Max(2, n / 26), Terrain.Forest);
+            Disc(d, n / 6, n / 2, Math.Max(2, n / 26), Terrain.Forest);
+            Disc(d, n - 1 - n / 6, n - 1 - n / 2, Math.Max(2, n / 26), Terrain.Forest);
+        }
+
+        /// <summary>开阔平原：几乎没有障碍，资源成环形铺开。</summary>
+        private static void BuildOpenPlain(MapData d, int n, int b)
+        {
+            // 只有几块小林地当参照物（对称）
+            int r = Math.Max(2, n / 30);
+            Disc(d, b + 10, b - 6, r, Terrain.Forest);
+            Disc(d, n - 1 - b - 10, n - 1 - b + 6, r, Terrain.Forest);
+            Disc(d, b - 6, b + 10, r, Terrain.Forest);
+            Disc(d, n - 1 - (b - 6), n - 1 - (b + 10), r, Terrain.Forest);
+        }
+
+        // ==================== 资源点 ====================
+
+        /// <summary>
+        /// 标准资源：每边 3 金 2 木 1 石，各自镜像。
+        /// 不同地图额外加的（中央金矿、密林木材）在下面单独处理。
+        /// </summary>
+        /// <summary>
+        /// 资源点储量统一乘这个系数（2026-12-03）。
+        ///
+        /// 原来一张图的金矿够 3 个农民采 62 分钟，而一局 10 分钟 —— 抢矿、扩张、控图全无意义。
+        /// 乘 0.375 之后：金约 14 分钟、木约 4.3 分钟、石约 5 分钟（3 人、扣再生），
+        /// 中后期必须往地图中间走。所有内置图共用这个系数，改平衡只改一处。
+        /// </summary>
+        public const float NodeAmountScale = 0.375f;
+
+        private static void AddStandardNodes(MapData d, int preset, int n, int b)
+        {
+            switch (preset)
+            {
+                case 4:   // 中央金矿：每边只有一小块金 + 石头，大头在中间
+                    NodePair(d, b + 5, b + 1, ResType.Gold, 1500);
+                    NodePair(d, b + 1, b + 5, ResType.Wood, 1400);
+                    NodePair(d, b - 5, b + 2, ResType.Wood, 1400);
+                    NodePair(d, b + 2, b - 5, ResType.Stone, 900);
+
+                    // 中央矿脉：四簇金，绕中心对称
+                    int mid = n / 2;
+                    int r = Math.Max(2, n / 22);
+                    NodePair(d, mid - r, mid - r, ResType.Gold, 4000);
+                    NodePair(d, mid + r, mid + r, ResType.Gold, 4000);
+                    NodePair(d, mid - r, mid + r, ResType.Gold, 3000);
+                    NodePair(d, mid + r, mid - r, ResType.Gold, 3000);
+                    break;
+
+                case 3:   // 密林：木材管够
+                    NodePair(d, b + 6, b + 2, ResType.Gold, 3500);
+                    NodePair(d, b + 2, b + 7, ResType.Gold, 2500);
+                    NodePair(d, b - 5, b + 4, ResType.Wood, 2200);
+                    NodePair(d, b + 4, b - 5, ResType.Wood, 2200);
+                    NodePair(d, b - 7, b - 2, ResType.Wood, 1800);
+                    NodePair(d, b + 8, b - 4, ResType.Stone, 900);
+                    break;
+
+                default:
+                    NodePair(d, b + 6, b + 2, ResType.Gold, 4000);
+                    NodePair(d, b + 2, b + 7, ResType.Gold, 4000);
+                    NodePair(d, b - 5, b + 5, ResType.Gold, 3000);
+                    NodePair(d, b - 6, b - 2, ResType.Wood, 1400);
+                    NodePair(d, b - 2, b - 6, ResType.Wood, 1400);
+                    NodePair(d, b + 8, b - 4, ResType.Stone, 900);
+                    break;
+            }
+        }
+
+        /// <summary>加一对镜像资源点。落点会自动挪到最近的空地上，保证不会种在山里。</summary>
+        private static void NodePair(MapData d, int x, int y, ResType kind, float amount)
+        {
+            if (!FindFree(d, ref x, ref y)) return;
+
+            // 储量统一乘系数：上面那些数字是"旧平衡"下的原始值，方便对照，
+            // 实际落地的是压缩后的量（见 NodeAmountScale）。
+            float scaled = Math.Max(50f, amount * NodeAmountScale);
+            d.AddNode(x, y, kind, scaled);
+
+            int mx = d.Size - 1 - x, my = d.Size - 1 - y;
+            if (mx == x && my == y) return;
+            d.AddNode(mx, my, kind, scaled);
+        }
+
+        private static bool FindFree(MapData d, ref int x, ref int y)
+        {
+            for (int r = 0; r <= 4; r++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        int nx = x + dx, ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= d.Size || ny >= d.Size) continue;
+                        if (!IsWalkable(d.Get(nx, ny))) continue;
+                        x = nx; y = ny;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool IsWalkable(Terrain t)
+        {
+            return t != Terrain.Mountain && t != Terrain.Water;
+        }
+
+        // ==================== 画图工具 ====================
+
+        private static void Disc(MapData d, int cx, int cy, int r, Terrain t)
+        {
+            for (int y = cy - r; y <= cy + r; y++)
+                for (int x = cx - r; x <= cx + r; x++)
+                {
+                    if (x < 0 || y < 0 || x >= d.Size || y >= d.Size) continue;
+                    if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > r * r) continue;
+                    d.Set(x, y, t);
+                }
+        }
+
+        /// <summary>环形山墙，朝 gateAngleDeg 方向留一个角宽 halfAngle 的缺口。</summary>
+        private static void RingWithGate(MapData d, int cx, int cy, int r, int thick,
+                                         float gateAngleDeg, float halfAngle, Terrain t)
+        {
+            float gate = gateAngleDeg * (float)Math.PI / 180f;
+
+            for (int y = cy - r - thick; y <= cy + r + thick; y++)
+            {
+                for (int x = cx - r - thick; x <= cx + r + thick; x++)
+                {
+                    if (x < 0 || y < 0 || x >= d.Size || y >= d.Size) continue;
+
+                    float dx = x - cx, dy = y - cy;
+                    float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+                    if (dist < r - thick || dist > r + thick) continue;
+
+                    // 城门缺口
+                    float ang = (float)Math.Atan2(dy, dx);
+                    float diff = Math.Abs(NormalizeAngle(ang - gate));
+                    if (diff < halfAngle) continue;
+
+                    d.Set(x, y, t);
+                }
+            }
+        }
+
+        private static float NormalizeAngle(float a)
+        {
+            while (a > (float)Math.PI) a -= 2f * (float)Math.PI;
+            while (a < -(float)Math.PI) a += 2f * (float)Math.PI;
+            return a;
+        }
+
+        private static void Clear(MapData d, int cx, int cy, int half)
+        {
+            for (int y = cy - half; y <= cy + half; y++)
+                for (int x = cx - half; x <= cx + half; x++)
+                {
+                    if (x < 0 || y < 0 || x >= d.Size || y >= d.Size) continue;
+                    d.Set(x, y, Terrain.Grass);
+                }
+        }
+    }
+}

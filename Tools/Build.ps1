@@ -1,0 +1,50 @@
+# One-command build: Unity/Tuanjie build -> write version into the exe properties -> verify.
+#
+# Deliberately NOT included: code signing. Decision on 2026-12-04 was to skip it
+# (a CA certificate costs money and needs a hardware token; recipients just click
+# "More info -> Run anyway"). SHA256SUMS.txt covers integrity.
+#
+# NOTE: keep this file pure ASCII (Windows PowerShell 5.1 reads BOM-less scripts as ANSI).
+#
+# Usage:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build.ps1
+#   ... -Unity "D:\path\to\Tuanjie.exe" -Project "D:\path\to\project"
+param(
+    [string]$Unity = "D:\unity\Editer\2022.3.62t10\Editor\Tuanjie.exe",
+    [string]$Project = ""
+)
+
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $here
+if ([string]::IsNullOrEmpty($Project)) { $Project = $root }
+
+if (-not (Test-Path $Unity)) { throw "editor not found: $Unity" }
+if (Get-Process IronCrown -ErrorAction SilentlyContinue) {
+    throw "IronCrown.exe is running - close it first (the build cannot overwrite a locked exe)"
+}
+
+Write-Output "[1/3] building..."
+$sw = [Diagnostics.Stopwatch]::StartNew()
+# -PassThru + WaitForExit: never -Wait (it waits the whole process tree and the
+# licensing client keeps running, turning a 15 s build into 5 minutes).
+$p = Start-Process $Unity -ArgumentList '-batchmode','-nographics','-quit',
+    '-projectPath',$Project,
+    '-executeMethod','IronCrown.EditorTools.BuildPlayer.BuildWindowsBatch',
+    '-logFile',"$Project\build.log" -PassThru
+$p.WaitForExit()
+Write-Output ("      exit=" + $p.ExitCode + "  " + [int]$sw.Elapsed.TotalSeconds + "s")
+
+if ($p.ExitCode -ne 0) {
+    Write-Output "build FAILED, last log lines:"
+    Get-Content (Join-Path $Project "build.log") -Tail 20
+    exit 1
+}
+
+Write-Output "[2/3] writing version into exe properties..."
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "Version.ps1")
+if ($LASTEXITCODE -ne 0) { Write-Output "version step FAILED"; exit 1 }
+
+Write-Output "[3/3] verifying hashes..."
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "Verify.ps1")
+exit $LASTEXITCODE

@@ -1,0 +1,435 @@
+using System.Collections.Generic;
+using IronCrown.Sim;
+using UnityEngine;
+using UnityEngine.UI;
+
+// UnityEngine 里也有一个 Terrain（地形组件），会和 IronCrown.Sim.Terrain（地表类型）重名
+using Terrain = IronCrown.Sim.Terrain;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 小地图：一张和地图同分辨率的纹理，0.1 秒重画一次；上面再叠一个"当前视野框"。
+    ///
+    /// 交互：
+    ///   左键点/拖动  → 移动镜头
+    ///   右键点       → 给当前选中的单位下达移动命令
+    /// 两种操作都被小地图的 RaycastTarget 挡住，不会漏到世界里去。
+    /// </summary>
+    public sealed class Minimap : MonoBehaviour
+    {
+        private const float RefreshInterval = 0.1f;
+
+        private World _world;
+        private CameraRig _rig;
+        private SelectionSystem _selection;
+
+        /// <summary>回放时锁住"右键派兵"，小地图只当导航用。</summary>
+        public bool Locked;
+
+        private GameObject _frameGo;
+        private Image _frameImg;
+        private RawImage _view;
+        private RectTransform _rect;
+        private Texture2D _tex;
+        private Color32[] _pixels;
+        private float _timer;
+
+        // 视野框的四条边
+        private readonly Image[] _border = new Image[4];
+
+        private readonly List<int> _cmdIds = new List<int>(64);
+
+        private static readonly Color FrameIdle = new Color(0.46f, 0.54f, 0.64f, 1f);
+        private static readonly Color FrameAlert = new Color(1f, 0.30f, 0.24f, 1f);
+        private static readonly Color PulseDark = new Color(1f, 0.25f, 0.18f, 1f);
+        private static readonly Color PulseLight = new Color(1f, 0.96f, 0.86f, 1f);
+
+        /// <summary>警报脉冲的相位，让红框一闪一闪而不是死板地一直红。</summary>
+        private float _alertPulse;
+
+        private static readonly Color Grass = new Color(0.30f, 0.42f, 0.24f);
+        private static readonly Color Mountain = new Color(0.32f, 0.31f, 0.30f);
+        private static readonly Color Water = new Color(0.16f, 0.30f, 0.45f);
+        private static readonly Color Forest = new Color(0.15f, 0.28f, 0.15f);
+        private static readonly Color Marsh = new Color(0.35f, 0.32f, 0.21f);
+        private static readonly Color Road = new Color(0.50f, 0.46f, 0.36f);
+
+        private static readonly Color UnitPlayer = new Color(0.55f, 0.82f, 1.00f);
+        private static readonly Color UnitAlly = new Color(0.45f, 0.98f, 0.90f);
+        private static readonly Color UnitEnemy = new Color(1.00f, 0.42f, 0.38f);
+        private static readonly Color BuildingPlayer = new Color(0.30f, 0.55f, 0.95f);
+        private static readonly Color BuildingAlly = new Color(0.26f, 0.80f, 0.74f);
+        private static readonly Color BuildingEnemy = new Color(0.90f, 0.32f, 0.28f);
+
+        /// <summary>小地图颜色：自己 / 队友（2v2、3v3）/ 敌人，三档要能一眼分开。</summary>
+        private Color SideColor(Team t, bool building)
+        {
+            if ((int)t == 0) return building ? BuildingPlayer : UnitPlayer;
+            if (Friendly(t)) return building ? BuildingAlly : UnitAlly;
+            return building ? BuildingEnemy : UnitEnemy;
+        }
+
+        public void Init(World world, CameraRig rig, SelectionSystem selection,
+                         RectTransform parent, Vector2 anchoredPos, float size)
+        {
+            _world = world;
+            _rig = rig;
+            _selection = selection;
+
+            var frame = new GameObject("MinimapFrame", typeof(RectTransform), typeof(Image));
+            frame.transform.SetParent(parent, false);
+            _frameGo = frame;
+
+            var frameRt = frame.GetComponent<RectTransform>();
+            frameRt.anchorMin = new Vector2(1f, 0f);
+            frameRt.anchorMax = new Vector2(1f, 0f);
+            frameRt.pivot = new Vector2(1f, 0f);
+            frameRt.anchoredPosition = anchoredPos;
+            frameRt.sizeDelta = new Vector2(size + 12f, size + 12f);
+
+            // 最外层是一圈亮色描边，让小地图在草地上也能一眼看出边界
+            var frameImg = frame.GetComponent<Image>();
+            frameImg.color = FrameIdle;
+            frameImg.raycastTarget = false;
+            _frameImg = frameImg;
+
+            var inner = new GameObject("MinimapInner", typeof(RectTransform), typeof(Image));
+            inner.transform.SetParent(frame.transform, false);
+            var innerRt = inner.GetComponent<RectTransform>();
+            innerRt.anchorMin = Vector2.zero;
+            innerRt.anchorMax = Vector2.one;
+            innerRt.offsetMin = new Vector2(2f, 2f);
+            innerRt.offsetMax = new Vector2(-2f, -2f);
+            var innerImg = inner.GetComponent<Image>();
+            innerImg.color = new Color(0.03f, 0.04f, 0.06f, 1f);
+            innerImg.raycastTarget = false;
+
+            var go = new GameObject("Minimap", typeof(RectTransform), typeof(RawImage));
+            go.transform.SetParent(inner.transform, false);
+            _rect = go.GetComponent<RectTransform>();
+            _rect.anchorMin = Vector2.zero;
+            _rect.anchorMax = Vector2.one;
+            _rect.offsetMin = new Vector2(4f, 4f);
+            _rect.offsetMax = new Vector2(-4f, -4f);
+
+            _view = go.GetComponent<RawImage>();
+            _view.raycastTarget = true;   // 挡住世界点击
+            _view.color = Color.white;
+
+            BuildBorder();
+
+            RebuildTexture();
+        }
+
+        public void Bind(World world)
+        {
+            if (_world == world) return;
+            _world = world;
+            RebuildTexture();
+        }
+
+        public void SetVisible(bool visible)
+        {
+            if (_frameGo != null && _frameGo.activeSelf != visible) _frameGo.SetActive(visible);
+        }
+
+        private void BuildBorder()
+        {
+            for (int i = 0; i < _border.Length; i++)
+            {
+                var go = new GameObject("ViewEdge" + i, typeof(RectTransform), typeof(Image));
+                go.transform.SetParent(_rect, false);
+
+                var rt = go.GetComponent<RectTransform>();
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.zero;
+                rt.pivot = Vector2.zero;
+
+                var img = go.GetComponent<Image>();
+                img.color = new Color(1f, 1f, 1f, 0.75f);
+                img.raycastTarget = false;
+                _border[i] = img;
+            }
+        }
+
+        private void RebuildTexture()
+        {
+            if (_world == null) return;
+
+            int size = _world.Map.Size;
+            if (_tex != null && _tex.width == size) return;
+
+            _tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            _tex.filterMode = FilterMode.Bilinear;
+            _tex.wrapMode = TextureWrapMode.Clamp;
+            _tex.name = "IronCrown.Minimap";
+            _pixels = new Color32[size * size];
+            _view.texture = _tex;
+
+            Redraw();
+        }
+
+        private void Update()
+        {
+            if (_world == null || _tex == null) return;
+
+            bool alerting = UpdateAlertGlow();
+
+            _timer -= Time.unscaledDeltaTime;
+            if (_timer <= 0f)
+            {
+                // 有警报时提高重画频率，红圈才会真的"闪"起来
+                _timer = alerting ? 0.05f : RefreshInterval;
+                Redraw();
+            }
+
+            UpdateViewFrame();
+            HandleMouse();
+        }
+
+        /// <summary>
+        /// 小地图外框：平时是冷灰色，有己方建筑挨打时红灰呼吸闪烁。
+        /// 小地图是玩家余光停留最多的地方，警报放这里最不容易漏。
+        /// </summary>
+        /// <summary>这个槽位是不是"我方这边"（玩家自己 + 2v2/3v3 的队友）。</summary>
+        private bool Friendly(Team t)
+        {
+            return _world != null && _world.IsAlly(Team.Player, t);
+        }
+
+        private bool UpdateAlertGlow()
+        {
+            _alertPulse += Time.unscaledDeltaTime;
+
+            bool alerting = false;
+            float now = _world.Time;
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || !Friendly(b.Team)) continue;
+                if (now - b.LastHurtAt < AlertSystem.AlertWindow) { alerting = true; break; }
+            }
+
+            if (_frameImg != null)
+            {
+                float k = alerting ? 0.35f + 0.65f * (0.5f + 0.5f * Mathf.Sin(_alertPulse * 7f)) : 0f;
+                var c = Color.Lerp(FrameIdle, FrameAlert, k);
+                if (_frameImg.color != c) _frameImg.color = c;
+            }
+
+            return alerting;
+        }
+
+        /// <summary>
+        /// 视野框：正交相机 + 只有俯仰角时，屏幕矩形投到地面上仍然是一个轴对齐矩形，
+        /// 所以只要算中心点和两个半宽就够了。
+        /// </summary>
+        private void UpdateViewFrame()
+        {
+            if (_rig == null || _border[0] == null) return;
+
+            var cam = _rig.GetComponent<Camera>();
+            if (cam == null) return;
+
+            float extent = _world.Map.Size * 0.5f;
+            float halfW = _rig.Zoom * Mathf.Max(0.1f, cam.aspect);
+            float halfZ = _rig.Zoom / Mathf.Max(0.2f, Mathf.Sin(_rig.pitch * Mathf.Deg2Rad));
+
+            float x0 = ((_rig.FocusX - halfW) + extent) / (extent * 2f);
+            float x1 = ((_rig.FocusX + halfW) + extent) / (extent * 2f);
+            float z0 = ((_rig.FocusZ - halfZ) + extent) / (extent * 2f);
+            float z1 = ((_rig.FocusZ + halfZ) + extent) / (extent * 2f);
+
+            x0 = Mathf.Clamp01(x0); x1 = Mathf.Clamp01(x1);
+            z0 = Mathf.Clamp01(z0); z1 = Mathf.Clamp01(z1);
+
+            Rect r = _rect.rect;
+            float w = r.width;
+            float h = r.height;
+            float px0 = x0 * w, px1 = x1 * w;
+            float pz0 = z0 * h, pz1 = z1 * h;
+            const float t = 1.6f;
+
+            SetEdge(0, px0, pz0, Mathf.Max(t, px1 - px0), t);   // 下
+            SetEdge(1, px0, pz1 - t, Mathf.Max(t, px1 - px0), t); // 上
+            SetEdge(2, px0, pz0, t, Mathf.Max(t, pz1 - pz0));   // 左
+            SetEdge(3, px1 - t, pz0, t, Mathf.Max(t, pz1 - pz0)); // 右
+        }
+
+        private void SetEdge(int index, float x, float y, float w, float h)
+        {
+            var rt = _border[index].rectTransform;
+            rt.anchoredPosition = new Vector2(x, y);
+            rt.sizeDelta = new Vector2(w, h);
+        }
+
+        private void HandleMouse()
+        {
+            if (!Input.GetMouseButton(0) && !Input.GetMouseButtonDown(1)) return;
+
+            Vector2 screen = Input.mousePosition;
+            if (!RectTransformUtility.RectangleContainsScreenPoint(_rect, screen, null)) return;
+
+            Vector2 local;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_rect, screen, null, out local)) return;
+
+            Rect r = _rect.rect;
+            float nx = Mathf.Clamp01((local.x - r.xMin) / Mathf.Max(1f, r.width));
+            float ny = Mathf.Clamp01((local.y - r.yMin) / Mathf.Max(1f, r.height));
+
+            float extent = _world.Map.Size * 0.5f;
+            float wx = (nx - 0.5f) * extent * 2f;
+            float wz = (ny - 0.5f) * extent * 2f;
+
+            if (Input.GetMouseButton(0))
+            {
+                if (_rig != null) _rig.FrameAt(wx, wz, _rig.Zoom);
+                return;
+            }
+
+            // 右键：把选中的兵派过去
+            if (_selection == null || _world == null) return;
+            if (Locked) return;   // 回放时只许看、不许下令
+            _cmdIds.Clear();
+            _selection.CopySelected(_cmdIds);
+            if (_cmdIds.Count > 0) _world.CommandMove(_cmdIds, wx, wz);
+        }
+
+        private void Redraw()
+        {
+            var map = _world.Map;
+            int size = map.Size;
+
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                for (int x = 0; x < size; x++)
+                {
+                    Color c = TerrainColor(map.GetTerrain(x, y));
+
+                    if (!_world.ExploredCells[row + x]) c *= 0.12f;
+                    else if (!_world.VisibleCells[row + x]) c *= 0.55f;
+
+                    _pixels[row + x] = c;
+                }
+            }
+
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive) continue;
+                if (!Friendly(b.Team) && !_world.IsExplored(b.X, b.Z)) continue;
+                StampBuilding(b, SideColor(b.Team, true));
+            }
+
+            // 挨打的己方建筑再套一圈闪红：横幅说"哪里出事"，小地图说"到底在哪"
+            float now = _world.Time;
+            Color alert = Color.Lerp(PulseDark, PulseLight, 0.5f + 0.5f * Mathf.Sin(_alertPulse * 6f));
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || !Friendly(b.Team)) continue;
+                if (now - b.LastHurtAt >= AlertSystem.AlertWindow) continue;
+                StampAlertRing(b, alert);
+            }
+
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                var u = _world.Units[i];
+                if (!u.Alive) continue;
+                if (GameSettings.Fog && !Friendly(u.Team) && !_world.IsVisible(u.X, u.Z)) continue;
+
+                int cx, cy;
+                map.WorldToCell(u.X, u.Z, out cx, out cy);
+                if (!InRange(cx, cy)) continue;
+                // 迷雾关掉时"已探索"这道门槛也要放开，否则只显示走过的地方
+                if (GameSettings.Fog && !_world.ExploredCells[cy * size + cx]) continue;
+
+                _pixels[cy * size + cx] = SideColor(u.Team, false);
+            }
+
+            _tex.SetPixels32(_pixels);
+            _tex.Apply(false);
+        }
+
+        /// <summary>
+        /// 建筑在极小地图上靠"形状"区分，而不是靠颜色深浅：
+        /// 主城是实心方块、兵营是十字、房屋是点、农场是横杠、箭塔是空心框。
+        /// </summary>
+        private void StampBuilding(Building b, Color color)
+        {
+            int cx = b.CellX;
+            int cy = b.CellZ;
+
+            switch (b.Type)
+            {
+                case BuildingType.Castle:
+                    Fill(cx, cy, 1, color);
+                    break;
+                case BuildingType.Barracks:
+                    Plot(cx, cy, color);
+                    Plot(cx - 1, cy, color); Plot(cx + 1, cy, color);
+                    Plot(cx, cy - 1, color); Plot(cx, cy + 1, color);
+                    break;
+                case BuildingType.House:
+                    Plot(cx, cy, color);
+                    break;
+                case BuildingType.Farm:
+                    Plot(cx - 1, cy, color); Plot(cx, cy, color); Plot(cx + 1, cy, color);
+                    break;
+                case BuildingType.Tower:
+                    Plot(cx - 1, cy - 1, color); Plot(cx + 1, cy - 1, color);
+                    Plot(cx - 1, cy + 1, color); Plot(cx + 1, cy + 1, color);
+                    break;
+                default:
+                    Plot(cx, cy, color);
+                    break;
+            }
+        }
+
+        /// <summary>在建筑外面画一圈空心框，比整块变色更能"跳"出来，也不会盖住建筑本身。</summary>
+        private void StampAlertRing(Building b, Color color)
+        {
+            int r = Mathf.Clamp(b.Def.Size + 1, 2, 4);
+            for (int i = -r; i <= r; i++)
+            {
+                Plot(b.CellX + i, b.CellZ - r, color);
+                Plot(b.CellX + i, b.CellZ + r, color);
+                Plot(b.CellX - r, b.CellZ + i, color);
+                Plot(b.CellX + r, b.CellZ + i, color);
+            }
+        }
+
+        private void Plot(int x, int y, Color color)        {
+            if (!InRange(x, y)) return;
+            _pixels[y * _world.Map.Size + x] = color;
+        }
+
+        private void Fill(int cx, int cy, int radius, Color color)
+        {
+            for (int dy = -radius; dy <= radius; dy++)
+                for (int dx = -radius; dx <= radius; dx++)
+                    Plot(cx + dx, cy + dy, color);
+        }
+
+        private bool InRange(int x, int y)
+        {
+            int s = _world.Map.Size;
+            return x >= 0 && y >= 0 && x < s && y < s;
+        }
+
+        private static Color TerrainColor(Terrain t)
+        {
+            switch (t)
+            {
+                case Terrain.Mountain: return Mountain;
+                case Terrain.Water: return Water;
+                case Terrain.Forest: return Forest;
+                case Terrain.Marsh: return Marsh;
+                case Terrain.Road: return Road;
+                default: return Grass;
+            }
+        }
+    }
+}

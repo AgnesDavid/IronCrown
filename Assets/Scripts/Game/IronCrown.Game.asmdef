@@ -1,0 +1,17 @@
+{
+    "name": "IronCrown.Game",
+    "rootNamespace": "IronCrown.Game",
+    "references": [
+        "IronCrown.Sim",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": []
+}

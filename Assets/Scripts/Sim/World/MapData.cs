@@ -1,0 +1,266 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace IronCrown.Sim
+{
+    /// <summary>
+    /// 一张地图的数据描述：地形 + 资源点 + 每个玩家的主城位置。
+    ///
+    /// 单独抽出来的原因：原来的 `World.CreateDefault` 把"地图长什么样"和"怎么生成世界"焊死在一起，
+    /// 地图编辑器就没有东西可编辑。现在地图是数据，游戏是"从数据构造世界"，
+    /// 编辑器只需要改数据、存成字符串、再调 `World.CreateCustom` 就能试玩。
+    ///
+    /// 2026-12-03：基地从"两个坐标"改成**列表**。原来只有 BaseAX/BaseBX 一对，
+    /// 一张图天生只能描述 1v1；2v2/3v3 的队友基地是程序沿中线自动补的，玩家摆不了。
+    /// 现在每个玩家的主城都是列表里的一条（带阵营），编辑器想摆几个就摆几个。
+    ///
+    /// 序列化用手写文本而不是 JsonUtility / System.Text.Json：
+    /// Sim 是纯 C# 工程（引擎外要能跑测试），不引用 Unity，也不能假设有第三方 JSON 库。
+    /// </summary>
+    public sealed class MapData
+    {
+        public int Size;
+
+        /// <summary>每格的地表类型，长度 = Size * Size，索引 = y * Size + x。
+        /// 字段名不叫 Terrain，否则会遮蔽同名的地形枚举类型。</summary>
+        public byte[] Cells;
+
+        public readonly List<MapNode> Nodes = new List<MapNode>();
+
+        /// <summary>所有主城。每个玩家一条，顺序 = 槽位顺序（蓝方在前、红方在后）。</summary>
+        public readonly List<MapBase> Bases = new List<MapBase>();
+
+        public struct MapNode
+        {
+            public int X, Y;
+            public ResType Kind;
+            public float Amount;
+        }
+
+        /// <summary>一个主城：位置 + 阵营（0 = 蓝方/我方，1 = 红方/AI）。</summary>
+        public struct MapBase
+        {
+            public int X, Y;
+            public int Side;
+        }
+
+        public MapData(int size)
+        {
+            Size = size;
+            Cells = new byte[size * size];
+            for (int i = 0; i < Cells.Length; i++) Cells[i] = (byte)Terrain.Grass;
+        }
+
+        public Terrain Get(int x, int y)
+        {
+            if (x < 0 || y < 0 || x >= Size || y >= Size) return Terrain.Grass;
+            return (Terrain)Cells[y * Size + x];
+        }
+
+        public void Set(int x, int y, Terrain t)
+        {
+            if (x < 0 || y < 0 || x >= Size || y >= Size) return;
+            Cells[y * Size + x] = (byte)t;
+        }
+
+        public void AddNode(int x, int y, ResType kind, float amount)
+        {
+            Nodes.Add(new MapNode { X = x, Y = y, Kind = kind, Amount = amount });
+        }
+
+        public void AddBase(int x, int y, int side)
+        {
+            Bases.Add(new MapBase { X = x, Y = y, Side = side });
+        }
+
+        /// <summary>某一侧有几个主城。</summary>
+        public int CountBases(int side)
+        {
+            int c = 0;
+            for (int i = 0; i < Bases.Count; i++) if (Bases[i].Side == side) c++;
+            return c;
+        }
+
+        /// <summary>某一侧的"第 index 个"主城。越界时退回该侧最后一个；该侧一个都没有时 X = -1。</summary>
+        public MapBase BaseAt(int side, int index)
+        {
+            int k = 0;
+            MapBase last = new MapBase { X = -1, Y = -1, Side = side };
+            for (int i = 0; i < Bases.Count; i++)
+            {
+                if (Bases[i].Side != side) continue;
+                if (k == index) return Bases[i];
+                last = Bases[i];
+                k++;
+            }
+            return last;
+        }
+
+        // ---------------- 序列化 ----------------
+
+        /// <summary>当前格式版本。读到 IRONCROWNMAP1 也认（老存档不能作废）。</summary>
+        private const string Magic = "IRONCROWNMAP2";
+        private const string LegacyMagic = "IRONCROWNMAP1";
+        private const string MagicPrefix = "IRONCROWNMAP";
+
+        /// <summary>
+        /// 文本格式（纯 ASCII，便于排查）：
+        ///   IRONCROWNMAP2
+        ///   size 96
+        ///   base 10 10 0           主城（x y 阵营）；几个玩家就几行
+        ///   base 85 85 1
+        ///   rle 4608,0 144,1 ...   地形游程（数量,类型）
+        ///   node 17 12 0 3000      资源点（x y 类型 数量）
+        /// 地形用游程编码：一整张草地只要一个 token。
+        /// 老格式（v1）是 `bases x1 y1 x2 y2` 一行两个基地，Parse 仍然接受。
+        /// </summary>
+        public string Serialize()
+        {
+            var sb = new StringBuilder(4096);
+            sb.Append(Magic).Append('\n');
+            sb.Append("size ").Append(Size).Append('\n');
+
+            for (int i = 0; i < Bases.Count; i++)
+            {
+                var b = Bases[i];
+                sb.Append("base ").Append(b.X).Append(' ').Append(b.Y).Append(' ')
+                  .Append(b.Side).Append('\n');
+            }
+
+            sb.Append("rle");
+            int run = 1;
+            for (int i = 1; i <= Cells.Length; i++)
+            {
+                if (i < Cells.Length && Cells[i] == Cells[i - 1]) { run++; continue; }
+                sb.Append(' ').Append(run).Append(',').Append(Cells[i - 1]);
+                run = 1;
+            }
+            sb.Append('\n');
+
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                sb.Append("node ").Append(n.X).Append(' ').Append(n.Y).Append(' ')
+                  .Append((int)n.Kind).Append(' ')
+                  // 储量要带小数：内置图会按尺寸缩放（337.5 这种），写整型会把小数截掉，
+                  // 于是"存盘→读盘"的资源储量和原来差一截（录像回放就是靠这个抓出来的）。
+                  .Append(n.Amount.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                  .Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        public static MapData Parse(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+
+            string[] lines = text.Replace("\r", "").Split('\n');
+            if (lines.Length < 2) return null;
+
+            string head = lines[0].Trim();
+            if (!head.StartsWith(MagicPrefix, StringComparison.Ordinal)) return null;
+
+            bool legacy = head == LegacyMagic;
+            MapData data = null;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0) continue;
+
+                string[] parts = line.Split(' ');
+                switch (parts[0])
+                {
+                    case "size":
+                        if (parts.Length < 2) return null;
+                        data = new MapData(int.Parse(parts[1]));
+                        break;
+
+                    // 新格式：一个主城一行
+                    case "base":
+                        if (data == null || parts.Length < 4) return null;
+                        data.AddBase(int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3]));
+                        break;
+
+                    // 老格式：一行两个主城，左蓝右红
+                    case "bases":
+                        if (data == null || parts.Length < 5) return null;
+                        data.AddBase(int.Parse(parts[1]), int.Parse(parts[2]), 0);
+                        data.AddBase(int.Parse(parts[3]), int.Parse(parts[4]), 1);
+                        break;
+
+                    case "rle":
+                        if (data == null) return null;
+                        int cursor = 0;
+                        for (int k = 1; k < parts.Length; k++)
+                        {
+                            string[] rp = parts[k].Split(',');
+                            if (rp.Length < 2) continue;
+                            int count = int.Parse(rp[0]);
+                            byte type = byte.Parse(rp[1]);
+                            for (int c = 0; c < count && cursor < data.Cells.Length; c++)
+                                data.Cells[cursor++] = type;
+                        }
+                        break;
+                    case "node":
+                        if (data == null || parts.Length < 5) return null;
+                        data.AddNode(
+                            int.Parse(parts[1]), int.Parse(parts[2]),
+                            (ResType)int.Parse(parts[3]),
+                            float.Parse(parts[4], System.Globalization.CultureInfo.InvariantCulture));
+                        break;
+                }
+            }
+
+            // 老存档里可能一个 base 都没有（早期试玩版），按地图四分之一处补两个，
+            // 否则读进来是一个没有主城的世界 —— 开局就结束，看起来像"读盘坏了"。
+            if (data != null && data.Bases.Count == 0)
+            {
+                int q = data.Size / 4;
+                data.AddBase(q, q, 0);
+                data.AddBase(data.Size - 1 - q, data.Size - 1 - q, 1);
+            }
+
+            if (data != null && legacy && data.CountBases(0) == 0 && data.CountBases(1) == 0) return null;
+            return data;
+        }
+
+        /// <summary>把当前世界导出成数据（编辑器"从现有地图开始改"的入口）。</summary>
+        public static MapData FromWorld(World w)
+        {
+            var map = w.Map;
+            var data = new MapData(map.Size);
+            for (int y = 0; y < map.Size; y++)
+                for (int x = 0; x < map.Size; x++)
+                    data.Cells[y * map.Size + x] = (byte)map.GetTerrain(x, y);
+
+            // 每个参战槽位的主城都导出去：蓝方在前、红方在后，和 CreateCustom 的槽位顺序一致。
+            // 只导两座的话，2v2 里队友的主城一存盘就丢了（读回来变成程序自动摆的位置）。
+            for (int i = 0; i < w.PlayerCount; i++)
+            {
+                var c = w.NearestCastle((Team)i, 0f, 0f);
+                if (c == null) continue;
+                data.AddBase(c.CellX, c.CellZ, w.Alliance[i]);
+            }
+
+            for (int i = 0; i < w.Nodes.Count; i++)
+            {
+                var n = w.Nodes[i];
+                // 采空/被删掉的资源点不要导出，否则"存盘→读盘"会把它们复活
+                if (!n.Alive) continue;
+                int cx, cy;
+                map.WorldToCell(n.X, n.Z, out cx, out cy);
+                data.AddNode(cx, cy, n.Kind, n.Amount);
+            }
+
+            // 最后兜底：一座主城都没有的世界（编辑器里把城删光了）也别说"没有基点"
+            if (data.Bases.Count == 0)
+            {
+                int q = data.Size / 4;
+                data.AddBase(q, q, 0);
+                data.AddBase(data.Size - 1 - q, data.Size - 1 - q, 1);
+            }
+            return data;
+        }
+    }
+}

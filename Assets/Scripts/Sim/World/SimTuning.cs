@@ -1,0 +1,287 @@
+using System;
+using System.Globalization;
+
+namespace IronCrown.Sim
+{
+    /// <summary>
+    /// 可调参数层。原来的数值全是 `const`，改一次要重编译；现在集中到这里，
+    /// 界面上的"自定义参数"面板直接改这些字段，下一局生效。
+    ///
+    /// 设计约束：
+    ///   - **Sim 不知道界面存在**：这里只有字段和 Reset，读写全由 Game 层驱动；
+    ///   - **默认值单一来源**：`Defs.Units` 里的数值就是默认值，Reset 从那里抄回来，
+    ///     不会出现"面板里写 110、Defs 里写 120"两套数字；
+    ///   - **改动只影响新建的 World**：已经刷出来的单位持有的是生成时拷贝的 `Def`，
+    ///     所以中途改参数不会让场上的兵突然变强（那是另一套机制：升级）。
+    /// </summary>
+    public static class SimTuning
+    {
+        // ---- 开局条件：我方（蓝方，含队友）----
+        public static int StartGold = 200;
+        public static int StartWood = 200;
+        public static int StartFood = 320;
+        public static int StartStone = 0;
+
+        /// <summary>开局白送几个农民。0 = 一个都不给（全靠主城自己练）。</summary>
+        public static int StartPeasants = 3;
+
+        // ---- 开局条件：AI（红方）----
+        // 和"我方"分成两套，是因为经常想"我 3 个农民、AI 5 个"这样试平衡：
+        // 只用一个全局数的话，想给 AI 加农民就必然把自己也加上。
+        public static int AiStartGold = 200;
+        public static int AiStartWood = 200;
+        public static int AiStartFood = 320;
+        public static int AiStartStone = 0;
+        public static int AiStartPeasants = 3;
+
+        // ---- AI 策略（参数面板可调）----
+        // 这些是"均衡"性格的基准值；激进/龟缩在此基础上按系数缩放（见 SimpleAi.ApplyStance），
+        // 所以把门槛调高调低对三种性格都生效，而不是被写死的性格表覆盖掉。
+        /// <summary>低于这个兵力不主动进攻，先在家里集结。</summary>
+        public static int AiMinArmyToPush = 8;
+
+        /// <summary>要多少火力优势才出门（1.25 = 多 25%）。</summary>
+        public static float AiPushAdvantage = 1.25f;
+
+        /// <summary>农民目标上限（收入上限就是它撑起来的）。</summary>
+        public static int AiPeasantTargetCap = 22;
+
+        /// <summary>AI 想立几座箭塔。</summary>
+        public static int AiTowerTarget = 1;
+
+        /// <summary>侦察间隔（秒）。</summary>
+        public static float AiScoutInterval = 45f;
+
+        // ---- 治疗 ----
+        /// <summary>
+        /// 治疗方式：0 = 关闭，1 = 主城光环（免费，按秒回），2 = 花资源换血。
+        ///
+        /// 三种都在**自己主城周围**生效，只是代价不同：
+        ///   1 是"慢慢耗"，2 是"一次付清立刻回满"，0 是"打坏了就是打坏了"。
+        /// AI 的残血撤退会跟着这个选择变（见 SimpleAi.PullWoundedHome）。
+        /// </summary>
+        public static int HealMode = 1;
+
+        /// <summary>
+        /// 花资源换血时的花费倍率。1 = 严格按"失去血量比例 × 该兵种生产成本"。
+        /// 花费按金/木/食三项分别算，各自四舍五入取整。
+        /// </summary>
+        public static float HealCostScale = 1f;
+
+        /// <summary>主城附近每秒回多少血（只在 <see cref="HealMode"/> = 1 时生效）。</summary>
+        public static float CastleHealRate = 2.5f;
+
+        /// <summary>治疗半径（米）。三种模式共用。</summary>
+        public static float CastleHealRadius = 9f;
+
+        // ---- 采集 ----
+        /// <summary>农民一趟能背多少。</summary>
+        public static float CarryCapacity = 20f;
+
+        /// <summary>金/木/石 每秒采集速率（名义值，实际到手还要扣掉走路）。</summary>
+        public static readonly float[] GatherRate = { 0.65f, 0.70f, 0.45f };
+
+        /// <summary>
+        /// 采空的资源点每秒回多少。
+        /// 0.35 → 0.15（2026-12-03）：0.35 时 12 个点合计每秒回 4.2，和采集速度同量级，
+        /// 矿永远采不完，抢矿没意义。0.15 让"见底"这件事真的会发生。
+        /// </summary>
+        public static float NodeRegen = 0.15f;
+
+        /// <summary>农场自身产粮（每级再 +40%），不含打工农民。</summary>
+        public static float FarmFoodRate = 0.5f;
+
+        // ---- 规则 ----
+        /// <summary>
+        /// 一座建筑最多排多少个训练单。
+        ///
+        /// 8 → 20（2026-12-03）：玩家希望能"一口气排一队"。真正的上限是**人口**，
+        /// 队列再长也排不满 —— `World.CommandTrain` 会按"现有 + 队列 + 这一个"检查人口，
+        /// 所以队列放宽不会让人口超卖，只是让手不用一直点。
+        /// </summary>
+        public static int QueueCapacity = 20;
+
+        // ---- 单位：生命 / 攻击 / 移速（5 种兵，下标 = (int)UnitType）----
+        public static readonly float[] UnitHp = new float[5];
+        public static readonly float[] UnitAttack = new float[5];
+        public static readonly float[] UnitSpeed = new float[5];
+
+        static SimTuning()
+        {
+            ResetDefaults();
+        }
+
+        /// <summary>从 Defs 的原始数值表抄回默认值。</summary>
+        public static void ResetDefaults()
+        {
+            StartGold = 200;
+            StartWood = 200;
+            StartFood = 320;
+            StartStone = 0;
+            StartPeasants = 3;
+
+            AiStartGold = 200;
+            AiStartWood = 200;
+            AiStartFood = 320;
+            AiStartStone = 0;
+            AiStartPeasants = 3;
+
+            AiMinArmyToPush = 8;
+            AiPushAdvantage = 1.25f;
+            AiPeasantTargetCap = 22;
+            AiTowerTarget = 1;
+            AiScoutInterval = 45f;
+
+            CastleHealRate = 2.5f;
+            CastleHealRadius = 9f;
+            HealMode = 1;
+            HealCostScale = 1f;
+
+            CarryCapacity = 20f;
+            GatherRate[0] = 0.65f;
+            GatherRate[1] = 0.70f;
+            GatherRate[2] = 0.45f;
+            NodeRegen = 0.15f;
+            FarmFoodRate = 0.5f;
+            QueueCapacity = 20;
+
+            for (int i = 0; i < 5; i++)
+            {
+                var d = Defs.Units[i];
+                UnitHp[i] = d.Hp;
+                UnitAttack[i] = d.Attack;
+                UnitSpeed[i] = d.Speed;
+            }
+        }
+
+        // ---------------- 快照（录像用） ----------------
+
+        /// <summary>
+        /// 把所有可调参数导成一行文本。录像回放必须用**录制时的那套参数**，
+        /// 否则"同一份指令"在回放里会算出不同的经济和兵力，看着像录像坏了。
+        ///
+        /// 用反射而不是手写清单：以后加参数忘了改这里，也不会静默丢参数
+        /// （新字段自动进快照；读到老录像时缺失的项就保持默认值）。
+        /// 排序按字段名，保证同一份参数永远导出同一个字符串。
+        /// </summary>
+        public static string Snapshot()
+        {
+            var fields = TuningFields();
+            var sb = new System.Text.StringBuilder(512);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                var f = fields[i];
+                if (f.FieldType == typeof(int))
+                {
+                    sb.Append(f.Name).Append('=').Append((int)f.GetValue(null)).Append(';');
+                }
+                else if (f.FieldType == typeof(float))
+                {
+                    sb.Append(f.Name).Append('=')
+                      .Append(((float)f.GetValue(null)).ToString("R", CultureInfo.InvariantCulture))
+                      .Append(';');
+                }
+                else if (f.FieldType == typeof(int[]))
+                {
+                    var a = (int[])f.GetValue(null);
+                    for (int k = 0; k < a.Length; k++)
+                        sb.Append(f.Name).Append('#').Append(k).Append('=').Append(a[k]).Append(';');
+                }
+                else if (f.FieldType == typeof(float[]))
+                {
+                    var a = (float[])f.GetValue(null);
+                    for (int k = 0; k < a.Length; k++)
+                        sb.Append(f.Name).Append('#').Append(k).Append('=')
+                          .Append(a[k].ToString("R", CultureInfo.InvariantCulture)).Append(';');
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 按快照还原。先回默认值再覆盖 —— 这样参数表变过之后，老录像里没有的项
+        /// 会落到当前默认值，而不是继承上一个回放留下的脏值。
+        /// </summary>
+        public static void Restore(string snapshot)
+        {
+            ResetDefaults();
+            if (string.IsNullOrEmpty(snapshot)) return;
+
+            var fields = TuningFields();
+            string[] parts = snapshot.Split(';');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string tok = parts[i];
+                if (tok.Length < 3) continue;
+                int eq = tok.IndexOf('=');
+                if (eq <= 0) continue;
+
+                string key = tok.Substring(0, eq);
+                string val = tok.Substring(eq + 1);
+
+                int hash = key.IndexOf('#');
+                int index = -1;
+                string name = key;
+                if (hash > 0)
+                {
+                    name = key.Substring(0, hash);
+                    if (!int.TryParse(key.Substring(hash + 1), out index)) continue;
+                }
+
+                var f = FindField(fields, name);
+                if (f == null) continue;
+
+                if (f.FieldType == typeof(int))
+                {
+                    int v;
+                    if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+                        f.SetValue(null, v);
+                }
+                else if (f.FieldType == typeof(float))
+                {
+                    float v;
+                    if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+                        f.SetValue(null, v);
+                }
+                else if (f.FieldType == typeof(int[]))
+                {
+                    var a = (int[])f.GetValue(null);
+                    int v;
+                    if (index >= 0 && index < a.Length
+                        && int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+                        a[index] = v;
+                }
+                else if (f.FieldType == typeof(float[]))
+                {
+                    var a = (float[])f.GetValue(null);
+                    float v;
+                    if (index >= 0 && index < a.Length
+                        && float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+                        a[index] = v;
+                }
+            }
+        }
+
+        private static System.Reflection.FieldInfo[] _fieldCache;
+
+        private static System.Reflection.FieldInfo[] TuningFields()
+        {
+            if (_fieldCache != null) return _fieldCache;
+            var all = typeof(SimTuning).GetFields(System.Reflection.BindingFlags.Public
+                                                   | System.Reflection.BindingFlags.Static);
+            Array.Sort(all, delegate (System.Reflection.FieldInfo a, System.Reflection.FieldInfo b)
+            {
+                return string.CompareOrdinal(a.Name, b.Name);
+            });
+            _fieldCache = all;
+            return all;
+        }
+
+        private static System.Reflection.FieldInfo FindField(System.Reflection.FieldInfo[] fields, string name)
+        {
+            for (int i = 0; i < fields.Length; i++)
+                if (fields[i].Name == name) return fields[i];
+            return null;
+        }
+    }
+}

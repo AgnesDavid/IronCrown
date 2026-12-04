@@ -1,0 +1,600 @@
+using System;
+using System.Collections.Generic;
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+// UnityEngine 也有一个 Terrain（地形组件），会和 IronCrown.Sim.Terrain 重名
+using Terrain = IronCrown.Sim.Terrain;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 地图编辑器：直接在运行中的地图上刷地形、摆资源点、挪主城，然后一键试玩。
+    ///
+    /// 为什么"直接刷运行中的地图"而不是先编辑一份数据：
+    ///   - 改动立刻看得见（重建地形网格），不用等试玩；
+    ///   - 复用现成的 SpawnNode / SetTerrain，不用为编辑器再写一套渲染；
+    ///   - 试玩时把当前世界导出成 MapData，再 CreateCustom 重建，数据流只有一条。
+    ///
+    /// 界面职责边界：这个类**只负责画和改**。"打开/关闭编辑器、试玩、读盘之后谁恢复 HUD 和迷雾"
+    /// 全部交给 BattleBootstrap —— 以前 SetOpen(false) 在这里自己调，结果关掉编辑器之后
+    /// HUD 还是隐藏的、从主菜单进来也回不了主菜单（试玩和退出看起来是同一个死画面）。
+    /// </summary>
+    public sealed class MapEditor : MonoBehaviour
+    {
+        public enum Brush
+        {
+            Grass = 0, Forest, Mountain, Water, Marsh, Road,
+            Gold, Wood, Stone, Erase, BaseA, BaseB,
+        }
+
+        /// <summary>第一行：地表。下标和 Brush 的 0..5 一一对应。</summary>
+        private static readonly string[] TerrainBrushNames =
+        {
+            "草地", "森林", "山", "水", "沼泽", "道路",
+        };
+
+        /// <summary>第二行：内容。下标和 Brush 的 6..11 一一对应。</summary>
+        private static readonly string[] ContentBrushNames =
+        {
+            "金矿", "树林", "石矿", "删资源", "我方主城", "敌方主城",
+        };
+
+        private const int TerrainBrushFirst = 0;
+        private const int ContentBrushFirst = 6;
+
+        private World _world;
+        private Camera _cam;
+        private Font _font;
+
+        private GameObject _canvasGo;
+        private readonly List<TextMeshProUGUI> _brushTexts = new List<TextMeshProUGUI>(12);
+        private readonly List<Image> _brushImages = new List<Image>(12);
+        private TextMeshProUGUI _toast;
+        private TextMeshProUGUI _slotText;
+        private TextMeshProUGUI _sizeText;
+        private TextMeshProUGUI _baseText;
+        private TMP_InputField _nameField;
+        private bool _syncingName;
+        private float _toastTimer;
+
+        /// <summary>当前编辑的槽位（1..CustomMaps.Slots）。存盘/读盘都作用在这个槽位上。</summary>
+        public int Slot = 1;
+
+        /// <summary>
+        /// 主城笔刷作用于"同侧第几个玩家"（1..PerSide）。
+        ///
+        /// 2v2/3v3 里同一边有好几座城，只有一个"我方主城"笔刷的话，只能挪其中一座。
+        /// 这里不改笔刷数量（一行放不下 6 个主城笔刷），而是加一个"第几座"的档位，
+        /// 两个笔刷（我方/敌方）都跟着这个档位走。
+        /// </summary>
+        public int BaseIndex = 1;
+
+        /// <summary>本局每边几个玩家（世界里有几座城就按几算）。</summary>
+        public int PerSide
+        {
+            get
+            {
+                int n = _world != null ? _world.PlayerCount / 2 : 1;
+                return n < 1 ? 1 : n;
+            }
+        }
+
+        private Action _onTerrainChanged;
+
+        private bool _dirty;
+        private float _rebuildTimer;
+
+        public bool IsOpen { get; private set; }
+        public Brush Current = Brush.Forest;
+
+        // 行为由 BattleBootstrap 注入（见文件头的说明）
+        public Action<MapData> OnPlay;
+        public Action<MapData> OnLoad;
+        public Action OnExit;
+        public Action OnFit;
+
+        public void Init(World world, Camera cam, Font font, Action onTerrainChanged)
+        {
+            _world = world;
+            _cam = cam;
+            _font = font;
+            _onTerrainChanged = onTerrainChanged;
+
+            BuildUi();
+            _canvasGo.SetActive(false);
+        }
+
+        public void Bind(World world)
+        {
+            _world = world;
+            BaseIndex = 1;
+            RefreshSlotText();
+        }
+
+        public void SetOpen(bool open)
+        {
+            IsOpen = open;
+            if (_canvasGo != null) _canvasGo.SetActive(open);
+            HighlightBrush();
+        }
+
+        private void Update()
+        {
+            if (_toastTimer > 0f)
+            {
+                _toastTimer -= Time.unscaledDeltaTime;
+                if (_toast != null)
+                {
+                    var c = _toast.color;
+                    c.a = Mathf.Clamp01(_toastTimer);
+                    _toast.color = c;
+                }
+            }
+
+            if (!IsOpen || _world == null) return;
+
+            if (_dirty)
+            {
+                _rebuildTimer -= Time.unscaledDeltaTime;
+                if (_rebuildTimer <= 0f)
+                {
+                    _dirty = false;
+                    _rebuildTimer = 0.15f;
+                    if (_onTerrainChanged != null) _onTerrainChanged();
+                }
+            }
+
+            if (Input.GetMouseButton(0)) Paint(Input.mousePosition);
+        }
+
+        private void Paint(Vector2 screen)
+        {
+            // 点在调色板上不算画
+            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
+
+            Ray ray = _cam.ScreenPointToRay(screen);
+            var plane = new Plane(Vector3.up, Vector3.zero);
+            float enter;
+            if (!plane.Raycast(ray, out enter)) return;
+
+            Vector3 p = ray.GetPoint(enter);
+            int cx, cy;
+            _world.Map.WorldToCell(p.x, p.z, out cx, out cy);
+            if (!_world.Map.InBounds(cx, cy)) return;
+
+            Apply(cx, cy);
+        }
+
+        private void Apply(int cx, int cy)
+        {
+            switch (Current)
+            {
+                case Brush.Gold:
+                    PlaceNode(ResType.Gold, cx, cy, 3000f);
+                    break;
+                case Brush.Wood:
+                    PlaceNode(ResType.Wood, cx, cy, 600f);
+                    break;
+                case Brush.Stone:
+                    PlaceNode(ResType.Stone, cx, cy, 500f);
+                    break;
+                case Brush.Erase:
+                    EraseNodeAt(cx, cy);
+                    break;
+                case Brush.BaseA:
+                    MoveBaseSlot(0, cx, cy);
+                    break;
+                case Brush.BaseB:
+                    MoveBaseSlot(1, cx, cy);
+                    break;
+                default:
+                    _world.Map.SetTerrain(cx, cy, ToTerrain(Current));
+                    _dirty = true;
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 摆一个资源点。同一格已经有资源点就跳过 —— 鼠标按着不放时每帧都会 Apply，
+        /// 以前在同一个格子里能叠出几百个资源点（画面上是一个、数据里一串）。
+        /// </summary>
+        private void PlaceNode(ResType kind, int cx, int cy, float amount)
+        {
+            if (NodeAt(cx, cy) != null) return;
+            _world.SpawnNode(kind, cx, cy, amount);
+        }
+
+        private ResNode NodeAt(int cx, int cy)
+        {
+            for (int i = 0; i < _world.Nodes.Count; i++)
+            {
+                var n = _world.Nodes[i];
+                if (!n.Alive) continue;
+
+                int nx, ny;
+                _world.Map.WorldToCell(n.X, n.Z, out nx, out ny);
+                if (nx == cx && ny == cy) return n;
+            }
+            return null;
+        }
+
+        private void EraseNodeAt(int cx, int cy)
+        {
+            var n = NodeAt(cx, cy);
+            if (n != null) n.Alive = false;
+        }
+
+        /// <summary>挪"第 BaseIndex 座"主城。side：0 = 我方（蓝方），1 = 敌方（红方）。</summary>
+        public bool MoveBaseSlot(int side, int cx, int cy)
+        {
+            int per = PerSide;
+            int index = Mathf.Clamp(BaseIndex, 1, per);
+            var team = (Team)World.SlotOf(side, index - 1, per);
+
+            if (_world.MoveCastle(team, cx, cy))
+            {
+                SetToast((side == 0 ? "我方" : "敌方") + "第 " + index + " 座主城已移动");
+                return true;
+            }
+
+            SetToast("这里放不下主城（太靠边或地形不行）");
+            return false;
+        }
+
+        private static Terrain ToTerrain(Brush b)
+        {
+            switch (b)
+            {
+                case Brush.Forest: return Terrain.Forest;
+                case Brush.Mountain: return Terrain.Mountain;
+                case Brush.Water: return Terrain.Water;
+                case Brush.Marsh: return Terrain.Marsh;
+                case Brush.Road: return Terrain.Road;
+                default: return Terrain.Grass;
+            }
+        }
+
+        // ---------------- 界面 ----------------
+
+        private void BuildUi()
+        {
+            _canvasGo = new GameObject("MapEditorCanvas", typeof(RectTransform));
+            _canvasGo.transform.SetParent(transform, false);
+
+            var canvas = _canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 60;
+
+            var scaler = _canvasGo.AddComponent<CanvasScaler>();
+            HudUI.ConfigureScaler(scaler);   // 和 HUD 同一套缩放，否则窄/宽屏上按钮会被挤出屏幕
+
+            _canvasGo.AddComponent<GraphicRaycaster>();
+            var root = _canvasGo.GetComponent<RectTransform>();
+
+            var bar = new GameObject("Bar", typeof(RectTransform), typeof(Image));
+            bar.transform.SetParent(root, false);
+            var barRt = bar.GetComponent<RectTransform>();
+            barRt.anchorMin = new Vector2(0f, 1f);
+            barRt.anchorMax = new Vector2(1f, 1f);
+            barRt.pivot = new Vector2(0.5f, 1f);
+            barRt.offsetMin = new Vector2(0f, -172f);
+            barRt.offsetMax = Vector2.zero;
+            var barImg = bar.GetComponent<Image>();
+            barImg.color = new Color(0.04f, 0.06f, 0.09f, 0.94f);
+            barImg.raycastTarget = true;
+
+            MakeLabel(bar.transform, "地图编辑器 · 左键拖动绘制 · 改完点「试玩」正式开局", 18,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -8f), new Vector2(760f, 26f),
+                new Color(0.95f, 0.88f, 0.60f));
+
+            // 两行调色板：地表 / 内容。一行塞 12 个在 4:3 屏上会顶到右边按钮
+            BuildBrushRow(bar.transform, TerrainBrushNames, TerrainBrushFirst, -38f);
+            BuildBrushRow(bar.transform, ContentBrushNames, ContentBrushFirst, -86f);
+
+            // 主城"第几座"：2v2/3v3 时同一边有好几座城，两个主城笔刷都跟着这个档位走
+            MakeLabel(bar.transform, "主城位", 13,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(632f, -38f), new Vector2(52f, 42f),
+                new Color(0.62f, 0.68f, 0.76f));
+
+            MakeBaseButton(bar.transform, "<", 690f, () => StepBase(-1));
+            _baseText = MakeLabel(bar.transform, "1/1", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(724f, -38f), new Vector2(64f, 42f),
+                new Color(0.88f, 0.91f, 0.96f));
+            _baseText.alignment = TextAlignmentOptions.Center;
+            MakeBaseButton(bar.transform, ">", 792f, () => StepBase(+1));
+
+            MakeLabel(bar.transform,
+                "槽位 < > 换图（共 6 张）　主城位 < > 选第几座城（2v2/3v3 时用）", 12,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(505f, -138f), new Vector2(560f, 22f),
+                new Color(0.62f, 0.68f, 0.76f));
+
+            // 右侧按钮**贴右边缘锚定**：写死 x 坐标在窄屏上会被挤出画布（用户实测看不见「退出」）
+            MakeRightButton(bar.transform, "看全图", -480f, 100f, () =>
+            {
+                if (OnFit != null) OnFit();
+            });
+            MakeRightButton(bar.transform, "存 盘", -380f, 90f, SaveMap);
+            MakeRightButton(bar.transform, "读 盘", -280f, 90f, LoadMap);
+
+            MakeRightButton(bar.transform, "试 玩", -140f, 130f, () =>
+            {
+                var data = MapData.FromWorld(_world);
+                if (OnPlay != null) OnPlay(data);
+                else SetOpen(false);
+            });
+
+            MakeRightButton(bar.transform, "退 出", -20f, 110f, () =>
+            {
+                if (OnExit != null) OnExit();
+                else SetOpen(false);
+            });
+
+            // 槽位选择：< 槽位 1 > 。用 ASCII 的 < > 而不是 ◀ ▶ —— 楷体没有这两个字形，会显示成方框
+            MakeSlotButton(bar.transform, "<", 640f, () => StepSlot(-1));
+            _slotText = MakeLabel(bar.transform, "槽位 1", 14,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(676f, -92f), new Vector2(170f, 22f),
+                new Color(0.88f, 0.91f, 0.96f));
+            MakeSlotButton(bar.transform, ">", 848f, () => StepSlot(+1));
+
+            // 地图尺寸 + 自定义名字
+            _sizeText = MakeLabel(bar.transform, "地图 96×96", 14,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -136f), new Vector2(140f, 22f),
+                new Color(0.80f, 0.86f, 0.95f));
+
+            MakeLabel(bar.transform, "名称", 13,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(168f, -136f), new Vector2(40f, 22f),
+                new Color(0.62f, 0.68f, 0.76f));
+
+            _nameField = UiInput.Create(bar.transform, _font, new Vector2(212f, -134f), new Vector2(280f, 26f),
+                "给这张图起个名字", "", 16, null);
+            _nameField.onEndEdit.AddListener(v =>
+            {
+                if (_syncingName) return;
+                CustomMaps.SetName(Slot, v);
+                RefreshSlotText();
+            });
+
+            _toast = MakeLabel(bar.transform, "", 15,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-20f, -96f), new Vector2(620f, 24f),
+                new Color(0.70f, 0.90f, 0.70f));
+            ((RectTransform)_toast.transform).pivot = new Vector2(1f, 1f);
+            _toast.alignment = TextAlignmentOptions.Right;
+            _toast.raycastTarget = false;
+
+            RefreshSlotText();
+        }
+
+        private void MakeSlotButton(Transform bar, string label, float x, Action onClick)
+        {
+            var t = MakeButton(bar, label, new Vector2(x, -86f), new Vector2(34f, 42f), onClick);
+            var rt = (RectTransform)t.transform.parent;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(x, -86f);
+        }
+
+        /// <summary>主城位档位的 &lt; &gt; 按钮（在调色板第一行的右端）。</summary>
+        private void MakeBaseButton(Transform bar, string label, float x, Action onClick)
+        {
+            var t = MakeButton(bar, label, new Vector2(x, -38f), new Vector2(34f, 42f), onClick);
+            t.transform.parent.gameObject.name = "B.位" + label;   // 别和"槽位"的 < > 重名
+            var rt = (RectTransform)t.transform.parent;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(x, -38f);
+        }
+
+        private void StepBase(int delta)
+        {
+            int per = PerSide;
+            int v = BaseIndex + delta;
+            if (v < 1) v = per;
+            if (v > per) v = 1;
+            BaseIndex = v;
+            RefreshSlotText();
+        }
+
+        private void StepSlot(int delta)
+        {
+            int s = Slot + delta;
+            if (s < 1) s = CustomMaps.Slots;
+            if (s > CustomMaps.Slots) s = 1;
+            Slot = s;
+            RefreshSlotText();
+        }
+
+        private void RefreshSlotText()
+        {
+            if (_slotText != null)
+            {
+                _slotText.text = "槽位 " + Slot + (CustomMaps.Exists(Slot) ? " · 有存档" : " · 空");
+                _slotText.color = CustomMaps.Exists(Slot)
+                    ? new Color(0.75f, 0.90f, 0.70f)
+                    : new Color(0.62f, 0.66f, 0.72f);
+            }
+
+            // 同步名字输入框（会触发 onValueChanged，所以用 _syncingName 挡住回写）
+            if (_nameField != null)
+            {
+                _syncingName = true;
+                _nameField.text = CustomMaps.Exists(Slot) ? CustomMaps.GetName(Slot) : "";
+                _syncingName = false;
+            }
+
+            if (_sizeText != null && _world != null)
+                _sizeText.text = "地图 " + _world.Map.Size + "×" + _world.Map.Size;
+
+            // 主城位：1v1 时固定 1/1（灰），2v2/3v3 时可以翻（绿）
+            if (_baseText != null)
+            {
+                int per = PerSide;
+                BaseIndex = Mathf.Clamp(BaseIndex, 1, per);
+                _baseText.text = BaseIndex + "/" + per;
+                _baseText.color = per > 1
+                    ? new Color(0.75f, 0.90f, 0.70f)
+                    : new Color(0.62f, 0.66f, 0.72f);
+            }
+        }
+
+        private void BuildBrushRow(Transform bar, string[] names, int firstBrush, float y)
+        {
+            float x = 24f;
+            for (int i = 0; i < names.Length; i++)
+            {
+                int brushIndex = firstBrush + i;
+                var b = (Brush)brushIndex;
+                var t = MakeButton(bar, names[i], new Vector2(x, y), new Vector2(96f, 42f), () =>
+                {
+                    Current = b;
+                    HighlightBrush();
+                });
+                _brushTexts.Add(t);
+                _brushImages.Add(t.transform.parent.GetComponent<Image>());
+                x += 100f;
+            }
+        }
+
+        /// <summary>贴在条右侧的按钮：offset 是离右边缘的距离。</summary>
+        private void MakeRightButton(Transform bar, string label, float offset, float width, Action onClick)
+        {
+            var t = MakeButton(bar, label, Vector2.zero, new Vector2(width, 46f), onClick);
+            var rt = (RectTransform)t.transform.parent;
+            rt.anchorMin = new Vector2(1f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = new Vector2(offset, -34f);
+        }
+
+        private void SaveMap()
+        {
+            if (CustomMaps.Save(Slot, MapData.FromWorld(_world)))
+            {
+                if (_nameField != null) CustomMaps.SetName(Slot, _nameField.text);
+                SetToast("已存到槽位 " + Slot + (CustomMaps.Exists(Slot) ? "（" + CustomMaps.GetName(Slot) + "）" : ""));
+                RefreshSlotText();
+                Debug.Log("[IronCrown] 地图已保存（槽位 " + Slot + "）：" + CustomMaps.PathFor(Slot));
+            }
+            else
+            {
+                SetToast("存盘失败，看日志");
+            }
+        }
+
+        private void LoadMap()
+        {
+            var data = CustomMaps.Load(Slot);
+            if (data == null)
+            {
+                SetToast(CustomMaps.Exists(Slot) ? "读盘失败：文件格式不对" : "槽位 " + Slot + " 还没有存档");
+                return;
+            }
+
+            if (OnLoad != null)
+            {
+                OnLoad(data);
+                SetToast("已读入槽位 " + Slot + "，可以接着改");
+                Debug.Log("[IronCrown] 地图已读入编辑器（槽位 " + Slot + "）：" + CustomMaps.PathFor(Slot));
+            }
+        }
+
+        private void SetToast(string msg)
+        {
+            if (_toast == null) return;
+            _toast.text = msg;
+            var c = _toast.color;
+            c.a = 1f;
+            _toast.color = c;
+            _toastTimer = 3f;
+        }
+
+        private void HighlightBrush()
+        {
+            for (int i = 0; i < _brushTexts.Count; i++)
+            {
+                // _brushTexts 是"先地形行 0..5，再内容行 6..11"，和 Brush 的编号正好同序
+                bool on = (int)Current == i;
+                if (_brushTexts[i] != null)
+                {
+                    _brushTexts[i].color = on
+                        ? new Color(1f, 0.90f, 0.50f)
+                        : new Color(0.88f, 0.91f, 0.96f);
+                }
+                if (i < _brushImages.Count && _brushImages[i] != null)
+                {
+                    _brushImages[i].color = on
+                        ? new Color(0.30f, 0.34f, 0.16f, 0.98f)
+                        : new Color(0.12f, 0.15f, 0.20f, 0.95f);
+                }
+            }
+        }
+
+        private TextMeshProUGUI MakeLabel(Transform parent, string text, int size, Vector2 aMin, Vector2 aMax,
+                               Vector2 pos, Vector2 sizeDelta, Color color)
+        {
+            var go = new GameObject("L", typeof(RectTransform), typeof(TextMeshProUGUI));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = aMin;
+            rt.anchorMax = aMax;
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = sizeDelta;
+
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = text;
+            t.color = color;
+            t.alignment = TextAlignmentOptions.Left;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
+            return t;
+        }
+
+        private TextMeshProUGUI MakeButton(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick)
+        {
+            var go = new GameObject("B." + label, typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            var img = go.GetComponent<Image>();
+            img.color = new Color(0.12f, 0.15f, 0.20f, 0.95f);
+            img.raycastTarget = true;
+
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = img;
+            btn.onClick.AddListener(() => onClick());
+
+            var textGo = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI));
+            textGo.transform.SetParent(go.transform, false);
+            var trt = textGo.GetComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero;
+            trt.offsetMax = Vector2.zero;
+
+            var t = textGo.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = 17;
+            t.text = label;
+            t.alignment = TextAlignmentOptions.Center;
+            t.color = new Color(0.88f, 0.91f, 0.96f);
+            t.raycastTarget = false;
+            t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
+            return t;
+        }
+    }
+}

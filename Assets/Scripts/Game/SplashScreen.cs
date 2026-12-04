@@ -1,0 +1,381 @@
+using System;
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 启动页：背景图（等比铺满、多余裁掉）+ 标题 + 三个按钮（开始 / 设置 / 退出）+ 一行"本局配置"。
+    ///
+    /// 要点：
+    ///   1. 背景用 RawImage + uvRect 做 cover 裁剪，任何屏幕比例都不拉伸；
+    ///   2. 启动页打开期间整块屏幕都是可点击的 UI，EventSystem 会吃掉世界点击，不用额外禁用选择系统；
+    ///   3. **设置能在这里直接打开**：设置面板的 Canvas 是 200，比启动页的 100 高，
+    ///      所以不需要把启动页关掉；改完配置，下面那行"本局配置"会自己刷新。
+    /// </summary>
+    public sealed class SplashScreen : MonoBehaviour
+    {
+        private const string ArtPath = "Splash/empire";
+
+        private CanvasGroup _group;
+        private GameObject _canvasGo;
+        private RawImage _art;
+        private Texture2D _tex;
+        private int _lastWidth;
+        private int _lastHeight;
+        private bool _fading;
+        private float _fadeTime;
+        private TextMeshProUGUI _summary;
+        private float _summaryTimer;
+
+        public bool IsOpen { get; private set; }
+        public Action OnStart;
+        public Action OnQuit;
+        public Action OnOpenSettings;
+        public Action OnOpenEditor;
+        public Action OnOpenReplays;
+        public Action OnStartTutorial;
+
+        public void Init(Font font)
+        {
+            _tex = Resources.Load<Texture2D>(ArtPath);
+            if (_tex == null)
+            {
+                Debug.LogWarning("[IronCrown] 找不到启动页背景 Resources/" + ArtPath + "，用纯色替代。");
+            }
+
+            var canvasGo = new GameObject("Splash", typeof(RectTransform));
+            canvasGo.transform.SetParent(transform, false);
+            _canvasGo = canvasGo;
+
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 100;   // 压住 HUD(10)；设置面板(200) 与下拉(400) 还能盖在它上面
+
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            HudUI.ConfigureScaler(scaler);   // 和 HUD 同一套自适应规则（4:3 屏按宽度匹配）
+
+            canvasGo.AddComponent<GraphicRaycaster>();
+
+            var root = canvasGo.GetComponent<RectTransform>();
+            _group = canvasGo.AddComponent<CanvasGroup>();
+
+            // ---- 背景：铺满，全屏吃掉点击 ----
+            var bgGo = new GameObject("Art", typeof(RectTransform), typeof(RawImage));
+            bgGo.transform.SetParent(root, false);
+            var bgRt = bgGo.GetComponent<RectTransform>();
+            bgRt.anchorMin = Vector2.zero;
+            bgRt.anchorMax = Vector2.one;
+            bgRt.offsetMin = Vector2.zero;
+            bgRt.offsetMax = Vector2.zero;
+
+            _art = bgGo.GetComponent<RawImage>();
+            _art.texture = _tex;
+            _art.color = _tex != null ? Color.white : new Color(0.10f, 0.12f, 0.16f);
+            _art.raycastTarget = true;
+            Fit();
+
+            // ---- 不压暗 ----
+            // 玩家明确要求"美术别被我压掉"：整屏遮罩和中段渐暗带都撤了。
+            // 文字的可读性靠三件事撑住：字够大、颜色够亮、每个字都带 2px 黑投影（见 MakeText）。
+
+            // ---- 标题区 ----
+            var title = MakeText(root, "IronCrown", 96, new Vector2(0f, 232f), new Vector2(1600f, 116f), font);
+            title.fontStyle = FontStyles.Bold;
+            title.color = new Color(0.99f, 0.96f, 0.89f);
+            title.gameObject.name = "Title";
+
+            MakeRule(root, new Vector2(0f, 170f), 300f);
+
+            // ---- 本局配置：占的原来是"农民采集 · 造房屯兵…"那句推广语的位置 ----
+            // 一句顶两句：玩家一眼看到"这局到底会怎么开"，比一句口号有用。
+            // 没有压暗层了，所以这行靠"加粗 + 高亮 + 硬投影"顶住背后的天空和城堡。
+            _summary = MakeText(root, "", 20, new Vector2(0f, 138f), new Vector2(1600f, 30f), font);
+            _summary.fontStyle = FontStyles.Bold;
+            _summary.color = new Color(0.97f, 0.97f, 0.94f, 0.99f);
+            _summary.gameObject.name = "Summary";
+
+            // ---- 按钮区：三行同宽 420，左边缘对齐成一条竖线 ----
+            MakeButton(root, "开 始 游 戏", new Vector2(0f, 62f), new Vector2(420f, 74f), font,
+                new Color(0.13f, 0.35f, 0.25f, 0.97f), 30, () =>
+                {
+                    if (OnStart != null) OnStart();
+                    Close();
+                });
+
+            // 一行三个：设置 / 回放 / 地图编辑。总宽 3×132 + 2×12 = 420，和上下两行对齐成一条竖线。
+            MakeButton(root, "设  置", new Vector2(-144f, -18f), new Vector2(132f, 56f), font,
+                new Color(0.15f, 0.19f, 0.26f, 0.95f), 22, () =>
+                {
+                    if (OnOpenSettings != null) OnOpenSettings();
+                });
+
+            MakeButton(root, "回  放", new Vector2(0f, -18f), new Vector2(132f, 56f), font,
+                new Color(0.15f, 0.19f, 0.26f, 0.95f), 22, () =>
+                {
+                    if (OnOpenReplays != null) OnOpenReplays();
+                });
+
+            MakeButton(root, "地图编辑", new Vector2(144f, -18f), new Vector2(132f, 56f), font,
+                new Color(0.15f, 0.19f, 0.26f, 0.95f), 22, () =>
+                {
+                    if (OnOpenEditor != null) OnOpenEditor();
+                    Close();
+                });
+
+            MakeButton(root, "退  出", new Vector2(0f, -100f), new Vector2(420f, 52f), font,
+                new Color(0.13f, 0.15f, 0.19f, 0.92f), 22, () =>
+                {
+                    if (OnQuit != null) OnQuit();
+                });
+
+            // 教程入口：做成一条"细条"，不跟上面四行抢视觉重量。
+            // 第一次玩的人会去找"怎么玩"，所以它必须在主菜单看得见。
+            MakeButton(root, "第一次玩？点这里走一遍教程（约 1 分钟）", new Vector2(0f, -152f), new Vector2(420f, 34f), font,
+                new Color(0.12f, 0.16f, 0.22f, 0.72f), 16, () =>
+                {
+                    if (OnStartTutorial != null) OnStartTutorial();
+                    Close();
+                });
+
+            // 底部原来还有一行快捷键提示和版本号 —— 玩家说"压在亮背景上根本看不见，也没必要"，
+            // 撤掉。快捷键在设置里能查，版本号进游戏后没有信息价值。
+
+            // 版本号：右下角一小条。玩家之前说"压在亮背景上根本看不见"，所以垫半透明底再写。
+            // 为什么又要它：没有版本号就分不清朋友跑的是哪个包（日志、回放、报错都对不上）。
+            var verBg = new GameObject("VersionPill", typeof(RectTransform), typeof(Image));
+            verBg.transform.SetParent(root, false);
+            var vrt = verBg.GetComponent<RectTransform>();
+            vrt.anchorMin = new Vector2(1f, 0f);
+            vrt.anchorMax = new Vector2(1f, 0f);
+            vrt.pivot = new Vector2(1f, 0f);
+            vrt.anchoredPosition = new Vector2(-18f, 16f);
+            vrt.sizeDelta = new Vector2(260f, 30f);
+
+            var vimg = verBg.GetComponent<Image>();
+            vimg.sprite = HudUI.RoundedSprite;
+            vimg.type = Image.Type.Sliced;
+            vimg.color = new Color(0f, 0f, 0f, 0.45f);
+            vimg.raycastTarget = false;
+
+            var ver = MakeText(verBg.transform, VersionInfo.Text, 15, Vector2.zero, new Vector2(244f, 26f), font);
+            ver.gameObject.name = "Version";
+            ver.color = new Color(0.88f, 0.88f, 0.84f, 0.95f);
+
+            IsOpen = true;
+            RefreshSummary();
+            Fit();
+        }
+
+        private void Update()
+        {
+            if (_lastWidth != Screen.width || _lastHeight != Screen.height) Fit();
+
+            if (!IsOpen || _fading) return;
+
+            // 设置面板可能改了地图/规模/难度：每 0.25 秒刷一次摘要，够快又不浪费
+            _summaryTimer -= Time.unscaledDeltaTime;
+            if (_summaryTimer <= 0f)
+            {
+                _summaryTimer = 0.25f;
+                RefreshSummary();
+            }
+        }
+
+        /// <summary>把"这一局会怎么开"写清楚：地图 / 规模 / 难度 / 尺寸。</summary>
+        private void RefreshSummary()
+        {
+            if (_summary == null) return;
+
+            // 地图名可能来自"内置图"或"编辑器存档"，统一由 SettingsPanel 决定
+            string map = SettingsPanel.CurrentMapName();
+            string[] diff = { "简单", "普通", "困难" };
+            string mode = GameSettings.ModeName;
+            string scale = "×" + GameSettings.ResourceScale.ToString("0.#") + " 起始资源";
+
+            // 自定义图有自己的尺寸，这一栏就别再显示地图尺寸设置，免得自相矛盾
+            bool custom = GameSettings.MapPreset >= MapLibrary.Count;
+            string size = custom ? "" : "   ·   " + GameSettings.MapSizeValue + "×" + GameSettings.MapSizeValue;
+
+            string text = "本局：" + map + "   ·   " + mode
+                          + "   ·   敌方 AI " + diff[Mathf.Clamp(GameSettings.AiDifficulty, 0, 2)]
+                          + size
+                          + "   ·   " + scale;
+
+            if (_summary.text != text) _summary.text = text;
+        }
+
+        private void LateUpdate()
+        {
+            if (!_fading) return;
+
+            _fadeTime += Time.unscaledDeltaTime;
+            _group.alpha = Mathf.Clamp01(1f - _fadeTime / 0.35f);
+            if (_fadeTime >= 0.35f)
+            {
+                _fading = false;
+                IsOpen = false;
+                // 只关掉启动页这块 Canvas，不能关 gameObject ——
+                // 这个组件和 BattleBootstrap 挂在同一个对象上，关掉它整个游戏就停了
+                if (_canvasGo != null) _canvasGo.SetActive(false);
+            }
+        }
+
+        public void Close()
+        {
+            if (!IsOpen || _fading) return;
+            _fading = true;
+            _fadeTime = 0f;
+        }
+
+        /// <summary>从游戏里"返回主菜单"：重新显示启动页（淡入、刷新摘要）。</summary>
+        public void Open()
+        {
+            if (_canvasGo == null) return;
+
+            _fading = false;
+            _fadeTime = 0f;
+            if (_group != null) _group.alpha = 1f;
+
+            IsOpen = true;
+            _canvasGo.SetActive(true);
+            _canvasGo.transform.SetAsLastSibling();
+            RefreshSummary();
+            Fit();
+        }
+
+        /// <summary>
+        /// 背景美术：**等比铺满整屏**（cover），裁右边、保留左边的主体。
+        ///
+        /// 中途试过"横幅"（不铺满，只占中间一条），结果 Init 时画布尺寸还没算出来，
+        /// sizeDelta 被算成 0，整张图直接不显示 —— 玩家看到的就是一片黑。已撤回。
+        ///
+        /// 清晰度不从布局上解决：素材只有 1280×555，铺满 2560 宽必然要放大。
+        /// 所以资源本身换成了 2048 宽（`empire.jpg`，Lanczos 放大 + 轻锐化），
+        /// 这里只需要 1.25 倍放大，比原来的 2.9 倍清楚得多。
+        /// </summary>
+        private void Fit()
+        {
+            _lastWidth = Screen.width;
+            _lastHeight = Screen.height;
+            if (_art == null || _tex == null || _lastHeight <= 0) return;
+
+            // 回到"铺满"：四个锚点拉伸，不依赖父级尺寸算出来的具体数值
+            var rt = _art.rectTransform;
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+
+            float screenAspect = (float)_lastWidth / _lastHeight;
+            float imageAspect = (float)_tex.width / Mathf.Max(1, _tex.height);
+
+            if (imageAspect > screenAspect)
+            {
+                // 图比屏幕宽：横向裁。**裁右边、保留左边** —— 主体（骑士、旗帜、城门）在左侧。
+                float w = screenAspect / imageAspect;
+                _art.uvRect = new Rect(0f, 0f, w, 1f);
+            }
+            else
+            {
+                float h = imageAspect / screenAspect;
+                _art.uvRect = new Rect(0f, (1f - h) * 0.5f, 1f, h);
+            }
+        }
+
+        // ---------------- 小工具 ----------------
+
+        private static void MakeRule(Transform parent, Vector2 pos, float width)
+        {
+            var go = new GameObject("Rule", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = new Vector2(width, 2f);
+
+            var img = go.GetComponent<Image>();
+            img.color = new Color(0.78f, 0.66f, 0.42f, 0.55f);
+            img.raycastTarget = false;
+        }
+
+        private static TextMeshProUGUI MakeText(Transform parent, string content, int size, Vector2 pos, Vector2 sizeDelta,
+                                     Font font)
+        {
+            var go = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = sizeDelta;
+
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = content;
+            t.alignment = TextAlignmentOptions.Center;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
+
+            var shadow = go.GetComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            shadow.effectDistance = new Vector2(2f, -2f);
+
+            return t;
+        }
+
+        private static void MakeButton(Transform parent, string label, Vector2 pos, Vector2 size, Font font,
+                                       Color color, int fontSize, Action onClick)
+        {
+            var go = new GameObject("Btn." + label, typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            var img = go.GetComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = color;
+            img.raycastTarget = true;
+
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = img;
+
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.35f, 1.35f, 1.40f, 1f);
+            colors.pressedColor = new Color(1.6f, 1.6f, 1.7f, 1f);
+            colors.fadeDuration = 0.06f;
+            btn.colors = colors;
+            btn.onClick.AddListener(() => onClick());
+
+            var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+            textGo.transform.SetParent(go.transform, false);
+            var trt = textGo.GetComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero;
+            trt.offsetMax = Vector2.zero;
+
+            var t = textGo.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = fontSize;
+            t.text = label;
+            t.alignment = TextAlignmentOptions.Center;
+            t.color = new Color(0.95f, 0.93f, 0.86f);
+            t.raycastTarget = false;
+        }
+    }
+}

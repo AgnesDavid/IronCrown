@@ -1,0 +1,430 @@
+using System;
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 新手教程：在一局真正能打的 1v1 里，按步教五件事（选兵 → 采金 → 造房 → 出兵 → 进攻）。
+    ///
+    /// 为什么不做"独立教学关"：这游戏只有一套规则，独立关卡要另写一套关卡数据、
+    /// 另调一套 AI，还得再维护一条不进正式对局的代码路径。用真对局当教程，
+    /// 教完直接接着玩，一步不用切。
+    ///
+    /// 不锁操作：玩家想提前造兵营也不会被拦住，步骤只做"该干什么"的提示，
+    /// 条件满足就自动进下一步 —— 教程挡路比没教程更烦人。
+    /// </summary>
+    public sealed class Tutorial : MonoBehaviour
+    {
+        private GameObject _canvasGo;
+        private TextMeshProUGUI _stepText, _hintText;
+        private World _world;
+        private SelectionSystem _selection;
+        private RectTransform _root;
+        private Image _ring;
+        private Texture2D _ringTex;
+
+        private int _step;
+        private float _delay;
+        private bool _done;
+
+        /// <summary>走完全部步骤。</summary>
+        public Action OnFinish;
+        /// <summary>玩家点了「跳过」。</summary>
+        public Action OnSkip;
+
+        public bool IsOpen { get; private set; }
+
+        private sealed class Step
+        {
+            public string Title;
+            public string Hint;
+            public Func<World, bool> Done;
+        }
+
+        private readonly Step[] _steps =
+        {
+            new Step
+            {
+                Title = "先选一个农民",
+                Hint = "左键点一个自己人（脚下有绿圈），或者按 R 选中全部军队。",
+                Done = null,   // 选择状态不在 World 里，单独判
+            },
+            new Step
+            {
+                Title = "派他去采金",
+                Hint = "选中农民后，右键点金色的矿。钱是出兵的本钱。",
+                Done = w => AnyPeasantGathering(w),
+            },
+            new Step
+            {
+                Title = "造一座房屋",
+                Hint = "选农民，点底部「房屋」，再点城里空地。人口上限靠它涨。",
+                Done = w => w.CountBuildings(Team.Player, BuildingType.House) >= 1,
+            },
+            new Step
+            {
+                Title = "造兵营，出第一个兵",
+                Hint = "「兵营」建好后点它，再点底部「步兵」。",
+                Done = w => CountMilitary(w, Team.Player) >= 1,
+            },
+            new Step
+            {
+                Title = "推过去，拆掉他的主城",
+                Hint = "选中部队右键点敌方主城，或者直接按 G 全军进攻。",
+                Done = w => NearFoeCastle(w),
+            },
+        };
+
+        public void Init(Font font)
+        {
+            Build(font);
+            _canvasGo.SetActive(false);
+        }
+
+        private static bool AnyPeasantGathering(World w)
+        {
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team.Player || u.Type != UnitType.Peasant) continue;
+                if (u.State != UnitState.Gathering) continue;
+                if (w.GetEntity(u.TargetId) is ResNode) return true;
+            }
+            return false;
+        }
+
+        private static int CountMilitary(World w, Team team)
+        {
+            int n = 0;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (u.Alive && u.Team == team && u.IsMilitary) n++;
+            }
+            return n;
+        }
+
+        /// <summary>有部队摸到敌方主城 25 米内（不用真拆掉，教程不要求打赢）。</summary>
+        private static bool NearFoeCastle(World w)
+        {
+            Building castle = null;
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (!b.Alive || b.Type != BuildingType.Castle) continue;
+                if (w.IsFoe(Team.Player, b.Team)) { castle = b; break; }
+            }
+            if (castle == null) return w.GameOver;
+
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team.Player || !u.IsMilitary) continue;
+                if (u.DistTo(castle) < 25f) return true;
+            }
+            return false;
+        }
+
+        public void Begin(World world, SelectionSystem selection)
+        {
+            _world = world;
+            _selection = selection;
+            _step = 0;
+            _delay = 0.6f;
+            _done = false;
+            IsOpen = true;
+            if (_canvasGo != null)
+            {
+                _canvasGo.SetActive(true);
+                _canvasGo.transform.SetAsLastSibling();
+            }
+            Refresh();
+        }
+
+        public void Close()
+        {
+            IsOpen = false;
+            _world = null;
+            if (_canvasGo != null) _canvasGo.SetActive(false);
+        }
+
+        private void Update()
+        {
+            if (!IsOpen || _world == null) return;
+
+            // 高亮圈：每帧跟着当前步骤的目标走（镜头动了也要跟住）
+            UpdateRing();
+
+            // 玩家在中途输了/赢了：教程就地结束（不然提示会指着已经被拆掉的东西）
+            if (_world.GameOver) { Finish(); return; }
+
+            if (_delay > 0f) { _delay -= Time.unscaledDeltaTime; return; }
+
+            if (!StepDone(_step)) return;
+
+            _step++;
+            _delay = 1.0f;   // 让玩家看清"这一步完成了"，别一闪而过
+            if (_step >= _steps.Length) { Finish(); return; }
+            Refresh();
+        }
+
+        private bool StepDone(int index)
+        {
+            if (index < 0 || index >= _steps.Length) return false;
+            if (index == 0) return _selection != null && _selection.SelectedCount > 0;
+            return _steps[index].Done != null && _steps[index].Done(_world);
+        }
+
+        private void Finish()
+        {
+            if (_done) return;
+            _done = true;
+            Close();
+            if (OnFinish != null) OnFinish();
+        }
+
+        private void Refresh()
+        {
+            if (_stepText == null) return;
+            if (_step < 0 || _step >= _steps.Length) return;
+
+            _stepText.text = "第 " + (_step + 1) + " / " + _steps.Length + " 步　" + _steps[_step].Title;
+            _hintText.text = _steps[_step].Hint;
+            UpdateRing();
+        }
+
+        // ---------------- 高亮 ----------------
+
+        /// <summary>
+        /// 当前步骤该看哪里：一块地 / 一栋楼 / 一个矿。返回 null 就不画圈。
+        /// 教程不锁操作，所以"指给你看"比"拦住你"更重要 —— 玩家不知道往哪点才是真障碍。
+        /// </summary>
+        private bool StepTarget(out float wx, out float wz)
+        {
+            wx = 0f; wz = 0f;
+            if (_world == null) return false;
+
+            var castle = _world.NearestCastle(Team.Player, 0f, 0f);
+
+            switch (_step)
+            {
+                case 1:   // 采金：离自己主城最近的金矿
+                    {
+                        if (castle == null) return false;
+                        ResNode best = null;
+                        float bestD = float.MaxValue;
+                        for (int i = 0; i < _world.Nodes.Count; i++)
+                        {
+                            var n = _world.Nodes[i];
+                            if (!n.Alive || n.Kind != ResType.Gold) continue;
+                            float d = n.DistTo(castle);
+                            if (d >= bestD) continue;
+                            bestD = d;
+                            best = n;
+                        }
+                        if (best == null) return false;
+                        wx = best.X; wz = best.Z;
+                        return true;
+                    }
+
+                case 3:   // 出兵：自己的兵营（还没造就先指主城）
+                    {
+                        Building barracks = _world.NearestBuilding(Team.Player, BuildingType.Barracks, 0f, 0f);
+                        var b = barracks != null ? barracks : castle;
+                        if (b == null) return false;
+                        wx = b.X; wz = b.Z;
+                        return true;
+                    }
+
+                case 4:   // 进攻：敌方主城
+                    {
+                        for (int i = 0; i < _world.Buildings.Count; i++)
+                        {
+                            var b = _world.Buildings[i];
+                            if (!b.Alive || b.Type != BuildingType.Castle) continue;
+                            if (!_world.IsFoe(Team.Player, b.Team)) continue;
+                            wx = b.X; wz = b.Z;
+                            return true;
+                        }
+                        return false;
+                    }
+
+                default:  // 选农民 / 造房屋：自己的主城
+                    {
+                        if (castle == null) return false;
+                        wx = castle.X; wz = castle.Z;
+                        return true;
+                    }
+            }
+        }
+
+        private void UpdateRing()
+        {
+            if (_ring == null) return;
+
+            float wx, wz;
+            var cam = Camera.main;
+            if (!IsOpen || cam == null || !StepTarget(out wx, out wz))
+            {
+                if (_ring.gameObject.activeSelf) _ring.gameObject.SetActive(false);
+                return;
+            }
+
+            Vector3 sp = cam.WorldToScreenPoint(new Vector3(wx, 0.4f, wz));
+            if (sp.z < 0f) { _ring.gameObject.SetActive(false); return; }
+
+            Vector2 local;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_root, sp, null, out local))
+            {
+                _ring.gameObject.SetActive(false);
+                return;
+            }
+
+            if (!_ring.gameObject.activeSelf) _ring.gameObject.SetActive(true);
+
+            // 呼吸感：大小 100→150、透明度 0.85→0.45
+            float t = Mathf.PingPong(Time.unscaledTime * 1.5f, 1f);
+            float size = 110f + 45f * t;
+            _ring.rectTransform.sizeDelta = new Vector2(size, size);
+            _ring.rectTransform.anchoredPosition = local;
+            _ring.color = new Color(1f, 0.86f, 0.42f, 0.85f - 0.35f * t);
+        }
+
+        /// <summary>画一个"圆环"贴图（代码生成，不依赖素材）。</summary>
+        private static Texture2D MakeRingTexture(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            float c = (size - 1) * 0.5f;
+            float outer = size * 0.48f;
+            float inner = size * 0.36f;
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x - c;
+                    float dy = y - c;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01((outer - r) / 2.5f) * Mathf.Clamp01((r - inner) / 2.5f);
+                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                }
+            }
+            tex.Apply();
+            return tex;
+        }
+
+        // ---------------- 界面 ----------------
+
+        private void Build(Font font)
+        {
+            _canvasGo = new GameObject("TutorialCanvas", typeof(RectTransform));
+            _canvasGo.transform.SetParent(transform, false);
+
+            var canvas = _canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 130;   // 压住 HUD(10)；教程只在对局中显示，启动页早就关了
+
+            var scaler = _canvasGo.AddComponent<CanvasScaler>();
+            HudUI.ConfigureScaler(scaler);
+            _canvasGo.AddComponent<GraphicRaycaster>();
+
+            var root = _canvasGo.GetComponent<RectTransform>();
+            _root = root;
+
+            // 高亮圈：贴图用代码生成（不依赖任何素材），一个圆环
+            _ringTex = MakeRingTexture(64);
+            var ringGo = new GameObject("Ring", typeof(RectTransform), typeof(Image));
+            ringGo.transform.SetParent(root, false);
+            _ring = ringGo.GetComponent<Image>();
+            _ring.sprite = Sprite.Create(_ringTex, new Rect(0f, 0f, _ringTex.width, _ringTex.height),
+                new Vector2(0.5f, 0.5f));
+            _ring.raycastTarget = false;
+            _ring.rectTransform.sizeDelta = new Vector2(120f, 120f);
+            ringGo.SetActive(false);
+
+            // 顶部居中、缩在顶栏下面：不挡命令条、不挡小地图
+            var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
+            panel.transform.SetParent(root, false);
+            var prt = panel.GetComponent<RectTransform>();
+            prt.anchorMin = new Vector2(0.5f, 1f);
+            prt.anchorMax = new Vector2(0.5f, 1f);
+            prt.pivot = new Vector2(0.5f, 1f);
+            prt.anchoredPosition = new Vector2(0f, -100f);
+            prt.sizeDelta = new Vector2(820f, 86f);
+
+            var img = panel.GetComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = new Color(0.07f, 0.09f, 0.13f, 0.94f);
+            img.raycastTarget = false;
+
+            _stepText = MakeText(panel.transform, "", 22, new Vector2(0f, 18f), new Vector2(760f, 30f));
+            _stepText.fontStyle = FontStyles.Bold;
+            _stepText.color = new Color(0.99f, 0.94f, 0.78f);
+
+            _hintText = MakeText(panel.transform, "", 17, new Vector2(0f, -16f), new Vector2(760f, 26f));
+            _hintText.color = new Color(0.80f, 0.85f, 0.92f);
+
+            // 「跳过」贴在右边，别挡住正文
+            var skip = new GameObject("Btn.跳过", typeof(RectTransform), typeof(Image), typeof(Button));
+            skip.transform.SetParent(panel.transform, false);
+            var srt = skip.GetComponent<RectTransform>();
+            srt.anchorMin = new Vector2(1f, 1f);
+            srt.anchorMax = new Vector2(1f, 1f);
+            srt.pivot = new Vector2(1f, 1f);
+            srt.anchoredPosition = new Vector2(-10f, -10f);
+            srt.sizeDelta = new Vector2(76f, 30f);
+
+            var simg = skip.GetComponent<Image>();
+            simg.sprite = HudUI.RoundedSprite;
+            simg.type = Image.Type.Sliced;
+            simg.color = new Color(0.22f, 0.20f, 0.22f, 0.95f);
+            simg.raycastTarget = true;
+
+            var btn = skip.GetComponent<Button>();
+            btn.targetGraphic = simg;
+            btn.onClick.AddListener(() =>
+            {
+                Close();
+                if (OnSkip != null) OnSkip();
+            });
+
+            var label = MakeText(skip.transform, "跳过", 16, Vector2.zero, new Vector2(76f, 30f));
+            label.color = new Color(0.90f, 0.88f, 0.84f);
+
+            _canvasGo.SetActive(false);
+        }
+
+        private static TextMeshProUGUI MakeText(Transform parent, string content, int size, Vector2 pos, Vector2 sizeDelta)
+        {
+            var go = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = sizeDelta;
+
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = content;
+            t.alignment = TextAlignmentOptions.Center;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false;
+            t.overflowMode = TextOverflowModes.Overflow;
+
+            var sh = go.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            sh.effectDistance = new Vector2(1f, -1f);
+
+            return t;
+        }
+    }
+}

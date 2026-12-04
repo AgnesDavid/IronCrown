@@ -1,0 +1,419 @@
+using System.Collections.Generic;
+using IronCrown.Sim;
+using UnityEngine;
+using UnityEngine.EventSystems;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 框选与指令。
+    /// 左键拖拽 = 框选农民/军队；左键单击 = 选最近单位；Shift = 加选。
+    /// 右键 = 对目标下命令：敌人 → 攻击，矿/树 → 采集，空地 → 移动。
+    /// 放置模式（HUD 点"兵营/房屋"进入）下，左键点地 = 放建筑，右键 = 取消。
+    /// </summary>
+    public sealed class SelectionSystem : MonoBehaviour
+    {
+        public Camera Cam;
+        public World World;
+
+        /// <summary>
+        /// 锁定指令输入。回放时置 true：地还是那张地、兵还是那些兵，但右键/放置都不生效。
+        /// 选择、框选、点建筑看信息仍然照旧 —— 看录像时想点开一个兵看看是合理的。
+        /// </summary>
+        public bool Locked;
+
+        private readonly List<int> _selected = new List<int>(256);
+        private readonly HashSet<int> _selSet = new HashSet<int>();
+
+        private Vector3 _dragStart;
+        private bool _dragging;
+
+        private BuildingType _placeType;
+        private bool _placing;
+
+        private Texture2D _white;
+        private Plane _ground = new Plane(Vector3.up, Vector3.zero);
+
+        public int SelectedCount { get { return _selected.Count; } }
+        public bool IsSelected(int id) { return _selSet.Contains(id); }
+        public bool IsPlacing { get { return _placing; } }
+
+        /// <summary>当前选中的己方建筑（用于升级面板），-1 表示没有。</summary>
+        public int SelectedBuildingId = -1;
+
+        public void Init(Camera cam, World world)
+        {
+            Cam = cam;
+            World = world;
+            _selected.Clear();
+            _selSet.Clear();
+            if (_white == null)
+            {
+                _white = new Texture2D(1, 1);
+                _white.SetPixel(0, 0, Color.white);
+                _white.Apply();
+            }
+        }
+
+        public void BeginPlace(BuildingType type)
+        {
+            _placeType = type;
+            _placing = true;
+        }
+
+        // ---------------- 快捷选中 ----------------
+
+        /// <summary>选中所有己方作战单位（不含农民）。</summary>
+        public void SelectAllMilitary()
+        {
+            SelectMilitary(false);
+        }
+
+        /// <summary>选中当前屏幕内能看到的己方作战单位。</summary>
+        public void SelectMilitaryOnScreen()
+        {
+            SelectMilitary(true);
+        }
+
+        private void SelectMilitary(bool onScreenOnly)
+        {
+            if (World == null) return;
+
+            _selected.Clear();
+            _selSet.Clear();
+            SelectedBuildingId = -1;
+
+            for (int i = 0; i < World.Units.Count; i++)
+            {
+                var u = World.Units[i];
+                if (!u.Alive || u.Team != Team.Player || !u.IsMilitary) continue;
+                if (onScreenOnly && !IsOnScreen(u.X, u.Z)) continue;
+                _selected.Add(u.Id);
+                _selSet.Add(u.Id);
+            }
+        }
+
+        private bool IsOnScreen(float x, float z)
+        {
+            if (Cam == null) return false;
+            Vector3 sp = Cam.WorldToScreenPoint(new Vector3(x, 0f, z));
+            return sp.z > 0f
+                   && sp.x >= 0f && sp.x <= Screen.width
+                   && sp.y >= 0f && sp.y <= Screen.height;
+        }
+
+        private void Update()
+        {
+            if (Cam == null || World == null) return;
+
+            if (Input.GetKeyDown(KeyBindings.Get(GameAction.Cancel))) { _placing = false; }
+
+            for (int i = 0; i < 9; i++)
+            {
+                if (!Input.GetKeyDown(KeyCode.Alpha1 + i)) continue;
+                bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+                if (ctrl) SaveGroup(i);
+                else RecallGroup(i);
+            }
+
+            // 指针在 UI 上时不要动世界：否则点"步兵"会同时触发一次框选/取消选择，
+            // 看起来就像按钮"又生效又没生效"。
+            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+
+            if (Input.GetMouseButtonDown(0) && !overUi)
+            {
+                _dragStart = Input.mousePosition;
+                _dragging = true;
+            }
+
+            if (Input.GetMouseButtonUp(0) && _dragging)
+            {
+                _dragging = false;
+                if (_placing) { TryPlace(Input.mousePosition); }
+                else ApplyDrag(_dragStart, Input.mousePosition);
+            }
+
+            if (Input.GetMouseButtonDown(1) && !overUi)
+            {
+                if (_placing) { _placing = false; return; }
+                IssueCommand();
+            }
+        }
+
+        // ---------------- 选择 ----------------
+
+        private void ApplyDrag(Vector3 from, Vector3 to)
+        {
+            SelectedBuildingId = -1;
+            bool additive = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            if (!additive) { _selected.Clear(); _selSet.Clear(); }
+
+            float w = Mathf.Abs(to.x - from.x);
+            float h = Mathf.Abs(to.y - from.y);
+
+            if (w < 6f && h < 6f)
+            {
+                Vector3 p;
+                if (!TryGroundPoint(to, out p)) return;
+
+                // 先看是不是点了自己的建筑 → 进入建筑面板
+                var hit = PickEntity(p);
+                var b = hit as Building;
+                if (b != null && b.Team == Team.Player)
+                {
+                    SelectedBuildingId = b.Id;
+                    _selected.Clear();
+                    _selSet.Clear();
+                    return;
+                }
+
+                SelectedBuildingId = -1;
+
+                int bestId = -1;
+                float bestDist = 1.5f;
+                for (int i = 0; i < World.Units.Count; i++)
+                {
+                    var u = World.Units[i];
+                    if (!u.Alive || u.Team != Team.Player) continue;
+                    float d = Vector2.Distance(new Vector2(u.X, u.Z), new Vector2(p.x, p.z));
+                    if (d < bestDist) { bestDist = d; bestId = u.Id; }
+                }
+                if (bestId >= 0) Add(bestId);
+                return;
+            }
+
+            Rect rect = Rect.MinMaxRect(
+                Mathf.Min(from.x, to.x), Mathf.Min(from.y, to.y),
+                Mathf.Max(from.x, to.x), Mathf.Max(from.y, to.y));
+
+            for (int i = 0; i < World.Units.Count; i++)
+            {
+                var u = World.Units[i];
+                if (!u.Alive || u.Team != Team.Player) continue;
+                Vector3 sp = Cam.WorldToScreenPoint(new Vector3(u.X, 0.9f, u.Z));
+                if (sp.z < 0f) continue;
+                if (rect.Contains(new Vector2(sp.x, sp.y))) Add(u.Id);
+            }
+        }
+
+        private void Add(int id)
+        {
+            if (_selSet.Add(id)) _selected.Add(id);
+        }
+
+        // ---------------- 指令 ----------------
+
+        private void IssueCommand()
+        {
+            if (Locked) return;   // 回放时不接受指令（世界还在动，但那是录像在动）
+            if (_selected.Count == 0) return;
+            Vector3 p;
+            if (!TryGroundPoint(Input.mousePosition, out p)) return;
+
+            Entity target = PickEntity(p);
+
+            var node = target as ResNode;
+            if (node != null)
+            {
+                World.CommandGather(_selected, node.Id);
+                return;
+            }
+
+            // 点自己的农场 = 派农民去打工（以前农场只能被动产粮，派人也去不了）
+            var farm = target as Building;
+            if (farm != null && farm.Team == Team.Player && farm.Type == BuildingType.Farm)
+            {
+                World.CommandGather(_selected, farm.Id);
+                return;
+            }
+
+            // 点自己没盖完的建筑 = 派农民继续施工（否则右键只会变成"走过去"）
+            var ownBuilding = target as Building;
+            if (ownBuilding != null && ownBuilding.Team == Team.Player && !ownBuilding.Complete)
+            {
+                if (World.CommandResumeBuild(_selected, ownBuilding.Id)) return;
+            }
+
+            if (target != null && target.Team != Team.Player)
+            {
+                World.CommandAttack(_selected, target.Id);
+                return;
+            }
+
+            World.CommandMove(_selected, p.x, p.z);
+        }
+
+        // ---------------- 编队（Ctrl+数字 记录，数字 调出） ----------------
+
+        private readonly List<int>[] _groups = new List<int>[9];
+
+        private void SaveGroup(int index)
+        {
+            if (_groups[index] == null) _groups[index] = new List<int>(64);
+            _groups[index].Clear();
+            for (int i = 0; i < _selected.Count; i++) _groups[index].Add(_selected[i]);
+        }
+
+        private void RecallGroup(int index)
+        {
+            var g = _groups[index];
+            if (g == null || g.Count == 0) return;
+
+            _selected.Clear();
+            _selSet.Clear();
+
+            for (int i = 0; i < g.Count; i++)
+            {
+                var u = World.GetEntity(g[i]) as Unit;
+                if (u == null || !u.Alive || u.Team != Team.Player) continue;
+                Add(u.Id);
+            }
+        }
+
+        private Entity PickEntity(Vector3 world)
+        {
+            Entity best = null;
+            float bestScore = float.MaxValue;
+
+            for (int i = 0; i < World.Nodes.Count; i++)
+            {
+                var n = World.Nodes[i];
+                if (!n.Alive) continue;
+                float d = Vector2.Distance(new Vector2(n.X, n.Z), new Vector2(world.x, world.z)) - n.Radius;
+                if (d < 0.8f && d < bestScore) { bestScore = d; best = n; }
+            }
+
+            for (int i = 0; i < World.Buildings.Count; i++)
+            {
+                var b = World.Buildings[i];
+                if (!b.Alive) continue;
+                float d = Vector2.Distance(new Vector2(b.X, b.Z), new Vector2(world.x, world.z)) - b.Radius;
+                if (d < 0.8f && d < bestScore) { bestScore = d; best = b; }
+            }
+
+            for (int i = 0; i < World.Units.Count; i++)
+            {
+                var u = World.Units[i];
+                // 队友也不能当成攻击目标（2v2/3v3）
+                if (!u.Alive || World.IsAlly(Team.Player, u.Team)) continue;
+                float d = Vector2.Distance(new Vector2(u.X, u.Z), new Vector2(world.x, world.z)) - u.Radius;
+                if (d < 0.6f && d < bestScore) { bestScore = d; best = u; }
+            }
+
+            return best;
+        }
+
+        /// <summary>
+        /// 放置模式下，鼠标当前指向的格子和"能不能放"。
+        /// 预览高亮用这个，和真正落地用的是同一个 CanPlaceBuilding，不会出现"显示绿但点不动"。
+        /// </summary>
+        public bool TryGetPlacePreview(out BuildingType type, out int gx, out int gy, out bool valid)
+        {
+            type = _placeType;
+            gx = 0;
+            gy = 0;
+            valid = false;
+
+            if (!_placing || World == null || Cam == null) return false;
+
+            Vector3 p;
+            if (!TryGroundPoint(Input.mousePosition, out p)) return false;
+
+            World.Map.WorldToCell(p.x, p.z, out gx, out gy);
+            valid = World.CanPlaceBuilding(Team.Player, _placeType, gx, gy);
+            return true;
+        }
+
+        /// <summary>把当前选中的 id 拷出去（小地图右键下令用）。</summary>
+        public void CopySelected(List<int> into)
+        {
+            if (into == null) return;
+            into.Clear();
+            for (int i = 0; i < _selected.Count; i++) into.Add(_selected[i]);
+        }
+
+        /// <summary>统计当前选中的各类单位数量（下标 = (int)UnitType）。</summary>
+        public void CountSelectedUnits(int[] counts)
+        {
+            if (counts == null) return;
+            for (int i = 0; i < counts.Length; i++) counts[i] = 0;
+
+            for (int i = 0; i < _selected.Count; i++)
+            {
+                var u = World.GetEntity(_selected[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+                int k = (int)u.Type;
+                if (k >= 0 && k < counts.Length) counts[k]++;
+            }
+        }
+
+        private void TryPlace(Vector3 screen)
+        {
+            if (Locked) { _placing = false; return; }
+            Vector3 p;
+            if (!TryGroundPoint(screen, out p)) { _placing = false; return; }
+
+            int gx, gy;
+            World.Map.WorldToCell(p.x, p.z, out gx, out gy);
+
+            int peasantId = -1;
+            for (int i = 0; i < _selected.Count && peasantId < 0; i++)
+            {
+                var u = World.GetEntity(_selected[i]) as Unit;
+                if (u != null && u.Alive && u.Type == UnitType.Peasant) peasantId = u.Id;
+            }
+            if (peasantId < 0)
+            {
+                for (int i = 0; i < World.Units.Count; i++)
+                {
+                    var u = World.Units[i];
+                    if (u.Alive && u.Team == Team.Player && u.Type == UnitType.Peasant) { peasantId = u.Id; break; }
+                }
+            }
+
+            if (peasantId >= 0) World.CommandBuild(peasantId, _placeType, gx, gy);
+
+            // 城墙要保持放置模式：一段一段连着画才顺手；其他建筑放完就退出
+            if (_placeType != BuildingType.Wall) _placing = false;
+        }
+
+        private bool TryGroundPoint(Vector3 screenPos, out Vector3 world)
+        {
+            world = Vector3.zero;
+            Ray ray = Cam.ScreenPointToRay(screenPos);
+            float enter;
+            if (!_ground.Raycast(ray, out enter)) return false;
+            world = ray.GetPoint(enter);
+            return true;
+        }
+
+        private void OnGUI()
+        {
+            if (_dragging)
+            {
+                Vector3 from = _dragStart;
+                Vector3 to = Input.mousePosition;
+                if (Mathf.Abs(to.x - from.x) >= 6f || Mathf.Abs(to.y - from.y) >= 6f)
+                {
+                    float x = Mathf.Min(from.x, to.x);
+                    float y = Screen.height - Mathf.Max(from.y, to.y);
+                    float w = Mathf.Abs(to.x - from.x);
+                    float h = Mathf.Abs(to.y - from.y);
+
+                    var old = GUI.color;
+                    GUI.color = new Color(0.35f, 1f, 0.55f, 0.15f);
+                    GUI.DrawTexture(new Rect(x, y, w, h), _white);
+                    GUI.color = new Color(0.35f, 1f, 0.55f, 0.8f);
+                    GUI.DrawTexture(new Rect(x, y, w, 1f), _white);
+                    GUI.DrawTexture(new Rect(x, y + h - 1f, w, 1f), _white);
+                    GUI.DrawTexture(new Rect(x, y, 1f, h), _white);
+                    GUI.DrawTexture(new Rect(x + w - 1f, y, 1f, h), _white);
+                    GUI.color = old;
+                }
+            }
+
+            // 放置模式的提示文字由 HudUI 用 UGUI 画，这里只留框选矩形
+
+        }
+    }
+}

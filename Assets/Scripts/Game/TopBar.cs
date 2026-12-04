@@ -1,0 +1,288 @@
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 顶栏（结构在 `Assets/Resources/UI/TopBar.prefab`，由 `TopBarPrefabBuilder` 生成）。
+    ///
+    /// 里面只有**结构**：一条半透明底条 + 一条 1px 亮边 + 五个资源格 + 时钟 + 右上角五个按钮。
+    /// 数字、颜色、按钮回调全部由 `HudUI` 在运行时填 —— 和参数面板/选中面板同一套分工。
+    ///
+    /// 为什么先搬它：这是这几轮改得最多的一块（加倍速下拉、加全军进攻、改资源文字格式），
+    /// 每次都要改 `HudUI.cs` 再等一次批处理编译。搬成 Prefab 后，间距和配色在编辑器里拖就行。
+    /// 名字必须保持：`TopBar` / `Chip.金` / `Top.暂停` …（`UiLayoutCheck` 按名字量布局）。
+    /// </summary>
+    public static class TopBar
+    {
+        public const string PrefabPath = "UI/TopBar";
+        public const string RootName = "TopBar";
+
+        public const float BarHeight = 62f;
+        private const float ChipW = 108f;
+        private const float ChipPitch = 112f;
+        private const float ButtonH = 44f;
+        private const float ButtonW = 104f;
+
+        // 资源格：字、颜色、是否显示收入
+        private static readonly string[] Glyphs = { "金", "木", "食", "石", "人" };
+        private static readonly string[] Hex = { "F5D65A", "7FD0A0", "E8A05C", "C6CBD6", "8CC4FF" };
+        private static readonly bool[] ShowIncome = { true, true, true, true, false };
+
+        // 右上角按钮：名字、显示字、距右边距
+        private static readonly string[] ButtonNames = { "暂停", "速度", "退出", "设置", "AI情报" };
+        private static readonly string[] ButtonLabels = { "暂停", "×1", "退出", "设置", "AI 情报" };
+        private static readonly float[] ButtonX = { -26f, -140f, -254f, -368f, -482f };
+
+        private static readonly Color Ink = new Color(0.90f, 0.93f, 0.98f, 1f);
+        private static readonly Color InkDim = new Color(0.60f, 0.67f, 0.78f, 1f);
+
+        public sealed class View
+        {
+            public GameObject Root;
+            public readonly TextMeshProUGUI[] Amount = new TextMeshProUGUI[5];
+            public readonly TextMeshProUGUI[] Income = new TextMeshProUGUI[5];
+            public readonly string[] LabelHtml = new string[5];
+            public TextMeshProUGUI Clock;
+            public TextMeshProUGUI Pause;
+            public TextMeshProUGUI Speed;
+            public RectTransform SpeedButton;
+            public Button PauseButton, QuitButton, SettingsButton, AiButton;
+        }
+
+        public static View Create(Transform canvas, Font font)
+        {
+            var prefab = Resources.Load<GameObject>(PrefabPath);
+            GameObject root;
+
+            if (prefab != null)
+            {
+                root = Object.Instantiate(prefab, canvas, false);
+                root.name = RootName;
+                LoadedFromPrefab = true;
+            }
+            else
+            {
+                root = new GameObject(RootName, typeof(RectTransform));
+                root.transform.SetParent(canvas, false);
+                BuildHierarchy(root.transform, font);
+                LoadedFromPrefab = false;
+            }
+
+            ApplyFont(root.transform, font);
+            return Bind(root);
+        }
+
+        public static bool LoadedFromPrefab { get; private set; }
+
+        /// <summary>只搭结构（编辑器生成 Prefab 也调这里）。font 传 null 时字体由运行时补。</summary>
+        public static void BuildHierarchy(Transform root, Font font)
+        {
+            var rt = (RectTransform)root;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.offsetMin = new Vector2(0f, -BarHeight);
+            rt.offsetMax = Vector2.zero;
+
+            var bg = root.gameObject.GetComponent<Image>();
+            if (bg == null) bg = root.gameObject.AddComponent<Image>();
+            bg.color = new Color(0.05f, 0.07f, 0.10f, 0.78f);
+            bg.raycastTarget = false;   // 顶条不能挡住下面的点击
+
+            // 底边 1px 亮线：没有它，深色条和深色草地会糊成一片
+            var edge = MakeNode(root, "TopEdge");
+            var ert = (RectTransform)edge.transform;
+            ert.anchorMin = new Vector2(0f, 0f);
+            ert.anchorMax = new Vector2(1f, 0f);
+            ert.pivot = new Vector2(0.5f, 0f);
+            ert.offsetMin = Vector2.zero;
+            ert.offsetMax = new Vector2(0f, 1f);
+            var eimg = edge.AddComponent<Image>();
+            eimg.color = new Color(0.55f, 0.68f, 0.85f, 0.32f);
+            eimg.raycastTarget = false;
+
+            // 资源格
+            float x = 12f;
+            for (int i = 0; i < Glyphs.Length; i++) x = BuildChip(root, i, x, font);
+
+            // 时钟
+            var clock = MakeText(root, "Clock", "", 15, TextAnchor.UpperLeft, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(x + 14f, -17f), new Vector2(150f, 24f));
+            clock.color = InkDim;
+
+            // 右上角按钮
+            for (int i = 0; i < ButtonNames.Length; i++)
+            {
+                BuildTopButton(root, "Top." + ButtonNames[i], ButtonLabels[i],
+                    new Vector2(ButtonX[i], -10f), font, i == 1);
+            }
+        }
+
+        private static float BuildChip(Transform root, int index, float x, Font font)
+        {
+            var go = MakeNode(root, "Chip." + Glyphs[index]);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(x, -6f);
+            rt.sizeDelta = new Vector2(ChipW, 46f);
+
+            var amount = MakeText(go.transform, "Amount", HtmlLabel(index), 20, TextAnchor.UpperLeft, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(0f, -1f), new Vector2(ChipW, 26f));
+            amount.fontStyle = FontStyles.Bold;
+            amount.color = Ink;
+
+            if (ShowIncome[index])
+            {
+                var inc = MakeText(go.transform, "Income", "", 11, TextAnchor.UpperLeft, font,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f),
+                    new Vector2(0f, -26f), new Vector2(ChipW, 16f));
+                inc.color = InkDim;
+            }
+
+            return x + ChipPitch;
+        }
+
+        private static void BuildTopButton(Transform root, string name, string label, Vector2 pos, Font font,
+                                           bool withArrow)
+        {
+            var go = MakeNode(root, name);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(1f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = new Vector2(ButtonW, ButtonH);
+
+            var img = go.AddComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = new Color(0.07f, 0.09f, 0.12f, 0.92f);
+            img.raycastTarget = true;
+
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = img;
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.35f, 1.35f, 1.42f, 1f);
+            colors.pressedColor = new Color(1.6f, 1.6f, 1.7f, 1f);
+            colors.fadeDuration = 0.06f;
+            btn.colors = colors;
+
+            var t = MakeText(go.transform, "Label", withArrow ? label + "  v" : label, 17,
+                TextAnchor.MiddleCenter, font, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            t.color = Ink;
+            Stretch(t.rectTransform);
+        }
+
+        private static View Bind(GameObject root)
+        {
+            var v = new View { Root = root };
+            var tr = root.transform;
+
+            for (int i = 0; i < Glyphs.Length; i++)
+            {
+                v.LabelHtml[i] = HtmlLabel(i);
+                var chip = FindDeep(tr, "Chip." + Glyphs[i]);
+                if (chip == null) continue;
+                v.Amount[i] = FindText(chip, "Amount");
+                v.Income[i] = FindText(chip, "Income");
+            }
+
+            v.Clock = FindText(tr, "Clock");
+
+            // 按钮上的文字是**按钮的子物体 "Label"**，不是按钮本身（按钮身上是 Image + Button）
+            var pauseT = FindDeep(tr, "Top.暂停");
+            v.Pause = pauseT != null ? FindText(pauseT, "Label") : null;
+            v.PauseButton = pauseT != null ? pauseT.GetComponent<Button>() : null;
+
+            var speedT = FindDeep(tr, "Top.速度");
+            v.Speed = speedT != null ? FindText(speedT, "Label") : null;
+            v.SpeedButton = speedT as RectTransform;
+
+            v.QuitButton = ButtonOf(tr, "Top.退出");
+            v.SettingsButton = ButtonOf(tr, "Top.设置");
+            v.AiButton = ButtonOf(tr, "Top.AI情报");
+            return v;
+        }
+
+        public static void ApplyFont(Transform root, Font font)
+        {
+            if (font == null) return;
+            var texts = root.GetComponentsInChildren<TextMeshProUGUI>(true);
+            for (int i = 0; i < texts.Length; i++) texts[i].font = UiFont.Asset;
+        }
+
+        // ---------------- 小工具 ----------------
+
+        private static string HtmlLabel(int index)
+        {
+            return "<color=#" + Hex[index] + ">" + Glyphs[index] + "</color> ";
+        }
+
+        private static Button ButtonOf(Transform root, string name)
+        {
+            var t = FindDeep(root, name);
+            return t != null ? t.GetComponent<Button>() : null;
+        }
+
+        private static TextMeshProUGUI FindText(Transform root, string name)
+        {
+            var t = FindDeep(root, name);
+            return t != null ? t.GetComponent<TextMeshProUGUI>() : null;
+        }
+
+        private static Transform FindDeep(Transform root, string name)
+        {
+            if (root.name == name) return root;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                var hit = FindDeep(root.GetChild(i), name);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        private static GameObject MakeNode(Transform parent, string name)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            return go;
+        }
+
+        private static void Stretch(RectTransform rt)
+        {
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+        }
+
+        private static TextMeshProUGUI MakeText(Transform parent, string name, string content, int size, TextAnchor anchor,
+                                     Font font, Vector2 anchorMin, Vector2 anchorMax, Vector2 pos, Vector2 sizeDelta)
+        {
+            var go = MakeNode(parent, name);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.pivot = new Vector2(anchorMin.x, anchorMax.y);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = sizeDelta;
+
+            var t = go.AddComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = content;
+            t.alignment = UiFont.Align(anchor);
+            t.richText = true;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
+            return t;
+        }
+    }
+}

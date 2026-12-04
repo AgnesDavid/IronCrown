@@ -1,0 +1,279 @@
+using System;
+using System.Collections.Generic;
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 回放列表：启动页点「回放」打开，列出最近几局录像，点一行就重看。
+    ///
+    /// 为什么单独一个面板而不是塞进设置里：录像会一直增加，属于"内容"不属于"配置"。
+    /// 层级 205：压住启动页(100)，比设置(200)高一点，关掉才回得到启动页。
+    /// </summary>
+    public sealed class ReplayPanel : MonoBehaviour
+    {
+        /// <summary>一页显示几行。再多就只保留最近这么多（文件本身留 60 份，见 <see cref="Replays.MaxFiles"/>）。</summary>
+        private const int Rows = 8;
+
+        private GameObject _canvasGo;
+        private readonly List<Replays.Entry> _entries = new List<Replays.Entry>();
+        private readonly Button[] _rowBtn = new Button[Rows];
+        private readonly Button[] _rowDel = new Button[Rows];
+        private readonly TextMeshProUGUI[] _rowText = new TextMeshProUGUI[Rows];
+        private TextMeshProUGUI _empty;
+        private TextMeshProUGUI _usage;
+
+        /// <summary>点某一行：参数是录像文件路径。由 BattleBootstrap 注入。</summary>
+        public Action<string> OnPlay;
+
+        public bool IsOpen { get; private set; }
+
+        public void Init(Font font)
+        {
+            Build();
+            SetOpen(false);
+        }
+
+        public void SetOpen(bool open)
+        {
+            IsOpen = open;
+            if (_canvasGo != null) _canvasGo.SetActive(open);
+            if (open)
+            {
+                Refresh();
+                if (_canvasGo != null) _canvasGo.transform.SetAsLastSibling();
+            }
+        }
+
+        private void Update()
+        {
+            if (!IsOpen) return;
+            if (Input.GetKeyDown(KeyCode.Escape)) SetOpen(false);
+        }
+
+        private void Refresh()
+        {
+            _entries.Clear();
+            _entries.AddRange(Replays.List(Rows));
+
+            for (int i = 0; i < Rows; i++)
+            {
+                bool has = i < _entries.Count;
+                if (_rowBtn[i] != null) _rowBtn[i].gameObject.SetActive(has);
+                if (_rowDel[i] != null) _rowDel[i].gameObject.SetActive(has);
+                if (!has) continue;
+
+                var e = _entries[i];
+                if (_rowText[i] != null)
+                {
+                    _rowText[i].text = e.When.ToString("MM-dd HH:mm") + "   ·   " + e.Title;
+                }
+            }
+
+            if (_empty != null) _empty.gameObject.SetActive(_entries.Count == 0);
+
+            if (_usage != null)
+            {
+                int n;
+                long bytes = Replays.Usage(out n);
+                _usage.text = n == 0
+                    ? "还没有录像 —— 打完一局就会出现在这里（可以在设置里关掉录制）"
+                    : "共 " + n + " 份 · " + (bytes < 1024 * 1024
+                        ? (bytes / 1024f).ToString("0.0") + " KB"
+                        : (bytes / (1024f * 1024f)).ToString("0.00") + " MB")
+                      + "　（最多留 " + Replays.MaxFiles + " 份，超了自动删最旧的）";
+            }
+        }
+
+        private void Play(int index)
+        {
+            if (index < 0 || index >= _entries.Count) return;
+            string path = _entries[index].Path;
+            SetOpen(false);
+            if (OnPlay != null) OnPlay(path);
+        }
+
+        private void Delete(int index)
+        {
+            if (index < 0 || index >= _entries.Count) return;
+            Replays.Delete(_entries[index].Path);
+            Refresh();
+        }
+
+        // ---------------- 建界面 ----------------
+
+        private void Build()
+        {
+            _canvasGo = new GameObject("ReplayCanvas", typeof(RectTransform));
+            _canvasGo.transform.SetParent(transform, false);
+
+            var canvas = _canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 205;
+
+            var scaler = _canvasGo.AddComponent<CanvasScaler>();
+            HudUI.ConfigureScaler(scaler);
+
+            _canvasGo.AddComponent<GraphicRaycaster>();
+            var root = _canvasGo.GetComponent<RectTransform>();
+
+            // 全屏遮罩：吃掉世界点击，也把启动页压暗
+            var dim = new GameObject("Dim", typeof(RectTransform), typeof(Image));
+            dim.transform.SetParent(root, false);
+            var dimRt = dim.GetComponent<RectTransform>();
+            dimRt.anchorMin = Vector2.zero;
+            dimRt.anchorMax = Vector2.one;
+            dimRt.offsetMin = Vector2.zero;
+            dimRt.offsetMax = Vector2.zero;
+            var dimImg = dim.GetComponent<Image>();
+            dimImg.color = new Color(0f, 0f, 0f, 0.66f);
+            dimImg.raycastTarget = true;
+
+            var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
+            panel.transform.SetParent(root, false);
+            var prt = panel.GetComponent<RectTransform>();
+            prt.anchorMin = new Vector2(0.5f, 0.5f);
+            prt.anchorMax = new Vector2(0.5f, 0.5f);
+            prt.pivot = new Vector2(0.5f, 0.5f);
+            prt.sizeDelta = new Vector2(980f, 680f);
+            var pimg = panel.GetComponent<Image>();
+            pimg.sprite = HudUI.RoundedSprite;
+            pimg.type = Image.Type.Sliced;
+            pimg.color = new Color(0.08f, 0.10f, 0.13f, 1f);
+            pimg.raycastTarget = true;
+
+            var title = MakeText(panel.transform, "回  放", 34, new Vector2(0f, 292f), new Vector2(600f, 48f));
+            title.fontStyle = FontStyles.Bold;
+            title.color = new Color(0.95f, 0.93f, 0.86f);
+
+            MakeText(panel.transform, "每局打完自动存一份（设置里可关）。点一行重看，右侧「删」删这一份。", 18,
+                     new Vector2(0f, 252f), new Vector2(860f, 30f))
+                .color = new Color(0.62f, 0.70f, 0.82f);
+
+            // 8 行：y 从 200 起，步长 56（行高 46 + 缝 10），最后一行到 -192，底部按钮在 -286
+            float y = 200f;
+            for (int i = 0; i < Rows; i++)
+            {
+                int index = i;
+
+                var row = MakeButton(panel.transform, "", new Vector2(-40f, y), new Vector2(820f, 46f),
+                    new Color(0.14f, 0.18f, 0.24f, 0.95f), 20, () => Play(index));
+                _rowBtn[i] = row;
+                _rowText[i] = LabelOf(row);
+
+                var del = MakeButton(panel.transform, "删", new Vector2(420f, y), new Vector2(70f, 46f),
+                    new Color(0.26f, 0.14f, 0.14f, 0.95f), 20, () => Delete(index));
+                LabelOf(del).alignment = TextAlignmentOptions.Center;
+                _rowDel[i] = del;
+
+                y -= 56f;
+            }
+
+            _empty = MakeText(panel.transform, "还没有录像 —— 打完一局就会出现在这里。", 22,
+                              new Vector2(0f, 20f), new Vector2(860f, 40f));
+            _empty.color = new Color(0.72f, 0.76f, 0.84f);
+
+            // 占用统计：玩家问过"回放会占多少空间"，那就直接把数字摆在脸上
+            _usage = MakeText(panel.transform, "", 16, new Vector2(0f, -240f), new Vector2(860f, 24f));
+            _usage.color = new Color(0.60f, 0.66f, 0.76f);
+
+            MakeButton(panel.transform, "清空", new Vector2(-110f, -290f), new Vector2(160f, 54f),
+                new Color(0.28f, 0.15f, 0.15f, 0.97f), 20, () =>
+                {
+                    Replays.DeleteAll();
+                    Refresh();
+                });
+
+            MakeButton(panel.transform, "关  闭", new Vector2(90f, -290f), new Vector2(180f, 54f),
+                new Color(0.16f, 0.20f, 0.27f, 0.97f), 22, () => SetOpen(false));
+        }
+
+        // ---------------- 小工具 ----------------
+
+        private static TextMeshProUGUI MakeText(Transform parent, string content, int size, Vector2 pos, Vector2 sizeDelta)
+        {
+            var go = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = sizeDelta;
+
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = content;
+            t.alignment = TextAlignmentOptions.Center;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
+
+            var shadow = go.GetComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            shadow.effectDistance = new Vector2(1f, -1f);
+
+            return t;
+        }
+
+        private static Button MakeButton(Transform parent, string label, Vector2 pos, Vector2 size,
+                                         Color color, int fontSize, Action onClick)
+        {
+            var go = new GameObject("Btn." + label, typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            var img = go.GetComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = color;
+            img.raycastTarget = true;
+
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = img;
+
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.35f, 1.40f, 1.50f, 1f);
+            colors.pressedColor = new Color(1.7f, 1.7f, 1.8f, 1f);
+            colors.fadeDuration = 0.06f;
+            btn.colors = colors;
+            if (onClick != null) btn.onClick.AddListener(() => onClick());
+
+            var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+            textGo.transform.SetParent(go.transform, false);
+            var trt = textGo.GetComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = new Vector2(16f, 0f);
+            trt.offsetMax = new Vector2(-16f, 0f);
+
+            var t = textGo.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = fontSize;
+            t.text = label;
+            t.alignment = TextAlignmentOptions.Left;
+            t.color = new Color(0.90f, 0.93f, 0.98f);
+            t.raycastTarget = false;
+            t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
+
+            return btn;
+        }
+
+        /// <summary>按钮里的那行字（改文案/对齐方式用）。</summary>
+        private static TextMeshProUGUI LabelOf(Button b)
+        {
+            return b == null ? null : b.GetComponentInChildren<TextMeshProUGUI>();
+        }
+    }
+}

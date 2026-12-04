@@ -1,0 +1,217 @@
+#if UNITY_EDITOR
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace IronCrown.EditorTools
+{
+    /// <summary>
+    /// 打包入口。放在 Assets/Editor 下，只参与编辑器编译。
+    ///
+    /// 这个工程没有场景资源（游戏靠 RuntimeInitializeOnLoadMethod 自启，进任何场景都能跑），
+    /// 但 BuildPipeline 至少要一个场景，所以这里顺手把空场景补出来。
+    ///
+    /// 命令行：
+    ///   Tuanjie.exe -batchmode -projectPath &lt;项目&gt; \
+    ///       -executeMethod IronCrown.EditorTools.BuildPlayer.BuildWindowsBatch -logFile build.log
+    /// </summary>
+    public static class BuildPlayer
+    {
+        private const string SceneFolder = "Assets/Scenes";
+        private const string ScenePath = "Assets/Scenes/Main.unity";
+        private const string OutputPath = "Build/IronCrown.exe";
+
+        [MenuItem("IronCrown/构建 Windows 版")]
+        public static void BuildWindows()
+        {
+            bool ok = TryBuild();
+            if (!ok) Debug.LogError("[IronCrown] 构建失败");
+        }
+
+        /// <summary>批处理入口：跑完直接退出，用退出码告诉外面的脚本成功还是失败。</summary>
+        public static void BuildWindowsBatch()
+        {
+            bool ok = TryBuild();
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
+        private static bool TryBuild()
+        {
+            EnsureScene();
+            EnsureRuntimeShaders();
+            string version = BumpVersion();
+
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = OutputPath,
+                target = BuildTarget.StandaloneWindows64,
+                options = BuildOptions.None,
+            };
+
+            var report = BuildPipeline.BuildPlayer(options);
+            var summary = report.summary;
+            Debug.Log(string.Format("[IronCrown] 构建 {0}：{1}，{2} 字节 → {3}",
+                summary.result, summary.totalErrors, summary.totalSize, summary.outputPath));
+
+            bool ok = summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded;
+            if (ok)
+            {
+                WriteManifest();
+                // 属性页的版本号要在**编辑器进程之外**补（见 Tools/Version.ps1 头部注释：
+                // 编辑器进程里对刚产出的 exe 调 UpdateResource 会返回 1359）。
+                Debug.Log("[IronCrown] 下一步记得跑 Tools\\Version.ps1 把版本写进 exe 属性页");
+            }
+            return ok;
+        }
+
+        // ---------------- 版本号 ----------------
+
+        /// <summary>
+        /// 每次打包把末段（build）+1，写回**引擎自己的版本字段** `PlayerSettings.bundleVersion`。
+        ///
+        /// 为什么不另存一个版本文件：引擎已经有这个字段了 —— exe 属性、`Application.version`、
+        /// 界面上的显示全读它，再存一份只会两边漂移（第一版就多写了个 `Tools/version.txt`，撤掉了）。
+        /// 为什么自增还是得脚本做：团结/Unity 只在 **Android** 上有 `AndroidBundleVersionCode`
+        /// 这种"构建号自增"的机制，Windows 平台没有对应项，`bundleVersion` 是个纯字符串。
+        /// </summary>
+        private static string BumpVersion()
+        {
+            string current = PlayerSettings.bundleVersion;
+            if (string.IsNullOrEmpty(current)) current = "0.9.0.0";
+
+            string[] parts = current.Split('.');
+            string semver = parts.Length >= 3
+                ? parts[0] + "." + parts[1] + "." + parts[2]
+                : "0.9.0";
+
+            int build = 0;
+            if (parts.Length >= 4) int.TryParse(parts[3], out build);
+
+            build++;
+            string full = semver + "." + build;
+            PlayerSettings.bundleVersion = full;
+            Debug.Log("[IronCrown] 本次打包版本：" + full + "（已写入 PlayerSettings.bundleVersion）");
+            return full;
+        }
+
+        // ---------------- 校验清单 ----------------
+
+        /// <summary>
+        /// 打包成功后给 Build/ 下所有文件写一份 SHA-256 清单。
+        /// 没有证书也能验"这个 exe 有没有被人动过" —— 签名解决的是"谁做的"，清单解决的是"还是不是那个文件"。
+        /// </summary>
+        private static void WriteManifest()
+        {
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(OutputPath);
+                if (!System.IO.Directory.Exists(dir)) return;
+
+                var files = System.IO.Directory.GetFiles(dir, "*", System.IO.SearchOption.AllDirectories);
+                System.Array.Sort(files, System.StringComparer.OrdinalIgnoreCase);
+
+                var sb = new System.Text.StringBuilder();
+                sb.Append("# IronCrown ").Append(PlayerSettings.bundleVersion)
+                  .Append("  ").Append(System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append('\n');
+
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        string name = System.IO.Path.GetFileName(files[i]);
+                        if (name == "SHA256SUMS.txt") continue;
+
+                        string hash;
+                        using (var fs = System.IO.File.OpenRead(files[i]))
+                            hash = System.BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+
+                        string rel = files[i].Substring(dir.Length).TrimStart('\\', '/');
+                        sb.Append(hash).Append("  ").Append(rel).Append('\n');
+                    }
+                }
+
+                string manifest = System.IO.Path.Combine(dir, "SHA256SUMS.txt");
+                System.IO.File.WriteAllText(manifest, sb.ToString());
+                Debug.Log("[IronCrown] 已写校验清单：" + manifest);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("[IronCrown] 写校验清单失败：" + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// 把运行时靠 Shader.Find 拿的着色器塞进"总是包含"列表。
+        ///
+        /// 不这么做的话：编辑器里 Shader.Find("Standard") 找得到，打包后就返回 null，
+        /// 代码退到 Sprites/Default —— 那个着色器不支持 GPU 实例化，
+        /// DrawMeshInstanced 会静默地什么都不画，于是"到处都是地形就是没有兵"。
+        /// </summary>
+        private static void EnsureRuntimeShaders()
+        {
+            string[] wanted = { "Standard", "IronCrown/Overlay", "IronCrown/Fog" };
+
+            var assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            if (assets == null || assets.Length == 0)
+            {
+                Debug.LogWarning("[IronCrown] 读不到 GraphicsSettings，跳过着色器包含检查");
+                return;
+            }
+
+            var so = new SerializedObject(assets[0]);
+            var list = so.FindProperty("m_AlwaysIncludedShaders");
+            if (list == null) return;
+
+            // 关键：Unity 打包时默认会剥掉"没被任何材质用到"的着色器变体，
+            // 而我们的材质是运行时 new 出来的，打包器看不见 —— 于是 INSTANCING_ON 变体被剥掉，
+            // Graphics.DrawMeshInstanced 在包里静默地什么都不画（编辑器里一切正常）。
+            // Keep All 就是关掉这个剥离。0=Strip Unused 1=Strip All 2=Keep All
+            var stripping = so.FindProperty("m_InstancingStripping");
+            if (stripping != null && stripping.intValue != 2)
+            {
+                stripping.intValue = 2;
+                Debug.Log("[IronCrown] 实例化变体：改为 Keep All（否则打包后实例化会静默失效）");
+            }
+
+            for (int w = 0; w < wanted.Length; w++)
+            {
+                var shader = Shader.Find(wanted[w]);
+                if (shader == null)
+                {
+                    Debug.LogWarning("[IronCrown] 找不到着色器：" + wanted[w]);
+                    continue;
+                }
+
+                bool present = false;
+                for (int i = 0; i < list.arraySize; i++)
+                {
+                    if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) { present = true; break; }
+                }
+                if (present) continue;
+
+                list.InsertArrayElementAtIndex(list.arraySize);
+                list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
+                Debug.Log("[IronCrown] 已加入总是包含着色器：" + wanted[w]);
+            }
+
+            so.ApplyModifiedProperties();
+            AssetDatabase.SaveAssets();
+        }
+
+        private static void EnsureScene()
+        {
+            if (!System.IO.Directory.Exists(SceneFolder)) System.IO.Directory.CreateDirectory(SceneFolder);
+
+            if (!System.IO.File.Exists(ScenePath))
+            {
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                EditorSceneManager.SaveScene(scene, ScenePath);
+                AssetDatabase.Refresh();
+            }
+
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+        }
+    }
+}
+#endif

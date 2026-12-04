@@ -1,0 +1,2822 @@
+using System;
+using System.Collections.Generic;
+
+namespace IronCrown.Sim
+{
+    public sealed class PlayerState
+    {
+        public Team Team;
+        public int Gold;
+        public int Wood;
+        public int Food;
+        public int Stone;
+        public float FoodFraction;
+        public int Pop;
+        public int PopCap;
+        /// <summary>每种单位的升级等级：0=基础，1、2 = 升过一次/两次。</summary>
+        public readonly int[] UnitLevel = new int[5];
+    }
+
+    /// <summary>
+    /// 一局游戏的全部状态与规则。纯 C#，不引用 UnityEngine。
+    /// 规则参考 FingerEmpire：农民采集 → 建兵营 → 出兵 → 拆主城判胜负；
+    /// AI 走"生产 → 发展 → 进攻"三阶段。
+    /// </summary>
+    public sealed class World
+    {
+        public readonly GridMap Map;
+
+        /// <summary>寻路唯一入口：连通域预判 → A* → LOS 拉直 → 缓存。</summary>
+        public readonly PathService Paths;
+
+        public readonly List<Unit> Units = new List<Unit>(256);
+        public readonly List<Building> Buildings = new List<Building>(64);
+        public readonly List<ResNode> Nodes = new List<ResNode>(64);
+
+        /// <summary>
+        /// 玩家槽位状态。固定 6 个（3v3 上限），前 <see cref="PlayerCount"/> 个才是本局参战的。
+        /// 用定长数组而不是 List：索引就是 (int)Team，热路径里不想走 List 的开销。
+        /// </summary>
+        public readonly PlayerState[] Players = new PlayerState[Teams.MaxSlots];
+
+        /// <summary>本局有几个玩家（2 = 1v1，4 = 2v2，6 = 3v3）。</summary>
+        public int PlayerCount = 2;
+
+        /// <summary>
+        /// 每个槽位属于哪一边（0 = 蓝方，1 = 红方）。原来是"Player 一定对 Enemy"，
+        /// 现在敌我靠这张表判断 —— `IsAlly` / `IsFoe` 是唯一入口，别再写 `a != b` 这种判断。
+        /// </summary>
+        public readonly int[] Alliance = new int[Teams.MaxSlots];
+
+        public bool IsActive(Team t)
+        {
+            int i = (int)t;
+            return i >= 0 && i < PlayerCount;
+        }
+
+        /// <summary>同一个联盟就是盟友（包含自己）。</summary>
+        public bool IsAlly(Team a, Team b)
+        {
+            if (!IsActive(a) || !IsActive(b)) return false;
+            return Alliance[(int)a] == Alliance[(int)b];
+        }
+
+        /// <summary>参战、且不在同一个联盟。</summary>
+        public bool IsFoe(Team a, Team b)
+        {
+            if (!IsActive(a) || !IsActive(b)) return false;
+            return Alliance[(int)a] != Alliance[(int)b];
+        }
+
+        public bool GameOver;
+        public Team Winner;
+        public float Time;
+
+        // ---- 结算用的累计统计（只增不减，读的地方是停局面板）----
+        /// <summary>杀掉的敌方单位数（按"谁杀的"记在攻击方头上）。</summary>
+        public readonly int[] UnitsKilled = new int[Teams.MaxSlots];
+        /// <summary>自己损失的单位数。</summary>
+        public readonly int[] UnitsLost = new int[Teams.MaxSlots];
+        /// <summary>拆掉的敌方建筑数（记在攻击方头上）。</summary>
+        public readonly int[] BuildingsRazed = new int[Teams.MaxSlots];
+        /// <summary>累计训练出来的单位数（不含开局白送的农民）—— 结算面板的「出兵」。</summary>
+        public readonly int[] UnitsTrained = new int[Teams.MaxSlots];
+
+        /// <summary>按兵种细分的损失数 [槽位, (int)UnitType] —— 「死了多少农民」是骚扰有没有奏效的唯一硬指标。</summary>
+        public readonly int[,] LostByType = new int[Teams.MaxSlots, 5];
+        /// <summary>累计采回来的资源（金木石，按数量相加；粮食另算）。</summary>
+        public readonly float[] Gathered = new float[Teams.MaxSlots];
+        /// <summary>累计产出的粮食（农场 + 收割）。</summary>
+        public readonly float[] FoodProduced = new float[Teams.MaxSlots];
+
+        public float LastTickMs;
+        public float MaxTickMs;
+
+        /// <summary>集团寻路次数（一次指令算一次，不是每个单位一次）。</summary>
+        public int GroupMoves;
+
+        /// <summary>调试开关：打印每次出兵的来源建筑与落点。默认关闭，不影响正常游戏。</summary>
+        public static bool LogSpawns;
+
+        /// <summary>表现层事件队列（音效/粒子）。由视图每帧取走并清空。</summary>
+        public readonly List<GameEvent> Events = new List<GameEvent>(256);
+
+        /// <summary>
+        /// 每秒收入统计：[队伍, 0金/1木/2石/3食]，每秒刷新一次。
+        /// AI 用它算"还要多久才能填满缺口"，而不是只看库存。
+        /// </summary>
+        public readonly float[,] Income = new float[Teams.MaxSlots, 4];
+        private readonly float[,] _incomeAccum = new float[Teams.MaxSlots, 4];
+        /// <summary>开局至今的分资源累计（用来算平均速率，界面上的 +N/分）。</summary>
+        private readonly float[,] _incomeTotal = new float[Teams.MaxSlots, 4];
+        private float _incomeTimer = 1f;
+
+        private void AddIncome(Team team, int kind, float amount)
+        {
+            float scaled = amount * IncomeScale[(int)team];
+            _incomeAccum[(int)team, kind] += scaled;
+
+            // 累计量：界面上的"+N/分"用"总量 / 时长"算，而不是"最近 1 秒"。
+            // 采集是脉冲式的（农民一次交 20、十几秒才交一次），任何短窗口都会让读数在 0 和峰值之间跳。
+            _incomeTotal[(int)team, kind] += scaled;
+        }
+
+        /// <summary>
+        /// 每队的收入倍率（AI 难度用）。1 = 正常；困难 AI 给 1.3 就是"采集更快"，
+        /// 而不是偷偷改数值表 —— 这样玩家看得懂自己在跟什么打。
+        /// 多人对战时每方可以分别设（2v2 里红方两个 AI 可以一个普通一个困难）。
+        /// </summary>
+        public readonly float[] IncomeScale = { 1f, 1f, 1f, 1f, 1f, 1f };
+
+        private void UpdateIncome(float dt)
+        {
+            _incomeTimer -= dt;
+            if (_incomeTimer > 0f) return;
+            _incomeTimer = 1f;
+
+            // 界面上的 "+N/分" 是**当前速率估算**，不是历史平均：
+            //   每个正在采这种资源的农民，按"背一趟的量 ÷ 一趟的周期"算，
+            //   周期 = 采集时间（载重/采集速度）+ 来回走路时间（到资源点 + 资源点到交货点）。
+            // 好处是"再加一个农民"、"仓库搬到矿边"这种操作，数字会立刻变；累计平均做不到。
+            for (int t = 0; t < PlayerCount; t++)
+            {
+                for (int k = 0; k < 4; k++)
+                    Income[t, k] = EstimateRate((Team)t, k) * IncomeScale[t];
+            }
+        }
+
+        private float EstimateRate(Team team, int kind)
+        {
+            if (kind == 3) return EstimateFoodRate(team);   // 粮食来自农场里的农民
+
+            float carry = Math.Max(1f, Defs.CarryCapacity);
+            float rate = 0f;
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.Team != team) continue;
+                if (u.State != UnitState.Gathering) continue;
+                if ((int)u.CarryKind != kind) continue;
+
+                var node = GetEntity(u.TargetId) as ResNode;
+                if (node == null || !node.Alive) continue;
+
+                float speed = Math.Max(0.6f, u.Def.Speed);
+                float toNode = Dist(u.X, u.Z, node.X, node.Z);
+                var drop = NearestDropoff(team, node.X, node.Z);
+                float toDrop = drop != null ? Dist(node.X, node.Z, drop.X, drop.Z) : 16f;
+
+                float gatherRate = Math.Max(0.05f, Defs.GatherRateFor((ResType)kind) * GatherBonus(team, node.X, node.Z));
+                float cycle = carry / gatherRate + (toNode + toDrop) / speed;
+
+                // 采集位递减：一个矿只有 3 个"全额"位，第 4 个人开始总产出不变
+                // （World.UpdateGathering 里按 3/N 打折）。估算不带这个的话，
+                // 6 个人挤一个矿会被估成 214 金/分，实际只有 120 —— 高估 78%。
+                float crowd = node.Gatherers > Defs.NodeGatherSlots
+                    ? (float)Defs.NodeGatherSlots / node.Gatherers
+                    : 1f;
+
+                rate += carry / Math.Max(1.5f, cycle) * crowd;
+            }
+
+            return rate;
+        }
+
+        /// <summary>粮食：只有农场里派了农民才有产出（主城和空农场都不产）。</summary>
+        private float EstimateFoodRate(Team team)
+        {
+            float rate = 0f;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Team != team || b.Type != BuildingType.Farm) continue;
+                if (!b.Complete) continue;
+
+                int workers = b.FarmWorkers;
+                if (workers <= 0) continue;
+
+                int full = Math.Min(workers, Defs.FarmWorkerSlots);
+                int extra = Math.Max(0, workers - Defs.FarmWorkerSlots);
+                rate += Defs.FarmWorkerRate * (full + extra * 0.5f);
+            }
+            return rate;
+        }
+
+        /// <summary>某种资源的当前存储上限：基础值 + 每座仓库的加成。</summary>
+        public int CapFor(Team team, ResType kind)
+        {
+            int warehouses = 0;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Alive && b.Team == team && b.Type == BuildingType.Warehouse) warehouses++;
+            }
+            return Defs.BaseResourceCap + Defs.WarehouseCapBonus * warehouses;
+        }
+
+        /// <summary>某一边活着的单位总数（起步口粮用）。</summary>
+        private int CountUnitsOfTeam(Team team)
+        {
+            int n = 0;
+            for (int i = 0; i < Units.Count; i++)
+                if (Units[i].Alive && Units[i].Team == team) n++;
+            return n;
+        }
+
+        /// <summary>粮食的上限（ResType 里没有 Food，所以要单独一条）。</summary>
+        public int FoodCap(Team team)
+        {
+            int warehouses = 0;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Alive && b.Team == team && b.Type == BuildingType.Warehouse) warehouses++;
+            }
+            return Defs.BaseResourceCap + Defs.WarehouseCapBonus * warehouses;
+        }
+
+        private static int ResourceOf(PlayerState p, ResType kind)
+        {
+            switch (kind)
+            {
+                case ResType.Gold: return p.Gold;
+                case ResType.Wood: return p.Wood;
+                case ResType.Stone: return p.Stone;
+                default: return p.Food;
+            }
+        }
+
+        private static float Dist(float ax, float az, float bx, float bz)
+        {
+            float dx = ax - bx, dz = az - bz;
+            return (float)Math.Sqrt(dx * dx + dz * dz);
+        }
+
+        private void Emit(GameEventType type, float x, float z, Team team)
+        {
+            if (Events.Count >= 512) return;
+            Events.Add(new GameEvent { Type = type, X = x, Z = z, Team = team });
+        }
+
+        /// <summary>
+        /// 射箭事件：只带"从哪到哪"，伤害已经结算完，表现层拿它画一根飞出去的杆子。
+        /// </summary>
+        private void EmitArrow(float fromX, float fromZ, Entity target, Team team)
+        {
+            if (Events.Count >= 512) return;
+            Events.Add(new GameEvent
+            {
+                Type = GameEventType.ArrowShot,
+                X = target.X,
+                Z = target.Z,
+                FromX = fromX,
+                FromZ = fromZ,
+                Team = team,
+            });
+        }
+
+        private readonly Dictionary<int, Entity> _byId = new Dictionary<int, Entity>(512);
+        private int _nextId = 1;
+
+        // 每 tick 的寻路预算：别人可以无限下指令，但每帧只允许这么多。
+        //
+        // 第二条预算是**确定的节点数**，不是时间。早先它是"每帧最多花 2 ms，用 Stopwatch 量"，
+        // 于是同一份录像在快机器上多算两条路、慢机器上少算两条，单位走位一岔开，
+        // 十分钟后就不是同一局棋了（2026-12-04 做录像时发现的）。
+        // 录像回放和以后的帧同步都靠这条，别改回按时间算。
+        private const int PathBudgetPerTick = 4;
+        /// <summary>
+        /// 每 tick 最多展开多少格。取 65536：比"4 条路各自铺满 128×128 地图"还宽，
+        /// 所以真正起作用的约束是上面的 4 条请求数，节点数只是兜底 ——
+        /// 定得太紧会把以前能算出来的路砍掉，AI 的节奏就跟着变了（试过 24000，rush 探针当场变红）。
+        /// </summary>
+        private const int PathNodesPerTick = 65536;
+        private int _pathBudget;
+        private int _pathNodes;
+        private readonly float[] _groupCorridorX = new float[PathService.MaxWaypoints];
+        private readonly float[] _groupCorridorZ = new float[PathService.MaxWaypoints];
+
+        /// <summary>多久重新判一次"能不能直走"。</summary>
+        private const float RepathInterval = 0.25f;
+        /// <summary>超过这个距离就不试直走了（LineClear 遍历的格子太多，不值）。</summary>
+        private const float DirectSightRange = 40f;
+        /// <summary>离航点多近算"到了这个拐点"。</summary>
+        private const float WaypointReach = 0.7f;
+        /// <summary>撞墙卡多久就认定这条航点不可用、强制重算。</summary>
+        private const float StuckRepathDelay = 1.2f;
+
+        // 战争迷雾：玩家侧可见/已探索（AI 目前是全知的，见 README）
+        public readonly bool[] VisibleCells;
+        public readonly bool[] ExploredCells;
+        private float _fogTimer;
+
+        public SimpleAi Ai;
+
+        /// <summary>挂在这局上的所有 AI（通常一个敌方 AI；测试时两侧都挂）。</summary>
+        public readonly List<SimpleAi> Ais = new List<SimpleAi>(2);
+
+        public World(GridMap map)
+        {
+            Map = map;
+            Paths = new PathService(map);
+            VisibleCells = new bool[map.CellCount];
+            ExploredCells = new bool[map.CellCount];
+            // 6 个槽位全部初始化：索引就是 (int)Team，未参战的槽位也要有合法状态，
+            // 免得任何一处忘记判 IsActive 就读到 null。
+            for (int i = 0; i < Teams.MaxSlots; i++)
+            {
+                // 默认 1v1：0 号蓝方、1 号红方，其余槽位先都算红方（反正没参战）
+                Alliance[i] = i == 0 ? 0 : 1;
+
+                // 起始资源走可调参数（默认 200/200/320/0），玩家可以在参数面板里改。
+                // 我方和 AI 是两套数（0 号槽 = 玩家，其余默认按 AI 那套填）。
+                Players[i] = new PlayerState
+                {
+                    Team = (Team)i,
+                    Gold = i == 0 ? SimTuning.StartGold : SimTuning.AiStartGold,
+                    Wood = i == 0 ? SimTuning.StartWood : SimTuning.AiStartWood,
+                    Food = i == 0 ? SimTuning.StartFood : SimTuning.AiStartFood,
+                    Stone = i == 0 ? SimTuning.StartStone : SimTuning.AiStartStone,
+                };
+            }
+        }
+
+        /// <summary>
+        /// 队伍对战：每边 <paramref name="perSide"/> 个玩家（2 = 2v2，3 = 3v3）。
+        ///
+        /// 地形沿用 <see cref="CreateDefault"/>（一张对称的默认图），额外玩家的基地沿"垂直中线"排开 ——
+        /// 也就是在 A→B 轴线的法线方向上左右各挪 14 米，这样两边仍然严格对称。
+        /// 每个额外玩家都有一份独立的资源、人口、主城和农民，联盟关系写进 <see cref="Alliance"/>。
+        /// </summary>
+        public static World CreateTeamMatch(int perSide, int size = 96)
+        {
+            perSide = Math.Clamp(perSide, 1, 3);
+            var w = CreateDefault(size);
+            if (perSide <= 1) return w;
+
+            SetupTeamBases(w, perSide);
+            return w;
+        }
+
+        /// <summary>把一整边的建筑和单位改属另一个玩家槽（连带修正人口上限）。</summary>
+        private static void MoveSide(World w, Team from, Team to)
+        {
+            if (from == to) return;
+
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Alive && b.Team == from) b.Team = to;
+            }
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (u.Alive && u.Team == from) u.Team = to;
+            }
+
+            // 人口上限跟着主城走：重算这两个槽位
+            w.Players[(int)from].PopCap = 0;
+            w.Players[(int)to].PopCap = 0;
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (!b.Alive || b.Type != BuildingType.Castle) continue;
+                if (b.Team == from || b.Team == to) w.Players[(int)b.Team].PopCap += b.Def.PopCap;
+            }
+        }
+
+        /// <summary>
+        /// 给"额外基地"配一簇家门口的资源。
+        ///
+        /// 不配的后果：3v3 里 2/3 号玩家的农民要横穿半张地图去抢 0 号位旁边的矿，
+        /// 开局就废掉一半经济，看起来像"资源没随人数增加"。
+        /// </summary>
+        private static void SpawnHomeResources(World w, Building castle)
+        {
+            int cx = castle.CellX, cy = castle.CellZ;
+
+            // 额外基地门口的资源（2v2/3v3）。按同样的比例下调，不然多人大地图里
+            // 每个玩家门口都是一座"无限矿"，扩张压力全没了。
+            w.SpawnNode(ResType.Gold, cx + 4, cy + 3, 600f);
+            w.SpawnNode(ResType.Gold, cx + 5, cy - 3, 450f);
+            w.SpawnNode(ResType.Wood, cx - 4, cy + 4, 350f);
+            w.SpawnNode(ResType.Stone, cx - 4, cy - 5, 220f);
+        }
+
+        /// <summary>
+        /// 在离 (gx,gy) 最近的一块空地上摆一座**已建成**的主城（由近及远，最多找 14 格）。
+        /// 摆不下返回 null —— 调用方自己决定"换位置再试"还是"认了"。
+        /// </summary>
+        private static Building PlaceCastleNear(World w, Team team, int gx, int gy)
+        {
+            for (int r = 0; r <= 14; r++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        if (r > 0 && Math.Abs(dx) != r && Math.Abs(dy) != r) continue;
+                        if (!w.CanPlaceBuilding(team, BuildingType.Castle, gx + dx, gy + dy, true)) continue;
+
+                        var c = w.PlaceBuilding(team, BuildingType.Castle, gx + dx, gy + dy, true);
+                        if (c == null) continue;
+
+                        c.SetProgress(1f);
+                        w.Players[(int)team].PopCap += c.Def.PopCap;
+                        return c;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /// <summary>按世界坐标摆主城（内部换算成格子）。</summary>
+        private static Building PlaceCastleNearWorld(World w, Team team, float x, float z)
+        {
+            int gx, gy;
+            w.Map.WorldToCell(x, z, out gx, out gy);
+            return PlaceCastleNear(w, team, gx, gy);
+        }
+
+        /// <summary>在指定位置附近摆一个主城 + 门口资源（农民统一在最后按开局参数补）。摆不下返回 false。</summary>
+        private static bool SpawnSideBase(World w, Team team, float x, float z)
+        {
+            var castle = PlaceCastleNearWorld(w, team, x, z);
+            if (castle == null) return false;
+            SpawnHomeResources(w, castle);
+            return true;
+        }
+
+        /// <summary>设置某个槽位属于哪一边（0 = 蓝方，1 = 红方）。</summary>
+        public void SetAlliance(Team team, int alliance)
+        {
+            int i = (int)team;
+            if (i < 0 || i >= Teams.MaxSlots) return;
+            Alliance[i] = alliance;
+        }
+
+        // ---------------- 初始化 ----------------
+
+        /// <summary>生成一张 96×96 的对战地图：两侧基地、中间山脊留缺口、金矿与森林。</summary>
+        public static World CreateDefault(int size = 96)
+        {
+            var map = new GridMap(size);
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    map.SetTerrain(x, y, Terrain.Grass);
+
+            // 中间山脊：用偶数宽度（47,48）保证 180° 旋转后还是同一组格子
+            int wallX = size / 2 - 1;
+            int gapY = size / 2 - 2;
+            for (int y = 0; y < size; y++)
+            {
+                if (y >= gapY && y < gapY + 5) continue;
+                for (int x = wallX; x <= wallX + 1; x++) map.SetTerrain(x, y, Terrain.Mountain);
+            }
+
+            // 森林：只定义左下半边，右上半边用 180° 旋转镜像，保证两边完全对称
+            int[,] forests = new int[,] { { 20, 30 }, { 26, 62 } };
+            for (int f = 0; f < 2; f++)
+            {
+                int cx = forests[f, 0];
+                int cy = forests[f, 1];
+                PaintForest(map, cx, cy);
+                PaintForest(map, size - 1 - cx, size - 1 - cy);
+            }
+
+            var world = new World(map);
+            // 基地位置跟地图大小成比例，但不能贴到边界外（小地图时 size/2-38 会变负数）
+            int baseX = Math.Max(8, size / 2 - 38);
+            int baseY = Math.Max(8, size / 2 - 38);
+            world.BuildBase(Team.Player, baseX, baseY, false);
+            world.BuildBase(Team.Enemy, baseX, baseY, true);
+            world.ApplyStartupEconomy();
+            world.SpawnStartingPeasants();
+            return world;
+        }
+
+        /// <summary>编辑器用：把某方主城挪到指定格（旧位置解除阻挡，新位置清地形并阻挡）。</summary>
+        public bool MoveCastle(Team team, int cx, int cy)
+        {
+            var castle = NearestCastle(team, 0f, 0f);
+            if (castle == null) return false;
+
+            int half = castle.Def.Size / 2;
+            if (cx - half < 2 || cy - half < 2 || cx + half >= Map.Size - 2 || cy + half >= Map.Size - 2)
+                return false;
+
+            for (int y = castle.CellZ - half; y <= castle.CellZ + half; y++)
+                for (int x = castle.CellX - half; x <= castle.CellX + half; x++)
+                    if (Map.InBounds(x, y)) Map.SetBlocked(x, y, false);
+
+            for (int y = cy - half; y <= cy + half; y++)
+            {
+                for (int x = cx - half; x <= cx + half; x++)
+                {
+                    if (!Map.InBounds(x, y)) continue;
+                    Map.SetTerrain(x, y, Terrain.Grass);
+                    Map.SetBlocked(x, y, true);
+                }
+            }
+
+            castle.CellX = cx;
+            castle.CellZ = cy;
+            Map.CellToWorld(cx, cy, out castle.X, out castle.Z);
+            return true;
+        }
+
+        /// <summary>设置某方的起始资源（自定义对局的"起始资源倍率"用）。</summary>
+        public void SetStartResources(Team team, int gold, int wood, int food, int stone)
+        {
+            var p = Players[(int)team];
+            p.Gold = gold;
+            p.Wood = wood;
+            p.Food = food;
+            p.Stone = stone;
+        }
+
+        /// <summary>某个联盟开局白送几个农民（0 = 我方，1 = AI）。</summary>
+        public static int StartPeasantsFor(int alliance)
+        {
+            return Math.Max(0, alliance == 0 ? SimTuning.StartPeasants : SimTuning.AiStartPeasants);
+        }
+
+        /// <summary>
+        /// 按"我方 / AI"两套开局参数发资源和农民，<paramref name="scale"/> 是设置里的「起始资源 ×0.5/×1/×2」。
+        ///
+        /// 以前这段散在两处：World 构造函数读 SimTuning，BattleBootstrap.Restart 又写死 200/200/320 覆盖一遍 ——
+        /// 结果参数面板里的「起始金」根本不生效。现在只有这一个入口。
+        /// 只改资源；农民在城堡造出来的那一刻就刷好了（数量取当时的 alliance）。
+        /// </summary>
+        public void ApplyStartupEconomy(float scale = 1f)
+        {
+            if (scale <= 0f) scale = 1f;
+
+            for (int i = 0; i < PlayerCount; i++)
+            {
+                bool ai = Alliance[i] != 0;
+                SetStartResources((Team)i,
+                    (int)Math.Round((ai ? SimTuning.AiStartGold : SimTuning.StartGold) * scale),
+                    (int)Math.Round((ai ? SimTuning.AiStartWood : SimTuning.StartWood) * scale),
+                    (int)Math.Round((ai ? SimTuning.AiStartFood : SimTuning.StartFood) * scale),
+                    (int)Math.Round((ai ? SimTuning.AiStartStone : SimTuning.StartStone) * scale));
+            }
+        }
+
+        /// <summary>每个参战槽位在主城旁刷开局农民，数量按该槽位的联盟取（见 <see cref="StartPeasantsFor"/>）。</summary>
+        public void SpawnStartingPeasants()
+        {
+            for (int i = 0; i < PlayerCount; i++)
+            {
+                var team = (Team)i;
+                var c = NearestCastle(team, 0f, 0f);
+                if (c == null) continue;
+                SpawnPeasantsAround(team, c.CellX, c.CellZ, StartPeasantsFor(Alliance[i]));
+            }
+        }
+
+        /// <summary>
+        /// 从地图数据构造一个世界（地图编辑器"试玩"、内置地图、自定义地图都走这条路）。
+        /// 和 CreateDefault 的区别：地形、资源点、主城位置全部来自数据，不是写死的。
+        ///
+        /// `perSide` 是"每边几个玩家"：
+        ///   0 或不传 → 按地图自己写的（两侧基点数取较小值）；
+        ///   1/2/3   → 按设置里的对局规模，**数据里不够就沿垂直中线自动补**（22/16/12 米依次试）。
+        /// 手摆的基地优先，自动补的只是兜底 —— 所以"编辑器里摆 3 座城再打 3v3"是精确的。
+        /// </summary>
+        public static World CreateCustom(MapData data) { return CreateCustom(data, 0); }
+
+        public static World CreateCustom(MapData data, int perSide)
+        {
+            if (data == null || data.Size <= 4) return null;
+            if (data.CountBases(0) == 0 || data.CountBases(1) == 0) return null;
+
+            int avail = Math.Min(data.CountBases(0), data.CountBases(1));
+            int n = perSide <= 0 ? avail : perSide;
+            n = Math.Clamp(n, 1, 3);
+
+            var map = new GridMap(data.Size);
+            for (int y = 0; y < data.Size; y++)
+                for (int x = 0; x < data.Size; x++)
+                    map.SetTerrain(x, y, data.Get(x, y));
+
+            // 主城要占 3×3，先把每座城的脚下清出来，免得编辑器把城摆在山里导致开局就输
+            for (int i = 0; i < data.Bases.Count; i++)
+            {
+                var b = data.Bases[i];
+                if (b.X >= 0 && b.Y >= 0) ClearArea(map, b.X, b.Y, 2);
+            }
+
+            var world = new World(map);
+            world.PlayerCount = n * 2;
+
+            // 槽位顺序：0..n-1 蓝方、n..2n-1 红方（1v1 就是 0 蓝 1 红，和以前完全一致）
+            for (int i = 0; i < world.PlayerCount; i++) world.SetAlliance((Team)i, i < n ? 0 : 1);
+
+            // 先摆数据里写了的基地：第 i 个蓝方槽用第 i 个蓝方基点，红方同理
+            var castles = new Building[n, 2];
+            for (int i = 0; i < n; i++)
+            {
+                for (int side = 0; side < 2; side++)
+                {
+                    if (i >= data.CountBases(side)) continue;   // 数据里没这么多，下面自动补
+                    var b = data.BaseAt(side, i);
+                    castles[i, side] = PlaceCastleNear(world, (Team)SlotOf(side, i, n), b.X, b.Y);
+                }
+            }
+
+            // 数据里不够的（比如 2v2 打一张 1v1 的图）：沿"垂直中线"自动补，规则和 CreateTeamMatch 一样
+            FillMissingTeamBases(world, n, castles);
+
+            for (int i = 0; i < data.Nodes.Count; i++)
+            {
+                var node = data.Nodes[i];
+                world.SpawnNode(node.Kind, node.X, node.Y, node.Amount);
+            }
+
+            // 联盟/槽位刚定下来（2v2 里 1 号槽是蓝方），开局资源要按新的归属重算一遍
+            world.ApplyStartupEconomy();
+            world.SpawnStartingPeasants();
+            return world;
+        }
+
+        /// <summary>第 i 个玩家在第 side 侧（0 蓝 / 1 红）的世界槽位号。</summary>
+        public static int SlotOf(int side, int index, int perSide)
+        {
+            return side == 0 ? index : perSide + index;
+        }
+
+        /// <summary>
+        /// 给"数据里没有基地"的槽位自动补一座城 + 门口资源。
+        /// 主城按 A→B 轴线的垂直方向左右交替（22 → 16 → 12 米依次试），保证一定摆得下。
+        /// </summary>
+        private static void FillMissingTeamBases(World w, int perSide, Building[,] castles)
+        {
+            if (perSide <= 1) return;
+
+            var a = castles[0, 0] != null ? castles[0, 0] : w.NearestCastle(Team.Player, 0f, 0f);
+            var b = castles[0, 1] != null ? castles[0, 1] : w.NearestCastle(Team.Enemy, 0f, 0f);
+            if (a == null || b == null) return;
+
+            float dx = b.X - a.X, dz = b.Z - a.Z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 0.001f) { dx = 1f; dz = 1f; len = 1.414f; }
+            float px = -dz / len, pz = dx / len;   // 垂直方向
+
+            for (int i = 1; i < perSide; i++)
+            {
+                float sign = (i % 2 == 1) ? 1f : -1f;
+                float[] tries = { 22f, 16f, 12f };
+
+                bool blue = castles[i, 0] != null, red = castles[i, 1] != null;
+                for (int t = 0; t < tries.Length && (!blue || !red); t++)
+                {
+                    float off = tries[t] * sign;
+                    if (!blue) blue = SpawnSideBase(w, (Team)SlotOf(0, i, perSide), a.X + px * off, a.Z + pz * off);
+                    if (!red) red = SpawnSideBase(w, (Team)SlotOf(1, i, perSide), b.X - px * off, b.Z - pz * off);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 把一个"两边各一个主城"的世界扩成每边 perSide 个玩家：
+        /// 改人口槽、写联盟、把红方基地过户给红方 1 号槽，再沿垂直方向补出队友基地。
+        /// </summary>
+        public static void SetupTeamBases(World w, int perSide)
+        {
+            if (w == null || perSide <= 1) return;
+
+            w.PlayerCount = perSide * 2;
+
+            // 联盟：前 perSide 个是蓝方，后 perSide 个是红方
+            for (int i = 0; i < w.PlayerCount; i++) w.SetAlliance((Team)i, i < perSide ? 0 : 1);
+
+            var a = w.NearestCastle(Team.Player, 0f, 0f);
+            var b = w.NearestCastle(Team.Enemy, 0f, 0f);
+            if (a == null || b == null) return;
+
+            // 1 号槽原本代表红方：队伍对战里 1 号槽是蓝方，所以先把它过户给红方第一个玩家
+            var redFirst = (Team)perSide;
+            MoveSide(w, Team.Enemy, redFirst);
+
+            float dx = b.X - a.X, dz = b.Z - a.Z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 0.001f) { dx = 1f; dz = 1f; len = 1.414f; }
+            float px = -dz / len, pz = dx / len;   // 垂直方向
+
+            for (int i = 1; i < perSide; i++)
+            {
+                // 一侧摆一个，方向交替（+/-），否则 3 号玩家会被推到 52 米外、直接出界摆不下。
+                // 距离从 22 往回收：地图边角上 22 摆不下就试 16、12，保证每个玩家都有基地。
+                float sign = (i % 2 == 1) ? 1f : -1f;
+                float[] tries = { 22f, 16f, 12f };
+
+                bool blue = false, red = false;
+                for (int t = 0; t < tries.Length && (!blue || !red); t++)
+                {
+                    float off = tries[t] * sign;
+                    if (!blue) blue = SpawnSideBase(w, (Team)i, a.X + px * off, a.Z + pz * off);
+                    if (!red) red = SpawnSideBase(w, (Team)(perSide + i), b.X - px * off, b.Z - pz * off);
+                }
+            }
+
+            // 联盟刚改过（蓝图位变了），开局资源要按新的归属重算；农民也在这里统一补
+            w.ApplyStartupEconomy();
+            w.SpawnStartingPeasants();
+        }
+
+        private static void ClearArea(GridMap map, int cx, int cy, int half)
+        {
+            for (int y = cy - half; y <= cy + half; y++)
+                for (int x = cx - half; x <= cx + half; x++)
+                    if (map.InBounds(x, y)) map.SetTerrain(x, y, Terrain.Grass);
+        }
+
+        /// <summary>在主城周围摆 count 个农民（由内向外一圈圈找，最多 6 圈）。</summary>
+        private void SpawnPeasantsAround(Team team, int cx, int cy, int count)
+        {
+            int spawned = 0;
+            for (int r = 2; r <= 8 && spawned < count; r++)
+            {
+                for (int dy = -r; dy <= r && spawned < count; dy++)
+                {
+                    for (int dx = -r; dx <= r && spawned < count; dx++)
+                    {
+                        if (Math.Abs(dx) != r && Math.Abs(dy) != r) continue;
+                        SpawnPeasantAtCell(team, cx + dx, cy + dy);
+                        spawned++;
+                    }
+                }
+            }
+        }
+
+        private static void PaintForest(GridMap map, int cx, int cy)
+        {
+            for (int y = cy - 3; y <= cy + 3; y++)
+            {
+                for (int x = cx - 3; x <= cx + 3; x++)
+                {
+                    if (map.InBounds(x, y) && map.GetTerrain(x, y) == Terrain.Grass)
+                        map.SetTerrain(x, y, Terrain.Forest);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 摆一个基地。mirror=true 时整个布局绕地图中心旋转 180°，
+        /// 保证双方资源分布、与基地的距离完全一致。
+        /// </summary>
+        private void BuildBase(Team team, int px, int py, bool mirror)
+        {
+            int X(int x) { return mirror ? Map.Size - 1 - x : x; }
+            int Y(int y) { return mirror ? Map.Size - 1 - y : y; }
+
+            var castle = PlaceBuilding(team, BuildingType.Castle, X(px), Y(py), true);
+            if (castle != null)
+            {
+                castle.SetProgress(1f);
+                // 起始主城直接算建成，人口上限要立刻生效
+                Players[(int)team].PopCap += castle.Def.PopCap;
+            }
+
+            // 储量（2026-12-03 下调）：原来 4000/4000/3000 让 3 个农民要采 62 分钟才见底，
+            // 而一局才 10 分钟 —— 等于金矿永远用不完，"抢矿/扩张"就没有意义。
+            // 现在单点 1500/1500/1100：3 人约 14 分钟采空，中后期必须往中间走。
+            SpawnNode(ResType.Gold, X(px + 7), Y(py + 2), 1500);
+            SpawnNode(ResType.Gold, X(px + 2), Y(py + 8), 1500);
+            SpawnNode(ResType.Gold, X(px - 6), Y(py + 6), 1100);
+            SpawnNode(ResType.Wood, X(px - 7), Y(py - 3), 500);
+            SpawnNode(ResType.Wood, X(px - 3), Y(py - 8), 500);
+            SpawnNode(ResType.Stone, X(px + 9), Y(py - 5), 350);
+        }
+
+        private void SpawnPeasantAtCell(Team team, int cx, int cy)
+        {
+            float wx, wz;
+            Map.CellToWorld(cx, cy, out wx, out wz);
+            SpawnUnit(UnitType.Peasant, team, wx, wz);
+        }
+
+        // ---------------- 生成 ----------------
+
+        public ResNode SpawnNode(ResType kind, int gx, int gy, float amount)
+        {
+            if (!Map.NearestPassable(gx + 0.5f - Map.Size * 0.5f, gy + 0.5f - Map.Size * 0.5f, out gx, out gy)) return null;
+            var n = new ResNode { Kind = kind, Amount = amount, MaxAmount = amount, Radius = 0.9f, Hp = 1f, MaxHp = 1f };
+            n.Team = Team.Player;
+            Map.CellToWorld(gx, gy, out n.X, out n.Z);
+            n.Id = _nextId++;
+            Nodes.Add(n);
+            _byId[n.Id] = n;
+            Map.SetBlocked(gx, gy, false); // 资源点不挡路，单位可以贴上去采
+            return n;
+        }
+
+        /// <summary>新兵之间至少隔这么远，避免一出生就叠在一起。</summary>
+        private const float MinSpawnSpacing = 1.1f;
+
+        /// <summary>在给定点附近找一个可通行、而且没有单位站着的格子（由近及远）。</summary>
+        private bool FindFreeCellNear(float wx, float wz, float spacing, out int gx, out int gy)
+        {
+            Map.WorldToCell(wx, wz, out gx, out gy);
+            float spacing2 = spacing * spacing;
+
+            for (int r = 0; r <= 10; r++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        if (r > 0 && Math.Abs(dx) != r && Math.Abs(dy) != r) continue;
+
+                        int cx = gx + dx;
+                        int cy = gy + dy;
+                        if (!Map.InBounds(cx, cy) || !Map.IsPassable(cx, cy)) continue;
+
+                        float px, pz;
+                        Map.CellToWorld(cx, cy, out px, out pz);
+                        if (IsCellOccupied(px, pz, spacing2)) continue;
+
+                        gx = cx;
+                        gy = cy;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private bool IsCellOccupied(float x, float z, float sqrSpacing)
+        {
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive) continue;
+                float dx = u.X - x;
+                float dz = u.Z - z;
+                if (dx * dx + dz * dz < sqrSpacing) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 当前队列头部还要多久造好（秒）。建筑等级越高越快。
+        /// 逻辑和 UI 都从这里取，避免"进度条算的时长"和"实际训练时长"对不上。
+        /// </summary>
+        public static float TrainSeconds(Building b)
+        {
+            if (b == null || b.Queue.Count == 0) return 0f;
+            return Defs.Unit(b.Queue[0]).BuildTime * (1f - 0.15f * (b.Level - 1));
+        }
+
+        /// <summary>当前队列头部的训练进度（0~1），没有队列返回 0。</summary>
+        public static float TrainProgress(Building b)
+        {
+            float total = TrainSeconds(b);
+            if (total <= 0.01f) return 0f;
+            return Math.Min(1f, Math.Max(0f, b.QueueTimer / total));
+        }
+
+        public Unit SpawnUnit(UnitType type, Team team, float x, float z)
+        {
+            // 出兵时找一个"没人站"的格子：新兵全挤在同一个点上，
+            // 分离逻辑会先把它们互相推开，画面上一出生就散开乱窜。
+            int freeX, freeY;
+            if (FindFreeCellNear(x, z, MinSpawnSpacing, out freeX, out freeY))
+            {
+                Map.CellToWorld(freeX, freeY, out x, out z);
+            }
+            else
+            {
+                Map.NearestPassable(x, z, out freeX, out freeY);
+                Map.CellToWorld(freeX, freeY, out x, out z);
+            }
+
+            var def = Defs.Unit(type);
+            var u = new Unit
+            {
+                Type = type,
+                Def = def,
+                Team = team,
+                X = x,
+                Z = z,
+                PrevX = x,
+                PrevZ = z,
+                Radius = def.Radius,
+                Hp = def.Hp,
+                MaxHp = def.Hp,
+                State = UnitState.Idle,
+            };
+            u.Id = _nextId++;
+            Units.Add(u);
+            _byId[u.Id] = u;
+            Players[(int)team].Pop += def.Pop;
+            Emit(GameEventType.UnitTrained, x, z, team);
+            return u;
+        }
+
+        /// <summary>
+        /// 这一格能不能放建筑。预览高亮和真正放置共用同一个判断，
+        /// 避免出现"显示绿色但点了没反应"。
+        /// </summary>
+        public bool CanPlaceBuilding(Team team, BuildingType type, int gx, int gy, bool ignoreCost = false)
+        {
+            var def = Defs.Building(type);
+            int half = def.Size / 2;
+            for (int y = gy - half; y <= gy + half; y++)
+            {
+                for (int x = gx - half; x <= gx + half; x++)
+                {
+                    if (!Map.InBounds(x, y)) return false;
+                    if (!Map.IsPassable(x, y)) return false;
+                }
+            }
+
+            if (ignoreCost) return true;
+            var p = Players[(int)team];
+            return p.Wood >= def.CostWood && p.Stone >= def.CostStone;
+        }
+
+        public Building PlaceBuilding(Team team, BuildingType type, int gx, int gy, bool free = false)
+        {
+            var def = Defs.Building(type);
+            int half = def.Size / 2;
+            if (!CanPlaceBuilding(team, type, gx, gy, free)) return null;
+
+            var p = Players[(int)team];
+            if (!free)
+            {
+                p.Wood -= def.CostWood;
+                p.Stone -= def.CostStone;
+            }
+
+            var b = new Building
+            {
+                Type = type,
+                Def = def,
+                Team = team,
+                Radius = def.Size * 0.5f,
+                MaxHp = def.Hp,
+                Progress = 0f,
+                CellX = gx,
+                CellZ = gy,
+            };
+            b.Id = _nextId++;
+            Map.CellToWorld(gx, gy, out b.X, out b.Z);
+            b.SetProgress(0f);
+
+            for (int y = gy - half; y <= gy + half; y++)
+                for (int x = gx - half; x <= gx + half; x++)
+                    Map.SetBlocked(x, y, true);
+
+            Buildings.Add(b);
+            _byId[b.Id] = b;
+            // 不用手动清缓存：Map.Version 变了，PathService 的缓存和连通域下一 tick 自动重建。
+            return b;
+        }
+
+        // ---------------- 状态查询 ----------------
+
+        public Entity GetEntity(int id)
+        {
+            Entity e;
+            return _byId.TryGetValue(id, out e) ? e : null;
+        }
+
+        public Building NearestCastle(Team team, float x, float z)
+        {
+            Building best = null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Type != BuildingType.Castle || b.Team != team || !b.Complete) continue;
+                float d = b.DistTo(x, z);
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 最近的可交货点：主城或仓库（都必须已建成）。
+        /// 农民采满一趟就往这里跑，所以仓库盖在矿区旁边能实打实省掉路上时间。
+        /// </summary>
+        public Building NearestDropoff(Team team, float x, float z)
+        {
+            Building best = null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Team != team || !b.Complete) continue;
+                if (b.Type != BuildingType.Castle && b.Type != BuildingType.Warehouse) continue;
+                float d = b.DistTo(x, z);
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 仓库光环：在半径内有己方仓库时，采集速度倍率（没有仓库就是 1.0）。
+        /// 只查建筑表（通常个位数），采集时每 tick 调用也不算负担。
+        /// </summary>
+        public float GatherBonus(Team team, float x, float z)
+        {
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Team != team || !b.Complete || b.Type != BuildingType.Warehouse) continue;
+                float dx = b.X - x;
+                float dz = b.Z - z;
+                if (dx * dx + dz * dz <= Defs.WarehouseBonusRadius * Defs.WarehouseBonusRadius)
+                    return 1f + Defs.WarehouseGatherBonus;
+            }
+            return 1f;
+        }
+
+        public Building NearestBuilding(Team team, BuildingType type, float x, float z)
+        {
+            Building best = null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Type != type || b.Team != team || !b.Complete) continue;
+                float d = b.DistTo(x, z);
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            return best;
+        }
+
+        public ResNode NearestNode(ResType kind, float x, float z)
+        {
+            ResNode best = null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                if (!n.Alive || n.Kind != kind || n.Amount <= 0f) continue;
+                float d = n.DistTo(x, z);
+                if (d < bestD) { bestD = d; best = n; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 最近的敌人。**敌我判定走联盟**（IsFoe），不是"队伍不同"——
+        /// 2v2 里盟友的兵就站在旁边，不能当成敌人打。
+        /// </summary>
+        public Entity NearestEnemy(Team team, float x, float z, float range)
+        {
+            Entity best = null;
+            float bestD = range;
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || !IsFoe(team, u.Team)) continue;
+                float d = u.DistTo(x, z);
+                if (d < bestD) { bestD = d; best = u; }
+            }
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || !IsFoe(team, b.Team)) continue;
+                float d = b.DistTo(x, z);
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            return best;
+        }
+
+        public bool CanAfford(Team team, UnitType type)
+        {
+            var d = Defs.Unit(type);
+            var p = Players[(int)team];
+            return p.Gold >= d.CostGold && p.Wood >= d.CostWood && p.Food >= d.CostFood;
+        }
+
+        public bool CanAffordBuilding(Team team, BuildingType type)
+        {
+            var d = Defs.Building(type);
+            var p = Players[(int)team];
+            return p.Wood >= d.CostWood && p.Stone >= d.CostStone;
+        }
+
+        /// <summary>
+        /// 队列里占了多少人口。
+        /// 训练下单时就按"现有 + 队列 + 这一个"算人口上限，否则会出现
+        /// "排了 8 个兵却只能出 2 个"，玩家还以为是 bug。
+        /// </summary>
+        public int QueuedPop(Team team)
+        {
+            int pop = 0;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Team != team) continue;
+                for (int q = 0; q < b.Queue.Count; q++)
+                    pop += Defs.Unit(b.Queue[q]).Pop;
+            }
+            return pop;
+        }
+
+        /// <summary>
+        /// 人口够不够再排一个（含队列）。训练和"点生产时的提示"都走它，
+        /// 所以玩家看到的上限就是实际的上限。
+        /// </summary>
+        public bool HasPopRoom(Team team, UnitType type)
+        {
+            var p = Players[(int)team];
+            return p.Pop + QueuedPop(team) + Defs.Unit(type).Pop <= p.PopCap;
+        }
+
+        // ---------------- 指令录制 / 回放 ----------------
+
+        /// <summary>已经跑完的 tick 数（1 起）。指令按"下一 tick"盖章，回放按它对齐。</summary>
+        public int NowTick;
+
+        /// <summary>
+        /// 非 null 时，**玩家**的每条指令都会同时进这里。
+        /// AI 在 Tick 内部下的指令不记（AI 是确定性的，回放时它自己会再走一遍），
+        /// 记了等于同一件事做两遍 —— 训练会 double 扣钱。
+        /// </summary>
+        public CommandRecorder Recorder;
+
+        /// <summary>Tick 内部跑 AI 的这段时间。见 <see cref="Recorder"/>。</summary>
+        private bool _aiPhase;
+
+        private void Record(CommandType type, IList<int> ids,
+                            int a = 0, int b = 0, int c = 0, int d = 0, float x = 0f, float z = 0f)
+        {
+            if (Recorder == null || _aiPhase) return;
+
+            int[] copy = null;
+            byte side = 0;
+            if (ids != null && ids.Count > 0)
+            {
+                copy = new int[ids.Count];
+                for (int i = 0; i < ids.Count; i++) copy[i] = ids[i];
+
+                var e = GetEntity(copy[0]);
+                if (e != null) side = (byte)e.Team;
+            }
+
+            Recorder.Add(new SimCommand
+            {
+                Tick = NowTick + 1,   // 下一 tick 才生效，和"界面上点完、下一帧执行"一致
+                Side = side,
+                Type = type,
+                A = a, B = b, C = c, D = d,
+                X = x, Z = z,
+                Ids = copy,
+            });
+        }
+
+        private void RecordTeam(CommandType type, Team team, int a = 0, int b = 0)
+        {
+            if (Recorder == null || _aiPhase) return;
+            Recorder.Add(new SimCommand
+            {
+                Tick = NowTick + 1,
+                Side = (byte)team,
+                Type = type,
+                A = a, B = b,
+            });
+        }
+
+        /// <summary>
+        /// 执行一条录下来的指令。回放和以后的网络输入都从这里进。
+        /// 返回值 = 这条指令有没有产生效果（训练没钱、建造位置不合法就是 false）。
+        /// </summary>
+        public bool Execute(SimCommand cmd)
+        {
+            var ids = cmd.Ids;
+            switch (cmd.Type)
+            {
+                case CommandType.Move: CommandMove(ids, cmd.X, cmd.Z); return true;
+                case CommandType.AttackMove: CommandAttackMove(ids, cmd.X, cmd.Z); return true;
+                case CommandType.Attack: CommandAttack(ids, cmd.A); return true;
+                case CommandType.Gather: CommandGather(ids, cmd.A); return true;
+                case CommandType.Build: return CommandBuild(cmd.A, (BuildingType)cmd.B, cmd.C, cmd.D);
+                case CommandType.Train: return CommandTrain(cmd.A, (UnitType)cmd.B);
+                case CommandType.Stop: CommandStop(ids); return true;
+                case CommandType.ResumeBuild: return CommandResumeBuild(ids, cmd.A);
+                case CommandType.UpgradeUnit: return CommandUpgradeUnit((Team)cmd.Side, (UnitType)cmd.A);
+                case CommandType.UpgradeBuilding: return CommandUpgradeBuilding((Team)cmd.Side, cmd.A);
+                case CommandType.AllAttack: return CommandAllAttack((Team)cmd.Side) > 0;
+                case CommandType.AllRetreat: return CommandAllRetreat((Team)cmd.Side) > 0;
+                case CommandType.SellFood: return SellFood((Team)cmd.Side, cmd.A);
+                case CommandType.SellWood: return SellWood((Team)cmd.Side, cmd.A);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 整局状态的校验码。录像回放每隔几十 tick 比一次：对不上就说明两边已经不是同一局棋了，
+        /// 越早发现越好找（单位位置、血量、资源、采集量、人口全在里面）。
+        ///
+        /// 浮点先量化到 1/1024 再进哈希：同一台机器上本来就是逐位相同的，
+        /// 量化只是为了让"几乎一样"不会被误判成"不一样"。
+        /// </summary>
+        public ulong Checksum()
+        {
+            ulong h = 14695981039346656037UL;
+            Mix(ref h, NowTick);
+            Mix(ref h, Q(Time));
+
+            for (int i = 0; i < PlayerCount; i++)
+            {
+                var p = Players[i];
+                Mix(ref h, p.Gold); Mix(ref h, p.Wood); Mix(ref h, p.Food); Mix(ref h, p.Stone);
+                Mix(ref h, p.Pop); Mix(ref h, p.PopCap);
+                for (int k = 0; k < p.UnitLevel.Length; k++) Mix(ref h, p.UnitLevel[k]);
+            }
+
+            Mix(ref h, Units.Count);
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                Mix(ref h, u.Id); Mix(ref h, (int)u.Team); Mix(ref h, (int)u.Type);
+                Mix(ref h, (int)u.State); Mix(ref h, u.TargetId);
+                Mix(ref h, Q(u.X)); Mix(ref h, Q(u.Z)); Mix(ref h, Q(u.Hp));
+                Mix(ref h, Q(u.Carry)); Mix(ref h, u.PathLen); Mix(ref h, u.PathIdx);
+                Mix(ref h, u.AttackMove ? 1 : 0);
+            }
+
+            Mix(ref h, Buildings.Count);
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                Mix(ref h, b.Id); Mix(ref h, (int)b.Team); Mix(ref h, (int)b.Type);
+                Mix(ref h, Q(b.Hp)); Mix(ref h, Q(b.Progress)); Mix(ref h, b.Level);
+                Mix(ref h, b.Queue.Count);
+            }
+
+            Mix(ref h, Nodes.Count);
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                Mix(ref h, n.Id); Mix(ref h, n.Alive ? 1 : 0); Mix(ref h, Q(n.Amount));
+            }
+
+            Mix(ref h, GameOver ? 1 : 0);
+            Mix(ref h, (int)Winner);
+            for (int i = 0; i < Teams.MaxSlots; i++)
+            {
+                Mix(ref h, UnitsKilled[i]); Mix(ref h, UnitsLost[i]);
+                Mix(ref h, BuildingsRazed[i]); Mix(ref h, UnitsTrained[i]);
+                Mix(ref h, Q(Gathered[i])); Mix(ref h, Q(FoodProduced[i]));
+            }
+            return h;
+        }
+
+        private static int Q(float v)
+        {
+            float s = v * 1024f;
+            if (s > 2147483000f) return 2147483000;
+            if (s < -2147483000f) return -2147483000;
+            return (int)s;
+        }
+
+        private static void Mix(ref ulong h, int v)
+        {
+            h ^= (uint)v;
+            h *= 1099511628211UL;
+        }
+
+        // ---------------- 玩家/AI 指令 ----------------
+
+        public void CommandMove(IList<int> ids, float x, float z)
+        {
+            Record(CommandType.Move, ids, x: x, z: z);
+            IssueGroupMove(ids, x, z, false);
+        }
+
+        public void CommandAttackMove(IList<int> ids, float x, float z)
+        {
+            Record(CommandType.AttackMove, ids, x: x, z: z);
+            IssueGroupMove(ids, x, z, true);
+        }
+
+        private readonly List<int> _allAttackIds = new List<int>(128);
+
+        /// <summary>
+        /// 全军进攻：把某一方所有作战单位一起派去打对方主城；主城没了就打最近的敌方建筑。
+        /// 返回实际参战的人数，0 = 没兵或者没目标。
+        /// 走的是和玩家手动下令完全相同的 CommandAttackMove，所以阵型和寻路表现一致。
+        /// </summary>
+        public int CommandAllAttack(Team team)
+        {
+            RecordTeam(CommandType.AllAttack, team);
+
+            // 目标：敌方联盟离我最近的主城；主城都没了就打最近的敌方建筑
+            Entity target = null;
+            float best = float.MaxValue;
+
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || !IsFoe(team, b.Team)) continue;
+                if (b.Type != BuildingType.Castle) continue;
+                float d = b.DistTo(0f, 0f);
+                if (d < best) { best = d; target = b; }
+            }
+            if (target == null)
+            {
+                for (int i = 0; i < Buildings.Count; i++)
+                {
+                    var b = Buildings[i];
+                    if (!b.Alive || !IsFoe(team, b.Team)) continue;
+                    float d = b.DistTo(0f, 0f);
+                    if (d < best) { best = d; target = b; }
+                }
+            }
+            if (target == null) return 0;
+
+            _allAttackIds.Clear();
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.Team != team || !u.IsMilitary) continue;
+                _allAttackIds.Add(u.Id);
+            }
+            if (_allAttackIds.Count == 0) return 0;
+
+            // 走内部的 IssueGroupMove，不要走 CommandAttackMove —— 那条会再记一次录像，
+            // 回放时变成"全线进攻"和"移动"两条同义指令。
+            IssueGroupMove(_allAttackIds, target.X, target.Z, true);
+            return _allAttackIds.Count;
+        }
+
+        /// <summary>
+        /// 全军撤退：所有作战单位撤回主城附近。
+        ///
+        /// 两个细节都不能省：
+        ///   1. 清掉 `AttackMove` —— 不清的话，退到半路又被"走到敌城再打"的旧指令拉回去；
+        ///   2. 目标点用**主城旁边最近的可通行格**，而不是主城坐标本身 ——
+        ///      主城那几格是被建筑占住的，路径算不出来。
+        /// 返回实际撤退的人数，0 = 没兵。
+        /// </summary>
+        public int CommandAllRetreat(Team team)
+        {
+            RecordTeam(CommandType.AllRetreat, team);
+
+            var castle = NearestCastle(team, 0f, 0f);
+            if (castle == null) return 0;
+
+            _allAttackIds.Clear();
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.Team != team || !u.IsMilitary) continue;
+                u.AttackMove = false;
+                _allAttackIds.Add(u.Id);
+            }
+            if (_allAttackIds.Count == 0) return 0;
+
+            float gx = castle.X, gz = castle.Z;
+            int cx, cy;
+            if (Map.NearestPassable(castle.X, castle.Z, out cx, out cy))
+                Map.CellToWorld(cx, cy, out gx, out gz);
+
+            // 同 CommandAllAttack：走内部入口，免得录像里多出一条同义的"移动"
+            IssueGroupMove(_allAttackIds, gx, gz, false);
+            return _allAttackIds.Count;
+        }
+
+        // ---------- 集团移动 ----------
+
+        private readonly List<Unit> _moveUnits = new List<Unit>(64);
+        private float[] _slotX = new float[64];
+        private float[] _slotZ = new float[64];
+        private float[] _slotLateral = new float[64];
+        private float[] _unitLateral = new float[64];
+        private int[] _slotOrder = new int[64];
+        private int[] _unitOrder = new int[64];
+
+        /// <summary>
+        /// 集团移动。这是 AoE / SC2 的标准做法，也是和"每个单位各算一条路"最大的区别：
+        ///   1. 整队只寻路一次（队伍中心 → 目标），得到一条**走廊**；
+        ///   2. 到目标点排阵位，阵位按横向坐标就近分配，单位和阵位都不交叉；
+        ///   3. 每个单位把走廊整体横向平移，占一条自己的车道。
+        /// 于是二十个兵过同一个缺口时是"一队人挤过去"，而不是二十条互相穿过的路线。
+        /// </summary>
+        public void IssueGroupMove(IList<int> ids, float x, float z, bool attackMove)
+        {
+            _moveUnits.Clear();
+            float cx = 0f;
+            float cz = 0f;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = GetEntity(ids[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+                _moveUnits.Add(u);
+                cx += u.X;
+                cz += u.Z;
+            }
+
+            int n = _moveUnits.Count;
+            if (n == 0) return;
+            cx /= n;
+            cz /= n;
+
+            EnsureMoveBuffers(n);
+
+            // 朝向 = 队伍中心 → 目标；横队垂直于它
+            float fx = x - cx;
+            float fz = z - cz;
+            float flen = (float)Math.Sqrt(fx * fx + fz * fz);
+            if (flen < 0.01f) { fx = 1f; fz = 0f; }
+            else { fx /= flen; fz /= flen; }
+            float px = -fz;
+            float pz = fx;
+
+            BuildSlots(n, x, z, fx, fz, px, pz);
+            MatchSlotsToUnits(n, cx, cz, px, pz);
+
+            int corridorLen = Paths.FindPath(cx, cz, x, z, _groupCorridorX, _groupCorridorZ, PathService.MaxWaypoints);
+            if (corridorLen > 0) GroupMoves++;
+
+            for (int r = 0; r < n; r++)
+            {
+                var u = _moveUnits[_unitOrder[r]];
+                int slot = _slotOrder[r];
+
+                float sx = _slotX[slot];
+                float sz = _slotZ[slot];
+                int gx, gy;
+                Map.WorldToCell(sx, sz, out gx, out gy);
+                if (Map.NearestPassable(sx, sz, out gx, out gy)) Map.CellToWorld(gx, gy, out sx, out sz);
+
+                u.State = UnitState.Moving;
+                u.GoalX = sx;
+                u.GoalZ = sz;
+                u.AttackMove = attackMove;
+                u.ResumeX = sx;
+                u.ResumeZ = sz;
+                u.TargetId = -1;
+                u.PathLen = 0;
+                u.PathIdx = 0;
+                u.PathGoalX = gx;
+                u.PathGoalZ = gy;
+                u.DirectOk = true;
+                u.StuckTime = 0f;
+                u.RepathTimer = 0f;
+
+                if (corridorLen > 0)
+                    BakeCorridor(u, corridorLen, _slotLateral[slot], px, pz, sx, sz);
+            }
+        }
+
+        private void EnsureMoveBuffers(int n)
+        {
+            if (_slotX.Length >= n) return;
+            int cap = 64;
+            while (cap < n) cap *= 2;
+            _slotX = new float[cap];
+            _slotZ = new float[cap];
+            _slotLateral = new float[cap];
+            _unitLateral = new float[cap];
+            _slotOrder = new int[cap];
+            _unitOrder = new int[cap];
+        }
+
+        /// <summary>方阵：前排居中，后排往后排，避免所有人挤在同一个点上。</summary>
+        private void BuildSlots(int n, float x, float z, float fx, float fz, float px, float pz)
+        {
+            const float spacing = 1.3f;
+            int cols = (int)Math.Ceiling(Math.Sqrt(n));
+
+            for (int k = 0; k < n; k++)
+            {
+                int row = k / cols;
+                int col = k % cols;
+                int inRow = Math.Min(cols, n - row * cols);
+                float lateral = (col - (inRow - 1) * 0.5f) * spacing;
+                float depth = row * spacing;
+
+                _slotX[k] = x + px * lateral - fx * depth;
+                _slotZ[k] = z + pz * lateral - fz * depth;
+                _slotLateral[k] = lateral;
+            }
+        }
+
+        /// <summary>
+        /// 阵位分配：单位和阵位各自按"横向坐标"排序后一一对应。
+        /// 这样左边的人去左边的位子，谁都不用横穿队列 —— 这一步做错，
+        /// 整队到点之后会原地换位，看着像一群无头苍蝇。
+        /// </summary>
+        private void MatchSlotsToUnits(int n, float cx, float cz, float px, float pz)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                _unitOrder[i] = i;
+                _unitLateral[i] = (_moveUnits[i].X - cx) * px + (_moveUnits[i].Z - cz) * pz;
+            }
+            for (int i = 0; i < n; i++) _slotOrder[i] = i;
+
+            InsertionSort(_slotOrder, _slotLateral, n);
+            InsertionSort(_unitOrder, _unitLateral, n);
+        }
+
+        private static void InsertionSort(int[] order, float[] key, int n)
+        {
+            for (int i = 1; i < n; i++)
+            {
+                int v = order[i];
+                float kv = key[v];
+                int j = i - 1;
+                while (j >= 0 && key[order[j]] > kv)
+                {
+                    order[j + 1] = order[j];
+                    j--;
+                }
+                order[j + 1] = v;
+            }
+        }
+
+        /// <summary>
+        /// 把共享走廊烘成这个单位自己的航点：整条走廊横向平移，人人一条车道。
+        /// 平移后撞墙就减半、再不行就贴回中心线 —— 宁可变道也不穿墙。
+        /// 如果连走廊起点都直线走不过去（人散得太开），就放弃烘培，
+        /// 交给每 tick 的单点 A* 兜底。
+        /// </summary>
+        private void BakeCorridor(Unit u, int len, float lateral, float px, float pz, float goalX, float goalZ)
+        {
+            float firstX, firstZ;
+            OffsetPoint(_groupCorridorX[0], _groupCorridorZ[0], px, pz, lateral, u.X, u.Z, out firstX, out firstZ);
+            if (!Map.LineClear(u.X, u.Z, firstX, firstZ)) return;
+
+            int n = 0;
+            float lastX = u.X;
+            float lastZ = u.Z;
+            int max = PathService.MaxWaypoints - 1;
+
+            for (int k = 0; k < len && n < max; k++)
+            {
+                float ox, oz;
+                OffsetPoint(_groupCorridorX[k], _groupCorridorZ[k], px, pz, lateral, lastX, lastZ, out ox, out oz);
+                u.PathX[n] = ox;
+                u.PathZ[n] = oz;
+                n++;
+                lastX = ox;
+                lastZ = oz;
+            }
+
+            u.PathX[n] = goalX;
+            u.PathZ[n] = goalZ;
+            n++;
+
+            u.PathLen = n;
+            u.PathIdx = 0;
+            u.PathVersion = Map.Version;
+        }
+
+        /// <summary>取走廊点 + 横向偏移；完整偏移撞墙就减半，还不行就贴中心线。</summary>
+        private void OffsetPoint(float bx, float bz, float px, float pz, float lateral,
+                                 float fromX, float fromZ, out float ox, out float oz)
+        {
+            for (int t = 0; t < 3; t++)
+            {
+                float l = t == 0 ? lateral : (t == 1 ? lateral * 0.5f : 0f);
+                ox = bx + px * l;
+                oz = bz + pz * l;
+                int cx, cy;
+                Map.WorldToCell(ox, oz, out cx, out cy);
+                if (!Map.IsPassable(cx, cy)) continue;
+                if (!Map.LineClear(fromX, fromZ, ox, oz)) continue;
+                return;
+            }
+            ox = bx;
+            oz = bz;
+        }
+
+        /// <summary>
+        /// 继续建造一栋没盖完的建筑。
+        ///
+        /// 以前只能"放下去时顺带派一个农民"，农民一旦被调走，这栋楼就永远停在原地 ——
+        /// 因为右键点它只会得到一条移动指令。这个入口就是补上"重新派工"。
+        /// </summary>
+        public bool CommandResumeBuild(IList<int> ids, int buildingId)
+        {
+            Record(CommandType.ResumeBuild, ids, a: buildingId);
+
+            var b = GetEntity(buildingId) as Building;
+            if (b == null || !b.Alive || b.Complete) return false;
+
+            bool any = false;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = GetEntity(ids[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+                if (u.Type != UnitType.Peasant || u.Team != b.Team) continue;
+
+                u.State = UnitState.Building;
+                u.TargetId = b.Id;
+                u.PathLen = 0;
+                u.PathIdx = 0;
+                any = true;
+            }
+            return any;
+        }
+
+        public void CommandAttack(IList<int> ids, int targetId)
+        {
+            Record(CommandType.Attack, ids, a: targetId);
+
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = GetEntity(ids[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+                u.State = UnitState.Attacking;
+                u.TargetId = targetId;
+                u.ResumeX = u.GoalX;
+                u.ResumeZ = u.GoalZ;
+                u.Leashed = false;   // 玩家点名的目标：不管追多远都要打
+                u.PathLen = 0;
+                u.PathIdx = 0;
+            }
+        }
+
+        /// <summary>
+        /// 派农民去采集。目标既可以是资源点，也可以是**自己的农场**（去打工产粮）。
+        /// 两种目标的 id 空间是同一套，所以这里只按实体类型分派。
+        /// </summary>
+        public void CommandGather(IList<int> ids, int nodeId)
+        {
+            Record(CommandType.Gather, ids, a: nodeId);
+
+            var node = GetEntity(nodeId) as ResNode;
+            var farm = node == null ? GetEntity(nodeId) as Building : null;
+            if (farm != null && farm.Type != BuildingType.Farm) farm = null;
+
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = GetEntity(ids[i]) as Unit;
+                if (u == null || !u.Alive || u.Type != UnitType.Peasant) continue;
+
+                if (node != null)
+                {
+                    if (!node.Alive) continue;
+                    u.State = UnitState.Gathering;
+                    u.TargetId = node.Id;
+                    u.CarryKind = node.Kind;
+                    u.Carry = 0f;
+                    u.PathLen = 0;
+                    u.PathIdx = 0;
+                    continue;
+                }
+
+                if (farm != null && farm.Alive && farm.Team == u.Team)
+                {
+                    u.State = UnitState.Gathering;
+                    u.TargetId = farm.Id;
+                    u.CarryKind = ResType.Gold;   // 农场不产生携带物，这里只是为了不留脏值
+                    u.Carry = 0f;
+                    u.PathLen = 0;
+                    u.PathIdx = 0;
+                }
+            }
+        }
+
+        public bool CommandBuild(int peasantId, BuildingType type, int gx, int gy)
+        {
+            Record(CommandType.Build, null, a: peasantId, b: (int)type, c: gx, d: gy);
+
+            var u = GetEntity(peasantId) as Unit;
+            if (u == null || !u.Alive || u.Type != UnitType.Peasant) return false;
+            var b = PlaceBuilding(u.Team, type, gx, gy, false);
+            if (b == null) return false;
+            u.State = UnitState.Building;
+            u.TargetId = b.Id;
+            u.PathLen = 0;
+            u.PathIdx = 0;
+
+            // 闲着没事干的农民自己过来帮忙：玩家不用一个个点名，
+            // 但只找"真正空闲"的（正在采集/打仗的不动），最多再叫 2 个。
+            AssignIdleHelpers(u.Team, b, u.Id, 2);
+            return true;
+        }
+
+        /// <summary>把附近空闲的农民派去修同一座建筑（最多 maxCount 个）。</summary>
+        private void AssignIdleHelpers(Team team, Building site, int excludeId, int maxCount)
+        {
+            for (int n = 0; n < maxCount; n++)
+            {
+                Unit best = null;
+                float bestDist = float.MaxValue;
+
+                for (int i = 0; i < Units.Count; i++)
+                {
+                    var u = Units[i];
+                    if (!u.Alive || u.Team != team || u.Type != UnitType.Peasant) continue;
+                    if (u.Id == excludeId) continue;
+                    if (u.State != UnitState.Idle) continue;
+
+                    float d = u.DistTo(site);
+                    if (d >= bestDist) continue;
+                    bestDist = d;
+                    best = u;
+                }
+
+                if (best == null) return;
+
+                best.State = UnitState.Building;
+                best.TargetId = site.Id;
+                best.PathLen = 0;
+                best.PathIdx = 0;
+            }
+        }
+
+        public bool CommandTrain(int buildingId, UnitType type)
+        {
+            Record(CommandType.Train, null, a: buildingId, b: (int)type);
+
+            var b = GetEntity(buildingId) as Building;
+            if (b == null || !b.Alive || !b.Complete) return false;
+            if (!Defs.CanTrain(b.Type, type)) return false;
+            if (b.Queue.Count >= Defs.QueueCapacity) return false;
+            if (!CanAfford(b.Team, type)) return false;
+            if (!HasPopRoom(b.Team, type)) return false;
+
+            var d = Defs.Unit(type);
+            var p = Players[(int)b.Team];
+            p.Gold -= d.CostGold;
+            p.Wood -= d.CostWood;
+            p.Food -= d.CostFood;
+            if (b.Queue.Count == 0) b.QueueTimer = 0f;
+            b.Queue.Add(type);
+            return true;
+        }
+
+        // ---------------- 市场（泄压阀） ----------------
+
+        /// <summary>
+        /// 把富余的食物按 40% 折成金子。对应 AoE 的市场：某种资源堆着没用时
+        /// 可以换成卡住的那种，避免"没金出兵、食物堆成山"的死锁。
+        /// </summary>
+        public bool SellFood(Team team, int amount)
+        {
+            RecordTeam(CommandType.SellFood, team, a: amount);
+
+            var p = Players[(int)team];
+            if (amount <= 0 || p.Food < amount) return false;
+            p.Food -= amount;
+            p.Gold += (int)(amount * 0.4f);
+            return true;
+        }
+
+        public bool SellWood(Team team, int amount)
+        {
+            RecordTeam(CommandType.SellWood, team, a: amount);
+
+            var p = Players[(int)team];
+            if (amount <= 0 || p.Wood < amount) return false;
+            p.Wood -= amount;
+            p.Gold += (int)(amount * 0.4f);
+            return true;
+        }
+
+        // ---------------- 升级（无科技树，纯花资源） ----------------
+
+        /// <summary>升级一种兵：立即对全体同类型单位生效（攻击 +20%/级、护甲 +1/级）。</summary>
+        public bool CommandUpgradeUnit(Team team, UnitType type)
+        {
+            RecordTeam(CommandType.UpgradeUnit, team, a: (int)type);
+
+            var p = Players[(int)team];
+            int lvl = p.UnitLevel[(int)type];
+            if (lvl >= Defs.MaxUnitLevel) return false;
+
+            int gold = Defs.UnitUpgradeGold(lvl);
+            int food = Defs.UnitUpgradeFood(lvl);
+            if (p.Gold < gold || p.Food < food) return false;
+
+            p.Gold -= gold;
+            p.Food -= food;
+            p.UnitLevel[(int)type] = lvl + 1;
+            Emit(GameEventType.Upgrade, 0f, 0f, team);
+            return true;
+        }
+
+        /// <summary>升级一栋建筑（1~3 级）：加血、加功能，不加时代。</summary>
+        public bool CommandUpgradeBuilding(Team team, int buildingId)
+        {
+            RecordTeam(CommandType.UpgradeBuilding, team, a: buildingId);
+
+            var b = GetEntity(buildingId) as Building;
+            if (b == null || !b.Alive || b.Team != team || !b.Complete) return false;
+            if (b.Level >= Defs.MaxBuildingLevel) return false;
+
+            var p = Players[(int)team];
+            int wood = Defs.BuildingUpgradeWood(b.Level);
+            int stone = Defs.BuildingUpgradeStone(b.Level);
+            if (p.Wood < wood || p.Stone < stone) return false;
+
+            p.Wood -= wood;
+            p.Stone -= stone;
+
+            b.Level++;
+            b.MaxHp = b.Def.Hp * (1f + 0.5f * (b.Level - 1));
+            b.Hp = b.MaxHp;
+
+            if (b.Def.PopCap > 0) p.PopCap += (b.Type == BuildingType.Castle) ? 10 : 4;
+
+            Emit(GameEventType.Upgrade, b.X, b.Z, team);
+            return true;
+        }
+
+        public void CommandStop(IList<int> ids)
+        {
+            Record(CommandType.Stop, ids);
+
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = GetEntity(ids[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+                u.State = UnitState.Idle;
+                u.TargetId = -1;
+                u.AttackMove = false;
+            }
+        }
+
+        // ---------------- 主循环 ----------------
+
+        public void Tick(float dt)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            Time += dt;
+            NowTick++;
+            _pathBudget = PathBudgetPerTick;
+            _pathNodes = PathNodesPerTick;
+            if (GameOver) { _tickMs(t0); return; }
+
+            // 记录上一帧位置，渲染层用它插值（20 Hz 逻辑 → 60+ Hz 画面）
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var pu = Units[i];
+                pu.PrevX = pu.X;
+                pu.PrevZ = pu.Z;
+            }
+
+            UpdateBuildings(dt);
+            RefreshGathererCounts(dt);
+            RegenNodes(dt);
+            UpdateIncome(dt);
+            UpdateUnits(dt);
+            HealNearCastles(dt);
+            UpdateFog(dt);
+            _aiPhase = true;
+            try
+            {
+                for (int i = 0; i < Ais.Count; i++) Ais[i].Tick(this, dt);
+            }
+            finally
+            {
+                _aiPhase = false;   // AI 的指令不录；异常也别把标志留在 true 上
+            }
+            Cleanup();
+            CheckVictory();
+            _tickMs(t0);
+        }
+
+        private float _gathererTimer;
+
+        /// <summary>
+        /// 治疗：自己的单位待在主城附近，按 <see cref="SimTuning.HealMode"/> 决定怎么回血。
+        ///
+        ///   1 主城光环：免费的，每秒回 <c>CastleHealRate</c>，慢慢回；
+        ///   2 花资源换血：一次付清，**花费 = 失去血量比例 × 该兵种生产成本**（金/木/食分别四舍五入）；
+        ///     付不起就一点不回（不是"付一半回一半"，那样玩家算不清账）；
+        ///   0 关闭：什么都不发生。
+        ///
+        /// 没有治疗的时候，"残血撤退"是伪命题 —— 兵退回家也永远不会好。
+        /// </summary>
+        /// <summary>模式 2 花掉的钱（探针和界面都用得上：AI 到底在治疗上花了多少）。</summary>
+        public int HealCount, HealGold, HealFood;
+
+        private void HealNearCastles(float dt)
+        {
+            int mode = SimTuning.HealMode;
+            if (mode <= 0 || dt <= 0f) return;
+
+            float r2 = SimTuning.CastleHealRadius * SimTuning.CastleHealRadius;
+            float add = SimTuning.CastleHealRate * dt;
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.Hp >= u.MaxHp) continue;
+
+                for (int b = 0; b < Buildings.Count; b++)
+                {
+                    var bd = Buildings[b];
+                    if (!bd.Alive || !bd.Complete || bd.Type != BuildingType.Castle) continue;
+                    if (!IsAlly(u.Team, bd.Team)) continue;
+
+                    float dx = u.X - bd.X;
+                    float dz = u.Z - bd.Z;
+                    if (dx * dx + dz * dz > r2) continue;
+
+                    if (mode == 1)
+                    {
+                        u.Hp = Math.Min(u.MaxHp, u.Hp + add);
+                        break;
+                    }
+
+                    // 模式 2：按"失去的血量比例"付钱，付得起就一次回满
+                    float missing = 1f - u.Hp / Math.Max(1f, u.MaxHp);
+                    var d = u.Def;
+                    float k = missing * SimTuning.HealCostScale;
+                    int gold = (int)Math.Round(d.CostGold * k, MidpointRounding.AwayFromZero);
+                    int wood = (int)Math.Round(d.CostWood * k, MidpointRounding.AwayFromZero);
+                    int food = (int)Math.Round(d.CostFood * k, MidpointRounding.AwayFromZero);
+
+                    // 全舍成 0 也要收一点：不然"残 1 点血"会永远免费回满
+                    if (gold + wood + food <= 0) gold = 1;
+
+                    var p = Players[(int)u.Team];
+                    if (p.Gold < gold || p.Wood < wood || p.Food < food) break;   // 付不起，先不回
+
+                    p.Gold -= gold;
+                    p.Wood -= wood;
+                    p.Food -= food;
+                    u.Hp = u.MaxHp;
+                    HealCount++;
+                    HealGold += gold;
+                    HealFood += food;
+                    break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 资源再生：采空的点会慢慢长回来，采到一半的点也一直在回。
+        /// 目的是让"整张图采空、经济死掉"不再是必然而已 —— 它不替代采集，
+        /// 一个点每秒 0.25 只相当于四分之一个农民，主要作用是保住后期不掉进死局。
+        /// </summary>
+        private void RegenNodes(float dt)
+        {
+            // 攒够这么多了才算"复活"。太低会导致刚长出来就被农民吸干、反复闪烁。
+            const float ReviveAt = 20f;
+
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                if (n.Amount >= n.MaxAmount) continue;
+
+                n.Amount = Math.Min(n.MaxAmount, n.Amount + Defs.NodeRegenPerSecond * dt);
+
+                if (!n.Alive && n.Amount >= ReviveAt)
+                {
+                    n.Alive = true;   // 能重新被 NearestNode 找到、重新被采集
+                    Emit(GameEventType.BuildingDone, n.X, n.Z, n.Team);   // 借一个"叮"的提示音
+                }
+            }
+        }
+
+        /// <summary>每 0.2 秒统计一次"每格矿有几个农民 / 每座农场有几个打工的"，用于边际递减。</summary>
+        private void RefreshGathererCounts(float dt)
+        {
+            _gathererTimer -= dt;
+            if (_gathererTimer > 0f) return;
+            _gathererTimer = 0.2f;
+
+            for (int i = 0; i < Nodes.Count; i++) Nodes[i].Gatherers = 0;
+            for (int i = 0; i < Buildings.Count; i++) Buildings[i].FarmWorkers = 0;
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.State != UnitState.Gathering) continue;
+
+                var n = GetEntity(u.TargetId) as ResNode;
+                if (n != null) { n.Gatherers++; continue; }
+
+                var farm = GetEntity(u.TargetId) as Building;
+                if (farm != null && farm.Type == BuildingType.Farm && farm.Complete) farm.FarmWorkers++;
+            }
+        }
+
+        private void _tickMs(long t0)
+        {
+            float ms = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            LastTickMs = ms;
+            if (ms > MaxTickMs) MaxTickMs = ms;
+        }
+
+        // ---------------- 战争迷雾 ----------------
+
+        private void UpdateFog(float dt)
+        {
+            _fogTimer -= dt;
+            if (_fogTimer > 0f) return;
+            _fogTimer = 0.2f;
+
+            for (int i = 0; i < VisibleCells.Length; i++) VisibleCells[i] = false;
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                // 视野共享给盟友：2v2 里队友看见的你也该看见（否则地图一半是黑的）
+                if (!u.Alive || !IsAlly(Team.Player, u.Team)) continue;
+                Reveal(u.X, u.Z, u.Def.Vision);
+            }
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || !IsAlly(Team.Player, b.Team) || !b.Complete) continue;
+                Reveal(b.X, b.Z, b.Def.Vision);
+            }
+        }
+
+        private void Reveal(float wx, float wz, float radius)
+        {
+            int size = Map.Size;
+            Map.WorldToCell(wx, wz, out int cx, out int cy);
+            int r = (int)Math.Ceiling(radius);
+            int rr = r * r;
+            for (int dy = -r; dy <= r; dy++)
+            {
+                int y = cy + dy;
+                if (y < 0 || y >= size) continue;
+                int rowBase = y * size;
+                for (int dx = -r; dx <= r; dx++)
+                {
+                    if (dx * dx + dy * dy > rr) continue;
+                    int x = cx + dx;
+                    if (x < 0 || x >= size) continue;
+                    VisibleCells[rowBase + x] = true;
+                    ExploredCells[rowBase + x] = true;
+                }
+            }
+        }
+
+        public bool IsVisible(float wx, float wz)
+        {
+            int x, y;
+            Map.WorldToCell(wx, wz, out x, out y);
+            if (!Map.InBounds(x, y)) return false;
+            return VisibleCells[y * Map.Size + x];
+        }
+
+        public bool IsExplored(float wx, float wz)
+        {
+            int x, y;
+            Map.WorldToCell(wx, wz, out x, out y);
+            if (!Map.InBounds(x, y)) return false;
+            return ExploredCells[y * Map.Size + x];
+        }
+
+        private void UpdateBuildings(float dt)
+        {
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || !b.Complete) continue;
+
+                var def = b.Def;
+                var owner = Players[(int)b.Team];
+
+                // 食物只来自"有农民打工的农场"。
+                // 例外：主城在人口 ≤4 时给一点**起步口粮**——否则开局没有农场、也没有食物收入，
+                // 农民（40 食一个）造不出来，农场也就永远造不出来，经济死锁。
+                // 这个口粮一旦人口超过 4 就停，所以"没农民种田就没粮食"依然成立。
+                if (b.Type == BuildingType.Farm || b.Type == BuildingType.Castle)
+                {
+                    float rate;
+                    if (b.Type == BuildingType.Farm)
+                    {
+                        int workers = b.FarmWorkers;
+                        int full = Math.Min(workers, Defs.FarmWorkerSlots);
+                        int extra = Math.Max(0, workers - Defs.FarmWorkerSlots);
+                        rate = Defs.FarmWorkerRate * (full + extra * 0.5f);
+                        rate *= 1f + 0.4f * (b.Level - 1);
+                    }
+                    else
+                    {
+                        rate = CountUnitsOfTeam(b.Team) <= 4 ? Defs.CastleBootstrapFood : 0f;
+                    }
+
+                    if (rate > 0f)
+                    {
+                        // 收成也吃 AI 难度倍率（和采集交货同一个口径）
+                        owner.FoodFraction += rate * dt * IncomeScale[(int)b.Team];
+                    }
+                    if (owner.FoodFraction >= 1f)
+                    {
+                        int whole = (int)owner.FoodFraction;
+                        int cap = FoodCap(b.Team);
+                        int space = Math.Max(0, cap - owner.Food);
+                        whole = Math.Min(whole, space);
+                        owner.Food += whole;
+                        owner.FoodFraction -= (int)owner.FoodFraction;
+                        AddIncome(b.Team, 3, whole);
+                        FoodProduced[(int)b.Team] += whole;
+                    }
+                }
+
+                // 箭塔：自动攻击射程内的敌人（复用 QueueTimer 当攻击冷却，塔不生产单位）
+                if (def.Attack > 0f && def.Range > 0f)
+                {
+                    b.QueueTimer -= dt;
+                    if (b.QueueTimer <= 0f)
+                    {
+                        float range = def.Range + (b.Level - 1);
+                        var target = NearestEnemy(b.Team, b.X, b.Z, range + b.Radius);
+                        if (target != null)
+                        {
+                            b.QueueTimer = def.Cooldown;
+                            Damage(target, def.Attack + 3f * (b.Level - 1), null);
+
+                            // 箭塔也是"射"的：从塔顶到目标画一根箭
+                            EmitArrow(b.X, b.Z, target, b.Team);
+                        }
+                        else
+                        {
+                            b.QueueTimer = 0.2f;
+                        }
+                    }
+                    continue;
+                }
+
+                if (b.Queue.Count == 0) continue;
+
+                b.QueueTimer += dt;
+                var first = b.Queue[0];
+                float trainTime = TrainSeconds(b);
+                if (b.QueueTimer >= trainTime)
+                {
+                    b.QueueTimer = 0f;
+                    b.Queue.RemoveAt(0);
+                    var spawned = SpawnUnit(first, b.Team, b.X + 1.4f, b.Z + 1.4f);
+                    UnitsTrained[(int)b.Team]++;
+                    if (LogSpawns)
+                    {
+                        Console.WriteLine(string.Format(
+                            "[spawn] 来源 {0} id={1} → 新单位 id={2} 落点 ({3:F1},{4:F1})",
+                            b.Def.Name, b.Id, spawned.Id, spawned.X, spawned.Z));
+                    }
+                }
+            }
+        }
+
+        private void UpdateUnits(float dt)
+        {
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive) continue;
+
+                switch (u.State)
+                {
+                    case UnitState.Moving: UpdateMoving(u, dt); break;
+                    case UnitState.Attacking: UpdateAttacking(u, dt); break;
+                    case UnitState.Gathering: UpdateGathering(u, dt); break;
+                    case UnitState.Returning: UpdateReturning(u, dt); break;
+                    case UnitState.Building: UpdateBuilding(u, dt); break;
+                    case UnitState.Idle: UpdateIdle(u, dt); break;
+                }
+            }
+
+            Separate(dt);
+        }
+
+        private void UpdateIdle(Unit u, float dt)
+        {
+            if (!u.IsMilitary) return;
+            u.RetargetTimer -= dt;
+            if (u.RetargetTimer > 0f) return;
+            u.RetargetTimer = 0.6f;
+            var e = NearestEnemy(u.Team, u.X, u.Z, Defs.AggroRange);
+            if (e != null)
+            {
+                u.State = UnitState.Attacking;
+                u.TargetId = e.Id;
+                u.ResumeX = u.X;
+                u.ResumeZ = u.Z;
+                u.Leashed = true;      // 自己找的目标：追一段就回来
+                u.LeashX = u.X;
+                u.LeashZ = u.Z;
+            }
+        }
+
+        private void UpdateMoving(Unit u, float dt)
+        {
+            if (u.AttackMove && u.IsMilitary)
+            {
+                u.RetargetTimer -= dt;
+                if (u.RetargetTimer <= 0f)
+                {
+                    u.RetargetTimer = 0.5f;
+                    var e = NearestEnemy(u.Team, u.X, u.Z, Defs.AggroRange);
+                    if (e != null)
+                    {
+                        u.State = UnitState.Attacking;
+                        u.TargetId = e.Id;
+                        u.ResumeX = u.GoalX;
+                        u.ResumeZ = u.GoalZ;
+                        u.Leashed = true;
+                        u.LeashX = u.X;
+                        u.LeashZ = u.Z;
+                        return;
+                    }
+                }
+            }
+
+            if (u.DistTo(u.GoalX, u.GoalZ) <= 0.5f + u.Radius)
+            {
+                u.State = UnitState.Idle;
+                return;
+            }
+            StepTowards(u, u.GoalX, u.GoalZ, 0.5f + u.Radius, dt);
+        }
+
+        private void UpdateAttacking(Unit u, float dt)
+        {
+            var t = GetEntity(u.TargetId);
+            if (t == null || !t.Alive)
+            {
+                u.TargetId = -1;
+                if (u.AttackMove) { u.State = UnitState.Moving; u.GoalX = u.ResumeX; u.GoalZ = u.ResumeZ; }
+                else u.State = UnitState.Idle;
+                return;
+            }
+
+            float reach = u.Def.Range + u.Radius + t.Radius;
+            float d = u.DistTo(t);
+            if (d > reach)
+            {
+                // 顺手反击的单位不许追出太远：否则一个小兵能被引着跑遍全图，
+                // 玩家看到的就是"我的兵被一个弓兵钓走了"。玩家明确下的攻击移动不受限制。
+                if (!u.AttackMove && u.Leashed && u.DistTo(u.LeashX, u.LeashZ) > Defs.LeashRange)
+                {
+                    u.TargetId = -1;
+                    u.GoalX = u.ResumeX;
+                    u.GoalZ = u.ResumeZ;
+                    u.PathLen = 0;
+                    u.State = UnitState.Moving;
+                    return;
+                }
+
+                StepTowards(u, t.X, t.Z, reach, dt);
+                return;
+            }
+
+            u.Timer -= dt;
+            if (u.Timer <= 0f)
+            {
+                u.Timer = u.Def.Cooldown;
+                Damage(t, u.Def.Attack, u);
+            }
+        }
+
+        private void UpdateGathering(Unit u, float dt)
+        {
+            var n = GetEntity(u.TargetId) as ResNode;
+
+            // 目标不是矿 → 可能是农场（派来的农民在这里打工，产粮算在建筑头上）
+            if (n == null)
+            {
+                var farm = GetEntity(u.TargetId) as Building;
+                if (farm != null && farm.Type == BuildingType.Farm)
+                {
+                    UpdateFarming(u, farm, dt);
+                    return;
+                }
+            }
+
+            if (n == null || !n.Alive || n.Amount <= 0f)
+            {
+                var next = NearestNode(u.CarryKind, u.X, u.Z);
+                if (next == null) { u.State = UnitState.Idle; return; }
+                u.TargetId = next.Id;
+                return;
+            }
+
+            float reach = n.Radius + u.Radius + 0.6f;
+            if (u.DistTo(n) > reach)
+            {
+                StepTowards(u, n.X, n.Z, reach, dt);
+                return;
+            }
+
+            float rate = Defs.GatherRateFor(n.Kind) * GatherBonus(u.Team, u.X, u.Z);
+            // 采集位：超过 3 个农民挤同一格就开始排队，边际递减
+            if (n.Gatherers > Defs.NodeGatherSlots)
+                rate *= (float)Defs.NodeGatherSlots / n.Gatherers;
+
+            float want = rate * dt;
+            float got = Math.Min(want, n.Amount);
+            n.Amount -= got;
+            u.Carry += got;
+            u.CarryKind = n.Kind;
+
+            if (n.Amount <= 0f) n.Alive = false;
+
+            if (u.Carry >= Defs.CarryCapacity || n.Amount <= 0f)
+            {
+                u.State = UnitState.Returning;
+            }
+        }
+
+        /// <summary>
+        /// 农民在农场里打工：走到农场边上站住，产粮由建筑统一结算（见 UpdateBuildings）。
+        /// 不做"背回来"那套 —— 农场就在家门口，来回一趟没什么意义，只会让手感变钝。
+        /// </summary>
+        private void UpdateFarming(Unit u, Building farm, float dt)
+        {
+            if (!farm.Alive)
+            {
+                u.State = UnitState.Idle;
+                u.TargetId = -1;
+                return;
+            }
+
+            if (!farm.Complete)
+            {
+                // 农场没盖完就先去盖（顺带把"右键农场"变成"继续施工"的补救入口）
+                u.State = UnitState.Building;
+                return;
+            }
+
+            float reach = farm.Radius + u.Radius + 0.9f;
+            if (u.DistTo(farm) > reach) StepTowards(u, farm.X, farm.Z, reach, dt);
+            // 站住不动就是在干活，产出由建筑的 FarmWorkers 计数决定
+        }
+
+        private void UpdateReturning(Unit u, float dt)
+        {
+            // 交货点：主城或仓库，取最近的那个 —— 仓库的价值就在这里
+            var castle = NearestDropoff(u.Team, u.X, u.Z);
+            if (castle == null) { u.State = UnitState.Idle; return; }
+
+            float reach = castle.Radius + u.Radius + 1.4f;
+            if (u.DistTo(castle) > reach)
+            {
+                StepTowards(u, castle.X, castle.Z, reach, dt);
+
+                // 交货点根本走不到（被自己的房子围在外面）：不要永远站在"运回"里。
+                // PathLen<0 表示连通域已经否掉，DirectOk=false 表示也不是一眼能走到；
+                // 这种状态下 StepTowards 会原地不动，以前就会永远卡死（实测 13 个农民全卡在这），
+                // 现在退回待命，让玩家/AI 重新指派。身上的资源保留，不会凭空消失。
+                if (!u.DirectOk && u.PathLen < 0)
+                {
+                    u.State = UnitState.Idle;
+                    u.TargetId = -1;
+                }
+                return;
+            }
+
+            var p = Players[(int)u.Team];
+            int amount = (int)u.Carry;
+
+            // 上限：仓库提高上限；满了就只收得下差额（玩家的农民不会白跑一趟，
+            // 但也不会溢出——溢出才是"资源上限"真正要拦的东西）
+            int cap = CapFor(u.Team, u.CarryKind);
+            int space = Math.Max(0, cap - ResourceOf(p, u.CarryKind));
+            int delivered = Math.Min(amount, space);
+
+            // AI 难度（简单 0.8 / 困难 1.3）要真的作用在**到手量**上。
+            // 以前只乘进了收入统计：面板写着"收入 ×1.3"，金库一个子儿没多 —— 那是个假设置。
+            float scale = IncomeScale[(int)u.Team];
+            int gained = delivered;
+            if (scale != 1f) gained = (int)Math.Round(delivered * scale);
+
+            if (u.CarryKind == ResType.Gold) p.Gold += gained;
+            else if (u.CarryKind == ResType.Wood) p.Wood += gained;
+            else p.Stone += gained;
+
+            AddIncome(u.Team, (int)u.CarryKind, delivered);
+            Gathered[(int)u.Team] += gained;
+            u.Carry = 0f;
+
+            var n = GetEntity(u.TargetId) as ResNode;
+            if (n != null && n.Alive && n.Amount > 0f) u.State = UnitState.Gathering;
+            else
+            {
+                var next = NearestNode(u.CarryKind, u.X, u.Z);
+                if (next != null) { u.TargetId = next.Id; u.State = UnitState.Gathering; }
+                else u.State = UnitState.Idle;
+            }
+        }
+
+        private void UpdateBuilding(Unit u, float dt)
+        {
+            var b = GetEntity(u.TargetId) as Building;
+            if (b == null || !b.Alive) { u.State = UnitState.Idle; return; }
+            if (b.Complete) { u.State = UnitState.Idle; return; }
+
+            float reach = b.Radius + u.Radius + 1.6f;
+            if (u.DistTo(b) > reach)
+            {
+                StepTowards(u, b.X, b.Z, reach, dt);
+                return;
+            }
+
+            float before = b.Progress;
+            b.SetProgress(b.Progress + dt / Math.Max(1f, b.Def.BuildTime));
+            if (before < 1f && b.Progress >= 1f)
+            {
+                b.SetProgress(1f);
+                Players[(int)b.Team].PopCap += b.Def.PopCap;
+                Emit(GameEventType.BuildingDone, b.X, b.Z, b.Team);
+                u.State = UnitState.Idle;
+            }
+        }
+
+        /// <summary>
+        /// 朝目标走一步。三层策略（和 AoE / 0 A.D. 的分层是一个思路）：
+        /// 1) 看得见目标 → 直走，连路都不用算（农民采集基本都走这条）；
+        /// 2) 已有航点（集团走廊烘出来的，或上次 A* 的结果）→ 沿航点走；
+        /// 3) 都没有 → 单点 A*，算一次存起来，每 tick 有数量 + 时间双重预算。
+        /// </summary>
+        private void StepTowards(Unit u, float tx, float tz, float stopRange, float dt)
+        {
+            float dx = tx - u.X;
+            float dz = tz - u.Z;
+            float dist = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (dist <= stopRange || dist < 0.001f) return;
+
+            int gx, gy;
+            Map.WorldToCell(tx, tz, out gx, out gy);
+
+            u.RepathTimer -= dt;
+            if (u.RepathTimer <= 0f)
+            {
+                u.RepathTimer = RepathInterval;
+                u.DirectOk = dist < DirectSightRange && Map.LineClear(u.X, u.Z, tx, tz);
+                if (u.PathGoalX != gx || u.PathGoalZ != gy)
+                {
+                    // 目标格变了，旧航点作废
+                    u.PathLen = 0;
+                    u.PathIdx = 0;
+                    u.PathGoalX = gx;
+                    u.PathGoalZ = gy;
+                }
+            }
+
+            // 地图变了（有建筑落地 / 拆毁）：旧航点可能穿墙，直接丢掉重算
+            if (u.PathLen != 0 && u.PathVersion != Map.Version)
+            {
+                u.PathLen = 0;
+                u.PathIdx = 0;
+            }
+
+            // 这条目标根本走不到（连通域已经否过）：原地停着，别顶着墙磨
+            if (!u.DirectOk && u.PathLen < 0) return;
+
+            float dirX = 0f;
+            float dirZ = 0f;
+            bool haveDir = false;
+
+            if (u.DirectOk)
+            {
+                dirX = dx / dist;
+                dirZ = dz / dist;
+                haveDir = true;
+            }
+            else
+            {
+                if (u.PathLen == 0) TryBuildPath(u, tx, tz, gx, gy);
+                haveDir = FollowPath(u, out dirX, out dirZ);
+            }
+
+            if (!haveDir)
+            {
+                dirX = dx / dist;
+                dirZ = dz / dist;
+            }
+
+            float step = u.Def.Speed * dt;
+            if (step > dist) step = dist;
+            float nx = u.X + dirX * step;
+            float nz = u.Z + dirZ * step;
+            Map.ClampToMap(ref nx, ref nz);
+
+            int ccx, ccy;
+            Map.WorldToCell(u.X, u.Z, out ccx, out ccy);
+            int ncx, ncy;
+            Map.WorldToCell(nx, nz, out ncx, out ncy);
+
+            if (!Map.IsPassable(ncx, ncy))
+            {
+                // 撞墙：试着只沿 X 或只沿 Z 滑一步，避免卡在墙角永远不动
+                if (Map.IsPassable(ncx, ccy)) { nz = u.Z; }
+                else if (Map.IsPassable(ccx, ncy)) { nx = u.X; }
+                else
+                {
+                    u.StuckTime += dt;
+                    if (u.StuckTime > StuckRepathDelay)
+                    {
+                        u.StuckTime = 0f;
+                        u.PathLen = 0;   // 强制重算一次
+                        u.PathIdx = 0;
+                        u.DirectOk = false;
+                        u.RepathTimer = 0f;
+                        Paths.InvalidateCache(); // 这条缓存和实际站位对不上，别再命中
+                    }
+                    return;
+                }
+            }
+
+            u.StuckTime = 0f;
+            u.X = nx;
+            u.Z = nz;
+        }
+
+        /// <summary>沿着航点走一步的方向；返回 false 表示没有可用的航点。</summary>
+        private bool FollowPath(Unit u, out float dirX, out float dirZ)
+        {
+            dirX = 0f;
+            dirZ = 0f;
+
+            while (u.PathLen > 0 && u.PathIdx < u.PathLen)
+            {
+                float wx = u.PathX[u.PathIdx];
+                float wz = u.PathZ[u.PathIdx];
+                float ddx = wx - u.X;
+                float ddz = wz - u.Z;
+                float dd = (float)Math.Sqrt(ddx * ddx + ddz * ddz);
+                if (dd < WaypointReach) { u.PathIdx++; continue; }
+                dirX = ddx / dd;
+                dirZ = ddz / dd;
+                return true;
+            }
+
+            u.PathLen = 0; // 走完了 / 本来就没有
+            u.PathIdx = 0;
+            return false;
+        }
+
+        /// <summary>单点 A*（带预算）。算不出来记 -1，别每 tick 重试。</summary>
+        private void TryBuildPath(Unit u, float tx, float tz, int gx, int gy)
+        {
+            if (_pathBudget <= 0 || _pathNodes <= 0) return;
+
+            _pathBudget--;
+            int n = Paths.FindPath(u.X, u.Z, tx, tz, u.PathX, u.PathZ, PathService.MaxWaypoints);
+            _pathNodes -= Paths.LastExpanded;   // 确定的开销计量：A* 展开了几格
+
+            u.PathLen = n > 0 ? n : (n < 0 ? -1 : 0);
+            u.PathIdx = 0;
+            u.PathGoalX = gx;
+            u.PathGoalZ = gy;
+            u.PathVersion = Map.Version;
+        }
+
+        /// <summary>每 tick 单靠"互相挤开"最多移动多少米（0.10 m × 20 Hz ≈ 2 m/s）。</summary>
+        private const float MaxSeparationStep = 0.10f;
+
+        private float[] _sepX = new float[512];
+        private float[] _sepZ = new float[512];
+
+        /// <summary>
+        /// 单位互相挤开。
+        ///
+        /// 关键：**先把所有推力累加，再统一限制单帧位移**。
+        /// 早先是"每对单位直接改坐标"，一堆单位叠在同一个点时，
+        /// 每个单位会累加到十几二十次推力，单帧就能被弹飞几十米
+        /// （曾经把刚出生的农民弹到地图角落，然后再也回不来）。
+        /// </summary>
+        private void Separate(float dt)
+        {
+            int n = Units.Count;
+            if (n > _sepX.Length)
+            {
+                int cap = _sepX.Length;
+                while (cap < n) cap *= 2;
+                _sepX = new float[cap];
+                _sepZ = new float[cap];
+            }
+            Array.Clear(_sepX, 0, n);
+            Array.Clear(_sepZ, 0, n);
+
+            for (int i = 0; i < n; i++)
+            {
+                var a = Units[i];
+                if (!a.Alive) continue;
+                for (int j = i + 1; j < n; j++)
+                {
+                    var b = Units[j];
+                    if (!b.Alive) continue;
+                    float dx = b.X - a.X;
+                    float dz = b.Z - a.Z;
+                    float min = a.Radius + b.Radius;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 >= min * min) continue;
+
+                    float d;
+                    if (d2 < 1e-8f)
+                    {
+                        float ang = (float)(((i * 37 + j * 17) % 360) * 0.0174532925);
+                        dx = (float)Math.Cos(ang);
+                        dz = (float)Math.Sin(ang);
+                        d = 0.001f;
+                    }
+                    else d = (float)Math.Sqrt(d2);
+
+                    float push = (min - d) * 0.5f;
+                    float ux = dx / d;
+                    float uz = dz / d;
+                    _sepX[i] -= ux * push;
+                    _sepZ[i] -= uz * push;
+                    _sepX[j] += ux * push;
+                    _sepZ[j] += uz * push;
+                }
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive) continue;
+
+                float sx = _sepX[i];
+                float sz = _sepZ[i];
+                float len = (float)Math.Sqrt(sx * sx + sz * sz);
+                if (len > MaxSeparationStep)
+                {
+                    float k = MaxSeparationStep / len;
+                    sx *= k;
+                    sz *= k;
+                }
+                u.X += sx;
+                u.Z += sz;
+
+                Map.ClampToMap(ref u.X, ref u.Z);
+                int cx, cy;
+                Map.WorldToCell(u.X, u.Z, out cx, out cy);
+                if (Map.InBounds(cx, cy) && Map.IsPassable(cx, cy)) continue;
+                if (Map.NearestPassable(u.X, u.Z, out cx, out cy)) Map.CellToWorld(cx, cy, out u.X, out u.Z);
+            }
+        }
+
+        /// <summary>
+        /// 挨打就还手。
+        ///
+        /// 原来只有"待命"的单位才会自动索敌（见 UpdateIdle），正在移动的单位被打了会继续
+        /// 闷头走到目的地 —— 玩家看到的就是"敌人贴脸、兵在挨打，就是不还手"。
+        /// 这里让挨打的作战单位立刻转向攻击者，并记住原来的目的地，打完接着走。
+        ///
+        /// 限制：只对作战单位生效（农民照旧干活）；攻击者必须在 8 米内，
+        /// 免得被地图另一头的塔"隔空激怒"。
+        /// </summary>
+        private void Retaliate(Entity target, Unit attacker)
+        {
+            if (attacker == null || !attacker.Alive) return;
+
+            var u = target as Unit;
+            if (u == null || !u.Alive || !u.IsMilitary) return;
+            if (u.State == UnitState.Attacking) return;                        // 已经在打，不打断
+            if (u.DistTo(attacker.X, attacker.Z) > Defs.AggroRange) return;    // 太远，当没看见
+
+            if (u.State == UnitState.Moving)
+            {
+                // 打完继续去原来的目的地：AttackMove 的收尾逻辑正好就是"回到 Resume"
+                u.ResumeX = u.GoalX;
+                u.ResumeZ = u.GoalZ;
+                u.AttackMove = true;
+            }
+            else
+            {
+                u.ResumeX = u.X;
+                u.ResumeZ = u.Z;
+            }
+
+            u.State = UnitState.Attacking;
+            u.TargetId = attacker.Id;
+            u.Timer = 0f;   // 立刻还手，别让他白挨一次冷却
+            u.Leashed = true;
+            u.LeashX = u.X;
+            u.LeashZ = u.Z;
+        }
+
+        private void Damage(Entity target, float amount, Unit attacker)
+        {
+            if (!target.Alive) return;
+
+            // 表现层（警报/血条闪红）只读这个时间戳，Sim 逻辑不依赖它
+            target.LastHurtAt = Time;
+
+            // 单位升级：攻击按等级加成（对全体同类型单位生效）
+            if (attacker != null)
+            {
+                int aLvl = Players[(int)attacker.Team].UnitLevel[(int)attacker.Type];
+                amount *= 1f + Defs.UnitAttackPerLevel * aLvl;
+            }
+
+            // 护甲减免（只有单位有护甲，建筑按全额）
+            var tu = target as Unit;
+            if (tu != null)
+            {
+                int tLvl = Players[(int)tu.Team].UnitLevel[(int)tu.Type];
+                amount -= tu.Def.Armor + tLvl;
+                // 兵种克制（长枪→骑兵、骑兵→弓兵、弓兵→步兵、步兵→长枪，外加打农民加成）
+                if (attacker != null) amount *= Defs.Counter(attacker.Type, tu.Type);
+            }
+            else if (target is Building && attacker != null)
+            {
+                // 建筑不吃护甲，但吃"兵种打建筑系数"：弓箭和锄头对石墙没用，步兵 1.25 是攻城主力。
+                // 见 Defs.DamageVsBuilding —— 没有这一条，7 个弓兵 7 秒就能扒开一段城墙。
+                amount *= Defs.DamageVsBuilding(attacker.Type);
+            }
+            if (amount < 1f) amount = 1f;
+
+            if (attacker != null) Emit(GameEventType.Attack, target.X, target.Z, attacker.Team);
+
+            // 弓箭手：额外发一个射箭事件，表现层据此画飞行中的箭
+            if (attacker != null && attacker.Type == UnitType.Archer)
+                EmitArrow(attacker.X, attacker.Z, target, attacker.Team);
+
+            target.Hp -= amount;
+            if (target.Hp > 0f)
+            {
+                Retaliate(target, attacker);
+                return;
+            }
+
+            target.Hp = 0f;
+            target.Alive = false;
+            Emit(target is Unit ? GameEventType.UnitDied : GameEventType.BuildingDestroyed,
+                target.X, target.Z, target.Team);
+
+            var u = target as Unit;
+            if (u != null)
+            {
+                Players[(int)u.Team].Pop -= u.Def.Pop;
+                UnitsLost[(int)u.Team]++;
+                LostByType[(int)u.Team, (int)u.Type]++;
+                if (attacker != null) UnitsKilled[(int)attacker.Team]++;
+            }
+
+            var b = target as Building;
+            if (b != null)
+            {
+                if (attacker != null) BuildingsRazed[(int)attacker.Team]++;
+                int half = b.Def.Size / 2;
+                for (int y = b.CellZ - half; y <= b.CellZ + half; y++)
+                    for (int x = b.CellX - half; x <= b.CellX + half; x++)
+                        if (Map.InBounds(x, y)) Map.SetBlocked(x, y, false);
+                // 通行性变了，Map.Version 会自动让缓存和所有单位航点失效
+            }
+        }
+
+        private void Cleanup()
+        {
+            Units.RemoveAll(IsDeadUnit);
+            Buildings.RemoveAll(IsDeadBuilding);
+            // 资源点**不删**：采空的矿要留着让 RegenNodes 把它喂回来。
+            // 提前删掉的后果是"再生"永远不生效 —— 这个 bug 被 SimBench regen 抓过。
+            // 场景里那 12 个点很小，留着不占什么，所有遍历方（渲染/标注/拾取）都已经判断 Alive。
+        }
+
+        private static bool IsDeadUnit(Unit u) { return !u.Alive; }
+        private static bool IsDeadBuilding(Building b) { return !b.Alive; }
+
+        /// <summary>
+        /// 胜负判定：**按联盟算**。某个联盟的主城全没了才算输 —— 2v2 里死一个队友不等于输，
+        /// 只要同盟还有人站着就继续打（这也是队伍对战和 1v1 最大的规则差别）。
+        /// </summary>
+        private void CheckVictory()
+        {
+            if (GameOver) return;
+
+            bool[] hasCastle = new bool[2];
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Type != BuildingType.Castle) continue;
+                if (!IsActive(b.Team)) continue;
+                hasCastle[Alliance[(int)b.Team]] = true;
+            }
+
+            if (!hasCastle[0] && !hasCastle[1]) { GameOver = true; Winner = Team.Player; return; }  // 同归于尽算平
+            if (!hasCastle[0]) { GameOver = true; Winner = FirstOf(1); }
+            else if (!hasCastle[1]) { GameOver = true; Winner = FirstOf(0); }
+        }
+
+        /// <summary>某个联盟里第一个参战的玩家（用来填 Winner 字段）。</summary>
+        private Team FirstOf(int alliance)
+        {
+            for (int i = 0; i < PlayerCount; i++)
+                if (Alliance[i] == alliance) return (Team)i;
+            return Team.Player;
+        }
+
+        public int CountUnits(Team team, UnitType type)
+        {
+            int c = 0;
+            for (int i = 0; i < Units.Count; i++)
+                if (Units[i].Alive && Units[i].Team == team && Units[i].Type == type) c++;
+            return c;
+        }
+
+        public int CountBuildings(Team team, BuildingType type)
+        {
+            int c = 0;
+            for (int i = 0; i < Buildings.Count; i++)
+                if (Buildings[i].Alive && Buildings[i].Team == team && Buildings[i].Type == type) c++;
+            return c;
+        }
+    }
+}

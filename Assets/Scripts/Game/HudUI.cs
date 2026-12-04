@@ -1,0 +1,1657 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// UGUI 界面：Canvas + TextMeshProUGUI + Button，全部运行时用代码搭。
+    ///
+    /// 四条规则（照这四条调，就不会糊、不会歪、不会点了没反应）：
+    ///   1. 场景里必须有 EventSystem，否则 uGUI 收不到任何点击；
+    ///   2. 按钮建出来必须真的挂 onClick 监听 —— 只设颜色不挂监听，点下去有按下态但什么都不会发生；
+    ///   3. 参考分辨率 1920×1080、按高度匹配 —— 1080p 下 scaleFactor 正好是 1，字才清晰；
+    ///   4. 用系统里的中文字体（微软雅黑），内置的 Arial 没有汉字。
+    /// </summary>
+    public sealed class HudUI : MonoBehaviour
+    {
+        private const int RefWidth = 1920;
+        private const int RefHeight = 1080;
+
+        private static readonly Color Panel = new Color(0.07f, 0.09f, 0.12f, 0.92f);
+        private static readonly Color Ink = new Color(0.90f, 0.93f, 0.98f, 1f);
+        private static readonly Color InkDim = new Color(0.60f, 0.67f, 0.78f, 1f);
+        private static readonly Color Warn = new Color(1f, 0.78f, 0.42f, 1f);
+
+        private World _world;
+        private SelectionSystem _selection;
+
+        /// <summary>顶部资源条高度。资源格子按这个高排版，改高度不用改别处。</summary>
+        private const float TopBarH = 58f;
+
+        private TextMeshProUGUI _infoText;
+        private TextMeshProUGUI _hintText;
+        private TextMeshProUGUI _overText;
+        private TextMeshProUGUI _toastText;
+        private float _toastTimer;
+        private Font _font;
+        private float _refresh;
+        private bool _built;
+
+        // 顶部资源栏：纯文字，每格两行（下标 0金 1木 2食 3石 4人口）
+        private readonly TextMeshProUGUI[] _resAmount = new TextMeshProUGUI[5];
+        private readonly TextMeshProUGUI[] _resIncome = new TextMeshProUGUI[5];
+        private readonly string[] _resLabel = new string[5];
+        private TextMeshProUGUI _clockText;
+
+        private TextMeshProUGUI _upgradeLabel;
+        private TextMeshProUGUI _attackLabel;
+        private Button _attackButton;
+        private TextMeshProUGUI _retreatLabel;
+        private Button _retreatButton;
+        private TextMeshProUGUI _sellFoodLabel;
+        private TextMeshProUGUI _sellWoodLabel;
+        private Button _sellFoodBtn;
+        private Button _sellWoodBtn;
+        private Action _onUpgradeBuilding;
+
+        private TextMeshProUGUI _pauseLabel;
+
+        /// <summary>HUD 画布的缩放器（窗口拉伸/换分辨率时要重算匹配方式）。</summary>
+        private CanvasScaler _scaler;
+
+        /// <summary>底部命令区：两行各管各的收起/展开。</summary>
+        private readonly List<GameObject> _cmdRow1 = new List<GameObject>(20);
+        private readonly List<GameObject> _cmdRow2 = new List<GameObject>(24);
+        private GameObject _cmdBar;
+        private bool _row1Visible = true;
+        private bool _row2Visible = true;
+        private TextMeshProUGUI _row1Toggle;
+        private TextMeshProUGUI _row2Toggle;
+
+        /// <summary>顶栏倍速按钮上的文字（"×1  v"）与它所在的按钮。</summary>
+        private TextMeshProUGUI _speedLabel;
+        private RectTransform _speedButton;
+        private float _speedValue = 1f;
+        private RectTransform _root;
+
+        // 训练进度面板
+        private GameObject _trainPanel;
+        private TextMeshProUGUI _trainTitle;
+        private TextMeshProUGUI _trainTimeText;
+        private TextMeshProUGUI _trainQueueText;
+        private Image _trainBarFill;
+
+        // 选中面板（替代原来的一行"已选 3"）+ 放置提示
+        private GameObject _selPanel;
+        private Image _selHpFill;
+        private TextMeshProUGUI _selTitle;
+        private TextMeshProUGUI _selHpText;
+        private TextMeshProUGUI _selStats;
+        private TextMeshProUGUI _selNote;
+        private readonly int[] _selCounts = new int[5];
+        private readonly List<int> _selIds = new List<int>(256);
+        private readonly StringBuilder _sb = new StringBuilder(192);
+
+        private TextMeshProUGUI _placeHint;
+
+        // AI 情报面板（F3）：视觉在 AiInfoPanel.cs，这里只留开关
+        private AiInfoPanel _aiInfo;
+        private Button _aiToggleBtn;
+
+        private readonly List<CommandButton> _trainButtons = new List<CommandButton>(5);
+        private readonly List<CommandButton> _buildButtons = new List<CommandButton>(5);
+        private readonly List<CommandButton> _upgradeButtons = new List<CommandButton>(5);
+
+        private sealed class CommandButton
+        {
+            public Button Button;
+            public TextMeshProUGUI Label;
+            public UnitType Unit;
+            public BuildingType Building;
+        }
+
+        /// <summary>
+        /// 统一的 CanvasScaler 配置。**按屏幕比例自适应匹配方式**：
+        ///   16:9 及以上 → 按高度匹配（1080p 下 scaleFactor = 1，字最清楚，这是大多数人的情况）；
+        ///   4:3 及以下   → 按宽度匹配（底栏 12 个按钮才不会横向跑出屏幕）；
+        ///   中间（16:10 等）线性过渡。
+        /// 上一版是死写 matchHeight=1，结果 1280×1024 这种 5:4 屏幕右半边直接被切掉。
+        /// </summary>
+        public static void ConfigureScaler(CanvasScaler scaler)
+        {
+            if (scaler == null) return;
+
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+
+            // 参考分辨率 = 1080 / 界面大小：界面调大 → 参考变小 → 100 UI 单位占更多像素。
+            // 换成 TMP（SDF 字形）之后缩放不再糊，所以这里可以放心让玩家自己调大小。
+            float uiScale = Mathf.Clamp(GameSettings.UiScale, 0.5f, 2f);
+            scaler.referenceResolution = new Vector2(RefWidth / uiScale, RefHeight / uiScale);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+
+            const float aspect43 = 4f / 3f;
+            const float aspect169 = 16f / 9f;
+            float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : aspect169;
+            scaler.matchWidthOrHeight = Mathf.Clamp01((aspect - aspect43) / (aspect169 - aspect43));
+            _lastAspect = aspect;
+        }
+
+        private static float _lastAspect = -1f;
+
+        /// <summary>HUD 的根节点，单位标注要挂进来。</summary>
+        public Transform CanvasRoot { get { return _root; } }
+
+        public Font Font { get { return _font; } }
+
+        /// <summary>由 BattleBootstrap 注入的控制回调。</summary>
+        public Action OnTogglePause;
+        public Action<float> OnSpeed;
+        public Action OnQuit;
+        public Action OnSelectArmy;
+        public Action OnSelectOnScreen;
+        public Action OnCycleLabels;
+        public Action OnOpenSettings;
+        public Action OnAllAttack;
+        /// <summary>全军撤退：所有作战单位回主城附近（被偷家/打不动时用）。</summary>
+        public Action OnAllRetreat;
+        public Action OnOpenEditor;
+        public Action OnSellFood;
+        public Action OnSellWood;
+
+        private TextMeshProUGUI _labelModeText;
+
+        /// <summary>
+        /// 整块 HUD 的显隐。地图编辑器打开时要把 HUD 藏起来 ——
+        /// 编辑器的界面在它自己那块 Canvas（sortingOrder 60）上，HUD 是 10，不藏就会一直露在下面。
+        /// </summary>
+        public void SetVisible(bool visible)
+        {
+            if (_root == null) return;
+            if (_root.gameObject.activeSelf != visible) _root.gameObject.SetActive(visible);
+        }
+
+        /// <summary>HUD 画布现在是不是可见（诊断用）。</summary>
+        public bool CanvasVisible { get { return _root != null && _root.gameObject.activeSelf; } }
+
+        /// <summary>更新"文字"按钮上的当前状态。</summary>
+        public void SetLabelMode(string text)
+        {
+            if (_labelModeText != null) _labelModeText.text = "文字\n" + text;
+        }
+
+        public void SetPaused(bool paused)
+        {
+            if (_pauseLabel != null) _pauseLabel.text = paused ? "继续" : "暂停";
+        }
+
+        public void Init(World world, SelectionSystem sel,
+                         Action<UnitType> onTrain, Action<BuildingType> onPlace, Action onRestart,
+                         Action<UnitType> onUpgradeUnit, Action onUpgradeBuilding)
+        {
+            _world = world;
+            _selection = sel;
+            _onUpgradeBuilding = onUpgradeBuilding;
+
+            // 重开一局时只换数据，不重建 Canvas，否则会叠出第二套 UI
+            if (_built)
+            {
+                if (_overText != null) _overText.gameObject.SetActive(false);
+                if (_aiInfo != null) _aiInfo.Bind(world);
+                RefreshTexts();
+                return;
+            }
+            _built = true;
+
+            _font = LoadFont();
+            EnsureEventSystem();
+
+            var canvasGo = new GameObject("HUD");
+            canvasGo.transform.SetParent(transform, false);
+
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 10;
+            canvas.pixelPerfect = true;
+
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            ConfigureScaler(scaler);
+            _scaler = scaler;
+
+            canvasGo.AddComponent<GraphicRaycaster>();
+
+            _root = canvasGo.GetComponent<RectTransform>();
+
+            BuildCommandBar();
+            BuildResourcePanel();
+            BuildLeftCommands(onTrain, onPlace, onRestart);
+            CollectCommandItems();
+            BuildSelectionPanel();
+
+            _aiInfo = gameObject.AddComponent<AiInfoPanel>();
+            _aiInfo.SetFont(_font);
+            _aiInfo.Build(_root, _font);
+            _aiInfo.Bind(world);
+            BuildTrainingPanel();
+            BuildUpgradeColumn(onUpgradeUnit);
+            BuildOverlayText();
+        }
+
+        /// <summary>
+        /// uGUI 的点击靠 EventSystem 派发，场景里没有它，所有 Button 都是死的
+        /// （连"退出"这种纯逻辑按钮也不响应）。自己建一个，重开时不会重复建。
+        /// </summary>
+        private static void EnsureEventSystem()
+        {
+            if (EventSystem.current != null) return;
+            if (FindObjectOfType<EventSystem>() != null) return;
+
+            var go = new GameObject("EventSystem");
+            go.AddComponent<EventSystem>();
+            go.AddComponent<StandaloneInputModule>();
+        }
+
+        /// <summary>
+        /// 中文字体。内置的 LegacyRuntime.ttf 是 Arial，没有汉字，只能靠系统回退，
+        /// 回退出来的字形往往又糊又小；直接要系统里的雅黑，字形和字重都正常。
+        /// </summary>
+        private static Font LoadFont()
+        {
+            var f = Font.CreateDynamicFontFromOSFont(new[]
+            {
+                // 楷体优先：华文楷体在 Windows 上的注册名是 STKaiti，其次是 KaiTi / 楷体
+                "STKaiti", "华文楷体", "KaiTi", "楷体", "KaiTi_GB2312",
+                "Microsoft YaHei UI", "Microsoft YaHei", "微软雅黑",
+                "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+                "SimHei", "Arial",
+            }, 24);
+
+            if (f != null) return f;
+
+            f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (f == null) f = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            return f;
+        }
+
+        /// <summary>GameObject 名字里不能带换行，否则日志和层级面板都会断行。</summary>
+        private static string Sanitize(string label)
+        {
+            return label.Replace("\n", " ").Replace("\r", "");
+        }
+
+        // ---------------- 构建 ----------------
+
+        // 顶栏（底色条 / 资源格 / 右上角按钮）已经搬到 TopBar.cs + Resources/UI/TopBar.prefab。
+        // 这里不再有 BuildTopBar / BuildTopRight：结构在资源里，绑定在 BuildResourcePanel 里。
+
+        /// <summary>
+        /// 把底部命令区分成两行记下来：第一行（训练 + 升级 + 全军进攻 + 卖资源，y≈148），
+        /// 第二行（建造 + 快捷操作，y≈56）。两行各自可以收起。
+        /// </summary>
+        private void CollectCommandItems()
+        {
+            _cmdRow1.Clear();
+            _cmdRow2.Clear();
+
+            for (int i = 0; i < _root.childCount; i++)
+            {
+                var child = _root.GetChild(i);
+                var go = child.gameObject;
+                string n = go.name;
+
+                if (n == "CommandBar") { _cmdBar = go; continue; }
+                if (!(n.StartsWith("Btn.") || n.StartsWith("Sm.") || n == "训练单位" || n == "建造建筑")) continue;
+
+                var rt = child as RectTransform;
+                float y = rt != null ? rt.anchoredPosition.y : 0f;
+
+                if (y > 120f) _cmdRow1.Add(go);
+                else _cmdRow2.Add(go);
+            }
+
+            // 两个收起按钮：分别贴在**各自那一行的最左边**，细长条（30×56），
+            // 文字竖排成两行（"收\n起"），比原来那个大灰块秀气得多。
+            // 它们不属于任何一行，所以永远不被收起；每行收起来之后除它以外什么都不留。
+            _row1Toggle = MakeSmallButton(_root, "收\n起", new Vector2(26f, 148f), new Vector2(30f, 56f),
+                () => ToggleRow(true));
+            _row1Toggle.fontSize = 14;
+
+            _row2Toggle = MakeSmallButton(_root, "收\n起", new Vector2(26f, 56f), new Vector2(30f, 56f),
+                () => ToggleRow(false));
+            _row2Toggle.fontSize = 14;
+
+            TintToggle(_row1Toggle);
+            TintToggle(_row2Toggle);
+        }
+
+        /// <summary>收起按钮染成半透明深色，和普通命令按钮区分开（不然看起来像第 6 个训练按钮）。</summary>
+        private static void TintToggle(TextMeshProUGUI label)
+        {
+            if (label == null) return;
+            var img = label.GetComponentInParent<Image>();
+            if (img != null) img.color = new Color(0.16f, 0.19f, 0.25f, 0.92f);
+        }
+
+        /// <summary>收起 / 展开某一行（true = 训练行，false = 建造行）。</summary>
+        public void ToggleRow(bool firstRow)
+        {
+            if (firstRow)
+            {
+                _row1Visible = !_row1Visible;
+                ApplyRow(_cmdRow1, _row1Visible);
+                if (_row1Toggle != null) _row1Toggle.text = _row1Visible ? "收\n起" : "展\n开";
+            }
+            else
+            {
+                _row2Visible = !_row2Visible;
+                ApplyRow(_cmdRow2, _row2Visible);
+                if (_row2Toggle != null) _row2Toggle.text = _row2Visible ? "收\n起" : "展\n开";
+            }
+
+            // 两行都收了，底板也一起收掉，否则底部留一条空黑条
+            if (_cmdBar != null) _cmdBar.SetActive(_row1Visible || _row2Visible);
+        }
+
+        private static void ApplyRow(List<GameObject> row, bool visible)
+        {
+            for (int i = 0; i < row.Count; i++)
+                if (row[i] != null) row[i].SetActive(visible);
+        }
+
+        /// <summary>两行一起收 / 一起展（自检脚本用它复位）。</summary>
+        public void ToggleCommandBar()
+        {
+            bool show = !(_row1Visible && _row2Visible);
+            if (_row1Visible != show) ToggleRow(true);
+            if (_row2Visible != show) ToggleRow(false);
+        }
+
+        /// <summary>底部命令区是不是至少有一行在显示（自检靠它判断收起按钮有没有反应）。</summary>
+        public bool CommandBarVisible { get { return _row1Visible || _row2Visible; } }
+
+        /// <summary>两行的显隐状态：bit0 = 训练行，bit1 = 建造行。</summary>
+        public int CommandRowsState { get { return (_row1Visible ? 1 : 0) | (_row2Visible ? 2 : 0); } }
+
+        /// <summary>把两行都展开（自检用完复位）。</summary>
+        public void ResetCommandRows()
+        {
+            if (!_row1Visible) ToggleRow(true);
+            if (!_row2Visible) ToggleRow(false);
+        }
+
+        /// <summary>刷新时会按需求开关某些按钮；收起状态下要把它压回去。</summary>
+        private void ApplyCommandVisibility()
+        {
+            if (!_row1Visible) ApplyRow(_cmdRow1, false);
+            if (!_row2Visible) ApplyRow(_cmdRow2, false);
+        }
+
+        /// <summary>底部条：把命令按钮"放"在一条板上，比直接浮在草地上干净得多。</summary>
+        private void BuildCommandBar()
+        {
+            var go = new GameObject("CommandBar", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(_root, false);
+            go.transform.SetAsFirstSibling();   // 在所有按钮下面
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.offsetMin = new Vector2(0f, 0f);
+            rt.offsetMax = new Vector2(0f, 236f);
+
+            var img = go.GetComponent<Image>();
+            img.sprite = RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = new Color(0.045f, 0.055f, 0.075f, 0.88f);
+            img.raycastTarget = false;
+        }
+
+        /// <summary>
+        /// 顶栏 = 底色条 + 五个资源格 + 时钟 + 右上角五个按钮。
+        /// 结构来自 `Assets/Resources/UI/TopBar.prefab`（见 TopBar.cs），这里只做三件事：
+        /// 取引用、接回调、放两块"跟着顶栏走"的调试文字。
+        /// </summary>
+        private void BuildResourcePanel()
+        {
+            var v = TopBar.Create(_root, _font);
+
+            // 放进 Hierarchy 的第 2 个位置：底条要在命令条之上、但要在其它面板之下
+            if (v.Root != null && _root.childCount > 1) v.Root.transform.SetSiblingIndex(1);
+
+            for (int i = 0; i < 5; i++)
+            {
+                _resAmount[i] = v.Amount[i];
+                _resIncome[i] = v.Income[i];
+                _resLabel[i] = v.LabelHtml[i];
+            }
+
+            _clockText = v.Clock;
+            _pauseLabel = v.Pause;
+            _speedLabel = v.Speed;
+            _speedButton = v.SpeedButton;
+            _aiToggleBtn = v.AiButton;
+
+            if (v.PauseButton != null)
+                v.PauseButton.onClick.AddListener(() => { if (OnTogglePause != null) OnTogglePause(); });
+            if (v.SpeedButton != null)
+            {
+                var speedBtn = v.SpeedButton.GetComponent<Button>();
+                if (speedBtn != null) speedBtn.onClick.AddListener(OpenSpeedMenu);
+            }
+            if (v.QuitButton != null)
+                v.QuitButton.onClick.AddListener(() => { if (OnQuit != null) OnQuit(); });
+            if (v.SettingsButton != null)
+                v.SettingsButton.onClick.AddListener(() => { if (OnOpenSettings != null) OnOpenSettings(); });
+            if (v.AiButton != null)
+                v.AiButton.onClick.AddListener(ToggleAiPanel);
+
+            // 调试信息挪到条下面一行：资源栏占满整条高度，塞不进第二行
+            // 字号 13 → 15、颜色提高不透明度：玩家反馈"我方的统计不方便看"。
+            _infoText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(14f, -(TopBar.BarHeight + 4f)), new Vector2(1800f, 24f));
+            _infoText.color = new Color(0.80f, 0.86f, 0.95f, 0.90f);
+            _infoText.richText = true;
+
+            _hintText = MakeText(_root,
+                "左键框选 · 右键 移动/攻击/采集 · G 全军进攻 · R 全军 · T 屏幕内 · L 文字 · F3 AI 情报 · P 暂停 · 数字 编队 · 滚轮缩放",
+                15, TextAnchor.LowerLeft,
+                new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(26f, 14f), new Vector2(1500f, 26f));
+            _hintText.color = new Color(0.62f, 0.68f, 0.76f, 0.75f);
+
+            SetSpeed(GameSettings.Speed);   // 倍速按钮上的字（"×1  v"）
+        }
+
+        /// <summary>
+        /// 画一个资源格子，返回下一个格子的 x。
+        ///
+        /// 宽度是算过的：数值在上、收入在下，一列只有 120 —— 五格加上间距一共 636，
+        /// 4:3 屏幕（画布 1440 宽）也不会撞到右上角的按钮。
+        /// 早期版本把"数值 + +N/分"排在**一行**，格子要 168 宽，5 格就要 890，
+        /// 在 1440 宽度下正好压住"设置"按钮 —— 这个 bug 就是无窗口自检量出来的。
+        /// </summary>
+        private float MakeResChip(int index, float x, string glyph, string hex, bool showIncome)
+        {
+            const float chipW = 108f;
+            const float pitch = 112f;
+
+            var go = new GameObject("Chip." + glyph, typeof(RectTransform));
+            go.transform.SetParent(_root, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(x, -6f);
+            rt.sizeDelta = new Vector2(chipW, 46f);
+
+            // 标签直接写进文字里（富文本上色），不再画色块 —— 没有形状反而更干净
+            _resLabel[index] = "<color=#" + hex + ">" + glyph + "</color> ";
+
+            _resAmount[index] = MakeText(go.transform, _resLabel[index], 20, TextAnchor.UpperLeft,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(0f, -1f), new Vector2(chipW, 26f));
+            _resAmount[index].fontStyle = FontStyles.Bold;
+            _resAmount[index].color = Ink;
+
+            if (showIncome)
+            {
+                _resIncome[index] = MakeText(go.transform, "", 11, TextAnchor.UpperLeft,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f),
+                    new Vector2(0f, -26f), new Vector2(chipW, 16f));
+                _resIncome[index].color = InkDim;
+            }
+
+            return x + pitch;
+        }
+
+        private void SetChip(int index, int value, float perSecond, int cap = 0)
+        {
+            var amount = _resAmount[index];
+            if (amount == null) return;
+
+            // 接近上限时把上限显示出来（金色数字 → 琥珀色），否则数字没有任何提示就被截断
+            bool nearCap = cap > 0 && value >= Mathf.RoundToInt(cap * 0.85f);
+            string s = _resLabel[index] + (nearCap ? value + "/" + cap : value.ToString());
+            if (amount.text != s) amount.text = s;
+
+            var c = nearCap ? new Color(1f, 0.78f, 0.36f, 1f) : Ink;
+            if (amount.color != c) amount.color = c;
+
+            var inc = _resIncome[index];
+            if (inc == null) return;
+
+            int perMin = Mathf.RoundToInt(perSecond * 60f);
+            string t = "+" + perMin + "/分";
+            if (inc.text != t) inc.text = t;
+
+            var incColor = perMin > 0
+                ? new Color(0.55f, 0.90f, 0.60f, 0.95f)
+                : new Color(0.55f, 0.60f, 0.70f, 0.55f);
+            if (inc.color != incColor) inc.color = incColor;
+        }
+
+        /// <summary>
+        /// "40金15食" 这种标价串，**从 Defs 生成**。
+        /// 以前是手写在按钮上的，改数值表时界面不会跟着变 —— 玩家看到"标价 60 金、实际扣 70 金"。
+        /// </summary>
+        private static string UnitPrice(UnitType t)
+        {
+            var d = Defs.Unit(t);
+            var sb = new System.Text.StringBuilder(16);
+            if (d.CostGold > 0) sb.Append(d.CostGold).Append("金");
+            if (d.CostWood > 0) sb.Append(d.CostWood).Append("木");
+            if (d.CostFood > 0) sb.Append(d.CostFood).Append("食");
+            return sb.Length > 0 ? sb.ToString() : "免费";
+        }
+
+        private static string BuildingPrice(BuildingType t)
+        {
+            var d = Defs.Building(t);
+            var sb = new System.Text.StringBuilder(16);
+            if (d.CostWood > 0) sb.Append(d.CostWood).Append("木");
+            if (d.CostStone > 0)
+            {
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(d.CostStone).Append("石");
+            }
+            return sb.Length > 0 ? sb.ToString() : "免费";
+        }
+
+        private void BuildLeftCommands(Action<UnitType> onTrain, Action<BuildingType> onPlace, Action onRestart)
+        {
+            const float w = 158f;
+            const float h = 56f;
+            const float gap = 9f;
+            float x;
+
+            // 左边留出 52px 给"收起"按钮（玩家要求按钮贴在该行最左侧）
+            MakeSectionLabel("训练单位", new Vector2(78f, 224f));
+
+            // 价格一律从 Defs 生成，不再手写。
+            // 2026-12-04 改兵种数值时才发现这些数字是**硬编码在界面里**的：
+            // 数值表改了、按钮上的标价没改，玩家看到的就是"标价 60 金、实际扣 70 金"。
+            var trains = new[]
+            {
+                UnitType.Peasant, UnitType.Soldier, UnitType.Archer,
+                UnitType.Spearman, UnitType.Cavalry,
+            };
+
+            x = 78f;
+            for (int i = 0; i < trains.Length; i++)
+            {
+                var t = trains[i];
+                var text = MakeButton(_root, Defs.Unit(t).Name + "\n" + UnitPrice(t),
+                    new Vector2(x, 148f), new Vector2(w, h), () => onTrain(t));
+                _trainButtons.Add(new CommandButton
+                {
+                    Button = text.GetComponentInParent<Button>(),
+                    Label = text,
+                    Unit = t,
+                });
+                x += w + gap;
+            }
+
+            MakeSectionLabel("建造建筑", new Vector2(78f, 132f));
+
+            var builds = new[]
+            {
+                BuildingType.Barracks, BuildingType.House, BuildingType.Farm,
+                BuildingType.Tower, BuildingType.Warehouse,
+            };
+
+            x = 78f;
+            for (int i = 0; i < builds.Length; i++)
+            {
+                var b = builds[i];
+                var text = MakeButton(_root, Defs.Building(b).Name + "\n" + BuildingPrice(b),
+                    new Vector2(x, 56f), new Vector2(w, h), () => onPlace(b));
+                _buildButtons.Add(new CommandButton
+                {
+                    Button = text.GetComponentInParent<Button>(),
+                    Label = text,
+                    Building = b,
+                });
+                x += w + gap;
+            }
+
+            MakeButton(_root, Defs.Building(BuildingType.Wall).Name + "\n" + BuildingPrice(BuildingType.Wall),
+                new Vector2(x, 56f), new Vector2(w, h), () => onPlace(BuildingType.Wall)); x += w + gap;
+            MakeButton(_root, "重开", new Vector2(x, 56f), new Vector2(w, h), () => onRestart());
+            x += w + gap;
+
+            // 快捷操作：全军 / 屏幕内军队
+            const float sw = 108f;
+            MakeSmallButton(_root, "全军\nR", new Vector2(x, 56f), new Vector2(sw, h), () =>
+            {
+                if (OnSelectArmy != null) OnSelectArmy();
+            });
+            x += sw + gap;
+
+            MakeSmallButton(_root, "屏幕内\nT", new Vector2(x, 56f), new Vector2(sw, h), () =>
+            {
+                if (OnSelectOnScreen != null) OnSelectOnScreen();
+            });
+            x += sw + gap;
+
+            // 「文字」按钮去掉了：它和设置里的「血条文字」是同一件事，摆两个地方只会让人困惑
+            // （而且它的初始显示和实际模式容易不同步）。设置面板里那份保留。
+
+            // 地图编辑器原来只能按 E，没有入口 —— 这里补一个按钮
+            MakeSmallButton(_root, "地图编辑\nE", new Vector2(x, 56f), new Vector2(sw, h), () =>
+            {
+                if (OnOpenEditor != null) OnOpenEditor();
+            });
+
+            // 选中信息改到独立面板（见 BuildSelectionPanel），
+            // 原来那两行文字在 1080p 下挤在一起，也放不下血条。
+
+            // 放置模式提示（原来用 IMGUI 画，现在统一到 UGUI）
+            _placeHint = MakeText(_root, "放置模式：左键确认 · 右键 / Esc 取消", 19, TextAnchor.MiddleCenter,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -170f), new Vector2(800f, 30f));
+            _placeHint.color = new Color(1f, 0.86f, 0.45f);
+            _placeHint.gameObject.SetActive(false);
+
+            _upgradeLabel = MakeButton(_root, "升级", new Vector2(26f + 5 * (w + gap), 148f),
+                new Vector2(150f, h), () =>
+                {
+                    if (_onUpgradeBuilding != null) _onUpgradeBuilding();
+                });
+
+            // 全军进攻：不用先框选，一键把所有作战单位派去打对方主城。
+            // 和"全军(R) + 右键点主城"是同一个效果，但少两步操作，被偷家时也不用先找兵。
+            _attackLabel = MakeButton(_root, "全军进攻\nG", new Vector2(1096f, 148f), new Vector2(120f, h), () =>
+            {
+                if (OnAllAttack != null) OnAllAttack();
+            });
+            _attackButton = _attackLabel.GetComponentInParent<Button>();
+
+            var attackImg = _attackLabel.GetComponentInParent<Image>();
+            if (attackImg != null) attackImg.color = new Color(0.44f, 0.13f, 0.11f, 0.95f);
+
+            // 全军撤退：和"全军进攻"对称。点一下所有人回主城，并取消攻击移动 ——
+            // 不然退到半路又被旧指令拉回去。被偷家、推不动、或者想先回家补兵时用。
+            _retreatLabel = MakeButton(_root, "全军撤退\n回城", new Vector2(1222f, 148f), new Vector2(96f, h), () =>
+            {
+                if (OnAllRetreat != null) OnAllRetreat();
+            });
+            _retreatButton = _retreatLabel.GetComponentInParent<Button>();
+
+            var retreatImg = _retreatLabel.GetComponentInParent<Image>();
+            if (retreatImg != null) retreatImg.color = new Color(0.14f, 0.26f, 0.40f, 0.95f);
+
+            // 市场：把富余资源按 4 折换金。
+            // World.SellFood / SellWood 一直存在，但只有 AI 在调用，玩家没有入口 —— 这是个漏洞，补上。
+            const float mw = 122f;
+            _sellFoodLabel = MakeSmallButton(_root, "卖粮\n100→40金", new Vector2(1326f, 148f), new Vector2(mw, h), () =>
+            {
+                if (OnSellFood != null) OnSellFood();
+            });
+            _sellFoodBtn = _sellFoodLabel.GetComponentInParent<Button>();
+
+            _sellWoodLabel = MakeSmallButton(_root, "卖木\n100→40金", new Vector2(1454f, 148f), new Vector2(mw, h), () =>
+            {
+                if (OnSellWood != null) OnSellWood();
+            });
+            _sellWoodBtn = _sellWoodLabel.GetComponentInParent<Button>();
+        }
+
+        private void BuildUpgradeColumn(Action<UnitType> onUpgradeUnit)
+        {
+            // 标题 17 号、**居中对齐在按钮列上方**：原来右对齐到屏幕边缘，四个字离得太远，
+            // 看着像和按钮没关系（玩家反馈"太靠右了"）。按钮本身再往右挪 8px。
+            MakeSectionLabel("部队升级", new Vector2(-16f, -126f), TextAnchor.UpperCenter, true, 17, 160f);
+
+            for (int i = 1; i < 5; i++)
+            {
+                int idx = i;
+                var t = (UnitType)idx;
+                // 按钮 206 → 150 宽，右边缘从 -24 挪到 -16
+                var text = MakeButtonTopRight(_root,
+                    Defs.Unit(t).Name + " Lv1",
+                    new Vector2(-16f, -152f - (idx - 1) * 70f),
+                    new Vector2(150f, 62f),
+                    () => onUpgradeUnit(t));
+                _upgradeButtons.Add(new CommandButton
+                {
+                    Button = text.GetComponentInParent<Button>(),
+                    Label = text,
+                    Unit = t,
+                });
+            }
+        }
+
+        // BuildTopRight 已经搬进 TopBar.cs（按钮结构在 Prefab 里，回调用 BuildResourcePanel 接）。
+
+        /// <summary>倍速菜单：点开列出所有档位，点一项就切过去（F4 那种"列表"交互，和设置里一致）。</summary>
+        private void OpenSpeedMenu()
+        {
+            if (_speedButton == null) return;
+
+            var values = GameSettings.SpeedValues;
+            var names = new string[values.Length];
+            for (int i = 0; i < values.Length; i++) names[i] = "×" + values[i].ToString("0.##");
+
+            int current = GameSettings.SpeedIndex;
+            // 运行时可能被别的入口改过速度（设置里的"默认速度"），以实际速度对齐高亮
+            for (int i = 0; i < values.Length; i++)
+                if (Mathf.Abs(values[i] - _speedValue) < 0.001f) current = i;
+
+            UiDropdown.Show(_speedButton, names, current, i =>
+            {
+                if (OnSpeed != null) OnSpeed(values[i]);
+            });
+        }
+
+        /// <summary>更新顶栏上的倍速文字（BattleBootstrap.SetSpeed 调用）。</summary>
+        public void SetSpeed(float speed)
+        {
+            _speedValue = speed;
+            if (_speedLabel != null) _speedLabel.text = "×" + speed.ToString("0.##") + "  v";
+        }
+
+        private void BuildOverlayText()
+        {
+            _overText = MakeText(_root, "", 72, TextAnchor.MiddleCenter,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 96f), new Vector2(1200f, 160f));
+            _overText.gameObject.SetActive(false);
+
+            _toastText = MakeText(_root, "", 20, TextAnchor.MiddleCenter,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -215f), new Vector2(900f, 30f));
+            _toastText.color = Warn;
+            _toastText.gameObject.SetActive(false);
+        }
+
+        /// <summary>一闪而过的提示（2 秒）。用于"没有可出击的部队"这类一次性反馈。</summary>
+        public void FlashMessage(string msg)
+        {
+            if (_toastText == null) return;
+            _toastText.text = msg;
+            _toastText.gameObject.SetActive(true);
+            _toastTimer = 2f;
+        }
+
+        private void MakeSectionLabel(string label, Vector2 pos, TextAnchor anchor = TextAnchor.LowerLeft,
+                                      bool rightAnchored = false, int size = 15, float width = 420f)
+        {
+            var t = MakeText(_root, label, size, anchor,
+                rightAnchored ? new Vector2(1f, 1f) : new Vector2(0f, 0f),
+                rightAnchored ? new Vector2(1f, 1f) : new Vector2(0f, 0f),
+                pos, new Vector2(width, 26f));
+            t.color = new Color(0.72f, 0.78f, 0.88f, 0.98f);
+            t.fontStyle = FontStyles.Bold;
+
+            // 名字必须和标题文字一致：命令区收起时按名字找对象，名字不对就收不掉标题
+            // （玩家实测"收起之后训练单位/建造建筑还在"就是这个原因）。
+            t.gameObject.name = label;
+        }
+
+        // ---------------- 每帧 ----------------
+
+        private void Update()
+        {
+            if (_world == null || _resAmount[0] == null) return;
+
+            // 窗口被拉成 4:3 之类的比例时，把"按高度匹配"换成"按宽度匹配"，底栏才不会被切掉
+            if (_scaler != null && Screen.height > 0)
+            {
+                float aspect = (float)Screen.width / Screen.height;
+                if (Mathf.Abs(aspect - _lastAspect) > 0.01f) ConfigureScaler(_scaler);
+            }
+
+            _refresh -= Time.unscaledDeltaTime;
+            if (_refresh <= 0f)
+            {
+                _refresh = 0.1f;
+                RefreshTexts();
+                ApplyCommandVisibility();
+                RefreshButtonStates();
+                UpdateSelectionPanel();
+            }
+
+            UpdateTrainingPanel();
+
+            if (_toastTimer > 0f)
+            {
+                _toastTimer -= Time.unscaledDeltaTime;
+                if (_toastTimer <= 0f && _toastText != null) _toastText.gameObject.SetActive(false);
+            }
+
+            if (_placeHint != null && _selection != null)
+            {
+                bool placing = _selection.IsPlacing;
+                if (_placeHint.gameObject.activeSelf != placing) _placeHint.gameObject.SetActive(placing);
+            }
+
+            if (_world.GameOver && !_overText.gameObject.activeSelf)
+            {
+                // 胜负按**联盟**判：2v2 里赢的是队友（1 号槽）也算你赢
+                bool won = _world.IsAlly(Team.Player, _world.Winner);
+                _overText.gameObject.SetActive(true);
+                _overText.text = won ? "胜  利" : "失  败";
+                _overText.color = won
+                    ? new Color(0.45f, 0.95f, 0.55f)
+                    : new Color(0.96f, 0.38f, 0.32f);
+            }
+        }
+
+        /// <summary>买不起 / 没人口 / 没有出兵建筑时，按钮直接变灰 —— 比点了没反应清楚得多。</summary>
+        private void RefreshButtonStates()
+        {
+            var p = _world.Players[(int)Team.Player];
+            bool hasCastle = _world.NearestBuilding(Team.Player, BuildingType.Castle, 0f, 0f) != null;
+            bool hasBarracks = _world.NearestBuilding(Team.Player, BuildingType.Barracks, 0f, 0f) != null;
+
+            for (int i = 0; i < _trainButtons.Count; i++)
+            {
+                var b = _trainButtons[i];
+                bool producer = b.Unit == UnitType.Peasant ? hasCastle : hasBarracks;
+                bool ok = producer
+                          && _world.CanAfford(Team.Player, b.Unit)
+                          && _world.HasPopRoom(Team.Player, b.Unit);
+                SetEnabled(b, ok);
+            }
+
+            for (int i = 0; i < _buildButtons.Count; i++)
+                SetEnabled(_buildButtons[i], _world.CanAffordBuilding(Team.Player, _buildButtons[i].Building));
+
+            for (int i = 0; i < _upgradeButtons.Count; i++)
+            {
+                var b = _upgradeButtons[i];
+                int lvl = p.UnitLevel[(int)b.Unit];
+                bool ok = lvl < Defs.MaxUnitLevel && p.Gold >= Defs.UnitUpgradeGold(lvl);
+                SetEnabled(b, ok);
+            }
+
+            RefreshAttackButton();
+            RefreshMarket();
+        }
+
+        /// <summary>市场按钮：资源够 100 才可点，不够就灰掉（灰掉比点了没反应清楚）。</summary>
+        private void RefreshMarket()
+        {
+            var p = _world.Players[(int)Team.Player];
+            SetMarketState(_sellFoodBtn, _sellFoodLabel, p.Food >= 100);
+            SetMarketState(_sellWoodBtn, _sellWoodLabel, p.Wood >= 100);
+        }
+
+        private static void SetMarketState(Button b, TextMeshProUGUI label, bool ok)
+        {
+            if (b != null && b.interactable != ok) b.interactable = ok;
+            if (label != null)
+            {
+                var c = ok ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                if (label.color != c) label.color = c;
+            }
+        }
+
+        /// <summary>没兵的时候"全军进攻 / 全军撤退"变灰 —— 点了没反应最容易被当成 bug。</summary>
+        private void RefreshAttackButton()
+        {
+            if (_attackButton == null) return;
+
+            int army = 0;
+            for (int i = 1; i < 5; i++) army += _world.CountUnits(Team.Player, (UnitType)i);
+            bool ok = army > 0;
+
+            if (_attackButton.interactable != ok) _attackButton.interactable = ok;
+            if (_attackLabel != null)
+            {
+                var target = ok ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                if (_attackLabel.color != target) _attackLabel.color = target;
+            }
+
+            if (_retreatButton != null && _retreatButton.interactable != ok) _retreatButton.interactable = ok;
+            if (_retreatLabel != null)
+            {
+                var target = ok ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                if (_retreatLabel.color != target) _retreatLabel.color = target;
+            }
+        }
+
+        private static void SetEnabled(CommandButton b, bool enabled)
+        {
+            if (b.Button == null) return;
+            if (b.Button.interactable != enabled) b.Button.interactable = enabled;
+
+            // 变灰要连文字一起灰：只灰面板、文字还亮着，看着像"能点但没反应"。
+            if (b.Label != null)
+            {
+                var target = enabled ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                if (b.Label.color != target) b.Label.color = target;
+            }
+        }
+
+        /// <summary>
+        /// 选中面板：名称/数量 + 血条 + 关键数值 + 升级信息。
+        /// 原来只有一行"已选 3"，看不出这队兵还剩多少血、攻击多少、现在在干什么。
+        /// </summary>
+        private void BuildSelectionPanel()
+        {
+            // 结构在 Assets/Resources/UI/SelPanel.prefab（见 SelPanel.cs），这里只拿引用
+            var view = SelPanel.Create(_root, _font);
+
+            _selPanel = view.Root;
+            _selTitle = view.Title;
+            _selHpFill = view.HpFill;
+            _selHpText = view.HpText;
+            _selStats = view.Stats;
+            _selNote = view.Note;
+
+            if (_selPanel != null) _selPanel.SetActive(false);
+        }
+
+        /// <summary>血条颜色本身就是信息：绿 → 橙 → 红。</summary>
+        private void SetHpBar(float hp, float maxHp)
+        {
+            if (_selHpFill == null) return;
+
+            float r = maxHp > 0.01f ? Mathf.Clamp01(hp / maxHp) : 0f;
+            if (!Mathf.Approximately(_selHpFill.fillAmount, r)) _selHpFill.fillAmount = r;
+
+            var c = r > 0.6f ? new Color(0.42f, 0.84f, 0.52f, 0.95f)
+                  : r > 0.3f ? new Color(0.95f, 0.75f, 0.30f, 0.95f)
+                             : new Color(0.95f, 0.36f, 0.30f, 0.95f);
+            if (_selHpFill.color != c) _selHpFill.color = c;
+
+            if (_selHpText != null)
+            {
+                var t = (int)hp + " / " + (int)maxHp;
+                if (_selHpText.text != t) _selHpText.text = t;
+            }
+        }
+
+        private static string StateName(UnitState s)
+        {
+            switch (s)
+            {
+                case UnitState.Moving: return "移动";
+                case UnitState.Attacking: return "交战";
+                case UnitState.Gathering: return "采集";
+                case UnitState.Returning: return "运回";
+                case UnitState.Building: return "建造";
+                default: return "待命";
+            }
+        }
+
+        /// <summary>升级一栋建筑具体能得到什么 —— 写清楚，免得花完资源才发现升了个寂寞。</summary>
+        private static string UpgradeGain(BuildingType t)
+        {
+            switch (t)
+            {
+                case BuildingType.Castle: return "血量 +50%，人口上限 +10";
+                case BuildingType.House: return "血量 +50%，人口上限 +4";
+                case BuildingType.Farm: return "血量 +50%，产粮 +40%";
+                case BuildingType.Tower: return "血量 +50%，攻击 +3，射程 +1";
+                default: return "血量 +50%";
+            }
+        }
+
+        private void UpdateSelectionPanel()
+        {
+            if (_selPanel == null || _world == null) return;
+
+            // 建筑优先：点了自己的建筑就看建筑
+            int bid = _selection != null ? _selection.SelectedBuildingId : -1;
+            var building = bid >= 0 ? _world.GetEntity(bid) as Building : null;
+            if (building != null && building.Alive) { ShowBuilding(building); return; }
+
+            _selIds.Clear();
+            if (_selection != null) _selection.CopySelected(_selIds);
+
+            if (_selIds.Count == 0)
+            {
+                if (_selPanel.activeSelf) _selPanel.SetActive(false);
+                if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+                return;
+            }
+
+            if (!_selPanel.activeSelf) _selPanel.SetActive(true);
+            if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+
+            for (int k = 0; k < _selCounts.Length; k++) _selCounts[k] = 0;
+
+            float hp = 0f, maxHp = 0f;
+            int pop = 0, alive = 0, types = 0;
+            int dominant = -1, dominantCount = 0;
+            var state = UnitState.Idle;
+            bool stateMixed = false;
+
+            for (int i = 0; i < _selIds.Count; i++)
+            {
+                var u = _world.GetEntity(_selIds[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+
+                hp += u.Hp;
+                maxHp += u.MaxHp;
+                pop += u.Def.Pop;
+                alive++;
+
+                int k = (int)u.Type;
+                _selCounts[k]++;
+                if (_selCounts[k] > dominantCount) { dominantCount = _selCounts[k]; dominant = k; }
+
+                if (alive == 1) state = u.State;
+                else if (state != u.State) stateMixed = true;
+            }
+
+            if (alive == 0 || dominant < 0)
+            {
+                if (_selPanel.activeSelf) _selPanel.SetActive(false);
+                return;
+            }
+
+            for (int k = 0; k < _selCounts.Length; k++) if (_selCounts[k] > 0) types++;
+
+            int lvl = _world.Players[(int)Team.Player].UnitLevel[dominant];
+
+            // 标题：各兵种数量
+            _sb.Length = 0;
+            for (int k = 0; k < _selCounts.Length; k++)
+            {
+                if (_selCounts[k] <= 0) continue;
+                if (_sb.Length > 0) _sb.Append("  ·  ");
+                _sb.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(_selCounts[k]);
+            }
+            if (types == 1 && lvl > 0) _sb.Append("    Lv").Append(lvl + 1);
+            _selTitle.text = _sb.ToString();
+
+            SetHpBar(hp, maxHp);
+
+            // 数值行：混合编队以数量最多的兵种为准
+            var d = Defs.Unit((UnitType)dominant);
+            _sb.Length = 0;
+            if (types > 1) _sb.Append("（按 ").Append(d.Name).Append(" 计）");
+            _sb.Append("攻击 ").Append(Mathf.RoundToInt(d.Attack * (1f + Defs.UnitAttackPerLevel * lvl)))
+               .Append("   护甲 ").Append(Mathf.RoundToInt(d.Armor + lvl))
+               .Append("   射程 ").Append(d.Range.ToString("0.0"))
+               .Append("   攻速 ").Append(d.Cooldown.ToString("0.0")).Append(" 秒")
+               .Append("   移速 ").Append(d.Speed.ToString("0.0"));
+            _selStats.text = _sb.ToString();
+
+            _sb.Length = 0;
+            _sb.Append("人口 ").Append(pop)
+               .Append("   状态 ").Append(stateMixed ? "多种" : StateName(state))
+               .Append("   选中 ").Append(alive).Append(" 个单位");
+            _selNote.text = _sb.ToString();
+        }
+
+        private void ShowBuilding(Building b)
+        {
+            if (!_selPanel.activeSelf) _selPanel.SetActive(true);
+
+            _sb.Length = 0;
+            _sb.Append(b.Def.Name).Append("   Lv").Append(b.Level);
+            if (!b.Complete) _sb.Append("   建造中 ").Append(Mathf.RoundToInt(b.Progress * 100f)).Append('%');
+            _selTitle.text = _sb.ToString();
+
+            SetHpBar(b.Hp, b.MaxHp);
+
+            // 每类建筑只显示最有用的那个数值
+            string stats;
+            switch (b.Type)
+            {
+                case BuildingType.Tower:
+                    stats = "攻击 " + Mathf.RoundToInt(b.Def.Attack + 3f * (b.Level - 1))
+                          + "   射程 " + (b.Def.Range + (b.Level - 1)).ToString("0.0")
+                          + "   视野 " + b.Def.Vision.ToString("0");
+                    break;
+                case BuildingType.Farm:
+                    {
+                        // 产粮 = 建筑自身 + 打工农民的加成，和 Sim 里 UpdateBuildings 用同一套公式
+                        float rate = b.Def.FoodRate * (1f + 0.4f * (b.Level - 1));
+                        int workers = b.FarmWorkers;
+                        if (workers > 0)
+                        {
+                            int full = Mathf.Min(workers, Defs.FarmWorkerSlots);
+                            int extra = Mathf.Max(0, workers - Defs.FarmWorkerSlots);
+                            rate += Defs.FarmWorkerRate * (full + extra * 0.5f);
+                        }
+                        stats = "产粮 +" + rate.ToString("0.00") + " / 秒"
+                              + "   打工农民 " + b.FarmWorkers + " / " + Defs.FarmWorkerSlots
+                              + "   视野 " + b.Def.Vision.ToString("0");
+                    }
+                    break;
+                case BuildingType.Castle:
+                    stats = "人口上限 +" + b.Def.PopCap
+                          + "   产粮 +" + b.Def.FoodRate.ToString("0.00")
+                          + " / 秒   视野 " + b.Def.Vision.ToString("0");
+                    break;
+                case BuildingType.Wall:
+                    stats = "只挡路，不攻击   视野 " + b.Def.Vision.ToString("0");
+                    break;
+                case BuildingType.Warehouse:
+                    stats = "农民交货点   采集光环 +" + (Defs.WarehouseGatherBonus * 100f).ToString("0")
+                          + "%（" + Defs.WarehouseBonusRadius.ToString("0") + " 米内）";
+                    break;
+                default:
+                    stats = "可训练 " + (b.Type == BuildingType.Barracks ? "步兵 弓兵 长枪兵 骑兵" : "—")
+                          + "   视野 " + b.Def.Vision.ToString("0");
+                    break;
+            }
+            _selStats.text = stats;
+
+            if (!b.Complete)
+            {
+                _selNote.color = Warn;
+                _selNote.text = "施工中 " + Mathf.RoundToInt(b.Progress * 100f)
+                                + "%　（选中农民右键点它可继续施工）";
+                if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+                return;
+            }
+
+            _selNote.color = InkDim;
+
+            if (b.Level >= Defs.MaxBuildingLevel)
+            {
+                _selNote.text = "已满级";
+                if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+                return;
+            }
+
+            int wood = Defs.BuildingUpgradeWood(b.Level);
+            int stone = Defs.BuildingUpgradeStone(b.Level);
+            _selNote.text = "升级 Lv" + (b.Level + 1) + "：" + wood + " 木 " + stone + " 石　（"
+                            + UpgradeGain(b.Type) + "）";
+
+            if (_upgradeLabel != null)
+            {
+                _upgradeLabel.text = "升级 Lv" + (b.Level + 1) + "\n" + wood + "木 " + stone + "石";
+                _upgradeLabel.gameObject.SetActive(true);
+
+                var p = _world.Players[(int)Team.Player];
+                var btn = _upgradeLabel.GetComponentInParent<Button>();
+                if (btn != null) btn.interactable = p.Wood >= wood && p.Stone >= stone;
+            }
+        }
+
+        private void RefreshTexts()
+        {
+            var p = _world.Players[(int)Team.Player];
+
+            // 资源栏按"金 木 食 石"排；World.Income 的下标是 0金 1木 2石 3食，别搞反
+            SetChip(0, p.Gold, _world.Income[0, 0], _world.CapFor(Team.Player, ResType.Gold));
+            SetChip(1, p.Wood, _world.Income[0, 1], _world.CapFor(Team.Player, ResType.Wood));
+            SetChip(2, p.Food, _world.Income[0, 3], _world.FoodCap(Team.Player));
+            SetChip(3, p.Stone, _world.Income[0, 2], _world.CapFor(Team.Player, ResType.Stone));
+
+            if (_resAmount[4] != null)
+            {
+                string pop = _resLabel[4] + p.Pop + "/" + p.PopCap;
+                if (_resAmount[4].text != pop) _resAmount[4].text = pop;
+                // 人口满了就变红：这是"该盖房子了"的信号，比等生产按钮变灰更早
+                var c = p.Pop >= p.PopCap ? new Color(0.95f, 0.42f, 0.36f, 1f) : Ink;
+                if (_resAmount[4].color != c) _resAmount[4].color = c;
+            }
+
+            if (_clockText != null)
+            {
+                int total = (int)_world.Time;
+                _clockText.text = string.Format("第 {0}:{1:00}", total / 60, total % 60);
+            }
+
+            int peasants = _world.CountUnits(Team.Player, UnitType.Peasant);
+            int soldiers = _world.CountUnits(Team.Player, UnitType.Soldier);
+            int archers = _world.CountUnits(Team.Player, UnitType.Archer);
+            int spears = _world.CountUnits(Team.Player, UnitType.Spearman);
+            int cavalry = _world.CountUnits(Team.Player, UnitType.Cavalry);
+            int barracks = _world.CountBuildings(Team.Player, BuildingType.Barracks);
+            int houses = _world.CountBuildings(Team.Player, BuildingType.House);
+            int farms = _world.CountBuildings(Team.Player, BuildingType.Farm);
+            int towers = _world.CountBuildings(Team.Player, BuildingType.Tower);
+
+            // 空闲农民：玩家要求"一眼看到有几个农民闲着"。闲着就是纯亏，必须显眼。
+            int idlePeasants = 0;
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                var u = _world.Units[i];
+                if (u.Alive && u.Team == Team.Player && u.Type == UnitType.Peasant && u.State == UnitState.Idle)
+                    idlePeasants++;
+            }
+
+            // 队列里的人数也算进人口：界面上的 人口 要能解释"为什么点不动农民"
+            int queued = _world.QueuedPop(Team.Player);
+
+            // 只显示**不为零**的项（玩家要求"为零的先别显示，有了再显示"）。
+            // 每个兵种都列，不只是步兵/弓兵 —— 以前长枪兵和骑兵根本没统计，所以永远看不到它们。
+            var sb = new System.Text.StringBuilder(160);
+            sb.Append(idlePeasants > 0
+                ? "<color=#F0C86A>空闲农民 " + idlePeasants + "</color>"
+                : "空闲农民 0");
+            sb.Append("   人口 ").Append(p.Pop).Append('/').Append(p.PopCap);
+            if (queued > 0) sb.Append("（+").Append(queued).Append(" 在队列）");
+
+            AppendCount(sb, "农民", peasants);
+            AppendCount(sb, "步兵", soldiers);
+            AppendCount(sb, "弓兵", archers);
+            AppendCount(sb, "长枪兵", spears);
+            AppendCount(sb, "骑兵", cavalry);
+            AppendCount(sb, "兵营", barracks);
+            AppendCount(sb, "房屋", houses);
+            AppendCount(sb, "农场", farms);
+            AppendCount(sb, "箭塔", towers);
+
+            sb.Append("       FPS ").Append((1f / Mathf.Max(0.0001f, Time.smoothDeltaTime)).ToString("0"))
+              .Append("   tick ").Append(_world.LastTickMs.ToString("0.00")).Append(" ms")
+              .Append("   寻路 ").Append(_world.Paths.Searches).Append(" / 命中 ").Append(_world.Paths.CacheHits)
+              .Append(" / 集团 ").Append(_world.GroupMoves)
+              .Append("   绘制 批次 ").Append(RenderStats.LastInstancedCalls)
+              .Append(" + 单次 ").Append(RenderStats.LastMeshCalls)
+              .Append("（实例 ").Append(RenderStats.LastInstances).Append("）");
+
+            if (_infoText.text != sb.ToString()) _infoText.text = sb.ToString();
+
+            for (int i = 1; i < 5; i++)
+            {
+                if (_upgradeButtons.Count <= i - 1) break;
+                var ut = (UnitType)i;
+                int lvl = p.UnitLevel[i];
+                var label = _upgradeButtons[i - 1].Label;
+                if (label == null) continue;
+
+                if (lvl >= Defs.MaxUnitLevel)
+                    label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n<color=#8A93A6>满级</color>";
+                else
+                    label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n"
+                                 + Defs.UnitUpgradeGold(lvl) + " 金";
+            }
+        }
+
+        /// <summary>状态行的小工具：数量为 0 的项不写进去（玩家要求"为零的先别显示"）。</summary>
+        private static void AppendCount(System.Text.StringBuilder sb, string name, int count)
+        {
+            if (count <= 0) return;
+            sb.Append("   ").Append(name).Append(' ').Append(count);
+        }
+
+        /// <summary>
+        /// 训练进度面板（右下角）。有单位在生产时才出现：
+        /// 显示兵种、剩余秒数、进度条和队列，免得点了"农民"之后不知道造没造。
+        /// </summary>
+        private void BuildTrainingPanel()
+        {
+            var go = new GameObject("TrainPanel", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(_root, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            // 原来在 (-246, 52)：那块区域正好是"重开 / 全军 / 屏幕内 / 文字"那排按钮，
+            // 一出兵就把按钮盖住了（无窗口自检量出来的）。挪到小地图正上方，谁都不挡。
+            rt.anchoredPosition = new Vector2(-20f, 262f);
+            rt.sizeDelta = new Vector2(420f, 128f);
+
+            var bg = go.GetComponent<Image>();
+            bg.sprite = RoundedSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = Panel;
+            bg.raycastTarget = false;
+
+            _trainTitle = MakeText(go.transform, "", 16, TextAnchor.UpperLeft,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(240f, 24f));
+            _trainTitle.color = Ink;
+
+            _trainTimeText = MakeText(go.transform, "", 15, TextAnchor.UpperRight,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -12f), new Vector2(180f, 24f));
+            _trainTimeText.color = InkDim;
+
+            // 进度条：底板 + 填充（Filled 模式改 fillAmount 就行）
+            var barBg = new GameObject("BarBg", typeof(RectTransform), typeof(Image));
+            barBg.transform.SetParent(go.transform, false);
+            var brt = barBg.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 0f);
+            brt.anchorMax = new Vector2(0f, 0f);
+            brt.pivot = new Vector2(0f, 0f);
+            brt.anchoredPosition = new Vector2(16f, 52f);
+            brt.sizeDelta = new Vector2(388f, 16f);
+            var bbg = barBg.GetComponent<Image>();
+            bbg.sprite = RoundedSprite;
+            bbg.type = Image.Type.Sliced;
+            bbg.color = new Color(1f, 1f, 1f, 0.10f);
+            bbg.raycastTarget = false;
+
+            var fillGo = new GameObject("BarFill", typeof(RectTransform), typeof(Image));
+            fillGo.transform.SetParent(barBg.transform, false);
+            var frt = fillGo.GetComponent<RectTransform>();
+            frt.anchorMin = Vector2.zero;
+            frt.anchorMax = Vector2.one;
+            frt.offsetMin = Vector2.zero;
+            frt.offsetMax = Vector2.zero;
+
+            _trainBarFill = fillGo.GetComponent<Image>();
+            _trainBarFill.sprite = RoundedSprite;
+            _trainBarFill.type = Image.Type.Filled;
+            _trainBarFill.fillMethod = Image.FillMethod.Horizontal;
+            _trainBarFill.fillOrigin = (int)Image.OriginHorizontal.Left;
+            _trainBarFill.color = new Color(0.42f, 0.82f, 0.55f, 0.95f);
+            _trainBarFill.raycastTarget = false;
+            _trainBarFill.fillAmount = 0f;
+
+            _trainQueueText = MakeText(go.transform, "", 14, TextAnchor.LowerLeft,
+                new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16f, 16f), new Vector2(388f, 24f));
+            _trainQueueText.color = InkDim;
+
+            go.SetActive(false);
+            _trainPanel = go;
+        }
+
+        /// <summary>找正在生产的己方建筑：优先选中的那个，否则取第一个有队列的。</summary>
+        private Building FindProducingBuilding()
+        {
+            int selId = _selection != null ? _selection.SelectedBuildingId : -1;
+            Building fallback = null;
+
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || b.Team != Team.Player) continue;
+                if (b.Queue.Count == 0) continue;
+                if (b.Id == selId) return b;
+                if (fallback == null) fallback = b;
+            }
+            return fallback;
+        }
+
+        private void UpdateTrainingPanel()
+        {
+            if (_trainPanel == null) return;
+
+            var b = FindProducingBuilding();
+            bool show = b != null && b.Complete;
+            if (_trainPanel.activeSelf != show) _trainPanel.SetActive(show);
+            if (!show) return;
+
+            var type = b.Queue[0];
+            float total = World.TrainSeconds(b);
+            float progress = World.TrainProgress(b);
+
+            _trainTitle.text = "训练中：" + Defs.Unit(type).Name;
+            _trainTimeText.text = b.QueueTimer.ToString("0.0") + " / " + total.ToString("0.0") + " 秒";
+            _trainBarFill.fillAmount = progress;
+
+            // 队列按兵种归并成"步兵 ×3、弓兵 ×1"，比一个个念名字清楚
+            if (b.Queue.Count > 1)
+            {
+                int[] counts = new int[5];
+                for (int i = 1; i < b.Queue.Count; i++) counts[(int)b.Queue[i]]++;
+
+                var sb = new System.Text.StringBuilder("队列：");
+                bool first = true;
+                for (int k = 0; k < counts.Length; k++)
+                {
+                    if (counts[k] <= 0) continue;
+                    if (!first) sb.Append("   ");
+                    sb.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(counts[k]);
+                    first = false;
+                }
+                _trainQueueText.text = sb.ToString();
+            }
+            else
+            {
+                _trainQueueText.text = "队列：无";
+            }
+        }
+
+        // ---------------- AI 情报面板 ----------------
+        // 视觉实现搬到了 AiInfoPanel.cs（徽章 / 进度条 / 分栏 / 占比条），这里只留开关。
+
+        public bool AiPanelOpen { get { return _aiInfo != null && _aiInfo.IsOpen; } }
+
+        public void ToggleAiPanel()
+        {
+            if (_aiInfo == null) return;
+            SetAiPanel(!_aiInfo.IsOpen);
+        }
+
+        public void SetAiPanel(bool open)
+        {
+            if (_aiInfo != null) _aiInfo.SetOpen(open);
+
+            // 按钮跟着亮/暗，让人知道现在是不是开着的
+            if (_aiToggleBtn != null)
+            {
+                var img = _aiToggleBtn.GetComponent<Image>();
+                if (img != null)
+                    img.color = open ? new Color(0.16f, 0.34f, 0.30f, 0.95f) : Panel;
+            }
+        }
+
+        // ---------------- 构建小工具 ----------------
+
+        private TextMeshProUGUI MakeTopButton(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick)
+        {
+            var go = new GameObject("Top." + Sanitize(label), typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            StylePanel(go.GetComponent<Image>());
+            StyleButton(go.GetComponent<Button>(), go.GetComponent<Image>(), onClick);
+
+            return MakeLabel(go.transform, label, 17, TextAnchor.MiddleCenter);
+        }
+
+        private TextMeshProUGUI MakeButton(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick)
+        {
+            var go = new GameObject("Btn." + Sanitize(label), typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(0f, 0f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            StylePanel(go.GetComponent<Image>());
+            StyleButton(go.GetComponent<Button>(), go.GetComponent<Image>(), onClick);
+
+            return MakeLabel(go.transform, label, 17, TextAnchor.MiddleCenter);
+        }
+
+        /// <summary>窄一些的按钮，用来放"全军 / 屏幕内 / 文字"这类快捷操作。</summary>
+        private TextMeshProUGUI MakeSmallButton(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick)
+        {
+            var go = new GameObject("Sm." + Sanitize(label), typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(0f, 0f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            StylePanel(go.GetComponent<Image>());
+            StyleButton(go.GetComponent<Button>(), go.GetComponent<Image>(), onClick);
+
+            return MakeLabel(go.transform, label, 15, TextAnchor.MiddleCenter);
+        }
+
+        private TextMeshProUGUI MakeButtonTopRight(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick)
+        {
+            var go = new GameObject("Btn." + Sanitize(label), typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            StylePanel(go.GetComponent<Image>());
+            StyleButton(go.GetComponent<Button>(), go.GetComponent<Image>(), onClick);
+
+            return MakeLabel(go.transform, label, 17, TextAnchor.MiddleCenter);
+        }
+
+        private void StylePanel(Image img)
+        {
+            img.sprite = RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = Panel;
+            img.raycastTarget = true;   // 按钮必须能被射线命中
+        }
+
+        private void StyleButton(Button btn, Image img, Action onClick)
+        {
+            btn.targetGraphic = img;
+
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.45f, 1.45f, 1.55f, 1f);
+            colors.pressedColor = new Color(1.85f, 1.85f, 1.95f, 1f);
+            colors.selectedColor = Color.white;
+            colors.disabledColor = new Color(0.40f, 0.40f, 0.44f, 1f);   // 保持不透明，否则像块玻璃
+            colors.fadeDuration = 0.06f;
+            btn.colors = colors;
+
+            // 这里必须真的挂上回调：按钮看着正常、按下也有反馈，
+            // 但监听列表是空的时候，表现就是"点了完全没反应"。
+            if (onClick != null) btn.onClick.AddListener(() => onClick());
+        }
+
+        private TextMeshProUGUI MakeLabel(Transform parent, string label, int size, TextAnchor anchor)
+        {
+            var go = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = label;
+            t.alignment = UiFont.Align(anchor);
+            t.color = Ink;
+            t.richText = true;
+            t.raycastTarget = false;   // 文字不能吃掉按钮的点击
+
+            var shadow = go.GetComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.75f);
+            shadow.effectDistance = new Vector2(1f, -1f);
+
+            return t;
+        }
+
+        private TextMeshProUGUI MakeText(Transform parent, string content, int size, TextAnchor anchor,
+                              Vector2 anchorMin, Vector2 anchorMax, Vector2 anchoredPos, Vector2 sizeDelta)
+        {
+            var go = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.pivot = new Vector2(anchorMin.x, anchorMax.y);
+            rt.anchoredPosition = anchoredPos;
+            rt.sizeDelta = sizeDelta;
+
+            var text = go.GetComponent<TextMeshProUGUI>();
+            text.font = UiFont.Asset;
+            text.fontSize = size;
+            text.text = content;
+            text.alignment = UiFont.Align(anchor);
+            text.color = Ink;
+            text.richText = true;
+            text.enableWordWrapping = false; text.overflowMode = TextOverflowModes.Overflow;
+            text.raycastTarget = false;
+
+            var shadow = go.GetComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            shadow.effectDistance = new Vector2(1f, -1f);
+
+            return text;
+        }
+
+        // ---------------- 自动化测试用 ----------------
+
+        /// <summary>某个"训练按钮"在屏幕上的位置，用来做点击命中测试。</summary>
+        public bool TryGetTrainButtonScreenPos(UnitType type, out Vector2 screenPos)
+        {
+            for (int i = 0; i < _trainButtons.Count; i++)
+            {
+                if (_trainButtons[i].Unit != type) continue;
+                var rt = _trainButtons[i].Button.transform as RectTransform;
+                if (rt == null) break;
+                screenPos = RectTransformUtility.WorldToScreenPoint(null, rt.TransformPoint(rt.rect.center));
+                return true;
+            }
+            screenPos = Vector2.zero;
+            return false;
+        }
+
+        // ---------------- 圆角九宫格贴图 ----------------
+
+        private static Sprite _rounded;
+
+        /// <summary>
+        /// 圆角九宫格贴图。警报横幅、参数面板等其它 UI 组件都复用它，保证圆角一致。
+        ///
+        /// 优先用**资源**：`Assets/Resources/UI/rounded.png`（九宫格 border 14，由
+        /// `IronCrown.EditorTools.UiSpriteBuilder` 生成）。有资源才能被 Prefab 引用、被美术替换。
+        /// 资源不在（比如刚 clone 下来还没跑生成器）时，退回原来的运行时画图，界面不变。
+        /// </summary>
+        public static Sprite RoundedSprite
+        {
+            get
+            {
+                if (_rounded != null) return _rounded;
+
+                _rounded = Resources.Load<Sprite>("UI/rounded");
+                if (_rounded != null) return _rounded;
+
+                const int size = 48;
+                const int radius = 14;
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.name = "IronCrown.Rounded";
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        float d = RoundedDistance(x, y, size, radius);
+                        float a = Mathf.Clamp01(0.5f - d);   // 1 像素软边，九宫格拉伸后也不出锯齿
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                    }
+                }
+                tex.Apply();
+
+                _rounded = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f),
+                    100f, 0, SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
+                _rounded.name = "IronCrown.Rounded";
+                return _rounded;
+            }
+        }
+
+        /// <summary>到圆角矩形边界的近似有符号距离（内侧为负）。</summary>
+        private static float RoundedDistance(int x, int y, int size, int radius)
+        {
+            float fx = x + 0.5f;
+            float fy = y + 0.5f;
+            float cx = Mathf.Clamp(fx, radius, size - radius);
+            float cy = Mathf.Clamp(fy, radius, size - radius);
+            float dx = fx - cx;
+            float dy = fy - cy;
+            return Mathf.Sqrt(dx * dx + dy * dy) - radius;
+        }
+    }
+}
