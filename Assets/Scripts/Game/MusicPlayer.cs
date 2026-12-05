@@ -162,24 +162,67 @@ namespace IronCrown.Game
             return false;
         }
 
-        /// <summary>把四条分轨建出来并同时启动。第一次真正需要出声时才做（启动页不用等它）。</summary>
+        /// <summary>
+        /// 把四条分轨建出来并同时启动。**不阻塞首帧**。
+        ///
+        /// 以前这里是同步循环：4 条分轨 × 32 秒 × 32000 Hz 逐点算正弦，实测 1033 ms，
+        /// 而它是在第一次 Update 里被触发的 —— 窗口已经弹出来了，主线程却还在算音频，
+        /// 于是玩家看到的是「窗口先黑一秒，背景图和 UI 才一起出现」（2026-12-04 实测）。
+        /// 注释原本写"启动页不用等它"，但 `Update` 里音量一大于 0 就会调用，等于没生效。
+        ///
+        /// 现在：先试磁盘缓存（第二次启动起直接读，约几十毫秒），没有就丢后台线程合成，
+        /// 主线程每帧只让出一下。合成是纯数学（BgmSynth 用确定性噪声、不碰 Unity 对象），
+        /// 放后台线程安全；AudioClip.Create / SetData 仍然回到主线程做。
+        /// </summary>
         private void EnsureStarted()
         {
             if (_started) return;
             _started = true;
+            StartCoroutine(BuildTracks());
+        }
 
-            double startAt = AudioSettings.dspTime + 0.25;
+        private IEnumerator BuildTracks()
+        {
             var watch = System.Diagnostics.Stopwatch.StartNew();
 
-            for (int i = 0; i < _sources.Length; i++)
+            string cachePath = BgmPcmCache.DefaultPath;
+            float[][] data = BgmPcmCache.TryLoad(cachePath);
+            bool fromCache = data != null;
+
+            if (!fromCache)
             {
-                var data = BgmSynth.Render(i);
-                if (data == null || data.Length == 0) continue;
+                var task = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var d = new float[BgmSynth.LayerCount][];
+                    for (int i = 0; i < d.Length; i++) d[i] = BgmSynth.Render(i);
+                    return d;
+                });
+
+                while (!task.IsCompleted) yield return null;
+
+                if (task.IsFaulted || task.IsCanceled || task.Result == null)
+                {
+                    Debug.LogWarning("[音乐] 合成失败，本次没有背景音乐："
+                                     + (task.Exception != null ? task.Exception.Message : "unknown"));
+                    yield break;
+                }
+
+                data = task.Result;
+                BgmPcmCache.TrySave(cachePath, data);   // 存一份，下次启动直接读
+            }
+
+            int made = 0;
+            double startAt = AudioSettings.dspTime + 0.30;   // 四条同一时刻起播，之后永远对拍
+
+            for (int i = 0; i < data.Length && i < _sources.Length; i++)
+            {
+                var samples = data[i];
+                if (samples == null || samples.Length == 0) continue;
 
                 var clip = AudioClip.Create("IronCrown.Bgm." + BgmSynth.LayerNames[i],
-                    data.Length, 1, BgmSynth.Rate, false);
+                    samples.Length, 1, BgmSynth.Rate, false);
                 if (clip == null) continue;
-                clip.SetData(data, 0);
+                clip.SetData(samples, 0);
 
                 var src = gameObject.AddComponent<AudioSource>();
                 src.clip = clip;
@@ -187,14 +230,15 @@ namespace IronCrown.Game
                 src.playOnAwake = false;
                 src.spatialBlend = 0f;      // 纯 2D：不管镜头在哪都一样响
                 src.volume = 0f;
-                // 四条分轨同一时刻起播：之后循环长度一样，就永远对拍
                 src.PlayScheduled(startAt);
                 _sources[i] = src;
+                made++;
             }
 
-            // 合成是同步的，会占住主线程一下（实测约 0.5 秒，在启动页那几秒里看不见）。
-            Debug.Log(string.Format("[IronCrown] 背景音乐合成完成：{0} 条分轨，用时 {1} ms（{2} Hz / {3} 秒循环）",
-                BgmSynth.LayerCount, watch.ElapsedMilliseconds, BgmSynth.Rate, BgmSynth.LoopSeconds));
+            Debug.Log(string.Format(
+                "[IronCrown] 背景音乐就绪：{0} 条分轨，共 {1} ms（{2}；{3} Hz / {4} 秒循环）",
+                made, watch.ElapsedMilliseconds, fromCache ? "来自缓存" : "现场合成",
+                BgmSynth.Rate, BgmSynth.LoopSeconds));
         }
 
         private void Update()

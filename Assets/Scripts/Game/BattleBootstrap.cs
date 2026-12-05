@@ -171,6 +171,7 @@ namespace IronCrown.Game
 
         /// <summary>
         /// 自动化用：命令行带 `-shot 路径 [-shotdelay 秒]` 时，等几秒截一张图再退出。
+        /// 带 `-autostart` 时跳过启动页直接开一局（用来验证"点开始游戏"这条路，而不是只截启动页）。
         /// 不带参数时完全不影响正常游戏。
         /// </summary>
         private void MaybeStartShotCapture()
@@ -178,11 +179,20 @@ namespace IronCrown.Game
             var args = System.Environment.GetCommandLineArgs();
             string path = null;
             float delay = 6f;
+            bool autostart = false;
 
-            for (int i = 0; i < args.Length - 1; i++)
+            for (int i = 1; i < args.Length; i++)
             {
-                if (args[i] == "-shot") path = args[i + 1];
-                else if (args[i] == "-shotdelay") float.TryParse(args[i + 1], out delay);
+                if (args[i] == "-autostart") autostart = true;
+                else if (i + 1 < args.Length && args[i] == "-shot") path = args[i + 1];
+                else if (i + 1 < args.Length && args[i] == "-shotdelay") float.TryParse(args[i + 1], out delay);
+            }
+
+            if (autostart)
+            {
+                // 按钮回调里是 `OnStart(); Close();`，这里照抄同样的顺序
+                _splash.Close();
+                BeginGame();
             }
 
             if (string.IsNullOrEmpty(path)) return;

@@ -17,6 +17,7 @@ namespace IronCrown.Game
         private Color32[] _pixels;
         private Material _mat;
         private MeshRenderer _renderer;
+        private Transform _quad;
         private float _timer;
 
         /// <summary>设置里关掉迷雾时只关渲染；逻辑上的可见/已探索仍然照常算（AI 和单位视野依赖它）。</summary>
@@ -33,10 +34,7 @@ namespace IronCrown.Game
             _world = world;
 
             int size = world.Map.Size;
-            _tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            _tex.filterMode = FilterMode.Bilinear;
-            _tex.wrapMode = TextureWrapMode.Clamp;
-            _pixels = new Color32[size * size];
+            Reallocate(size);
 
             var shader = Shader.Find("IronCrown/Fog");
             if (shader == null)
@@ -62,6 +60,7 @@ namespace IronCrown.Game
             go.transform.position = new Vector3(0f, 0.35f, 0f);
             go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
             go.transform.localScale = new Vector3(size, size, 1f);
+            _quad = go.transform;
 
             go.AddComponent<MeshFilter>().sharedMesh = quad;
             var mr = go.AddComponent<MeshRenderer>();
@@ -82,15 +81,46 @@ namespace IronCrown.Game
             Refresh();
         }
 
-        /// <summary>重开一局后重新绑定。</summary>
+        /// <summary>
+        /// 重开一局后重新绑定。
+        ///
+        /// **必须按新地图尺寸重来**：开局时的世界是固定的 96×96（BattleBootstrap.mapSize），
+        /// 而点「开始游戏」会按设置重建（64/96/128 或编辑器存的自定义图）。
+        /// 以前这里只换 `_world` 不换贴图，128 的地图会在 Refresh 里写到 96×96 的数组外面
+        /// → IndexOutOfRangeException → 异常打断按钮回调，启动页永远关不掉（2026-12-04 实测）。
+        /// Minimap 早就这么做了（`if (_tex.width == size) return;`），这里漏了同一道闸。
+        /// </summary>
         public void Rebind(World world)
         {
             _world = world;
+            if (_world == null) return;
+
+            int size = _world.Map.Size;
+            if (_tex == null || _tex.width != size) Reallocate(size);
             Refresh();
         }
 
+        /// <summary>按地图边长重建贴图、像素缓冲和迷雾平面；材质/平面还没建好时只建数组。</summary>
+        private void Reallocate(int size)
+        {
+            _tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            _tex.filterMode = FilterMode.Bilinear;
+            _tex.wrapMode = TextureWrapMode.Clamp;
+            _pixels = new Color32[size * size];
+
+            if (_mat != null) _mat.mainTexture = _tex;
+            if (_quad != null) _quad.localScale = new Vector3(size, size, 1f);
+        }
+
+        /// <summary>当前迷雾贴图边长（0 = 还没建）。换图自检用。</summary>
+        public int TextureSize { get { return _tex != null ? _tex.width : 0; } }
+
+        /// <summary>迷雾平面覆盖的世界边长（0 = 没有平面，比如缺 shader）。换图自检用。</summary>
+        public float QuadExtent { get { return _quad != null ? _quad.localScale.x : 0f; } }
+
         private void Refresh()
         {
+            if (_world == null || _tex == null || _pixels == null) return;
             int size = _world.Map.Size;
             for (int y = 0; y < size; y++)
             {

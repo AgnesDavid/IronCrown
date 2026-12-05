@@ -8,6 +8,8 @@
 1. **模拟与表现分离**：`Assets/Scripts/Sim` 是纯 C#、不引用 UnityEngine，能在引擎外编译和跑完整对局；
 2. **固定 20 Hz 逻辑 + 集团寻路**：一条指令只寻路一次，全队沿同一条走廊走，画面 60+ fps 插值。
 
+> **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
+
 ## 玩法
 
 | 内容 | 数值 |
@@ -1852,6 +1854,86 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build.ps1
 | `RenderCheck` | PASS（96/96 批次） |
 | `AudioCheck` | PASS（合成分轨未受影响） |
 | 打包 | `Build\IronCrown.exe` 0.9.0.14 |
+
+## 第八轮：点「开始游戏」没反应 + 启动黑屏一秒（2026-12-05）
+
+玩家报了两件事：**点「开始游戏」没反应**、**启动比以前慢，窗口出来了还要黑一秒才出画面**。
+两件都不是"感觉"，日志里都有硬证据。
+
+### 一、点「开始游戏」没反应：迷雾贴图没跟着地图尺寸换
+
+`Player.log` 里同一条异常出现了 101 次（点一次一次）：
+
+```
+IndexOutOfRangeException
+  at IronCrown.Game.FogOfWar.Refresh ()
+  at IronCrown.Game.FogOfWar.Rebind (World)
+  at IronCrown.Game.BattleBootstrap.LoadWorld (World, Boolean)
+  at IronCrown.Game.BattleBootstrap.Restart () → BeginGame () → SplashScreen.<Init>b__21_0
+```
+
+调用链的最后一层就是启动页按钮的 `onClick`。按钮回调是 `OnStart(); Close();` ——
+`OnStart()` 抛异常，`Close()` 永远执行不到，启动页不消失，玩家看到的就是"点了没反应"。
+**按钮本身没坏，是它在第一步就崩了。**
+
+根因：开机世界固定 96×96（`BattleBootstrap.mapSize = 96`），而点开始会按设置重建
+（这台机器 `IronCrown.Settings.MapSize = 2` → 128×128）。`FogOfWar.Init` 按 96 分配了
+`_pixels[9216]`，`Rebind` 只换 `_world` 不换贴图，`Refresh` 按 128 行写 → 第 96 行越界。
+
+`Minimap` 早就有这一道闸（`if (_tex.width == size) return;`），`FogOfWar` 漏了。
+修法：`Rebind` 里尺寸变了就重建贴图 / 像素数组 / 迷雾平面的 `localScale`。
+
+同族的第二个隐患一起修了：选 **64×64 不会崩**，但旧贴图会被当成新图，迷雾显示是错的。
+
+### 二、启动黑屏一秒：1 秒的音乐合成卡在第一帧前面
+
+两份日志同一版本、同一数字：`背景音乐合成完成：4 条分轨，用时 1033 / 1044 ms`。
+`AudioCheck` 里逐条实测：和声 481 + 低音 51 + 旋律 567 + 鼓 21 = **1120 ms**。
+
+它发生在第一次 `Update` 里（`EnsureStarted`），而 Unity 要等这一帧跑完才画第一帧，
+所以窗口已经弹出来、里面还是黑的。代码注释原本写"启动页不用等它"，但
+`Update` 里音量一大于 0 就调用，等于没延迟。
+
+修法三步：
+
+1. 合成挪到**后台线程**（`Task.Run`）——`BgmSynth` 是纯数学 + 确定性噪声，不碰 Unity 对象，安全；
+   主线程每帧只让出一下，启动页立刻出现。
+2. 合成结果写 **PCM 缓存**（`BgmPcmCache`，`persistentDataPath\bgm_v1.pcm`，16 位 8 MB），
+   第二次启动起直接读，不再合成。
+3. 缓存格式带 magic + 版本 + 采样率 + 循环长度 + 层数，任何一项对不上就当没有；
+   写文件先 `.tmp` 再改名，读失败一律退回现场合成，**不让缓存把启动搞崩**。
+
+顺带给截图自动化加了 `-autostart`：跳过启动页直接开一局，
+这样 `-shot` 截到的是战场而不是启动页（以前那条 `-shot` 会在启动页上跑点击自检，永远点空）。
+
+### 三、新增自检：`StartupCheck`
+
+```
+-executeMethod IronCrown.EditorTools.StartupCheck.Run     # 迷雾换图 96→128→64 + PCM 缓存往返
+-executeMethod IronCrown.EditorTools.StartupCheck.FillCache  # 只预生成真缓存（等价第一次启动）
+```
+
+判据是**能失败**的：换图后贴图边长必须等于新尺寸、"坏缓存必须被拒绝"、真缓存必须
+4 条 × 1024000 采样。2026-12-05 实测：
+
+```
+[启动自检] OK 迷雾 96 → 128 → 64，平面同步 128/64
+[启动自检] OK 缓存读回，最大误差 3.30E-005（16 位量化）
+[启动自检] OK 坏缓存被拒绝
+[启动自检] OK 真缓存 4 条 × 1024000
+[启动自检] PASS
+```
+
+### 四、这一轮的验收
+
+| 检查 | 结果 |
+|---|---|
+| `StartupCheck` | PASS（15 项） |
+| `UiLayoutCheck` | PASS |
+| `RenderCheck` | PASS（96/96 批次） |
+| `AudioCheck` | PASS（合成分轨未受影响） |
+| 打包 | `Build\IronCrown.exe` **0.9.0.16**，`Verify.ps1` → OK: 138 files match |
+| 画面确认 | **未做**（启动 GUI 必须先问用户；2026-12-05 那次被取消） |
 
 ## 3D 模型：调研结论（这轮没有导入）
 
