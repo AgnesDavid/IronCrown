@@ -491,6 +491,22 @@ namespace IronCrown.Sim
             int baseY = Math.Max(8, size / 2 - 38);
             world.BuildBase(Team.Player, baseX, baseY, false);
             world.BuildBase(Team.Enemy, baseX, baseY, true);
+
+            // 中立矿带（2026-12-05）：玩家要求"多放一些资源"。这里的每一对坐标都按 180° 旋转
+            // 成对出现，保证两边完全镜像 —— 资源位置不公平比资源少更糟。
+            int midA = Math.Max(6, size * 3 / 10);
+            int midB = size - 1 - midA;
+            world.SpawnNode(ResType.Gold, midA, midB, 2600);
+            world.SpawnNode(ResType.Gold, midB, midA, 2600);
+            world.SpawnNode(ResType.Stone, midA, midA, 900);
+            world.SpawnNode(ResType.Stone, midB, midB, 900);
+
+            // 山脊缺口两侧各一富矿：谁控住缺口谁控住金
+            int gapCellX = size / 2 - 3;
+            int gapCellY = size / 2;
+            world.SpawnNode(ResType.Gold, gapCellX, gapCellY, 1800);
+            world.SpawnNode(ResType.Gold, size - 1 - gapCellX, size - 1 - gapCellY, 1800);
+
             world.ApplyStartupEconomy();
             world.SpawnStartingPeasants();
             return world;
@@ -805,6 +821,14 @@ namespace IronCrown.Sim
             SpawnNode(ResType.Wood, X(px - 7), Y(py - 3), 500);
             SpawnNode(ResType.Wood, X(px - 3), Y(py - 8), 500);
             SpawnNode(ResType.Stone, X(px + 9), Y(py - 5), 350);
+
+            // 2026-12-05：玩家要求"多放一些资源"。每边再加 2 金 2 木 1 石，
+            // 位置铺在基地外圈，开局就能四五个农民同时采，不用先抢。
+            SpawnNode(ResType.Gold, X(px - 2), Y(py + 9), 900);
+            SpawnNode(ResType.Gold, X(px + 10), Y(py + 7), 750);
+            SpawnNode(ResType.Wood, X(px - 9), Y(py + 1), 600);
+            SpawnNode(ResType.Wood, X(px + 1), Y(py - 9), 550);
+            SpawnNode(ResType.Stone, X(px - 8), Y(py - 7), 450);
         }
 
         private void SpawnPeasantAtCell(Team team, int cx, int cy)

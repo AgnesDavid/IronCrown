@@ -271,6 +271,13 @@ namespace IronCrown.Sim
                     NodePair(d, b - 6, b - 2, ResType.Wood, 1400);
                     NodePair(d, b - 2, b - 6, ResType.Wood, 1400);
                     NodePair(d, b + 8, b - 4, ResType.Stone, 900);
+
+                    // 2026-12-05：玩家要求"多放一些资源"。每边再加 2 金 1 木 1 石，
+                    // 位置故意放在基地的另一侧（外圈），逼农民走出去而不是全挤在门口。
+                    NodePair(d, b + 9, b + 9, ResType.Gold, 2500);
+                    NodePair(d, b - 9, b - 3, ResType.Gold, 2200);
+                    NodePair(d, b + 3, b - 7, ResType.Wood, 1300);
+                    NodePair(d, b - 10, b + 2, ResType.Stone, 700);
                     break;
             }
         }

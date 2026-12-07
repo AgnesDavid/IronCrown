@@ -41,6 +41,17 @@ namespace IronCrown.Game
         /// <summary>当前选中的己方建筑（用于升级面板），-1 表示没有。</summary>
         public int SelectedBuildingId = -1;
 
+        /// <summary>
+        /// 代码选中一座建筑（训练面板上点"其他生产"那条用时）。
+        /// 只清单位选择、留建筑 id —— 和鼠标点建筑的结果一致。
+        /// </summary>
+        public void SelectBuilding(int id)
+        {
+            _selected.Clear();
+            _selSet.Clear();
+            SelectedBuildingId = id;
+        }
+
         public void Init(Camera cam, World world)
         {
             Cam = cam;

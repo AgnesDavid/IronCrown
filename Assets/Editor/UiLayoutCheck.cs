@@ -1513,6 +1513,12 @@ namespace IronCrown.EditorTools
 
             var root = (RectTransform)hud.CanvasRoot;
 
+            // 选择系统：训练面板"其他生产"那行点下去要真的切选中的建筑，
+            // 所以这里挂一个真的 SelectionSystem 进 HUD（以前 hud.Init 传的是 null，点了也不会变）。
+            var sel = go.AddComponent<SelectionSystem>();
+            sel.Init(camGo.GetComponent<Camera>(), world);
+            hud.SetSelection(sel);
+
             // 跑一帧 Update（SendMessage 能调私有方法）：让资源数字、选中面板、训练面板都真的跑一次
             Canvas.ForceUpdateCanvases();
             go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
@@ -1527,6 +1533,7 @@ namespace IronCrown.EditorTools
 
             problems += CheckButtons(go, hud, log);
             problems += CheckPauseLabel(root, hud, log);
+            problems += CheckTrainPanel(root, go, world, sel, log);
             problems += CheckFonts(go, log);
 
             // AI 情报面板默认是关的，这里打开它 —— 开着的时候也要不压住别的东西
@@ -2008,6 +2015,144 @@ namespace IronCrown.EditorTools
         /// 以前打开设置会自动暂停，但按钮还写着「暂停」——界面在说谎，而这种错误
         /// 截图里看不出来（字都在）。这里直接把两种状态各写一次，读文字。
         /// </summary>
+        /// <summary>
+        /// 训练面板：主城造农民 + 两座兵营各造 1 个兵，面板上必须**同时**看得到，
+        /// 而且"其他生产"里的小按钮点下去要真的切选中（2026-12-05 玩家报告：
+        /// 一造农民，兵营里正在造的兵就从面板上消失了）。
+        /// </summary>
+        private static int CheckTrainPanel(RectTransform root, GameObject go, World world, SelectionSystem sel, StringBuilder log)
+        {
+            int problems = 0;
+
+            var castle = world.NearestBuilding(Team.Player, BuildingType.Castle, 0f, 0f);
+            if (castle == null)
+            {
+                log.AppendLine("[训练面板] 没有主城，跳过");
+                return 0;
+            }
+
+            world.SetStartResources(Team.Player, 9999, 9999, 9999, 9999);
+            // 这个世界的玩家人口早就被前面的检查占满了（48/15），先把上限抬起来，
+            // 否则 CommandTrain 会被"人口已满"挡掉，测不到面板。
+            world.Players[(int)Team.Player].PopCap += 200;
+
+            var b1 = world.PlaceBuilding(Team.Player, BuildingType.Barracks, castle.CellX + 6, castle.CellZ + 2, true);
+            var b2 = world.PlaceBuilding(Team.Player, BuildingType.Barracks, castle.CellX - 6, castle.CellZ + 5, true);
+            if (b1 != null) b1.SetProgress(1f);
+            if (b2 != null) b2.SetProgress(1f);
+
+            if (b1 == null || b2 == null)
+            {
+                log.AppendLine("[训练面板] 兵营放不下（" + (b1 == null ? "1 " : "") + (b2 == null ? "2 " : "") + "），跳过");
+                return 0;
+            }
+
+            world.CommandTrain(castle.Id, UnitType.Peasant);
+            bool ok1 = world.CommandTrain(b1.Id, UnitType.Soldier);
+            bool ok2 = world.CommandTrain(b2.Id, UnitType.Soldier);
+
+            var ps = world.Players[(int)Team.Player];
+            log.AppendLine("[训练面板] 诊断：金 " + ps.Gold + " 木 " + ps.Wood + " 食 " + ps.Food
+                           + " 人口 " + ps.Pop + "/" + ps.PopCap
+                           + " 兵营1 完成=" + b1.Complete + " 队列=" + b1.Queue.Count
+                           + " 兵营2 完成=" + b2.Complete + " 队列=" + b2.Queue.Count
+                           + " 结果 " + ok1 + "/" + ok2);
+
+            Canvas.ForceUpdateCanvases();
+            go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+            Canvas.ForceUpdateCanvases();
+
+            var panelT = Find(root, "TrainPanel");
+            if (panelT == null || !panelT.gameObject.activeSelf)
+            {
+                problems++;
+                log.AppendLine("[训练面板] FAIL 排了三条训练，面板却没显示（队列 " + ok1 + "/" + ok2 + "）");
+                return problems;
+            }
+
+            // 1) 标题必须写明在造什么（以前只写兵种，多兵营时分不清是哪座）
+            string title = "";
+            var texts = panelT.GetComponentsInChildren<TextMeshProUGUI>(true);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                if (texts[i].text != null && texts[i].text.Contains("训练中")) { title = texts[i].text; break; }
+            }
+            if (title.Length == 0)
+            {
+                problems++;
+                log.AppendLine("[训练面板] FAIL 找不到「训练中」标题");
+            }
+            else
+            {
+                log.AppendLine("[训练面板] 标题：" + title);
+            }
+
+            // 2) "其他生产"那行必须把另外两条列出来（主面板只显示一条）
+            var rowT = Find(panelT, "TrainOthers");
+            int chips = 0, labelled = 0;
+            if (rowT != null && rowT.gameObject.activeSelf)
+            {
+                for (int i = 0; i < rowT.childCount; i++)
+                {
+                    var c = rowT.GetChild(i);
+                    if (!c.gameObject.activeSelf) continue;
+                    chips++;
+
+                    var t = c.GetComponentInChildren<TextMeshProUGUI>(true);
+                    if (t != null && !string.IsNullOrEmpty(t.text) && t.text.Contains("×")) labelled++;
+                }
+            }
+
+            if (chips < 2)
+            {
+                problems++;
+                log.AppendLine("[训练面板] FAIL 只看得到 " + chips + " 条其他生产（期望 2：两座兵营）"
+                               + "，队列 主城=农民 兵营1=" + ok1 + " 兵营2=" + ok2);
+            }
+            else if (labelled < chips)
+            {
+                problems++;
+                log.AppendLine("[训练面板] FAIL 有 " + (chips - labelled) + " 个小按钮没写兵种/数量");
+            }
+            else
+            {
+                log.AppendLine("[训练面板] 其他生产 " + chips + " 条，都有兵种和数量");
+            }
+
+            // 3) 点第一个小按钮 → 选中那座建筑
+            if (chips > 0)
+            {
+                Transform first = null;
+                for (int i = 0; i < rowT.childCount && first == null; i++)
+                    if (rowT.GetChild(i).gameObject.activeSelf) first = rowT.GetChild(i);
+
+                var btn = first != null ? first.GetComponent<Button>() : null;
+                if (btn == null || !btn.interactable)
+                {
+                    problems++;
+                    log.AppendLine("[训练面板] FAIL 小按钮不可点");
+                }
+                else
+                {
+                    int before = sel.SelectedBuildingId;
+                    btn.onClick.Invoke();
+                    Canvas.ForceUpdateCanvases();
+
+                    if (sel.SelectedBuildingId == before || sel.SelectedBuildingId < 0)
+                    {
+                        problems++;
+                        log.AppendLine("[训练面板] FAIL 点了小按钮选中没变（" + before + " → " + sel.SelectedBuildingId + "）");
+                    }
+                    else
+                    {
+                        log.AppendLine("[训练面板] 点小按钮 → 选中建筑 " + sel.SelectedBuildingId + "（之前 " + before + "）");
+                    }
+                }
+            }
+
+            return problems;
+        }
+
         private static int CheckPauseLabel(RectTransform root, HudUI hud, StringBuilder log)
         {
             var btn = Find(root, "Top.暂停");

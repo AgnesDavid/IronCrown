@@ -88,6 +88,14 @@ namespace IronCrown.Game
         private TextMeshProUGUI _trainQueueText;
         private Image _trainBarFill;
 
+        // "其他生产"那一行：主面板只显示一座建筑，其余有队列的建筑缩成小按钮，
+        // 点一下切过去。不这样做的话，一旦主城在造农民，兵营里正在造的兵就从面板上"消失"
+        // （玩家 2026-12-05 报告：训练农民时看不到士兵）。
+        private GameObject _trainOthersRow;
+        private readonly List<Button> _trainOtherButtons = new List<Button>(4);
+        private readonly List<TextMeshProUGUI> _trainOtherLabels = new List<TextMeshProUGUI>(4);
+        private readonly List<int> _trainOtherIds = new List<int>(4);
+
         // 选中面板（替代原来的一行"已选 3"）+ 放置提示
         private GameObject _selPanel;
         private Image _selHpFill;
@@ -1290,7 +1298,9 @@ namespace IronCrown.Game
             // 原来在 (-246, 52)：那块区域正好是"重开 / 全军 / 屏幕内 / 文字"那排按钮，
             // 一出兵就把按钮盖住了（无窗口自检量出来的）。挪到小地图正上方，谁都不挡。
             rt.anchoredPosition = new Vector2(-20f, 262f);
-            rt.sizeDelta = new Vector2(420f, 128f);
+            // 128 → 160：底下多了一行"其他生产"。加行必须同时重算高度，
+            // 否则最后一行会被面板底边裁掉（设置面板 13 行那次的老坑）。
+            rt.sizeDelta = new Vector2(420f, 160f);
 
             var bg = go.GetComponent<Image>();
             bg.sprite = RoundedSprite;
@@ -1313,7 +1323,7 @@ namespace IronCrown.Game
             brt.anchorMin = new Vector2(0f, 0f);
             brt.anchorMax = new Vector2(0f, 0f);
             brt.pivot = new Vector2(0f, 0f);
-            brt.anchoredPosition = new Vector2(16f, 52f);
+            brt.anchoredPosition = new Vector2(16f, 74f);
             brt.sizeDelta = new Vector2(388f, 16f);
             var bbg = barBg.GetComponent<Image>();
             bbg.sprite = RoundedSprite;
@@ -1339,8 +1349,53 @@ namespace IronCrown.Game
             _trainBarFill.fillAmount = 0f;
 
             _trainQueueText = MakeText(go.transform, "", 14, TextAnchor.LowerLeft,
-                new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16f, 16f), new Vector2(388f, 24f));
+                new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16f, 44f), new Vector2(388f, 24f));
             _trainQueueText.color = InkDim;
+
+            // ---- "其他生产"：最多 4 个小按钮，点一下切到那座建筑 ----
+            var rowGo = new GameObject("TrainOthers", typeof(RectTransform));
+            rowGo.transform.SetParent(go.transform, false);
+            var rowRt = rowGo.GetComponent<RectTransform>();
+            rowRt.anchorMin = new Vector2(0f, 0f);
+            rowRt.anchorMax = new Vector2(1f, 0f);
+            rowRt.pivot = new Vector2(0.5f, 0f);
+            rowRt.offsetMin = new Vector2(16f, 12f);
+            rowRt.offsetMax = new Vector2(-16f, 38f);
+            _trainOthersRow = rowGo;
+
+            for (int i = 0; i < 4; i++)
+            {
+                var chip = new GameObject("Other" + i, typeof(RectTransform), typeof(Image), typeof(Button));
+                chip.transform.SetParent(rowGo.transform, false);
+
+                var crt = chip.GetComponent<RectTransform>();
+                crt.anchorMin = new Vector2(0f, 0.5f);
+                crt.anchorMax = new Vector2(0f, 0.5f);
+                crt.pivot = new Vector2(0f, 0.5f);
+                crt.anchoredPosition = new Vector2(i * 98f, 0f);
+                crt.sizeDelta = new Vector2(94f, 24f);
+
+                var cimg = chip.GetComponent<Image>();
+                cimg.sprite = RoundedSprite;
+                cimg.type = Image.Type.Sliced;
+                cimg.color = new Color(1f, 1f, 1f, 0.12f);
+                cimg.raycastTarget = true;
+
+                var btn = chip.GetComponent<Button>();
+                btn.targetGraphic = cimg;
+                int slot = i;
+                btn.onClick.AddListener(() => OnTrainOtherClicked(slot));
+
+                // 一个物体只能有一个 Graphic：底板是 Image，文字必须是子物体（这个坑踩过）
+                var label = MakeText(chip.transform, "", 13, TextAnchor.MiddleCenter,
+                    Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                label.color = Ink;
+                label.raycastTarget = false;
+
+                _trainOtherButtons.Add(btn);
+                _trainOtherLabels.Add(label);
+                chip.SetActive(false);
+            }
 
             go.SetActive(false);
             _trainPanel = go;
@@ -1376,7 +1431,7 @@ namespace IronCrown.Game
             float total = World.TrainSeconds(b);
             float progress = World.TrainProgress(b);
 
-            _trainTitle.text = "训练中：" + Defs.Unit(type).Name;
+            _trainTitle.text = "训练中：" + Defs.Unit(type).Name + "（" + BuildingShortName(b) + "）";
             _trainTimeText.text = b.QueueTimer.ToString("0.0") + " / " + total.ToString("0.0") + " 秒";
             _trainBarFill.fillAmount = progress;
 
@@ -1405,6 +1460,84 @@ namespace IronCrown.Game
                 q.Append("　后面没有排队的");
             }
             _trainQueueText.text = q.ToString();
+
+            UpdateTrainOthers(b.Id);
+        }
+
+        /// <summary>
+        /// 点"其他生产"里的某一条：切到那座建筑，主面板随之换成它。
+        /// </summary>
+        private void OnTrainOtherClicked(int slot)
+        {
+            if (slot < 0 || slot >= _trainOtherIds.Count) return;
+            if (_selection != null) _selection.SelectBuilding(_trainOtherIds[slot]);
+        }
+
+        /// <summary>换局/自检时替换选择系统（正常流程由 Init 传进来）。</summary>
+        public void SetSelection(SelectionSystem sel)
+        {
+            _selection = sel;
+        }
+
+        /// <summary>
+        /// 把"除主面板以外还在造东西的建筑"铺成小按钮。
+        ///
+        /// 主面板一次只能显示一座建筑（谁在造、造到几秒），所以主城一开始造农民，
+        /// 兵营里的士兵就从面板上消失了 —— 玩家会以为没排上。这里把其余的列出来。
+        /// </summary>
+        private void UpdateTrainOthers(int primaryId)
+        {
+            if (_trainOthersRow == null) return;
+
+            _trainOtherIds.Clear();
+            int shown = 0;
+
+            for (int i = 0; i < _world.Buildings.Count && shown < _trainOtherButtons.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || b.Team != Team.Player || !b.Complete) continue;
+                if (b.Id == primaryId || b.Queue.Count == 0) continue;
+
+                _trainOtherIds.Add(b.Id);
+
+                var chip = _trainOtherButtons[shown].gameObject;
+                if (!chip.activeSelf) chip.SetActive(true);
+
+                var t = _trainOtherLabels[shown];
+                t.text = BuildingShortName(b) + " " + Defs.Unit(b.Queue[0]).Name + "×" + b.Queue.Count;
+
+                shown++;
+            }
+
+            for (int i = shown; i < _trainOtherButtons.Count; i++)
+            {
+                var chip = _trainOtherButtons[i].gameObject;
+                if (chip.activeSelf) chip.SetActive(false);
+            }
+
+            bool any = shown > 0;
+            if (_trainOthersRow.activeSelf != any) _trainOthersRow.SetActive(any);
+        }
+
+        /// <summary>面板上的建筑简称：主城 / 兵营1 / 兵营2 …（不用 ①②，字体子集里可能没这两个字形）。</summary>
+        private string BuildingShortName(Building b)
+        {
+            if (b.Type == BuildingType.Castle) return "主城";
+
+            if (b.Type == BuildingType.Barracks)
+            {
+                int n = 0;
+                for (int i = 0; i < _world.Buildings.Count; i++)
+                {
+                    var x = _world.Buildings[i];
+                    if (!x.Alive || x.Team != Team.Player || x.Type != BuildingType.Barracks) continue;
+                    n++;
+                    if (x.Id == b.Id) return "兵营" + n;
+                }
+                return "兵营";
+            }
+
+            return string.IsNullOrEmpty(b.Def.Name) ? "建筑" : b.Def.Name;
         }
 
         // ---------------- AI 情报面板 ----------------

@@ -185,9 +185,12 @@ namespace IronCrown.Sim
 
         /// <summary>
         /// 兵种升到 Lv2 之前，至少要有多少个这种兵（见 <see cref="PickUpgradeTarget"/> 的算法）。
-        /// 10 是"100 金换全队 +20% 攻击 +1 甲"的回本线。
+        ///
+        /// 10 是"100 金换全队 +20% 攻击 +1 甲"的回本线，但 AI 的兵种是分散造的：
+        /// 2026-12-07 实测，一局里步兵 22、弓兵 12、长枪 6、骑兵 0 —— 单兵种 ≥10 只有两个能升，
+        /// 长枪永远卡在 6 上不去。降到 6 让"第三种兵"也能升，代价是早一点花掉 200 金。
         /// </summary>
-        public int UpgradeMinCount = 10;
+        public int UpgradeMinCount = 6;
 
         /// <summary>火力优势比：我方总血量 / 敌方总血量 达到多少才推。</summary>
         public float PushAdvantage = 1.25f;
@@ -203,8 +206,23 @@ namespace IronCrown.Sim
         private float _thinkTimer;
         private float _rebalanceTimer;
         private float _pushCooldown;
-        private float _defendTimer;
+        /// <summary>防守模式：0 = 没在防守，1 = 缩回主城，2 = 追出去打。</summary>
+        private int _defendMode;
+        /// <summary>当前模式还要保持多久（秒）。防止比值在门槛附近抖动导致整队来回翻。</summary>
+        private float _defendHold;
         private int _defendTargetId = -1;
+
+        /// <summary>已经下过防守令的兵：同一个兵不重复下令，否则路径每拍被重置（`_sentHome` 那次的老坑）。</summary>
+        private readonly HashSet<int> _defendOrdered = new HashSet<int>();
+        /// <summary>还有几秒才重新下一次防守令（3 秒一次，见 Defend 里的说明）。</summary>
+        private float _defendReissue = 3f;
+        private readonly List<int> _defendIds = new List<int>(32);
+
+        /// <summary>低于它才缩回主城。</summary>
+        private const float HoldRatio = 0.9f;
+        /// <summary>高于它才追出去（0.9～1.35 之间保持上一拍的选择，这就是死区）。</summary>
+        private const float ChaseRatio = 1.35f;
+        private const float DefendHoldSeconds = 3f;
 
         private bool _pushing;
         private bool _allIn;
@@ -463,7 +481,6 @@ namespace IronCrown.Sim
             if (!_postureChosen) ChoosePosture(w);
 
             _pushCooldown -= dt;
-            _defendTimer -= dt;
 
             _planTimer -= dt;
             if (_planTimer <= 0f)
@@ -819,7 +836,11 @@ namespace IronCrown.Sim
         {
             if (s.HomeIntruders == 0)
             {
+                // 敌人清空了先在家收拢几秒再出去，别刚打完转头就跑空家门
+                if (_defendMode != 0) _pushCooldown = Math.Max(_pushCooldown, 5f);
                 _defendTargetId = -1;
+                _defendMode = 0;
+                _defendOrdered.Clear();
                 return false;
             }
 
@@ -834,49 +855,77 @@ namespace IronCrown.Sim
 
             float ratio = home / Math.Max(1f, s.IntruderStrength);
 
-            // 守军是入侵者的两倍以上：不打断外围部队，让就近的守军自己处理
-            float recallRadius = ratio >= 2f ? 0f
-                               : (ratio >= 1f ? RecallRadius : float.MaxValue);
+            // ---- 模式迟滞：跨过门槛才换，换完至少保持 3 秒 ----
+            //
+            // 2026-12-05 修"回防时反复移动"：以前判据是 ratio ≥ 1 追、< 1 缩，
+            // 而守军血量会随回防部队到位/被打而上下浮动，比值在 1.0 附近来回穿越，
+            // 于是整队每 0.5 秒掉一次头（复现：12 个兵 120 秒折返 147 次、走了 218 米）。
+            _defendHold -= 0.5f;
+            int want = _defendMode;
+            if (want == 0) want = ratio < HoldRatio ? 1 : 2;
+            else if (_defendHold <= 0f)
+            {
+                if (ratio >= ChaseRatio) want = 2;
+                else if (ratio < HoldRatio) want = 1;
+            }
+            if (want != _defendMode)
+            {
+                _defendMode = want;
+                _defendHold = DefendHoldSeconds;
+                _defendOrdered.Clear();
+            }
 
-            bool urgent = recallRadius >= float.MaxValue;
-            bool changed = threat.Id != _defendTargetId;
-
-            // 目标没变、又还在冷却里，就不要再重复下令（避免每 0.5 秒刷一次命令）
-            if (!changed && _defendTimer > 0f) return true;
-
+            // 追的时候换目标要重新点名；缩的时候不换 —— 回防部队已经在路上，别反复重置路径
+            if (_defendMode == 2 && threat.Id != _defendTargetId)
+            {
+                _defendTargetId = threat.Id;
+                _defendOrdered.Clear();
+            }
             _defendTargetId = threat.Id;
-            _defendTimer = 1f;
 
-            var ids = new List<int>();
+            bool chase = _defendMode == 2;
+
+            // 重下令节流：**每 3 秒**把"已下令"名单清一次。
+            // 为什么还要重下：只下一次的话，兵一旦在途中被地形/友军挡住就永远停在那儿
+            // （2026-12-07 复现：12 个回防兵里有 8 个停在 73 米处不动）。
+            // 3 秒是折中：原来是每 0.5 秒重下（还叠加了"追/缩"整队翻转，实测折返 147 次）。
+            _defendReissue -= 0.5f;
+            if (_defendReissue <= 0f)
+            {
+                _defendReissue = 3f;
+                _defendOrdered.Clear();
+            }
+
+            // 追：只动防守半径内的兵，外围部队不打断（原来这里 recallRadius=0 时过滤条件恒假，
+            //     等于全军被叫回来打那个兵 —— 注释写"别打断外围部队"，代码做的是相反的事）。
+            // 缩：全军回援，一个兵只下一次令。
+            float radius = chase ? DefenseRadius * 1.2f : float.MaxValue;
+
+            _defendIds.Clear();
             for (int i = 0; i < w.Units.Count; i++)
             {
                 var u = w.Units[i];
                 if (!u.Alive || u.Team != Team || !u.IsMilitary) continue;
-                if (recallRadius > 0f && u.DistTo(s.Castle.X, s.Castle.Z) > recallRadius) continue;
-                ids.Add(u.Id);
+                if (IsScout(u)) continue;
+                if (_defendOrdered.Contains(u.Id)) continue;
+                if (radius < float.MaxValue && u.DistTo(s.Castle.X, s.Castle.Z) > radius) continue;
+                _defendIds.Add(u.Id);
             }
 
-            if (ids.Count == 0) return false;
+            if (_defendIds.Count > 0)
+            {
+                // 打不过的时候**不要追出去**：缩回主城，靠治疗光环和集中兵力让对方走进来打。
+                // 打得过才追，那时候追是为了歼灭，不是为了换命。
+                if (chase) w.CommandAttack(_defendIds, threat.Id);
+                else w.CommandMove(_defendIds, s.Castle.X, s.Castle.Z);
+                // 撤退用纯移动、不用 attack-move：attack-move 会一路停下来打路过的农民，
+                // 12 个兵能被打散在半路上（2026-12-07 复现：7/12 卡在 64 米处交战不回防）。
 
-            // 打不过的时候**不要追出去**。
-            //
-            // 原来一律 `CommandAttack(守军, 入侵者)`：兵从各个方向扑向那个目标，先到的先死，
-            // 等于把 6 个兵拆成 6 次 1vN 送掉。实测被 2 分钟一波打死（`cross`：均衡 -88%）。
-            // 现在改成缩回主城：主城 9 米内有治疗（光环 2.5 血/秒），兵力也集中，
-            // 让对方走进来打 —— 这是人能打出来的操作，也是"守家"该有的样子。
-            //
-            // 打得过（守军 ≥ 入侵者）才追：那时候追是为了歼灭，不是为了换命。
-            if (ratio < 1f)
-            {
-                w.CommandAttackMove(ids, s.Castle.X, s.Castle.Z);
-            }
-            else
-            {
-                w.CommandAttack(ids, threat.Id);
+                for (int i = 0; i < _defendIds.Count; i++) _defendOrdered.Add(_defendIds[i]);
             }
 
             _pushing = false;   // 回援期间放弃进攻姿态
-            if (urgent) _pushCooldown = Math.Max(_pushCooldown, 10f);
+            if (_defendMode == 1) _pushCooldown = Math.Max(_pushCooldown, 10f);
             return true;
         }
 
@@ -1094,6 +1143,20 @@ namespace IronCrown.Sim
             if (s.TotalMilitary >= 8 && p.Wood > 200 && p.Stone >= 80 && s.Castle.Level < Defs.MaxBuildingLevel)
             {
                 if (w.CommandUpgradeBuilding(Team, s.Castle.Id)) return true;
+            }
+
+            // 主城满级之后升兵营：兵营等级直接减训练时间（每级 -15%），是后期唯一的产能提升。
+            // 原来只升主城，兵营永远停在 Lv1（2026-12-07 实测 30 分钟模拟）。
+            if (s.TotalMilitary >= 8 && p.Wood > 200 && p.Stone >= 80
+                && s.Castle.Level >= Defs.MaxBuildingLevel)
+            {
+                for (int i = 0; i < w.Buildings.Count; i++)
+                {
+                    var b = w.Buildings[i];
+                    if (!b.Alive || b.Team != Team || !b.Complete) continue;
+                    if (b.Type != BuildingType.Barracks || b.Level >= Defs.MaxBuildingLevel) continue;
+                    if (w.CommandUpgradeBuilding(Team, b.Id)) return true;
+                }
             }
 
             return false;
@@ -2475,6 +2538,12 @@ namespace IronCrown.Sim
             if (PickUpgradeTarget(w) != UnitType.Peasant) gold += 100f;
 
             float stone = Math.Max(0, TowerTarget - towers) * Defs.Building(BuildingType.Tower).CostStone;
+
+            // 建筑升级也要石头（主城/兵营每级 80）。以前这里只算箭塔：
+            // 龟缩性格的塔一造完、或者激进性格 TowerTarget=0 时，plan.Stone 恒为 0 → 没人采石 →
+            // 石头整局是 0 → 「石 ≥ 80」永远不成立 → AI 的建筑等级永远停在 Lv1。
+            // 2026-12-07 实测：30 分钟模拟，主城/兵营全 Lv1、石头一直 0。
+            if (army >= 8 && p.Wood >= 200f) stone += 80f;
 
             // ---- 扣掉库存 ----
             // 库存就是"已经挣到手的钱"，不扣掉会把农民过量赶去种田（粮库存 200 一点没算）。

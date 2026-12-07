@@ -1289,13 +1289,35 @@ namespace IronCrown.Game
 
         // ---------------- 外部入口（HUD 调用） ----------------
 
+        /// <summary>
+        /// 选哪座兵营出兵：**队列最短的那座**，平手按 id 取小的（确定性，录像不会分叉）。
+        ///
+        /// 原来固定用 `NearestBuilding(..., 0, 0)`，也就是"离地图原点最近"的那座。
+        /// 多兵营的时候第二座永远空转，玩家造了等于白造（2026-12-05 玩家报告）。
+        /// </summary>
+        private Building PickBarracks()
+        {
+            Building best = null;
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || b.Team != Team.Player) continue;
+                if (b.Type != BuildingType.Barracks || !b.Complete) continue;
+
+                if (best == null) { best = b; continue; }
+                if (b.Queue.Count < best.Queue.Count) best = b;
+                else if (b.Queue.Count == best.Queue.Count && b.Id < best.Id) best = b;
+            }
+            return best;
+        }
+
         private void TrainUnit(UnitType type)
         {
             if (_replay != null) return;   // 回放里不能出兵
 
             Building b = type == UnitType.Peasant
                 ? _world.NearestBuilding(Team.Player, BuildingType.Castle, 0f, 0f)
-                : _world.NearestBuilding(Team.Player, BuildingType.Barracks, 0f, 0f);
+                : PickBarracks();
             if (b == null) return;
 
             // 点了没反应是最容易让人以为"游戏坏了"的，所以每种失败都给一句人话。
@@ -1838,6 +1860,10 @@ namespace IronCrown.Game
             if (world == null) return;
 
             _world = world;
+
+            // 镜头可平移范围跟着**实际**地图走。CameraRig.mapHalfExtent 默认写死 48（96 图的一半），
+            // 而全项目没有一处给它赋值 —— 128×128 的图上最外圈 16 米永远拖不到（2026-12-07 玩家报告）。
+            if (_rig != null) _rig.mapHalfExtent = world.Map.Size * 0.5f;
 
             // 实战才录；回放的世界不录（否则 Execute 会把自己再记一遍，还以为是玩家下的令）
             _world.Recorder = record ? new CommandRecorder() : null;
