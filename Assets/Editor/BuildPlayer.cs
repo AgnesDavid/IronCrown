@@ -49,6 +49,13 @@ namespace IronCrown.EditorTools
 
             string version = BumpVersion();
 
+            // ---- 减小包体积（2026-12-11）----
+            // 引擎默认的托管裁剪档位是"关"，于是 mscorlib / System.Xml / System.Data / System.Core
+            // 整份进包（实测这五个 dll 合计 14 MB）。Medium 会按引用裁剪，只留真正调用到的那部分。
+            // 反射用到的程序集在 Assets/link.xml 里显式保住（IronCrown 自己 + TMP）。
+            PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone,
+                UnityEditor.ManagedStrippingLevel.Medium);
+
             var options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },

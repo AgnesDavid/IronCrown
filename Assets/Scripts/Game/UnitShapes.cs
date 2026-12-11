@@ -44,7 +44,8 @@ namespace IronCrown.Game
     }
 
     /// <summary>
-    /// 建筑外观档：0/1 = 内置几何体（极简/精细），2 = Kenney 模块拼出来的模型。
+    /// 建筑外观档：0/1 = 内置几何体（极简/精细），2 = Kenney 模块拼出来的模型，
+    /// 3 = 同一套模型再加一圈垛口 / 角柱（"石砌堡垒"）。
     /// 和兵的 <see cref="RenderStyle"/> 分开，可以各自选。
     /// </summary>
     public static class BuildingStyle
@@ -52,8 +53,9 @@ namespace IronCrown.Game
         public const int Simple = 0;
         public const int Detailed = 1;
         public const int Model = 2;
+        public const int Fortified = 3;
 
-        public static int Clamp(int style) { return Mathf.Clamp(style, 0, Model); }
+        public static int Clamp(int style) { return Mathf.Clamp(style, 0, Fortified); }
     }
 
     /// <summary>
@@ -218,12 +220,13 @@ namespace IronCrown.Game
             // 模型档：用 Kenney 模块拼出来的网格（BuildingModels 里已经归一化成单位立方体，
             // 所以缩放保持 1，实例缩放 (Size, 高度, Size) 会把它拉回正确大小）。
             // 注意：这一档要先于"极简直接返回"判断 —— 兵用极简、建筑用模型是允许的组合。
-            if (s.BuildStyle == BuildingStyle.Model)
+            if (s.BuildStyle == BuildingStyle.Model || s.BuildStyle == BuildingStyle.Fortified)
             {
+                bool fort = s.BuildStyle == BuildingStyle.Fortified;
                 bool any = false;
                 for (int i = 0; i < 7; i++)
                 {
-                    var m = BuildingModels.Get((BuildingType)i);
+                    var m = BuildingModels.Get((BuildingType)i, fort);
                     if (m == null) continue;
                     s.BuildBody[i] = m;
                     s.BuildBodyScale[i] = Vector3.one;

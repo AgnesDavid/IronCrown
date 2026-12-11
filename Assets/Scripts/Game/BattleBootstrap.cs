@@ -645,13 +645,15 @@ namespace IronCrown.Game
         /// 设置项本身已经写进 <see cref="GameSettings.RenderStyle"/>，这里只处理渲染。
         /// </summary>
         /// <summary>
-        /// 建筑外观实际档位：0 = 跟随画面风格，1 = 极简方块，2 = 精细剪影，3 = 低多边形模型。
+        /// 建筑外观实际档位：0 = 跟随画面风格，1 = 极简方块，2 = 精细剪影，3 = 低多边形模型，
+        /// 4 = 加固石砌（模型 + 垛口/角柱）。
         /// 分开是为了"小兵用极简、建筑用模型"这种组合也能选。
         /// </summary>
         private static int EffectiveBuildingStyle()
         {
-            int b = Mathf.Clamp(GameSettings.BuildStyle, 0, 3);
+            int b = Mathf.Clamp(GameSettings.BuildStyle, 0, 4);
             if (b == 0) return RenderStyle.Clamp(GameSettings.RenderStyle);
+            if (b == 4) return BuildingStyle.Fortified;
             if (b == 3) return BuildingStyle.Model;
             return b - 1;
         }

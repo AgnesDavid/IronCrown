@@ -149,7 +149,7 @@ namespace IronCrown.Game
         /// </summary>
         public static int BuildStyle = 0;
 
-        public static readonly string[] BuildStyleNames = { "跟随画面风格", "极简方块", "精细剪影", "低多边形模型" };
+        public static readonly string[] BuildStyleNames = { "跟随画面风格", "极简方块", "精细剪影", "低多边形模型", "加固石砌" };
 
         /// <summary>
         /// 音乐来源：0 = 自动（合成曲 + `Music\` 文件夹里的曲子）/ 1 = 只用合成曲 /

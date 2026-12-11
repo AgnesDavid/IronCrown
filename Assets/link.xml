@@ -1,0 +1,18 @@
+<linker>
+  <!--
+    打包时的托管代码裁剪白名单（2026-12-11）。
+
+    为什么需要它：`BuildPlayer.BuildWindowsBatch` 把 Managed Stripping Level 调到了 Medium，
+    能省下十几 MB（mscorlib / System.Xml / System.Data 原来整份进包）。
+    代价是：裁剪器看不到"反射调用"，会把只在反射里出现的类型/字段删掉。
+
+    我们自己的代码里有两处必须靠反射：
+      * `SimTuning.Snapshot/Restore`（录像用，按字段名读写自己的 static 字段）；
+      * `TuningPanel`/`Tunables` 通过字符串键少量查表。
+    所以 IronCrown 的程序集整体保留（它本身很小，保不保留对体积没有影响）。
+    TMP 也会按名字找 shader 属性 / 材质通道，一并保住。
+  -->
+  <assembly fullname="Assembly-CSharp" preserve="all"/>
+  <assembly fullname="Unity.TextMeshPro" preserve="all"/>
+  <assembly fullname="UnityEngine.UI" preserve="all"/>
+</linker>

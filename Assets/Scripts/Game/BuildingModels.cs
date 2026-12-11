@@ -27,19 +27,34 @@ namespace IronCrown.Game
         private static readonly Dictionary<string, Mesh> _parts = new Dictionary<string, Mesh>();
         private static readonly Dictionary<BuildingType, Mesh> _built = new Dictionary<BuildingType, Mesh>();
         private static readonly HashSet<BuildingType> _failed = new HashSet<BuildingType>();
+        // "石砌堡垒"档单独一份缓存：两档的网格不一样，不能共用
+        private static readonly Dictionary<BuildingType, Mesh> _builtFort = new Dictionary<BuildingType, Mesh>();
+        private static readonly HashSet<BuildingType> _failedFort = new HashSet<BuildingType>();
         private static Texture2D _palette;
         private static bool _paletteTried;
 
         /// <summary>拼好的建筑网格；资源缺失或网格不可读时返回 null。</summary>
         public static Mesh Get(BuildingType type)
         {
-            Mesh m;
-            if (_built.TryGetValue(type, out m)) return m;
-            if (_failed.Contains(type)) return null;
+            return Get(type, false);
+        }
 
-            m = Build(type);
-            if (m == null) { _failed.Add(type); return null; }
-            _built[type] = m;
+        /// <summary>
+        /// <paramref name="fortified"/> = true 时返回"石砌堡垒"那一版（同一套零件 + 一圈垛口 / 角柱）。
+        /// 两档分开缓存：切换外观时只是换一块网格，不重新合并。
+        /// </summary>
+        public static Mesh Get(BuildingType type, bool fortified)
+        {
+            var cache = fortified ? _builtFort : _built;
+            var failed = fortified ? _failedFort : _failed;
+
+            Mesh m;
+            if (cache.TryGetValue(type, out m)) return m;
+            if (failed.Contains(type)) return null;
+
+            m = Build(type, fortified);
+            if (m == null) { failed.Add(type); return null; }
+            cache[type] = m;
             return m;
         }
 
@@ -74,7 +89,7 @@ namespace IronCrown.Game
 
         // ---------------- 配方 ----------------
 
-        private static Mesh Build(BuildingType type)
+        private static Mesh Build(BuildingType type, bool fortified)
         {
             int n;
             switch (type)
@@ -145,8 +160,59 @@ namespace IronCrown.Game
                     break;
             }
 
+            if (fortified) Fortify(list, type, n);
+
             if (list.Count == 0) return null;
-            return Combine(type, list);
+            return Combine(type, list, fortified);
+        }
+
+        /// <summary>
+        /// "石砌堡垒"档（2026-12-11）：在原有配方上再压一圈**垛口**，有坡屋顶的房子换成**四角石柱**。
+        ///
+        /// 为什么不做成一整套新模型：Kenney Town Kit 里没有现成的城墙/塔楼，但它有 `wall-half`
+        /// （0.1 × 0.5 × 1.0）—— 压到 0.3 高、隔一格摆一个，就是低多边形城堡最常见的垛口读法。
+        /// 一座主城加起来只多 8~12 段，顶点数增加不到 15%。
+        /// </summary>
+        private static void Fortify(List<CombineInstance> list, BuildingType type, int n)
+        {
+            if (type == BuildingType.Farm) return;      // 农田加固没有意义
+
+            // 每种建筑的"墙顶高度"，和 Build() 里的层数对齐
+            float top;
+            switch (type)
+            {
+                case BuildingType.Castle: top = 2.13f; break;     // 两层墙 + 平屋顶
+                case BuildingType.Barracks: top = 2.13f; break;   // 同上
+                case BuildingType.Tower: top = 3.0f; break;       // 三层墙
+                case BuildingType.Wall: top = 1.0f; break;
+                default: top = 1.0f; break;                       // 房子 / 仓库
+            }
+
+            float half = n * 0.5f;
+            float off = half - 0.5f;
+
+            // ---- 坡屋顶：不摆垛口（会从屋脊里戳出来），改成四角石柱 ----
+            if (type == BuildingType.House || type == BuildingType.Warehouse)
+            {
+                float k = 0.9f;                                   // 石柱压到 0.9 高，略低于屋檐
+                AddScaled(list, "pillar-stone", new Vector3(half - 0.10f, 0f, half - 0.10f), 0f, k);
+                AddScaled(list, "pillar-stone", new Vector3(-half + 0.10f, 0f, half - 0.10f), 0f, k);
+                AddScaled(list, "pillar-stone", new Vector3(half - 0.10f, 0f, -half + 0.10f), 0f, k);
+                AddScaled(list, "pillar-stone", new Vector3(-half + 0.10f, 0f, -half + 0.10f), 0f, k);
+                return;
+            }
+
+            // ---- 平顶建筑：四面墙顶隔一格一个垛口 ----
+            float yScale = 0.30f / 0.50f;                         // wall-half 高 0.5 → 压到 0.3
+            for (int i = 0; i < n; i += 2)
+            {
+                float t = -half + 0.5f + i;
+
+                AddScaled(list, "wall-half", new Vector3(off, top, t), 180f, yScale);   // +X
+                AddScaled(list, "wall-half", new Vector3(-off, top, t), 0f, yScale);    // -X
+                AddScaled(list, "wall-half", new Vector3(t, top, off), 90f, yScale);    // +Z
+                AddScaled(list, "wall-half", new Vector3(t, top, -off), -90f, yScale);  // -Z
+            }
         }
 
         /// <summary>
@@ -276,11 +342,11 @@ namespace IronCrown.Game
         }
 
         /// <summary>合并 + 归一化成单位立方体（渲染时的 (Size, 高度, Size) 会把它拉回真实大小）。</summary>
-        private static Mesh Combine(BuildingType type, List<CombineInstance> list)
+        private static Mesh Combine(BuildingType type, List<CombineInstance> list, bool fortified)
         {
             var arr = list.ToArray();
             var merged = new Mesh();
-            merged.name = "IronCrown.Build." + type;
+            merged.name = "IronCrown.Build." + type + (fortified ? ".Fort" : "");
 
             try
             {

@@ -2294,10 +2294,73 @@ Unity 要等 `Start` 返回才 present 第一帧，而这几步是几百毫秒�
 
 ### 十、没做的
 
-- **更多建筑风格（城墙/塔）**：需要 Kenney Castle Kit 那套带垛口/城墙的零件，这轮没导；
-  模型配方已经修好，再加一套"石砌"配方是下一步。
 - 骑兵没有马；模型档没有手持装备。
 - 地形贴图（ambientCG Grass004）。
+- 建筑风格只做到"同一套零件的两档"（见第十四轮），**没有**导入 Castle Kit 那种带独立城墙件的资源包。
+
+## 第十四轮：包体积、石砌堡垒、Android 目标（2026-12-11）
+
+打包 0.9.0.26。
+
+### 一、包体积：托管裁剪，-13.7 MB
+
+`ProjectSettings` 里 `managedStrippingLevel` 一直是空的（= 不裁剪），于是 mscorlib / System.Xml /
+System.Data / System.Core 整份进包。这一轮：
+
+- `BuildPlayer.BuildWindowsBatch` 里显式设 `ManagedStrippingLevel.Medium`；
+- 新增 `Assets/link.xml` 保住 `Assembly-CSharp`（`SimTuning.Snapshot/Restore` 靠反射读写字段）、
+  `Unity.TextMeshPro`（按名字找 shader 属性）、`UnityEngine.UI`。
+
+| 指标 | 0.9.0.25 | 0.9.0.26 | 变化 |
+|---|---|---|---|
+| 解压后 | 148.8 MB | **135.1 MB** | −13.7 MB（−9.2%） |
+| 发布 zip | 56.7 MB | **49.3 MB** | −7.4 MB（−13%） |
+| `mscorlib.dll` | 4.42 MB | 2.29 MB | −2.1 MB |
+| `System.Xml.dll` | 3.01 MB | 1.42 MB | −1.6 MB |
+| `System.Data.dll` | 2.03 MB | **没了** | −2.0 MB |
+| `System.Core.dll` | 1.06 MB | **没了** | −1.1 MB |
+| 文件数（`Verify.ps1`） | 139 | **128** | −11 个整份被裁掉的 dll |
+
+**还能再小的地方**（这轮没做，因为都要动资源而不是打包参数）：
+
+| 项 | 现在 | 办法 | 预计省 |
+|---|---|---|---|
+| 楷体 TTF | 12.15 MB（`resources.assets` 里） | `Assets/Art/Fonts/STKAITI.ttf` 是全字库，但 UI 只用到约 1400 个字。用 `pyftsubset` 子集化到"代码 + Prefab 里出现的字" | 11 MB（zip 约 5 MB） |
+| 字体 SDF 数据 | 6.18 MB（`Kaiti SDF.asset`，426 个字形） | 它是 **Dynamic** 图集：缺的字运行时从 TTF 现生成，所以 TTF 必须带。改成 Static 全量图集（2048²）能去掉 TTF，但图集本身会变大，净收益要实测 | 待测 |
+| `TuanjiePlayer.dll` | 42.07 MB | 引擎本体，Mono 后端无法裁剪；换 IL2CPP 反而更大 | 0 |
+| `tuanjie default resources` | 19.26 MB | 引擎内置 UI 精灵/着色器；只能在 IL2CPP 下用 Strip Engine Code | 0（现在） |
+
+### 二、石砌堡垒：第四种建筑外观
+
+「建筑外观」从 4 档变 5 档：`跟随画面风格 / 极简方块 / 精细剪影 / 低多边形模型 / 加固石砌`。
+
+加固档不导入新资源，而是**同一套 Kenney 零件再压一层**：
+
+| 建筑 | 加固后多出来的东西 |
+|---|---|
+| 主城 / 兵营 | 墙顶一圈**垛口**（`wall-half` 压到 0.3 高、隔一格一个） |
+| 箭塔 | 同上，垛口在第三层墙顶 |
+| 城墙 | 同上 |
+| 房屋 / 仓库 | 坡屋顶不能摆垛口（会从屋脊戳出来），改成**四角石柱** |
+| 农场 | 不加固（农田加垛口没有意义） |
+
+两档网格分开缓存（`BuildingModels.Get(type, fortified)`），切外观只是换一块网格，不重新合并。
+自检判据：`七种建筑的「加固石砌」档都能拼出来（7/7）` + 包围盒也是 1.00³。
+
+### 三、Android：写成"可能的目标"，没开工
+
+新增 `docs/Android-移植目标.md`。结论：**能移植**，Sim 层几乎不动，但要重做输入层和界面层；
+脚本后端必须换 IL2CPP（Android 不支持 Mono）；渲染第一件要验的是 `SystemInfo.supportsInstancing`
+（`DrawMeshInstanced` 是整套渲染的地基）；分 P0/P1/P2 三阶段，P1 的硬指标是"两段式下令"（先显示落点再抬手），
+否则触屏误操作率会很高。
+
+### 四、这一轮的验收
+
+| 检查 | 结果 |
+|---|---|
+| `StartupCheck` | PASS（含新增的"加固石砌 7/7"判据） |
+| 打包 | **0.9.0.26**，`OK: 128 files match`（文件数变少是裁剪掉了整份 dll，不是少了资源） |
+| 包体积 | 135.1 MB / zip 49.3 MB |
 
 ## 3D 模型：调研结论（这轮没有导入）
 

@@ -115,6 +115,34 @@ namespace IronCrown.EditorTools
             }
             Check(ok == 7, "七种建筑都能拼出模型（" + ok + "/7）");
 
+            // "加固石砌"档：同一套零件 + 垛口/角柱，必须也能拼出来、也必须归一化成 1.00³
+            int fort = 0;
+            for (int i = 0; i < 7; i++)
+            {
+                var type = (BuildingType)i;
+                var fm = BuildingModels.Get(type, true);
+                if (fm == null)
+                {
+                    _fail++;
+                    Debug.LogError("[启动自检] FAIL 加固石砌拼不出来：" + Defs.Building(type).Name);
+                    continue;
+                }
+
+                var fb = fm.bounds;
+                bool funit = Mathf.Abs(fb.size.x - 1f) < 0.05f
+                             && Mathf.Abs(fb.size.y - 1f) < 0.05f
+                             && Mathf.Abs(fb.size.z - 1f) < 0.05f;
+                if (!funit)
+                {
+                    _fail++;
+                    Debug.LogError("[启动自检] FAIL 加固石砌 " + Defs.Building(type).Name
+                                   + " 包围盒 " + fb.size.ToString("F2"));
+                    continue;
+                }
+                fort++;
+            }
+            Check(fort == 7, "七种建筑的「加固石砌」档都能拼出来（" + fort + "/7）");
+
             // 材质必须开实例化：漏了这一句，DrawMeshInstanced 每帧抛异常，
             // 表现就是"选了低多边形模型，建筑全都不见了"（2026-12-10 线上踩到）。
             var sh = Shader.Find("Standard");
@@ -412,6 +440,10 @@ namespace IronCrown.EditorTools
                 // 俯视图：只画"墙"那一段高度（屋顶、尖顶会被排除），
                 // 正常建筑应该是一个边框，而不是一整块或者一条十字。
                 DumpTopView(type.ToString(), m);
+
+                // 加固档也拍一张：垛口应该让边框变厚一圈
+                var fm = BuildingModels.Get(type, true);
+                if (fm != null) DumpTopView(type + "（加固）", fm);
             }
 
             EditorApplication.Exit(0);
