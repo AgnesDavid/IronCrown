@@ -89,7 +89,7 @@ namespace IronCrown.Sim
         public static float NodeRegen = 0.15f;
 
         /// <summary>农场自身产粮（每级再 +40%），不含打工农民。</summary>
-        public static float FarmFoodRate = 0.5f;
+        public static float FarmFoodRate = 0.45f;
 
         // ---- 规则 ----
         /// <summary>
@@ -142,7 +142,7 @@ namespace IronCrown.Sim
             GatherRate[1] = 0.70f;
             GatherRate[2] = 0.45f;
             NodeRegen = 0.15f;
-            FarmFoodRate = 0.5f;
+            FarmFoodRate = 0.45f;
             QueueCapacity = 20;
 
             for (int i = 0; i < 5; i++)

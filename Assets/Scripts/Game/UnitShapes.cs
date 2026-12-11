@@ -25,19 +25,35 @@ namespace IronCrown.Game
     {
         public const int Simple = 0;
         public const int Detailed = 1;
+        /// <summary>模型档：兵用 Kenney Blocky Characters 的整身网格（2026-12-11）。</summary>
+        public const int Model = 2;
 
-        public static readonly string[] Names = { "极简", "精细" };
+        public static readonly string[] Names = { "极简", "精细", "模型" };
 
         public static readonly string[] Hints =
         {
             "（一个兵一个几何体，最省）",
             "（多部件剪影，兵种一眼分得清）",
+            "（低多边形人物模型，最像人）",
         };
 
         public static int Clamp(int style)
         {
             return Mathf.Clamp(style, 0, Names.Length - 1);
         }
+    }
+
+    /// <summary>
+    /// 建筑外观档：0/1 = 内置几何体（极简/精细），2 = Kenney 模块拼出来的模型。
+    /// 和兵的 <see cref="RenderStyle"/> 分开，可以各自选。
+    /// </summary>
+    public static class BuildingStyle
+    {
+        public const int Simple = 0;
+        public const int Detailed = 1;
+        public const int Model = 2;
+
+        public static int Clamp(int style) { return Mathf.Clamp(style, 0, Model); }
     }
 
     /// <summary>
@@ -79,12 +95,24 @@ namespace IronCrown.Game
 
         public int Style;
 
+        /// <summary>建筑外观档（见 <see cref="BuildingStyle"/>），和兵的 Style 分开。</summary>
+        public int BuildStyle;
+
         /// <summary>这一档用不用"部件"（极简档不用，对应批次永远为空）。</summary>
         public bool HasParts { get { return Style == RenderStyle.Detailed; } }
 
         public static ShapeSet Build(int style, MeshLibrary lib)
         {
-            var s = new ShapeSet { Style = RenderStyle.Clamp(style) };
+            return Build(style, style, lib);
+        }
+
+        public static ShapeSet Build(int unitStyle, int buildingStyle, MeshLibrary lib)
+        {
+            var s = new ShapeSet
+            {
+                Style = RenderStyle.Clamp(unitStyle),
+                BuildStyle = BuildingStyle.Clamp(buildingStyle),
+            };
             var one = Vector3.one;
             for (int i = 0; i < 5; i++) { s.UnitBodyScale[i] = one; s.UnitEquipScale[i] = one; }
             for (int i = 0; i < 7; i++) { s.BuildBodyScale[i] = one; }
@@ -102,6 +130,25 @@ namespace IronCrown.Game
             Mesh cube = lib.Cube != null ? lib.Cube : lib.Capsule;
             Mesh capsule = lib.Capsule != null ? lib.Capsule : cube;
             Mesh cylinder = lib.Cylinder != null ? lib.Cylinder : capsule;
+
+            // 模型档：整身人物网格（已归一化成单位立方体），不配部件和手持物 ——
+            // 人物自己带装备，再叠草帽/剑会变成"两把武器"。
+            if (s.Style == RenderStyle.Model)
+            {
+                bool any = false;
+                for (int i = 0; i < 5; i++)
+                {
+                    var m = UnitModels.Get((UnitType)i);
+                    if (m == null) continue;
+                    s.UnitBody[i] = m;
+                    s.UnitBodyScale[i] = Vector3.one;
+                    s.UnitPart[i] = null;
+                    s.UnitEquip[i] = null;
+                    any = true;
+                }
+                if (any) return;
+                // 一个都没加载到 → 退回下面的几何体
+            }
 
             if (s.Style == RenderStyle.Simple)
             {
@@ -166,6 +213,25 @@ namespace IronCrown.Game
             {
                 s.BuildBody[i] = cube;
                 s.BuildPart[i] = null;
+            }
+
+            // 模型档：用 Kenney 模块拼出来的网格（BuildingModels 里已经归一化成单位立方体，
+            // 所以缩放保持 1，实例缩放 (Size, 高度, Size) 会把它拉回正确大小）。
+            // 注意：这一档要先于"极简直接返回"判断 —— 兵用极简、建筑用模型是允许的组合。
+            if (s.BuildStyle == BuildingStyle.Model)
+            {
+                bool any = false;
+                for (int i = 0; i < 7; i++)
+                {
+                    var m = BuildingModels.Get((BuildingType)i);
+                    if (m == null) continue;
+                    s.BuildBody[i] = m;
+                    s.BuildBodyScale[i] = Vector3.one;
+                    s.BuildPart[i] = null;
+                    any = true;
+                }
+                if (any) return;
+                // 一个网格都没加载到（资源缺失）→ 退回下面的几何体，别把建筑画没
             }
 
             if (s.Style == RenderStyle.Simple) return;

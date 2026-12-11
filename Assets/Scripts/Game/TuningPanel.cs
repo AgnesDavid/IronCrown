@@ -53,22 +53,24 @@ namespace IronCrown.Game
         private const float FooterH = 56f;
 
         // ---- 配色 ----
-        private static readonly Color WindowBg = new Color(0.070f, 0.090f, 0.118f, 1f);   // 不透明：不许透出后面的 HUD
-        private static readonly Color DimBg = new Color(0f, 0f, 0f, 0.72f);
-        private static readonly Color Ink = new Color(0.86f, 0.90f, 0.95f, 1f);
-        private static readonly Color Muted = new Color(0.53f, 0.60f, 0.69f, 1f);
-        private static readonly Color SectionInk = new Color(0.50f, 0.67f, 0.82f, 1f);
-        private static readonly Color ValueInk = new Color(0.92f, 0.95f, 0.99f, 1f);
-        private static readonly Color ValueDirty = new Color(1.00f, 0.78f, 0.36f, 1f);   // 改过的值用暖色标出来
-        private static readonly Color Band = new Color(1f, 1f, 1f, 0.035f);
-        private static readonly Color Rule = new Color(1f, 1f, 1f, 0.08f);
-        private static readonly Color Accent = new Color(0.29f, 0.49f, 0.66f, 1f);
-        private static readonly Color StepBg = new Color(0.145f, 0.185f, 0.240f, 1f);
-        private static readonly Color ValueBg = new Color(0.055f, 0.050f, 0.042f, 1f);
-        private static readonly Color ValueFocusBg = new Color(0.130f, 0.108f, 0.074f, 1f);
-        private static readonly Color ResetBg = new Color(0.150f, 0.180f, 0.230f, 1f);
-        private static readonly Color ApplyBg = new Color(0.115f, 0.290f, 0.215f, 1f);
-        private static readonly Color CloseBg = new Color(0.135f, 0.160f, 0.200f, 1f);
+        // 羊皮纸配色（2026-12-10 玩家要求："参数界面更接近羊皮纸"）。
+        // 底色浅、字深棕、强调色用锈金；输入框比底色更亮一档，看起来像"纸上留白"。
+        private static readonly Color WindowBg = new Color(0.885f, 0.835f, 0.695f, 1f);
+        private static readonly Color DimBg = new Color(0.05f, 0.04f, 0.03f, 0.55f);
+        private static readonly Color Ink = new Color(0.22f, 0.15f, 0.08f, 1f);
+        private static readonly Color Muted = new Color(0.42f, 0.33f, 0.20f, 1f);
+        private static readonly Color SectionInk = new Color(0.45f, 0.28f, 0.10f, 1f);
+        private static readonly Color ValueInk = new Color(0.16f, 0.11f, 0.05f, 1f);
+        private static readonly Color ValueDirty = new Color(0.72f, 0.36f, 0.04f, 1f);   // 改过的值用焦糖色标出来
+        private static readonly Color Band = new Color(0.10f, 0.07f, 0.03f, 0.06f);
+        private static readonly Color Rule = new Color(0.10f, 0.07f, 0.03f, 0.14f);
+        private static readonly Color Accent = new Color(0.52f, 0.33f, 0.11f, 1f);
+        private static readonly Color StepBg = new Color(0.815f, 0.755f, 0.610f, 1f);
+        private static readonly Color ValueBg = new Color(0.955f, 0.915f, 0.805f, 1f);
+        private static readonly Color ValueFocusBg = new Color(0.995f, 0.965f, 0.870f, 1f);
+        private static readonly Color ResetBg = new Color(0.800f, 0.730f, 0.575f, 1f);
+        private static readonly Color ApplyBg = new Color(0.360f, 0.500f, 0.330f, 1f);
+        private static readonly Color CloseBg = new Color(0.760f, 0.690f, 0.540f, 1f);
 
         /// <summary>
         /// 31 个参数分 7 组：左栏「双方开局 + 开局农民 + AI 策略」，右栏「采集产出 + 单位体质 + 战斗数值」。
@@ -252,6 +254,11 @@ namespace IronCrown.Game
 
             MakeGap(win.transform, "Gap12b", 12f);
 
+            // ---- 游戏速度：**整宽一条**，放在两栏正文上方 ----
+            // 它是全局节奏，不属于左栏那些"经济/军事"参数；塞在左栏顶部会把两栏高度拉歪。
+            BuildSpeedBlock(win.transform, font);
+            MakeGap(win.transform, "GapSpeed", 10f);
+
             // ---- 正文：两栏 ----
             var body = MakeNode(win.transform, "Body");
             var bh = body.AddComponent<HorizontalLayoutGroup>();
@@ -309,12 +316,93 @@ namespace IronCrown.Game
             le.minWidth = ColumnW;
 
             if (col < 0 || col >= ColumnGroups.Length) return;
+
             var cols = ColumnGroups[col];
             for (int c = 0; c < cols.Length; c++)
             {
                 int g = cols[c];
                 if (g < 0 || g >= Groups.Length) continue;
                 BuildSection(go.transform, GroupNames[g], Groups[g], font);
+            }
+        }
+
+        private static readonly Image[] _speedImgs = new Image[3];
+        private static readonly TextMeshProUGUI[] _speedInks = new TextMeshProUGUI[3];
+
+        /// <summary>
+        /// 游戏速度三档：写 <see cref="GameSettings.SpeedIndex"/>，和顶栏那个"×1"是同一个值。
+        /// 它不属于 SimTuning（那是模拟参数），所以不进 Tunables 表，单独画一行按钮。
+        /// </summary>
+        private static void BuildSpeedBlock(Transform parent, Font font)
+        {
+            // 单行：左边标题、右边三档按钮。**不要小标题那一行** ——
+            // 多一层 Head 会把窗体顶到 921px，超过自检允许的 900。
+            var row = MakeNode(parent, "SpeedRow");
+            var rh = row.AddComponent<HorizontalLayoutGroup>();
+            rh.padding = new RectOffset(14, 14, 0, 0);
+            rh.spacing = 8f;
+            rh.childAlignment = TextAnchor.MiddleLeft;
+            rh.childControlWidth = true;
+            rh.childControlHeight = true;
+            rh.childForceExpandWidth = false;
+            rh.childForceExpandHeight = false;
+            Size(row, -1f, RowH);
+
+            var bar = MakeNode(row.transform, "Accent");
+            var barImg = bar.AddComponent<Image>();
+            barImg.color = Accent;
+            barImg.raycastTarget = false;
+            Size(bar, 3f, 13f);
+
+            var titleText = MakeText(row.transform, "Title", "游戏速度", 14, FontStyles.Bold, SectionInk,
+                TextAnchor.MiddleLeft, font);
+            var tle = titleText.gameObject.AddComponent<LayoutElement>();
+            tle.minWidth = 110f;
+            tle.preferredWidth = 110f;
+
+            for (int i = 0; i < GameSettings.SpeedValues.Length && i < _speedImgs.Length; i++)
+            {
+                int idx = i;
+                var b = MakeNode(row.transform, "Speed" + idx);
+                var img = b.AddComponent<Image>();
+                img.sprite = HudUI.RoundedSprite;
+                img.type = Image.Type.Sliced;
+                img.raycastTarget = true;
+
+                var btn = b.AddComponent<Button>();
+                btn.targetGraphic = img;
+                btn.onClick.AddListener(() =>
+                {
+                    GameSettings.SpeedIndex = idx;
+                    RefreshSpeedBlock();
+                });
+
+                var ink = MakeText(b.transform, "T",
+                    GameSettings.SpeedValues[idx].ToString("0.##") + "×",
+                    15, FontStyles.Bold, ValueInk, TextAnchor.MiddleCenter, font);
+                var le = ink.gameObject.AddComponent<LayoutElement>();
+                le.flexibleWidth = 1f;
+
+                var ble = b.AddComponent<LayoutElement>();
+                ble.minWidth = 90f;
+                ble.flexibleWidth = 1f;
+
+                _speedImgs[idx] = img;
+                _speedInks[idx] = ink;
+            }
+
+            RefreshSpeedBlock();
+        }
+
+        private static void RefreshSpeedBlock()
+        {
+            int cur = Mathf.Clamp(GameSettings.SpeedIndex, 0, GameSettings.SpeedValues.Length - 1);
+            for (int i = 0; i < _speedImgs.Length; i++)
+            {
+                if (_speedImgs[i] == null) continue;
+                bool on = i == cur;
+                _speedImgs[i].color = on ? Accent : StepBg;
+                if (_speedInks[i] != null) _speedInks[i].color = on ? new Color(0.97f, 0.94f, 0.86f) : ValueInk;
             }
         }
 
@@ -482,8 +570,8 @@ namespace IronCrown.Game
                     input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
                     input.caretWidth = 2;
                     input.customCaretColor = true;
-                    input.caretColor = new Color(0.98f, 0.84f, 0.52f);
-                    input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.55f);
+                    input.caretColor = new Color(0.45f, 0.26f, 0.06f);
+                    input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
 
                     // 聚焦时数值框亮起来：这是"现在可以打字"的唯一直观提示
                     var box = value.parent != null ? value.parent.GetComponent<Image>() : null;

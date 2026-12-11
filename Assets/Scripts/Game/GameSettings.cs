@@ -26,6 +26,8 @@ namespace IronCrown.Game
         private const string KRecord = "IronCrown.Settings.RecordReplays";
         private const string KHealMode = "IronCrown.Settings.HealMode";
         private const string KStyle = "IronCrown.Settings.RenderStyle";
+        private const string KBuildStyle = "IronCrown.Settings.BuildStyle";
+        private const string KMusicMode = "IronCrown.Settings.MusicMode";
         private const string KWindow = "IronCrown.Settings.WindowSize";
 
         /// <summary>主音量 0~1，按 0.1 一档。</summary>
@@ -97,6 +99,25 @@ namespace IronCrown.Game
         /// </summary>
         public static int RenderStyle = 1;
 
+        /// <summary>
+        /// 建筑外观：0 = 跟随画面风格，1 = 极简方块，2 = 精细剪影。
+        /// 兵的外观仍由 <see cref="RenderStyle"/> 管 —— 这两个是**分开**的，
+        /// "小兵要精细、建筑要简洁"（或者反过来）都能调。
+        /// 切换立刻生效（重建批次），不用重开一局。
+        /// </summary>
+        public static int BuildStyle = 0;
+
+        public static readonly string[] BuildStyleNames = { "跟随画面风格", "极简方块", "精细剪影", "低多边形模型" };
+
+        /// <summary>
+        /// 音乐来源：0 = 自动（合成曲 + `Music\` 文件夹里的曲子）/ 1 = 只用合成曲 /
+        /// 2 = 只用 `Music\` 里的曲子 / 3 = 关闭音乐。
+        /// <see cref="MusicPlayer"/> 每帧读它，切换立刻生效。
+        /// </summary>
+        public static int MusicMode = 0;
+
+        public static readonly string[] MusicModeNames = { "自动", "只用合成曲", "只用外部曲子", "只用内置曲", "关闭音乐" };
+
         public static readonly int[] ModePlayersPerSide = { 1, 2, 3 };
         public static readonly string[] ModeNames = { "1v1", "2v2", "3v3" };
 
@@ -117,7 +138,7 @@ namespace IronCrown.Game
             get { return AiIncomeScale[Mathf.Clamp(AllyDifficulty, 0, AiIncomeScale.Length - 1)]; }
         }
 
-        public static readonly int[] MapSizes = { 64, 96, 128 };
+        public static readonly int[] MapSizes = { 64, 96, 128, 160, 192 };
         public static readonly float[] ResourceScales = { 0.5f, 1f, 2f };
         public static readonly float[] AiIncomeScale = { 0.8f, 1f, 1.3f };
 
@@ -170,6 +191,8 @@ namespace IronCrown.Game
             RecordReplays = PlayerPrefs.GetInt(KRecord, 1) == 1;
             HealMode = PlayerPrefs.GetInt(KHealMode, 1);
             RenderStyle = PlayerPrefs.GetInt(KStyle, 1);
+            BuildStyle = PlayerPrefs.GetInt(KBuildStyle, 0);
+            MusicMode = PlayerPrefs.GetInt(KMusicMode, 0);
             WindowSizeIndex = PlayerPrefs.GetInt(KWindow, 1);
             UiScaleIndex = PlayerPrefs.GetInt("IronCrown.Settings.UiScale", 1);
         }
@@ -193,6 +216,8 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KRecord, RecordReplays ? 1 : 0);
             PlayerPrefs.SetInt(KHealMode, HealMode);
             PlayerPrefs.SetInt(KStyle, RenderStyle);
+            PlayerPrefs.SetInt(KBuildStyle, BuildStyle);
+            PlayerPrefs.SetInt(KMusicMode, MusicMode);
             PlayerPrefs.SetInt(KWindow, WindowSizeIndex);
             PlayerPrefs.SetInt("IronCrown.Settings.UiScale", UiScaleIndex);
             PlayerPrefs.Save();

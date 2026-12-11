@@ -32,6 +32,8 @@ namespace IronCrown.EditorTools
             CheckFogResize();
             CheckPcmCache();
             CheckRealCache();
+            CheckBuildingModels();
+            CheckUnitModels();
 
             Debug.Log(_fail == 0
                 ? "[启动自检] PASS：迷雾换图 / PCM 缓存都正常"
@@ -72,6 +74,105 @@ namespace IronCrown.EditorTools
             {
                 Debug.LogError("[启动自检] 缓存预生成失败：" + e);
                 EditorApplication.Exit(1);
+            }
+        }
+
+        /// <summary>
+        /// 建筑模型：七种建筑都要能由 Kenney 模块拼出一个网格，而且归一化到单位立方体
+        /// （渲染时按 (Size, 高度, Size) 再缩放，归一化错了建筑会突然变大/变小）。
+        /// </summary>
+        private static void CheckBuildingModels()
+        {
+            int ok = 0;
+            for (int i = 0; i < 7; i++)
+            {
+                var type = (BuildingType)i;
+                var m = BuildingModels.Get(type);
+                if (m == null)
+                {
+                    _fail++;
+                    Debug.LogError("[启动自检] FAIL 建筑模型拼不出来：" + Defs.Building(type).Name
+                                   + "（检查 Resources/Models/Town 下的 FBX 是否可读）");
+                    continue;
+                }
+
+                var b = m.bounds;
+                bool unit = Mathf.Abs(b.size.x - 1f) < 0.05f
+                            && Mathf.Abs(b.size.y - 1f) < 0.05f
+                            && Mathf.Abs(b.size.z - 1f) < 0.05f;
+
+                if (!unit || m.vertexCount < 12)
+                {
+                    _fail++;
+                    Debug.LogError("[启动自检] FAIL " + Defs.Building(type).Name + " 网格不对："
+                                   + "顶点 " + m.vertexCount + "，包围盒 " + b.size.ToString("F2"));
+                    continue;
+                }
+
+                ok++;
+                Debug.Log("[启动自检] OK   " + Defs.Building(type).Name + " 模型：顶点 "
+                          + m.vertexCount + "，包围盒 " + b.size.ToString("F2"));
+            }
+            Check(ok == 7, "七种建筑都能拼出模型（" + ok + "/7）");
+
+            // 材质必须开实例化：漏了这一句，DrawMeshInstanced 每帧抛异常，
+            // 表现就是"选了低多边形模型，建筑全都不见了"（2026-12-10 线上踩到）。
+            var sh = Shader.Find("Standard");
+            if (sh != null)
+            {
+                var mat = BuildingModels.CreateMaterial(sh, Color.white);
+                Check(mat != null && mat.enableInstancing, "模型材质开了实例化（DrawMeshInstanced 的硬性条件）");
+                if (mat != null) UnityEngine.Object.DestroyImmediate(mat);
+            }
+            else
+            {
+                Debug.Log("[启动自检] 跳过材质实例化检查：batchmode 下 Shader.Find(\"Standard\") 为空");
+            }
+        }
+
+        /// <summary>
+        /// 兵种模型：五个兵种都要能加载出人物网格，归一化成单位立方体，且材质能实例化。
+        /// </summary>
+        private static void CheckUnitModels()
+        {
+            int ok = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                var type = (UnitType)i;
+                var m = UnitModels.Get(type);
+                if (m == null)
+                {
+                    _fail++;
+                    Debug.LogError("[启动自检] FAIL 兵种模型加载不出来：" + Defs.Unit(type).Name);
+                    continue;
+                }
+
+                var b = m.bounds;
+                bool unit = Mathf.Abs(b.size.x - 1f) < 0.05f
+                            && Mathf.Abs(b.size.y - 1f) < 0.05f
+                            && Mathf.Abs(b.size.z - 1f) < 0.05f;
+                var tex = UnitModels.TextureOf(type);
+                if (!unit || tex == null || m.vertexCount < 12)
+                {
+                    _fail++;
+                    Debug.LogError("[启动自检] FAIL " + Defs.Unit(type).Name + " 模型/贴图不对："
+                                   + "顶点 " + m.vertexCount + "，包围盒 " + b.size.ToString("F2")
+                                   + "，贴图 " + (tex != null ? tex.name : "<null>"));
+                    continue;
+                }
+
+                ok++;
+                Debug.Log("[启动自检] OK   " + Defs.Unit(type).Name + " 模型：顶点 " + m.vertexCount
+                          + "，贴图 " + tex.name + "，包围盒 " + b.size.ToString("F2"));
+            }
+            Check(ok == 5, "五个兵种都有模型（" + ok + "/5）");
+
+            var sh = Shader.Find("Standard");
+            if (sh != null)
+            {
+                var mat = UnitModels.CreateMaterial(sh, UnitType.Soldier, Color.white);
+                Check(mat != null && mat.enableInstancing, "兵种模型材质开了实例化");
+                if (mat != null) UnityEngine.Object.DestroyImmediate(mat);
             }
         }
 

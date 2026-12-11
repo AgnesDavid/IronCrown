@@ -49,31 +49,73 @@ namespace IronCrown.Game
             new Step
             {
                 Title = "先选一个农民",
-                Hint = "左键点一个自己人（脚下有绿圈），或者按 R 选中全部军队。",
+                Hint = "左键点自己人（脚下有绿圈）；按 R 选中全部军队。",
                 Done = null,   // 选择状态不在 World 里，单独判
             },
             new Step
             {
-                Title = "派他去采金",
-                Hint = "选中农民后，右键点金色的矿。钱是出兵的本钱。",
+                Title = "派农民干活",
+                Hint = "开局 5 个农民：4 个采金、1 个砍树（右键点矿/树）。",
                 Done = w => AnyPeasantGathering(w),
             },
             new Step
             {
                 Title = "造一座房屋",
-                Hint = "选农民，点底部「房屋」，再点城里空地。人口上限靠它涨。",
+                Hint = "选农民 → 底部「房屋」→ 点空地。人口上限靠它涨。",
                 Done = w => w.CountBuildings(Team.Player, BuildingType.House) >= 1,
             },
             new Step
             {
-                Title = "造兵营，出第一个兵",
-                Hint = "「兵营」建好后点它，再点底部「步兵」。",
+                Title = "造一座农场",
+                Hint = "食物只来自农场里的农民：建好后再派 2 个农民进去。",
+                Done = w => w.CountBuildings(Team.Player, BuildingType.Farm) >= 1,
+            },
+            new Step
+            {
+                Title = "造兵营",
+                Hint = "兵营 150 木；建好后点它，底部会出四个兵种。",
+                Done = w => w.CountBuildings(Team.Player, BuildingType.Barracks) >= 1,
+            },
+            new Step
+            {
+                Title = "出第一个兵",
+                Hint = "点兵营 → 底部「步兵」。兵要金也要食物。",
                 Done = w => CountMilitary(w, Team.Player) >= 1,
             },
             new Step
             {
+                Title = "凑到 4 个兵",
+                Hint = "兵少别出门：4 个兵之前，一波就能把你家拆了。",
+                Done = w => CountMilitary(w, Team.Player) >= 4,
+            },
+            new Step
+            {
+                Title = "认一下兵种克制",
+                Hint = "长枪克骑兵、弓兵克步兵；骑兵 2 人口换机动。",
+                Done = w => CountMilitary(w, Team.Player) >= 6,
+            },
+            new Step
+            {
+                Title = "全军进攻",
+                Hint = "选中部队按 G，或右键点敌方主城。",
+                Done = w => AnyUnitFarFromHome(w, 40f),
+            },
+            new Step
+            {
+                Title = "看看迷雾外面",
+                Hint = "没探索的地方是黑的：派个兵绕一圈，小地图会亮。",
+                Done = w => ExploredShare(w) > 0.25f,
+            },
+            new Step
+            {
+                Title = "升一级",
+                Hint = "选中主城/兵营点「升级」；兵种升级在兵营里买。",
+                Done = w => AnyUpgrade(w),
+            },
+            new Step
+            {
                 Title = "推过去，拆掉他的主城",
-                Hint = "选中部队右键点敌方主城，或者直接按 G 全军进攻。",
+                Hint = "打掉敌方主城就赢；箭塔会还手，先拆兵营。",
                 Done = w => NearFoeCastle(w),
             },
         };
@@ -92,6 +134,46 @@ namespace IronCrown.Game
                 if (!u.Alive || u.Team != Team.Player || u.Type != UnitType.Peasant) continue;
                 if (u.State != UnitState.Gathering) continue;
                 if (w.GetEntity(u.TargetId) is ResNode) return true;
+            }
+            return false;
+        }
+
+        /// <summary>有作战单位离开自家主城超过 <paramref name="dist"/> 米（教程"出门"那一步用）。</summary>
+        private static bool AnyUnitFarFromHome(World w, float dist)
+        {
+            var home = w.NearestCastle(Team.Player, 0f, 0f);
+            if (home == null) return false;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team.Player || !u.IsMilitary) continue;
+                if (u.DistTo(home.X, home.Z) > dist) return true;
+            }
+            return false;
+        }
+
+        /// <summary>已探索格子占全图的比例（教程"看看迷雾外面"那一步用）。</summary>
+        private static float ExploredShare(World w)
+        {
+            int size = w.Map.Size;
+            int total = size * size;
+            if (total <= 0) return 0f;
+
+            int seen = 0;
+            for (int i = 0; i < w.ExploredCells.Length; i++) if (w.ExploredCells[i]) seen++;
+            return seen / (float)total;
+        }
+
+        /// <summary>玩家升过任何一级（兵种或建筑）——教程"升一级"那一步用。</summary>
+        private static bool AnyUpgrade(World w)
+        {
+            var p = w.Players[(int)Team.Player];
+            for (int i = 0; i < p.UnitLevel.Length; i++) if (p.UnitLevel[i] > 0) return true;
+
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Alive && b.Team == Team.Player && b.Level > 1) return true;
             }
             return false;
         }

@@ -68,6 +68,18 @@ namespace IronCrown.Game
         private bool _inited;
         private bool _loading;
 
+        /// <summary>音乐来源档位，和 <see cref="GameSettings.MusicMode"/> 一一对应。</summary>
+        public const int ModeAuto = 0;
+        public const int ModeSynthOnly = 1;
+        public const int ModeExternalOnly = 2;
+        public const int ModeBundled = 3;
+        public const int ModeOff = 4;
+
+        /// <summary>内置 CC0 曲子：0 = 和平（The Bard's Tale），1 = 交战（Battle）。</summary>
+        private readonly AudioSource[] _song = new AudioSource[2];
+        private bool _songsTried;
+        private const float BundledGain = 1.15f;
+
         /// <summary>外部曲子是不是真的在用（诊断 / 自检打印用）。</summary>
         public bool UsingExternal { get { return _extClip != null; } }
 
@@ -95,6 +107,14 @@ namespace IronCrown.Game
         {
             if (_loading) yield break;
             _loading = true;
+
+            // 只用合成曲 / 只用内置曲这两种档位根本不需要读玩家的 mp3
+            // （mp3 是解压进内存的，一首 3 分钟的歌能占几十 MB）
+            if (GameSettings.MusicMode == ModeSynthOnly || GameSettings.MusicMode == ModeBundled)
+            {
+                _loading = false;
+                yield break;
+            }
 
             string exeDir = Path.GetDirectoryName(Application.dataPath);
             string[] roots =
@@ -243,15 +263,38 @@ namespace IronCrown.Game
 
         private void Update()
         {
+            int mode = Mathf.Clamp(GameSettings.MusicMode, ModeAuto, ModeOff);
+            float vol = Mathf.Clamp01(GameSettings.Volume);
+
+            if (mode == ModeOff)
+            {
+                // 关音乐：所有声源压到 0，但**不销毁** —— 切回别的档位要立刻能响
+                for (int i = 0; i < _sources.Length; i++) if (_sources[i] != null) _sources[i].volume = 0f;
+                if (_extSource != null) _extSource.volume = 0f;
+                for (int i = 0; i < _song.Length; i++) if (_song[i] != null) _song[i].volume = 0f;
+                _master = 0f;
+                _blend = 0f;
+                return;
+            }
+
+            if (mode == ModeBundled)
+            {
+                UpdateBundled(vol);
+                return;
+            }
+
             // 主音量在设置里可能被拖动：每帧缓动过去，避免突变
-            float targetMaster = MoodMaster[_mood] * Mathf.Clamp01(GameSettings.Volume);
-            if (targetMaster > 0.0005f) EnsureStarted();
+            float targetMaster = MoodMaster[_mood] * vol;
+            bool useSynth = mode != ModeExternalOnly || _extClip == null;
+            if (targetMaster > 0.0005f && useSynth) EnsureStarted();
             _master = Mathf.MoveTowards(_master, targetMaster, Time.unscaledDeltaTime * 0.40f);
 
-            // 有外部曲子且不是和平：往 1 走（交叉淡化到战斗曲）；否则回 0（回合成曲）。
+            // 有外部曲子且（自动档只在交战 / 只用外部档任何时候）：往 1 走；否则回 0。
             // **外部曲子一直循环播放**，只是音量为 0 —— 这样打仗结束再打起来时是从曲子的原位置继续，
             // 不会每次都从第 0 秒"啪"地重新开始。
-            bool wantExternal = _extClip != null && _mood != MoodPeace;
+            bool wantExternal = _extClip != null
+                                && (mode == ModeExternalOnly
+                                    || (mode == ModeAuto && _mood != MoodPeace));
             float target = wantExternal ? 1f : 0f;
             _blend = Mathf.MoveTowards(_blend, target, Time.unscaledDeltaTime / FadeSeconds);
 
@@ -262,9 +305,11 @@ namespace IronCrown.Game
             if (_extSource != null)
             {
                 // 外部曲子小一点：它是成品母带，动态比合成的分轨大
-                float ext = p * MoodMaster[_mood] * ExternalBoost * Mathf.Clamp01(GameSettings.Volume);
+                float ext = p * MoodMaster[_mood] * ExternalBoost * vol;
                 _extSource.volume = Mathf.Clamp01(ext);
             }
+
+            for (int i = 0; i < _song.Length; i++) if (_song[i] != null) _song[i].volume = 0f;
 
             var mix = Mix[_mood];
             for (int i = 0; i < _sources.Length; i++)
@@ -277,6 +322,56 @@ namespace IronCrown.Game
                 float rate = targetGain > _gain[i] ? 1.8f : 0.55f;
                 _gain[i] = Mathf.MoveTowards(_gain[i], targetGain, Time.unscaledDeltaTime * rate);
                 src.volume = Mathf.Clamp01(_gain[i] * _master);
+            }
+        }
+
+        /// <summary>
+        /// 内置曲档：和平用 The Bard's Tale、交战用 Battle（都是 CC0，见 docs/免费模型与地形资源.md）。
+        /// 两首常驻不同 AudioSource，靠音量互相淡入淡出，切曲不会"咔"。
+        /// </summary>
+        private void UpdateBundled(float vol)
+        {
+            EnsureSongs();
+
+            float target = Mathf.Clamp01(MoodMaster[_mood] * vol * BundledGain);
+            int active = _mood == MoodPeace ? 0 : 1;
+
+            for (int i = 0; i < _sources.Length; i++) if (_sources[i] != null) _sources[i].volume = 0f;
+            if (_extSource != null) _extSource.volume = 0f;
+
+            for (int i = 0; i < _song.Length; i++)
+            {
+                var src = _song[i];
+                if (src == null) continue;
+                float want = i == active ? target : 0f;
+                src.volume = Mathf.MoveTowards(src.volume, want, Time.unscaledDeltaTime * 0.7f);
+            }
+        }
+
+        /// <summary>加载内置曲（只做一次）。缺文件时打警告并静音，不崩。</summary>
+        private void EnsureSongs()
+        {
+            if (_songsTried) return;
+            _songsTried = true;
+
+            string[] names = { "Music/peace-bards-tale", "Music/battle-medieval" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                var clip = Resources.Load<AudioClip>(names[i]);
+                if (clip == null)
+                {
+                    Debug.LogWarning("[音乐] 缺内置曲 Resources/" + names[i] + "（这一档会静音）");
+                    continue;
+                }
+
+                var src = gameObject.AddComponent<AudioSource>();
+                src.clip = clip;
+                src.loop = true;
+                src.playOnAwake = false;
+                src.spatialBlend = 0f;
+                src.volume = 0f;
+                src.Play();
+                _song[i] = src;
             }
         }
     }

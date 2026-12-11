@@ -24,11 +24,12 @@ namespace IronCrown.Game
         private const float PadY = 6f;
         private const float MinWidth = 180f;
 
-        private static readonly Color ListBg = new Color(0.070f, 0.086f, 0.115f, 0.99f);
-        private static readonly Color RowBg = new Color(1f, 1f, 1f, 0.035f);
-        private static readonly Color RowCur = new Color(0.20f, 0.33f, 0.46f, 0.95f);
-        private static readonly Color Ink = new Color(0.90f, 0.93f, 0.98f, 1f);
-        private static readonly Color Mark = new Color(0.55f, 0.82f, 0.62f, 1f);
+        // 羊皮纸配色（2026-12-11 玩家要求）：下拉是设置面板的一部分，不能还是原来那套深蓝。
+        private static readonly Color ListBg = new Color(0.905f, 0.860f, 0.725f, 0.99f);
+        private static readonly Color RowBg = new Color(0.10f, 0.07f, 0.03f, 0.05f);
+        private static readonly Color RowCur = new Color(0.62f, 0.44f, 0.20f, 0.95f);
+        private static readonly Color Ink = new Color(0.20f, 0.14f, 0.07f, 1f);
+        private static readonly Color Mark = new Color(0.20f, 0.42f, 0.22f, 1f);
 
         private static Font _font;
         private static GameObject _canvasGo;

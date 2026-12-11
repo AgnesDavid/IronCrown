@@ -561,9 +561,9 @@ namespace IronCrown.EditorTools
                 // 每一行都得真在：漏一行说明名字改了、行没加上，玩家就看不到那个设置
                 string[] rows =
                 {
-                    "音量", "阴影", "小地图", "血条文字", "游戏速度", "全屏", "地图大小", "对战地图",
+                    "音量", "阴影", "小地图", "血条文字", "全屏", "地图大小", "对战地图",
                     "对局规模", "队友 AI 难度", "起始资源", "敌方 AI 难度", "AI 性格", "战争迷雾", "界面大小",
-                    "保存回放", "治疗方式", "画面风格",
+                    "保存回放", "治疗方式", "画面风格", "建筑外观", "音乐",
                 };
 
                 var boxes = new List<KeyValuePair<string, Rect>>();
@@ -1773,6 +1773,29 @@ namespace IronCrown.EditorTools
                 {
                     log.AppendLine(tag + " 共 " + rows.Count + " 行，行高 " + rows[0].height.ToString("0")
                                    + "，行宽 " + rows[0].width.ToString("0") + "，无重叠、全部在窗体内");
+                }
+
+                // 游戏速度那一行：2026-12-11 从设置面板挪到这里，而且面板是**从 Prefab 加载**的，
+                // 代码改了不重跑 Prefab Builder 就等于没改（这次就是这么翻车的），所以必须有判据。
+                var speedRow = Find(panel.transform, "SpeedRow");
+                if (speedRow == null || !speedRow.gameObject.activeSelf)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 找不到「游戏速度」那一行（改完要重跑 TuningPrefabBuilder）");
+                }
+                else
+                {
+                    var sb = RectTransformUtility.CalculateRelativeRectTransformBounds(panel.transform, speedRow);
+                    if (sb.size.x < 50f || sb.size.y < 10f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 「游戏速度」行尺寸不对：" + sb.size.ToString("F1"));
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 「游戏速度」行：" + sb.size.x.ToString("0") + "×" + sb.size.y.ToString("0")
+                                       + "，三个档位按钮");
+                    }
                 }
 
                 // ---- 3. 加减真的改值、改过的值会变色 ----

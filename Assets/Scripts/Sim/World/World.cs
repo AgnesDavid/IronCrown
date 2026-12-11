@@ -196,11 +196,27 @@ namespace IronCrown.Sim
                 int workers = b.FarmWorkers;
                 if (workers <= 0) continue;
 
-                int full = Math.Min(workers, Defs.FarmWorkerSlots);
-                int extra = Math.Max(0, workers - Defs.FarmWorkerSlots);
-                rate += Defs.FarmWorkerRate * (full + extra * 0.5f);
+                rate += FarmFoodPerSecond(b);
             }
             return rate;
+        }
+
+        /// <summary>
+        /// 一座农场当前的产粮速度（食/秒）。**唯一口径**：模拟、HUD 面板、自检都调这一个函数，
+        /// 以前三处各写一遍，改参数时必然出现"面板显示的和实际产的不是一个数"。
+        ///
+        /// 前 <see cref="Defs.FarmWorkerSlots"/>（2）个农民全额，第 3 个起每人只算 50%——
+        /// 这就是"一个农场最多几个农民"的答案：不封顶，但多出来的人只值半个。
+        /// </summary>
+        public static float FarmFoodPerSecond(Building b)
+        {
+            if (b == null || b.Type != BuildingType.Farm) return 0f;
+
+            int workers = b.FarmWorkers;
+            int full = Math.Min(workers, Defs.FarmWorkerSlots);
+            int extra = Math.Max(0, workers - Defs.FarmWorkerSlots);
+            float rate = SimTuning.FarmFoodRate * (full + extra * 0.5f);
+            return rate * (1f + 0.4f * (b.Level - 1));
         }
 
         /// <summary>某种资源的当前存储上限：基础值 + 每座仓库的加成。</summary>
@@ -494,12 +510,21 @@ namespace IronCrown.Sim
 
             // 中立矿带（2026-12-05）：玩家要求"多放一些资源"。这里的每一对坐标都按 180° 旋转
             // 成对出现，保证两边完全镜像 —— 资源位置不公平比资源少更糟。
-            int midA = Math.Max(6, size * 3 / 10);
-            int midB = size - 1 - midA;
-            world.SpawnNode(ResType.Gold, midA, midB, 2600);
-            world.SpawnNode(ResType.Gold, midB, midA, 2600);
-            world.SpawnNode(ResType.Stone, midA, midA, 900);
-            world.SpawnNode(ResType.Stone, midB, midB, 900);
+            // 中立矿带：**条数随地图面积走**。
+            // 以前固定两条，64 和 192 都是同样多矿点 —— 大地图中间一大片是空的，
+            // 玩家把地图调大之后反而更"荒"（2026-12-11 实测：64 与 192 资源点数量一模一样）。
+            int bands = Math.Max(1, (size + 48) / 96);   // 96→1、128→1、160→2、192→2
+            for (int i = 0; i < bands; i++)
+            {
+                float f = 0.30f + 0.20f * i;
+                int ax = Math.Max(6, (int)(size * f));
+                int ay = size - 1 - ax;
+
+                world.SpawnNode(ResType.Gold, ax, ay, 2600);
+                world.SpawnNode(ResType.Gold, ay, ax, 2600);
+                world.SpawnNode(ResType.Stone, ax, ax, 900);
+                world.SpawnNode(ResType.Stone, ay, ay, 900);
+            }
 
             // 山脊缺口两侧各一富矿：谁控住缺口谁控住金
             int gapCellX = size / 2 - 3;
@@ -2127,11 +2152,7 @@ namespace IronCrown.Sim
                     float rate;
                     if (b.Type == BuildingType.Farm)
                     {
-                        int workers = b.FarmWorkers;
-                        int full = Math.Min(workers, Defs.FarmWorkerSlots);
-                        int extra = Math.Max(0, workers - Defs.FarmWorkerSlots);
-                        rate = Defs.FarmWorkerRate * (full + extra * 0.5f);
-                        rate *= 1f + 0.4f * (b.Level - 1);
+                        rate = FarmFoodPerSecond(b);
                     }
                     else
                     {

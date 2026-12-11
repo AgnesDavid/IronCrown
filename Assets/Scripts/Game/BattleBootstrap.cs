@@ -1,5 +1,6 @@
 using IronCrown.Sim;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace IronCrown.Game
 {
@@ -162,11 +163,85 @@ namespace IronCrown.Game
 
         private void Start()
         {
+            // 先画一块占位画面，把重活挪到下一帧之后。
+            //
+            // 为什么必须这样：Unity 要等 Start 返回才 present 第一帧，而世界/批次/地形加起来
+            // 是几百毫秒的同步工作 —— 玩家看到的就是"窗口出来了，但黑着不动一秒"
+            // （2026-12-10 第二次复测；音乐合成早已挪走，仍然黑，因为真正的大头在这里）。
+            BuildStartupPlaceholder();
+            StartCoroutine(StartupRoutine());
+        }
+
+        private System.Collections.IEnumerator StartupRoutine()
+        {
+            // 等一帧：让占位画面先出去，再开始建世界
+            yield return null;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long t0 = sw.ElapsedMilliseconds;
+
             SetupCameraAndLight();
+            long t1 = sw.ElapsedMilliseconds;
             BuildWorld();
+            long t2 = sw.ElapsedMilliseconds;
             BuildAssets();
+            long t3 = sw.ElapsedMilliseconds;
             BuildTerrainMesh();
+            long t4 = sw.ElapsedMilliseconds;
+
+            DestroyStartupPlaceholder();
+
+            Debug.Log(string.Format("[启动] 相机 {0} ms，世界 {1} ms，批次材质 {2} ms，地形 {3} ms，合计 {4} ms（地图 {5}）",
+                t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0,
+                _world != null ? _world.Map.Size + "×" + _world.Map.Size : "无"));
+
+            yield return null;
             MaybeStartShotCapture();
+        }
+
+        /// <summary>启动占位：纯色底 + 一行字，几十毫秒就能建好，专门用来吃掉落黑的那一帧。</summary>
+        private void BuildStartupPlaceholder()
+        {
+            var go = new GameObject("StartupPlaceholder", typeof(RectTransform));
+            var canvas = go.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 480;          // 压住一切，等真启动页（100）出来再销毁
+            HudUI.ConfigureScaler(go.AddComponent<CanvasScaler>());
+            go.AddComponent<GraphicRaycaster>();
+
+            var bg = new GameObject("Bg", typeof(RectTransform), typeof(Image));
+            bg.transform.SetParent(go.transform, false);
+            var rt = bg.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            var img = bg.GetComponent<Image>();
+            img.color = new Color(0.10f, 0.12f, 0.10f);
+            img.raycastTarget = true;
+
+            var textGo = new GameObject("Loading", typeof(RectTransform));
+            textGo.transform.SetParent(go.transform, false);
+            var trt = textGo.GetComponent<RectTransform>();
+            trt.anchorMin = new Vector2(0.5f, 0.5f);
+            trt.anchorMax = new Vector2(0.5f, 0.5f);
+            trt.anchoredPosition = new Vector2(0f, -40f);
+            trt.sizeDelta = new Vector2(600f, 40f);
+            var t = textGo.AddComponent<TMPro.TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = 20;
+            t.alignment = TMPro.TextAlignmentOptions.Center;
+            t.color = new Color(0.85f, 0.78f, 0.60f);
+            t.text = "载入中…";
+            t.raycastTarget = false;
+
+            _startupPlaceholder = go;
+        }
+
+        private void DestroyStartupPlaceholder()
+        {
+            if (_startupPlaceholder != null) Destroy(_startupPlaceholder);
+            _startupPlaceholder = null;
         }
 
         /// <summary>
@@ -201,6 +276,8 @@ namespace IronCrown.Game
         }
 
         private string _shotPath;
+        /// <summary>启动占位画面（见 BuildStartupPlaceholder）。</summary>
+        private GameObject _startupPlaceholder;
         private int _diagFrames;
 
         private void LogRenderDiagnostics()
@@ -497,9 +574,23 @@ namespace IronCrown.Game
         /// 画面风格变了：只重建"用哪块网格 + 材质"，世界和模拟一概不动。
         /// 设置项本身已经写进 <see cref="GameSettings.RenderStyle"/>，这里只处理渲染。
         /// </summary>
+        /// <summary>
+        /// 建筑外观实际档位：0 = 跟随画面风格，1 = 极简方块，2 = 精细剪影，3 = 低多边形模型。
+        /// 分开是为了"小兵用极简、建筑用模型"这种组合也能选。
+        /// </summary>
+        private static int EffectiveBuildingStyle()
+        {
+            int b = Mathf.Clamp(GameSettings.BuildStyle, 0, 3);
+            if (b == 0) return RenderStyle.Clamp(GameSettings.RenderStyle);
+            if (b == 3) return BuildingStyle.Model;
+            return b - 1;
+        }
+
         private void ApplyRenderStyle()
         {
-            if (_shapes != null && _shapes.Style == RenderStyle.Clamp(GameSettings.RenderStyle)) return;
+            int unit = RenderStyle.Clamp(GameSettings.RenderStyle);
+            int build = EffectiveBuildingStyle();
+            if (_shapes != null && _shapes.Style == unit && _shapes.BuildStyle == build) return;
             BuildAssets();
         }
 
@@ -557,7 +648,7 @@ namespace IronCrown.Game
                 Cylinder = _cylinderMesh,
                 Sphere = _sphereMesh,
             };
-            _shapes = ShapeSet.Build(GameSettings.RenderStyle, _meshLib);
+            _shapes = ShapeSet.Build(GameSettings.RenderStyle, EffectiveBuildingStyle(), _meshLib);
 
             var shader = FindLitShader();
 
@@ -593,7 +684,19 @@ namespace IronCrown.Game
                         Color c = sel == 1 ? selColors[side] : teamColors[side];
 
                         int body = UnitBodyBatch(slot);
-                        _materials[body] = NewMaterial(shader, Brighten(c, TypeBrightness[k]));
+                        if (_shapes.Style == RenderStyle.Model)
+                        {
+                            // 人物自带贴图，队伍色只能"染"进去（40%，选中 55%）：
+                            // 照搬原来那种纯色 tint 会把人物压成一坨单色塑料。
+                            var tint = Color.Lerp(Color.white, c, sel == 1 ? 0.55f : 0.40f);
+                            var um = UnitModels.CreateMaterial(shader, (UnitType)k, tint);
+                            _owned.Add(um);
+                            _materials[body] = um;
+                        }
+                        else
+                        {
+                            _materials[body] = NewMaterial(shader, Brighten(c, TypeBrightness[k]));
+                        }
                         _batchMeshes[body] = MeshOr(_shapes.UnitBody[k], _cubeMesh);
 
                         if (_shapes.UnitPart[k] != null)
@@ -621,12 +724,24 @@ namespace IronCrown.Game
             var buildP = new Color(0.38f, 0.48f, 0.78f);
             var buildE = new Color(0.62f, 0.32f, 0.32f);
             Color[] buildColors = { buildP, buildE };
+            // 模型档的队伍色：调色板本身已经有木头/石头的颜色，tint 太重会压成塑料蓝/塑料红
+            Color[] modelTints = { new Color(0.82f, 0.90f, 1.05f), new Color(1.05f, 0.86f, 0.80f) };
             for (int side = 0; side < 2; side++)
             {
                 for (int t = 0; t < 7; t++)
                 {
                     int body = BuildingBodyBatch(side, (BuildingType)t);
-                    _materials[body] = NewMaterial(shader, buildColors[side]);
+                    if (_shapes.BuildStyle == BuildingStyle.Model)
+                    {
+                        // 共用同一张调色板贴图、按队伍只改 tint；加进 _owned 让它跟别的材质一起回收
+                        var mm = BuildingModels.CreateMaterial(shader, modelTints[side]);
+                        _owned.Add(mm);
+                        _materials[body] = mm;
+                    }
+                    else
+                    {
+                        _materials[body] = NewMaterial(shader, buildColors[side]);
+                    }
                     _batchMeshes[body] = MeshOr(_shapes.BuildBody[t], _cubeMesh);
 
                     if (_shapes.BuildPart[t] != null)

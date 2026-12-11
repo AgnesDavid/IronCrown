@@ -2528,7 +2528,30 @@ namespace IronCrown.Bench
                 : $"空农场不产粮（0 是设计值），2 个工人 {worked / 40f:F2} 粮/秒");
 
             bool ok = farm.FarmWorkers == 2 && worked > passive + 20;
-            Console.WriteLine(ok ? "PASS：农场可以派人打工" : "FAIL：农民不去农场干活");
+
+            // 公式断言（2026-12-10 加）：2 个全额工位、第 3 个起每人只算一半、每级 +40%。
+            // 这张表原来只写在文档和面板上，改参数时没人会对一遍 —— 现在它是硬判据。
+            int keepWorkers = farm.FarmWorkers;
+            int keepLevel = farm.Level;
+
+            farm.FarmWorkers = 0; float r0 = World.FarmFoodPerSecond(farm);
+            farm.FarmWorkers = 2; float r2 = World.FarmFoodPerSecond(farm);
+            farm.FarmWorkers = 3; float r3 = World.FarmFoodPerSecond(farm);
+            farm.FarmWorkers = 2; farm.Level = 2; float r2lv2 = World.FarmFoodPerSecond(farm);
+
+            farm.FarmWorkers = keepWorkers;
+            farm.Level = keepLevel;
+
+            bool okFormula = Math.Abs(r0) < 0.001f
+                          && Math.Abs(r2 - 0.90f) < 0.01f
+                          && Math.Abs(r3 - 1.125f) < 0.01f
+                          && Math.Abs(r2lv2 - 1.26f) < 0.02f;
+
+            Console.WriteLine($"公式：0 人 {r0:F3} / 2 人 {r2:F3} / 3 人 {r3:F3} / 2 人 Lv2 {r2lv2:F3}（期望 0 / 0.900 / 1.125 / 1.260）"
+                              + (okFormula ? "  OK" : "  FAIL"));
+
+            ok = ok && okFormula;
+            Console.WriteLine(ok ? "PASS：农场可以派人打工，且工位/等级公式正确" : "FAIL：农场机制不对");
             return ok ? 0 : 1;
         }
 

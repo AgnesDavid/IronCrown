@@ -66,7 +66,7 @@ namespace IronCrown.Game
         private static readonly string[] LabelNames = { "全部", "仅受伤 / 选中", "关闭" };
         private static readonly string[] DiffNames = { "简单", "普通", "困难" };
         private static readonly string[] ResNames = { "×0.5", "×1", "×2" };
-        private static readonly string[] MapSizeNames = { "64 × 64", "96 × 96", "128 × 128" };
+        private static readonly string[] MapSizeNames = { "64 × 64", "96 × 96", "128 × 128", "160 × 160", "192 × 192" };
 
         private static string[] SpeedNames()
         {
@@ -201,11 +201,11 @@ namespace IronCrown.Game
             prt.anchorMin = new Vector2(0.5f, 0.5f);
             prt.anchorMax = new Vector2(0.5f, 0.5f);
             prt.pivot = new Vector2(0.5f, 0.5f);
-            prt.sizeDelta = new Vector2(1440f, 780f);
+            prt.sizeDelta = new Vector2(1440f, 900f);
             var pimg = panel.GetComponent<Image>();
             pimg.sprite = HudUI.RoundedSprite;
             pimg.type = Image.Type.Sliced;
-            pimg.color = new Color(0.062f, 0.056f, 0.045f, 0.99f);
+            pimg.color = new Color(0.885f, 0.835f, 0.695f, 0.99f);
             pimg.raycastTarget = true;
 
             // 窗体投影：深色底上不加投影，面板和背景糊成一片
@@ -215,11 +215,11 @@ namespace IronCrown.Game
 
             var title = MakeText(panel.transform, "设  置", 30, new Vector2(0f, 320f), new Vector2(600f, 44f));
             title.fontStyle = FontStyles.Bold;
-            title.color = new Color(0.94f, 0.82f, 0.56f);   // 暖金：深色底上比纯白耐看
+            title.color = new Color(0.34f, 0.19f, 0.05f);   // 羊皮纸底上用深棕，替代原来的暖金
 
             var sub = MakeText(panel.transform, "点一行展开选项　·　Esc 关闭",
                 14, new Vector2(0f, 288f), new Vector2(900f, 24f));
-            sub.color = new Color(0.62f, 0.60f, 0.54f);
+            sub.color = new Color(0.45f, 0.35f, 0.20f);
 
             // 标题下的分隔线（金色，短，只做视觉分界）
             var headRule = new GameObject("HeadRule", typeof(RectTransform), typeof(Image));
@@ -230,7 +230,7 @@ namespace IronCrown.Game
             hrRt.pivot = new Vector2(0.5f, 0.5f);
             hrRt.anchoredPosition = new Vector2(0f, 266f);
             hrRt.sizeDelta = new Vector2(1376f, 1f);
-            headRule.GetComponent<Image>().color = new Color(0.68f, 0.56f, 0.36f, 0.45f);
+            headRule.GetComponent<Image>().color = new Color(0.50f, 0.33f, 0.12f, 0.45f);
             headRule.GetComponent<Image>().raycastTarget = false;
 
             SectionHeader(panel.transform, -500f, 240f, 400f, "显示与音频");
@@ -261,10 +261,8 @@ namespace IronCrown.Game
                 () => Mathf.Clamp(GameSettings.LabelMode, 0, 2),
                 i => GameSettings.LabelMode = i); ay -= step;
 
-            AddRow(panel.transform, "游戏速度", colA, ay, w, SpeedNames,
-                () => Mathf.Clamp(GameSettings.SpeedIndex, 0, GameSettings.SpeedValues.Length - 1),
-                i => GameSettings.SpeedIndex = i); ay -= step;
-
+            // 游戏速度不在这里了（2026-12-11 玩家要求）：它挪去了「自定义参数」面板顶部，
+// 和别的节奏类参数放在一起；顶栏那个 ×1 按钮仍然可以随时切。
             AddRow(panel.transform, "界面大小", colA, ay, w, () => GameSettings.UiScaleNames,
                 () => Mathf.Clamp(GameSettings.UiScaleIndex, 0, GameSettings.UiScales.Length - 1),
                 i => GameSettings.UiScaleIndex = i); ay -= step;
@@ -272,11 +270,23 @@ namespace IronCrown.Game
             // 画面风格：极简（每兵一个几何体）/ 精细（多部件剪影）。切了立刻重建批次，不用重开。
             AddRow(panel.transform, "画面风格", colA, ay, w, () => RenderStyle.Names,
                 () => RenderStyle.Clamp(GameSettings.RenderStyle),
-                i => GameSettings.RenderStyle = i);
+                i => GameSettings.RenderStyle = i); ay -= step;
+
+            // 建筑外观：和"画面风格"分开选 —— 画面风格管兵，这一行只管建筑。
+            // 玩家可以"小兵精细、建筑简洁"，也可以反过来；改完立刻重建批次。
+            AddRow(panel.transform, "建筑外观", colA, ay, w, () => GameSettings.BuildStyleNames,
+                () => Mathf.Clamp(GameSettings.BuildStyle, 0, GameSettings.BuildStyleNames.Length - 1),
+                i => GameSettings.BuildStyle = i); ay -= step;
+
+            // 音乐：自动 / 只用合成曲 / 只用 Music 文件夹里的曲子 / 关闭。切换立刻生效。
+            AddRow(panel.transform, "音乐", colA, ay, w, () => GameSettings.MusicModeNames,
+                () => Mathf.Clamp(GameSettings.MusicMode, 0, GameSettings.MusicModeNames.Length - 1),
+                i => GameSettings.MusicMode = i);
 
             // ---- 左栏下：系统 ----
-            SectionHeader(panel.transform, colA, -118f, w, "系统");
-            ay = -150f;
+            // 上面多了两行（建筑外观 / 音乐），整块下移 96，底栏跟着往下挪（面板同时加高到 900）。
+            SectionHeader(panel.transform, colA, -214f, w, "系统");
+            ay = -246f;
 
             AddRow(panel.transform, "全屏", colA, ay, w, () => OnOff,
                 () => GameSettings.Fullscreen ? 0 : 1,
@@ -314,7 +324,7 @@ namespace IronCrown.Game
                 i => GameSettings.ResourceIndex = i); by -= step;
 
             AddRow(panel.transform, "地图大小", colB, by, w, () => MapSizeNames,
-                () => Mathf.Clamp(GameSettings.MapSize, 0, 2),
+                () => Mathf.Clamp(GameSettings.MapSize, 0, MapSizeNames.Length - 1),
                 i => GameSettings.MapSize = i); by -= step;
 
             AddRow(panel.transform, "对战地图", colB, by, w, MapPresetNames,
@@ -346,7 +356,7 @@ namespace IronCrown.Game
 
                 var btn = MakeButton(panel.transform, KeyBindings.LabelOf(a) + "     -",
                     new Vector2(480f, ky), new Vector2(440f, 38f),
-                    new Color(0.11f, 0.095f, 0.075f), 15,
+                    new Color(0.755f, 0.685f, 0.535f), 15,
                     () =>
                     {
                         _capturing = a;
@@ -365,17 +375,17 @@ namespace IronCrown.Game
             frRt.pivot = new Vector2(0.5f, 0.5f);
             frRt.anchoredPosition = new Vector2(0f, -320f);
             frRt.sizeDelta = new Vector2(1376f, 1f);
-            footRule.GetComponent<Image>().color = new Color(0.42f, 0.36f, 0.26f, 0.55f);
+            footRule.GetComponent<Image>().color = new Color(0.50f, 0.33f, 0.12f, 0.35f);
             footRule.GetComponent<Image>().raycastTarget = false;
 
             MakeButton(panel.transform, "自定义参数", new Vector2(244f, -348f), new Vector2(200f, 44f),
-                new Color(0.24f, 0.20f, 0.12f), 17, () =>
+                new Color(0.800f, 0.720f, 0.560f), 17, () =>
                 {
                     if (OnOpenTuning != null) OnOpenTuning();
                 });
 
             MakeButton(panel.transform, "恢复默认", new Vector2(441f, -348f), new Vector2(170f, 44f),
-                new Color(0.13f, 0.12f, 0.10f), 17, () =>
+                new Color(0.760f, 0.690f, 0.540f), 17, () =>
                 {
                     GameSettings.ResetToDefaults();
                     KeyBindings.ResetAll();
@@ -386,7 +396,7 @@ namespace IronCrown.Game
             // 只留「关闭」：它和「回主菜单」做的事在玩家眼里是一样的（都是退出这层面板），
             // 两个并排反而让人以为"关闭"是关设置、"回主菜单"是关游戏。
             MakeButton(panel.transform, "关  闭", new Vector2(613f, -348f), new Vector2(150f, 44f),
-                new Color(0.30f, 0.24f, 0.13f), 17, () => SetOpen(false));
+                new Color(0.720f, 0.620f, 0.420f), 17, () => SetOpen(false));
         }
 
         /// <summary>
@@ -410,8 +420,8 @@ namespace IronCrown.Game
             var img = go.GetComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = band ? new Color(0.125f, 0.108f, 0.084f, 0.95f)
-                             : new Color(0.100f, 0.088f, 0.070f, 0.95f);
+            img.color = band ? new Color(0.845f, 0.785f, 0.640f, 0.95f)
+                             : new Color(0.875f, 0.820f, 0.675f, 0.95f);
             img.raycastTarget = true;
 
             var btn = go.GetComponent<Button>();
@@ -428,13 +438,13 @@ namespace IronCrown.Game
             var label = MakeText(go.transform, name, 17, new Vector2(-w * 0.5f + 18f + nameW * 0.5f, 0f),
                 new Vector2(nameW, 30f));
             label.alignment = TextAlignmentOptions.MidlineLeft;
-            label.color = new Color(0.92f, 0.91f, 0.86f);
+            label.color = new Color(0.20f, 0.14f, 0.07f);
 
             // 当前值（右对齐，留出展开标记的位置）
             var value = MakeText(go.transform, "", 16, new Vector2(w * 0.5f - 34f - 70f, 0f),
                 new Vector2(140f, 28f));
             value.alignment = TextAlignmentOptions.MidlineRight;
-            value.color = new Color(0.95f, 0.84f, 0.60f);
+            value.color = new Color(0.40f, 0.22f, 0.04f);
 
             // 展开标记：用 Image 画的实心三角（字体里连 ▼ 都没有，见 UiIcons 的说明）。
             // 点开下拉时转 180° 变成"收起"的 ▲，收起时转回来。
@@ -450,7 +460,7 @@ namespace IronCrown.Game
 
             var chevImg = chevGo.GetComponent<Image>();
             chevImg.sprite = UiIcons.TriangleDown;
-            chevImg.color = new Color(0.62f, 0.58f, 0.50f);
+            chevImg.color = new Color(0.45f, 0.35f, 0.22f);
             chevImg.raycastTarget = false;
             _chevrons.Add(chevRt);
 
@@ -495,14 +505,14 @@ namespace IronCrown.Game
             brt.anchoredPosition = new Vector2(x - w * 0.5f + 2f, y);
             brt.sizeDelta = new Vector2(3f, 15f);
             var bimg = bar.GetComponent<Image>();
-            bimg.color = new Color(0.78f, 0.62f, 0.36f, 0.95f);
+            bimg.color = new Color(0.50f, 0.33f, 0.12f, 0.95f);
             bimg.raycastTarget = false;
 
             var t = MakeText(panel.transform, title, 15, new Vector2(x - w * 0.5f + 16f + 60f, y),
                 new Vector2(120f, 22f));
             t.alignment = TextAlignmentOptions.MidlineLeft;
             t.fontStyle = FontStyles.Bold;
-            t.color = new Color(0.80f, 0.66f, 0.42f);
+            t.color = new Color(0.42f, 0.27f, 0.10f);
 
             var line = new GameObject("SecLine." + title, typeof(RectTransform), typeof(Image));
             line.transform.SetParent(panel, false);
@@ -676,7 +686,7 @@ namespace IronCrown.Game
             t.fontSize = fontSize;
             t.text = label;
             t.alignment = TextAlignmentOptions.Left;
-            t.color = new Color(0.90f, 0.93f, 0.98f);
+            t.color = new Color(0.20f, 0.14f, 0.07f);
             t.raycastTarget = false;
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 

@@ -1116,18 +1116,16 @@ namespace IronCrown.Game
                     break;
                 case BuildingType.Farm:
                     {
-                        // 产粮 = 建筑自身 + 打工农民的加成，和 Sim 里 UpdateBuildings 用同一套公式
-                        float rate = b.Def.FoodRate * (1f + 0.4f * (b.Level - 1));
+                        // 产粮 = 建筑自身 + 打工农民的加成。口径统一走 World.FarmFoodPerSecond，
+// 以前这里和模拟各写一遍公式，改参数时会出现"面板写 0.9、实际产 1.1"。
+                        float rate = World.FarmFoodPerSecond(b);
                         int workers = b.FarmWorkers;
-                        if (workers > 0)
-                        {
-                            int full = Mathf.Min(workers, Defs.FarmWorkerSlots);
-                            int extra = Mathf.Max(0, workers - Defs.FarmWorkerSlots);
-                            rate += Defs.FarmWorkerRate * (full + extra * 0.5f);
-                        }
+                        int over = Mathf.Max(0, workers - Defs.FarmWorkerSlots);
                         stats = "产粮 +" + rate.ToString("0.00") + " / 秒"
-                              + "   打工农民 " + b.FarmWorkers + " / " + Defs.FarmWorkerSlots
-                              + "   视野 " + b.Def.Vision.ToString("0");
+                              + "   打工农民 " + workers + " / " + Defs.FarmWorkerSlots;
+                        if (over > 0)
+                            stats += "（超 " + over + " 人，每人只算一半）";
+                        stats += "   视野 " + b.Def.Vision.ToString("0");
                     }
                     break;
                 case BuildingType.Castle:
