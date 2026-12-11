@@ -524,7 +524,7 @@ namespace IronCrown.Game
             var img = panel.GetComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.21f, 0.23f, 0.27f, 0.92f);
+            img.color = new Color(0.32f, 0.29f, 0.24f, 0.94f);
             img.raycastTarget = false;
 
             _stepText = MakeText(panel.transform, "", 22, new Vector2(0f, 18f), new Vector2(760f, 30f));

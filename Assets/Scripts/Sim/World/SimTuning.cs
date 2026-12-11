@@ -88,6 +88,12 @@ namespace IronCrown.Sim
         /// <summary>建筑自修的基准速度（HP/秒）。只修己方**已完工**的建筑，塌了的不会复活。</summary>
         public static float BuildingRepairRate = 1.5f;
 
+        /// <summary>
+        /// 和平期（分钟）。2026-12-11 玩家要求："前 N 分钟不能交战，这样才会出现千军万马的局面"。
+        /// 0 = 关闭。和平期内**任何伤害都不结算**（不是不能出兵），双方可以放心扩经济、攒大军。
+        /// </summary>
+        public static float PeaceMinutes = 0f;
+
         // ---- 采集 ----
         /// <summary>农民一趟能背多少。</summary>
         public static float CarryCapacity = 20f;
@@ -153,6 +159,7 @@ namespace IronCrown.Sim
             NodeRegenScale = 1f;
             RepairScale = 0f;
             BuildingRepairRate = 1.5f;
+            PeaceMinutes = 0f;
 
             CarryCapacity = 20f;
             GatherRate[0] = 0.65f;

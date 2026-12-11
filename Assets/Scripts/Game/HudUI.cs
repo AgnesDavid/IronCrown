@@ -24,7 +24,7 @@ namespace IronCrown.Game
         private const int RefHeight = 1080;
 
         // 统一的暖深色调（和设置/参数面板同一套）：冷蓝灰在草地上显脏，暖黑 + 米白更像"羊皮纸/irow"那一类中世纪 UI。
-        private static readonly Color Panel = new Color(0.17f, 0.16f, 0.135f, 0.94f);
+        private static readonly Color Panel = new Color(0.30f, 0.27f, 0.22f, 0.94f);
         private static readonly Color Ink = new Color(0.94f, 0.92f, 0.86f, 1f);
         private static readonly Color InkDim = new Color(0.68f, 0.63f, 0.54f, 1f);
         private static readonly Color Warn = new Color(1f, 0.80f, 0.46f, 1f);
@@ -443,7 +443,7 @@ namespace IronCrown.Game
             img.sprite = RoundedSprite;
             img.type = Image.Type.Sliced;
             // 2026-12-11 去黑：0.045 → 0.16，并带一点暖色（原来是冷蓝灰，贴在草地上发脏）
-            img.color = new Color(0.16f, 0.15f, 0.13f, 0.86f);
+            img.color = new Color(0.30f, 0.27f, 0.22f, 0.90f);
             img.raycastTarget = false;
             return img;
         }

@@ -72,6 +72,9 @@ namespace IronCrown.Sim
         public Team Winner;
         public float Time;
 
+        /// <summary>还在和平期里吗（<see cref="SimTuning.PeaceMinutes"/> 分钟之前）。</summary>
+        public bool InPeace { get { return Time < SimTuning.PeaceMinutes * 60f; } }
+
         // ---- 结算用的累计统计（只增不减，读的地方是停局面板）----
         /// <summary>杀掉的敌方单位数（按"谁杀的"记在攻击方头上）。</summary>
         public readonly int[] UnitsKilled = new int[Teams.MaxSlots];
@@ -2779,6 +2782,10 @@ namespace IronCrown.Sim
         private void Damage(Entity target, float amount, Unit attacker)
         {
             if (!target.Alive) return;
+
+            // 和平期：一滴血都不掉（2026-12-11 玩家要求"前 N 分钟不能交战"）。
+            // 放在最前面，连"挨打还手"都不会触发 —— 表现层看到的就是两支军队擦肩而过。
+            if (InPeace) return;
 
             // 表现层（警报/血条闪红）只读这个时间戳，Sim 逻辑不依赖它
             target.LastHurtAt = Time;

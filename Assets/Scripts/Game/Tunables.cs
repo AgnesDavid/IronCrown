@@ -63,7 +63,10 @@ namespace IronCrown.Game
         public const int IdSpeedArcher = 33;
         public const int IdSpeedSpear = 34;
 
-        public const int Count = 35;
+        /// <summary>和平期（分钟）：0 = 关闭，和平期内不掉血、AI 也不出击。</summary>
+        public const int IdPeace = 35;
+
+        public const int Count = 36;
 
         public static readonly string[] Labels =
         {
@@ -75,6 +78,7 @@ namespace IronCrown.Game
             "我方农民", "AI 起始金", "AI 起始木", "AI 起始食", "AI 起始石", "AI 农民",
             "AI 进攻兵力", "AI 优势倍数", "AI 农民上限", "AI 箭塔数", "AI 侦察间隔",
             "农民移速", "步兵移速", "弓兵移速", "长枪兵移速",
+            "和平期(分)",
         };
 
         public static readonly float[] Min =
@@ -87,6 +91,7 @@ namespace IronCrown.Game
             0, 0, 0, 0, 0, 0,
             1, 0.5f, 4, 0, 20,
             1f, 1f, 1f, 1f,
+            0,
         };
 
         public static readonly float[] Max =
@@ -102,6 +107,7 @@ namespace IronCrown.Game
             100, 500000, 500000, 500000, 200000, 100,
             200, 10f, 200, 50, 600,
             50f, 50f, 50f, 50f,
+            60,
         };
 
         public static readonly float[] Step =
@@ -114,6 +120,7 @@ namespace IronCrown.Game
             1, 50, 50, 50, 50, 1,
             1, 0.05f, 1, 1, 5,
             0.2f, 0.2f, 0.2f, 0.2f,
+            1,
         };
 
         public static readonly bool[] IsInt =
@@ -126,6 +133,7 @@ namespace IronCrown.Game
             true, true, true, true, true, true,
             true, false, true, true, true,
             false, false, false, false,
+            true,
         };
 
         public static readonly float[] Value = new float[Count];
@@ -171,6 +179,7 @@ namespace IronCrown.Game
             () => SimTuning.UnitSpeed[1],
             () => SimTuning.UnitSpeed[2],
             () => SimTuning.UnitSpeed[3],
+            () => SimTuning.PeaceMinutes,
         };
 
         private static readonly Action<float>[] Setters =
@@ -210,6 +219,7 @@ namespace IronCrown.Game
             v => SimTuning.UnitSpeed[1] = v,
             v => SimTuning.UnitSpeed[2] = v,
             v => SimTuning.UnitSpeed[3] = v,
+            v => SimTuning.PeaceMinutes = v,
         };
 
         public static void Load()

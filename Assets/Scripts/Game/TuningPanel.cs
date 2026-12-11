@@ -96,18 +96,19 @@ namespace IronCrown.Game
             new[] { Tunables.IdAtkSoldier, Tunables.IdAtkArcher, Tunables.IdAtkCavalry },
             new[] { Tunables.IdSpeedPeasant, Tunables.IdSpeedSoldier, Tunables.IdSpeedArcher,
                     Tunables.IdSpeedSpear, Tunables.IdSpeedCavalry },
+            new[] { Tunables.IdPeace },
         };
 
         private static readonly string[] GroupNames =
         {
-            "我方开局", "开局农民", "采集与产出", "AI 开局", "AI 策略", "单位体质", "战斗数值", "单位速度",
+            "我方开局", "开局农民", "采集与产出", "AI 开局", "AI 策略", "单位体质", "战斗数值", "单位速度", "规则",
         };
 
-        /// <summary>每栏放哪几组（三栏）。左 12 行 + 3 标题、中 12 行 + 3、右 10 行 + 2，高度接近。</summary>
+        /// <summary>每栏放哪几组（三栏）。加"规则"之后：左 12+3、中 13+4、右 10+2。</summary>
         private static readonly int[][] ColumnGroups =
         {
             new[] { 0, 2, 1 },
-            new[] { 3, 4, 6 },
+            new[] { 3, 4, 6, 8 },
             new[] { 5, 7 },
         };
 

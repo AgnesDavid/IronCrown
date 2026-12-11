@@ -1922,7 +1922,9 @@ namespace IronCrown.Game
             _speed = Mathf.Clamp(speed, GameSettings.SpeedMin, GameSettings.SpeedMax);
             GameSettings.SetSpeed(_speed);
             if (_hud != null) _hud.SetSpeed(_speed);
-            _pauseManual = false;
+
+            // 注意：这里**不能**清 _pauseManual。设置面板每次打开都会 ApplyAll → 回调 SetSpeed，
+            // 以前那行 `_pauseManual = false` 会让"先手动暂停、再开关一次设置"变成自动继续（玩家实测）。
             if (_hud != null) _hud.SetPaused(Paused);
         }
 

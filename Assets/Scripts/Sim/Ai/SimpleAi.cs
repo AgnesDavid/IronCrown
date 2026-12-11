@@ -1347,6 +1347,16 @@ namespace IronCrown.Sim
 
         private void Military(World w, Situation s)
         {
+            // 和平期：只攒兵、不出去打（2026-12-11 玩家要求"前 N 分钟不能交战"）。
+            // 伤害在 World.Damage 里就被掐掉了，这里再提前拦住，省得 AI 把兵派出去白跑一趟。
+            if (w.InPeace)
+            {
+                _pushing = false;
+                _waitingToPush = 0f;
+                GatherIdle(w, s);
+                return;
+            }
+
             // 对面主力出门了才分兵：这时候他们的矿边没人守，3 个兵就能换一堆农民。
             Harass(w, s);
 
