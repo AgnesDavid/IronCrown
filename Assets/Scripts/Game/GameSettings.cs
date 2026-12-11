@@ -51,7 +51,13 @@ namespace IronCrown.Game
         /// <summary>倍速的真实数值。范围见 <see cref="SpeedMin"/>/<see cref="SpeedMax"/>。</summary>
         public static float SpeedValue = 1f;
         public const float SpeedMin = 0.25f;
-        public const float SpeedMax = 4f;
+
+        /// <summary>
+        /// 上限。2026-12-11 从 4 提到 20：玩家要求"自定义参数里能填更大的值，甚至别设上限"。
+        /// 完全无上限会让 20 Hz 的模拟在高速下跳步（一次 tick 走太远，寻路会穿墙），
+        /// 所以留一道很松的闸：20× 已经够看大图全局，也够把一局跑完。
+        /// </summary>
+        public const float SpeedMax = 20f;
         public const float SpeedStep = 0.25f;
 
         /// <summary>全屏（打包后默认全屏，按 F11 切换）。</summary>

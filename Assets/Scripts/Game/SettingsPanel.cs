@@ -357,19 +357,23 @@ namespace IronCrown.Game
                 () => GameSettings.RecordReplays ? 0 : 1,
                 i => GameSettings.RecordReplays = i == 0);
 
-            // ---- 右栏：按键（13 行单列，高度正好和左边两栏配平）----
+            // ---- 右栏：按键（两列）。2026-12-11 加了"拉近/拉远/视角变陡/变平/回正"五个动作，
+// 单列 18 行会顶到下面的分隔线，所以拆成两列（每列 9 行，行高 40、步长 46）。
             var actions = KeyBindings.AllActions();
-            int keyIndex = 0;
-            foreach (GameAction act in actions)
-            {
-                var a = act;
-                // 步长 44 → 42：加了"镜头左转/右转"两行，不压紧会顶到下面的分隔线
-                float ky = 198f - keyIndex * 42f;
-                keyIndex++;
+            int keyCount = actions.Length;
+            int keyPerCol = (keyCount + 1) / 2;
 
-                var btn = MakeButton(panel.transform, KeyBindings.LabelOf(a) + "     -",
-                    new Vector2(480f, ky), new Vector2(440f, 38f),
-                    new Color(0.755f, 0.685f, 0.535f), 15,
+            for (int i = 0; i < keyCount; i++)
+            {
+                var a = (GameAction)actions.GetValue(i);
+                bool second = i >= keyPerCol;
+                int row = second ? i - keyPerCol : i;
+                float kx = second ? 590f : 370f;
+                float ky = 198f - row * 46f;
+
+                var btn = MakeButton(panel.transform, KeyBindings.LabelOf(a) + "   -",
+                    new Vector2(kx, ky), new Vector2(205f, 40f),
+                    new Color(0.755f, 0.685f, 0.535f), 14,
                     () =>
                     {
                         _capturing = a;

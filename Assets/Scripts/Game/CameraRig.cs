@@ -41,8 +41,11 @@ namespace IronCrown.Game
 
         [Header("缩放")]
         public float minZoom = 9f;
+        [Tooltip("最远能拉到多远（正交 half-size）。会随地图尺寸放大，见 maxZoomMapFactor。")]
         public float maxZoom = 44f;
         public float defaultZoom = 16f;
+        [Tooltip("最远缩放 = max(maxZoom, 地图半边长 × 这个比例)。192 的图上能拉到 ≈82，比 96 图远一倍。")]
+        public float maxZoomMapFactor = 0.85f;
         [Tooltip("滚轮一格的缩放倍率。1.12 ≈ 滚 13 格走完全程（0 A.D. 是 5 格，偏快）。")]
         public float zoomStep = 1.12f;
 
@@ -89,7 +92,7 @@ namespace IronCrown.Game
             // 旋转的缓动每帧都跑（打字时也要把上一帧的旋转走完）
             SmoothRotate();
 
-            if (Input.GetKeyDown(KeyCode.Home))
+            if (KeyBindings.IsDown(GameAction.ResetView) || Input.GetKeyDown(KeyCode.Home))
             {
                 _focus = Vector3.zero;
                 _zoom = defaultZoom;
@@ -152,14 +155,29 @@ namespace IronCrown.Game
             }
         }
 
+        /// <summary>当前允许的最远缩放：大地图能拉得更远（2026-12-11 玩家要求"放大倍数再大一点"）。</summary>
+        private float MaxZoom
+        {
+            get { return Mathf.Max(maxZoom, mapHalfExtent * maxZoomMapFactor); }
+        }
+
         private void HandleZoom()
         {
             float scroll = Input.mouseScrollDelta.y;
-            if (Mathf.Abs(scroll) <= 0.01f) return;
+
+            // 键盘缩放（PageUp / PageDown，可改键）：按住连续缩放
+            float keyStep = 0f;
+            if (KeyBindings.IsHeld(GameAction.ZoomIn)) keyStep -= 1f;
+            if (KeyBindings.IsHeld(GameAction.ZoomOut)) keyStep += 1f;
 
             float old = _zoom;
-            // 乘法步长：近处和远处的手感一致（加法步长在远处会"一格跳很远"）
-            float next = Mathf.Clamp(_zoom / Mathf.Pow(zoomStep, Mathf.Sign(scroll)), minZoom, maxZoom);
+            float next = old;
+
+            if (Mathf.Abs(scroll) > 0.01f)
+                next = Mathf.Clamp(old / Mathf.Pow(zoomStep, Mathf.Sign(scroll)), minZoom, MaxZoom);
+            else if (keyStep != 0f)
+                next = Mathf.Clamp(old * (1f + keyStep * 1.2f * Time.unscaledDeltaTime), minZoom, MaxZoom);
+
             if (Mathf.Abs(next - old) < 0.0001f) return;
 
             // 缩放到光标：先把光标下的地面点算出来，再按比例缩放 focus 到它的向量，
@@ -179,8 +197,8 @@ namespace IronCrown.Game
         private void HandleTilt()
         {
             float tilt = 0f;
-            if (Input.GetKey(KeyCode.PageUp)) tilt += 1f;
-            if (Input.GetKey(KeyCode.PageDown)) tilt -= 1f;
+            if (KeyBindings.IsHeld(GameAction.TiltUp)) tilt += 1f;
+            if (KeyBindings.IsHeld(GameAction.TiltDown)) tilt -= 1f;
             if (tilt == 0f) return;
 
             pitch = Mathf.Clamp(pitch + tilt * 26f * Time.unscaledDeltaTime, minPitch, maxPitch);
@@ -273,7 +291,7 @@ namespace IronCrown.Game
             _cam.backgroundColor = new Color(0.10f, 0.12f, 0.10f);
 
             _focus = new Vector3(cx, 0f, cz);
-            _zoom = Mathf.Clamp(size, minZoom, maxZoom);
+            _zoom = Mathf.Clamp(size, minZoom, MaxZoom);
             _ready = true;
             SyncTransform();
         }

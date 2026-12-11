@@ -367,12 +367,13 @@ namespace IronCrown.Game
             tle.minWidth = 90f;
 
             // 范围提示：和别的行不一样 —— 它们的最小/最大值靠 ± 试出来，速度只有一个数，
-            // 写清楚"能填多大"比让玩家撞墙好。
-            var hint = MakeText(row.transform, "Range", "0.25 – 4.00", 13, FontStyles.Normal, Muted,
-                TextAnchor.MiddleRight, font);
+            // 写清楚"能填多大"比让玩家撞墙好。上限从 GameSettings 读，改常量这里跟着变。
+            var hint = MakeText(row.transform, "Range",
+                GameSettings.SpeedMin.ToString("0.##") + " – " + GameSettings.SpeedMax.ToString("0.##") + " 倍",
+                13, FontStyles.Normal, Muted, TextAnchor.MiddleRight, font);
             var hle = hint.gameObject.AddComponent<LayoutElement>();
-            hle.minWidth = 84f;
-            hle.preferredWidth = 84f;
+            hle.minWidth = 96f;
+            hle.preferredWidth = 96f;
 
             Size(MakeButton(row.transform, "Minus", "−", StepBg, Ink, 18, font), StepW, StepH);
 

@@ -15,6 +15,16 @@ namespace IronCrown.Game
         RotateLeft,
         /// <summary>镜头右转 45°。</summary>
         RotateRight,
+        /// <summary>拉近（PageUp）。2026-12-11 玩家要求"最远能拉得更远"，缩放键也做成可改的。</summary>
+        ZoomIn,
+        /// <summary>拉远（PageDown）。</summary>
+        ZoomOut,
+        /// <summary>视角变高（俯角更陡）。</summary>
+        TiltUp,
+        /// <summary>视角变平（俯角更缓）。</summary>
+        TiltDown,
+        /// <summary>视角回正（朝向 + 俯角 + 缩放一起复位）。</summary>
+        ResetView,
         Pause,
         SelectArmy,
         SelectOnScreen,
@@ -46,6 +56,11 @@ namespace IronCrown.Game
                 // 旋转和 W/A/S/D 同一个手区：Q/E 是 RTS 里最通用的"转镜头"键位
                 { GameAction.RotateLeft, KeyCode.Q },
                 { GameAction.RotateRight, KeyCode.E },
+                { GameAction.ZoomIn, KeyCode.PageUp },
+                { GameAction.ZoomOut, KeyCode.PageDown },
+                { GameAction.TiltUp, KeyCode.RightBracket },
+                { GameAction.TiltDown, KeyCode.LeftBracket },
+                { GameAction.ResetView, KeyCode.Home },
                 { GameAction.Pause, KeyCode.P },
                 { GameAction.SelectArmy, KeyCode.R },
                 { GameAction.SelectOnScreen, KeyCode.T },
@@ -66,6 +81,11 @@ namespace IronCrown.Game
                 { GameAction.PanDown, "镜头下移" },
                 { GameAction.RotateLeft, "镜头左转" },
                 { GameAction.RotateRight, "镜头右转" },
+                { GameAction.ZoomIn, "拉近" },
+                { GameAction.ZoomOut, "拉远" },
+                { GameAction.TiltUp, "视角变陡" },
+                { GameAction.TiltDown, "视角变平" },
+                { GameAction.ResetView, "视角回正" },
                 { GameAction.Pause, "暂停 / 继续" },
                 { GameAction.SelectArmy, "选中全军" },
                 { GameAction.SelectOnScreen, "选中屏幕内" },

@@ -302,6 +302,14 @@ namespace IronCrown.Sim
                     NodePair(d, b - 9, b - 3, ResType.Gold, 2200);
                     NodePair(d, b + 3, b - 7, ResType.Wood, 1300);
                     NodePair(d, b - 10, b + 2, ResType.Stone, 700);
+
+                    // 第二片矿区（"自然分矿"）：离主城约 0.25 张图，朝地图中心方向。
+                    // 调研给的比例是 主矿 : 自然 : 三矿 ≈ 1 : 0.83 : 0.67 ——
+                    // 以前只有"城门口"和"中央"两档，中间是空的，中期没有可抢的目标。
+                    NodePair(d, b + n / 4, b + n / 8, ResType.Gold, 3200);
+                    NodePair(d, b + n / 8, b + n / 4, ResType.Gold, 3200);
+                    NodePair(d, b + n / 5, b + n / 5, ResType.Wood, 1500);
+                    NodePair(d, b + n / 5 + 3, b + n / 5 - 3, ResType.Stone, 800);
                     break;
             }
         }

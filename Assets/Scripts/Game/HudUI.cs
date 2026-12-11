@@ -452,7 +452,7 @@ namespace IronCrown.Game
             if (v.SpeedButton != null)
             {
                 var speedBtn = v.SpeedButton.GetComponent<Button>();
-                if (speedBtn != null) speedBtn.onClick.AddListener(OpenSpeedMenu);
+                if (speedBtn != null) speedBtn.onClick.AddListener(OpenSpeedEditor);
             }
             if (v.QuitButton != null)
                 v.QuitButton.onClick.AddListener(() => { if (OnQuit != null) OnQuit(); });
@@ -768,6 +768,164 @@ namespace IronCrown.Game
             if (_speedLabel != null) _speedLabel.text = "×" + speed.ToString("0.##") + "  v";
         }
 
+        // ---------------- 倍速输入（2026-12-11 玩家要求"游戏界面也改成直接输入"） ----------------
+
+        private GameObject _speedEditPanel;
+        private TMP_InputField _speedEditField;
+
+        private void OpenSpeedEditor()
+        {
+            if (_speedButton == null) return;
+            if (_speedEditPanel == null) BuildSpeedEditor();
+            if (_speedEditPanel == null) { OpenSpeedMenu(); return; }   // 建不出来就退回旧下拉
+
+            _speedEditPanel.SetActive(true);
+            _speedEditPanel.transform.SetAsLastSibling();
+            _speedEditField.text = _speedValue.ToString("0.##");
+            _speedEditField.ActivateInputField();
+            _speedEditField.Select();
+        }
+
+        /// <summary>
+        /// 倍速输入弹层：一行说明 + 一个输入框。回车或点别处提交，Esc 关掉。
+        ///
+        /// 为什么不是下拉：下拉只能表达"四档"，而玩家要的是"直接填 1.75 / 3.5 / 8"。
+        /// 输入框和参数面板里那个是同一套（TMP_InputField + 只收数字 + 聚焦变亮）。
+        /// </summary>
+        private void BuildSpeedEditor()
+        {
+            // 注意：挂在 **HUD 根** 上，不能挂在 TopBar 下面 ——
+            // 自检按"块的外接矩形"判重叠，弹层挂在 TopBar 里会把顶栏撑大，报"顶栏压住了 AI 面板"。
+            var parent = _root;
+            if (parent == null) return;
+
+            var go = new GameObject("SpeedEdit", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = new Vector2(-16f, -(TopBar.BarHeight + 6f));
+            rt.sizeDelta = new Vector2(210f, 78f);
+
+            var bg = go.GetComponent<Image>();
+            bg.sprite = RoundedSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = new Color(0.09f, 0.12f, 0.16f, 0.97f);
+            bg.raycastTarget = true;
+
+            var hint = MakeText(go.transform,
+                "倍速 " + GameSettings.SpeedMin.ToString("0.##") + " – " + GameSettings.SpeedMax.ToString("0.##") + "（回车确认）",
+                13, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(10f, -8f), new Vector2(190f, 20f));
+            hint.color = new Color(0.72f, 0.78f, 0.86f, 0.95f);
+
+            var boxGo = new GameObject("Box", typeof(RectTransform), typeof(Image));
+            boxGo.transform.SetParent(go.transform, false);
+            var brt = boxGo.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 0f);
+            brt.anchorMax = new Vector2(0f, 0f);
+            brt.pivot = new Vector2(0f, 0f);
+            brt.anchoredPosition = new Vector2(10f, 10f);
+            brt.sizeDelta = new Vector2(190f, 30f);
+
+            var box = boxGo.GetComponent<Image>();
+            box.sprite = RoundedSprite;
+            box.type = Image.Type.Sliced;
+            box.color = new Color(0.96f, 0.94f, 0.88f, 1f);
+            box.raycastTarget = true;
+
+            var textGo = new GameObject("Value", typeof(RectTransform), typeof(TextMeshProUGUI));
+            textGo.transform.SetParent(boxGo.transform, false);
+            var trt = textGo.GetComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = new Vector2(8f, 0f);
+            trt.offsetMax = new Vector2(-8f, 0f);
+
+            var text = textGo.GetComponent<TextMeshProUGUI>();
+            text.font = UiFont.Asset;
+            text.fontSize = 18;
+            text.fontStyle = FontStyles.Bold;
+            text.color = new Color(0.16f, 0.11f, 0.05f, 1f);
+            text.alignment = UiFont.Align(TextAnchor.MiddleRight);
+            text.raycastTarget = true;
+
+            var input = textGo.AddComponent<TMP_InputField>();
+            input.textViewport = trt;
+            input.textComponent = text;
+            input.fontAsset = UiFont.Asset;
+            input.pointSize = 18;
+            input.lineType = TMP_InputField.LineType.SingleLine;
+            input.characterLimit = 6;
+            input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
+            input.caretWidth = 2;
+            input.customCaretColor = true;
+            input.caretColor = new Color(0.45f, 0.26f, 0.06f);
+            input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
+            input.text = _speedValue.ToString("0.##");
+            input.onEndEdit.AddListener(CommitSpeedEdit);
+
+            _speedEditPanel = go;
+            _speedEditField = input;
+            go.SetActive(false);
+        }
+
+        private void CommitSpeedEdit(string s)
+        {
+            float v;
+            if (float.TryParse(s, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out v))
+            {
+                v = Mathf.Clamp(v, GameSettings.SpeedMin, GameSettings.SpeedMax);
+                if (OnSpeed != null) OnSpeed(v);
+            }
+
+            if (_speedEditPanel != null) _speedEditPanel.SetActive(false);
+        }
+
+        /// <summary>点空白处 / Esc 也要关掉输入框（不然它会一直挂在顶栏上）。</summary>
+        private void UpdateSpeedEditor()
+        {
+            if (_speedEditPanel == null || !_speedEditPanel.activeSelf) return;
+
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                _speedEditPanel.SetActive(false);
+                if (_speedEditField != null) _speedEditField.DeactivateInputField();
+                return;
+            }
+
+            if (Input.GetMouseButtonDown(0) && !IsPointerInside(_speedEditPanel, Input.mousePosition))
+            {
+                _speedEditPanel.SetActive(false);
+                if (_speedEditField != null) _speedEditField.DeactivateInputField();
+            }
+        }
+
+        private static bool IsPointerInside(GameObject panel, Vector2 screen)
+        {
+            var rt = panel != null ? panel.transform as RectTransform : null;
+            if (rt == null) return false;
+            return RectTransformUtility.RectangleContainsScreenPoint(rt, screen, null);
+        }
+
+        // ---- 自检用 ----
+        /// <summary>倍速输入框是不是正开着。</summary>
+        public bool SpeedEditorOpen { get { return _speedEditPanel != null && _speedEditPanel.activeSelf; } }
+
+        /// <summary>等价于"玩家在输入框里打字回车"。</summary>
+        public void SubmitSpeedEdit(string s) { CommitSpeedEdit(s); }
+
+        /// <summary>收起输入框（不改数值）。自检点完按钮要用它收拾现场。</summary>
+        public void CloseSpeedEditor()
+        {
+            if (_speedEditPanel == null) return;
+            _speedEditPanel.SetActive(false);
+            if (_speedEditField != null) _speedEditField.DeactivateInputField();
+        }
+
         private void BuildOverlayText()
         {
             _overText = MakeText(_root, "", 72, TextAnchor.MiddleCenter,
@@ -809,6 +967,9 @@ namespace IronCrown.Game
         private void Update()
         {
             if (_world == null || _resAmount[0] == null) return;
+
+            // 倍速输入框：Esc / 点空白处收起（2026-12-11）
+            UpdateSpeedEditor();
 
             // 窗口被拉成 4:3 之类的比例时，把"按高度匹配"换成"按宽度匹配"，底栏才不会被切掉
             if (_scaler != null && Screen.height > 0)

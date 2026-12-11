@@ -1167,7 +1167,7 @@ namespace IronCrown.EditorTools
                 var root = (RectTransform)hud.CanvasRoot;
                 ForceCanvasSize(root, 1920f, 1080f);
 
-                // ---- 倍速菜单 ----
+                // ---- 倍速：2026-12-11 从"四档下拉"改成"直接输入" ----
                 var trigger = Find(root, "Top.速度") as RectTransform;
                 if (trigger == null)
                 {
@@ -1178,43 +1178,55 @@ namespace IronCrown.EditorTools
                 Click(trigger.GetComponent<Button>());
                 Canvas.ForceUpdateCanvases();
 
-                if (!UiDropdown.IsOpen)
+                if (!hud.SpeedEditorOpen)
                 {
                     problems++;
-                    log.AppendLine(tag + " 点「速度」没弹出菜单");
+                    log.AppendLine(tag + " 点「速度」没弹出输入框");
                 }
                 else
                 {
-                    if (UiDropdown.LastItemCount != GameSettings.SpeedValues.Length)
+                    var box = Find(root, "SpeedEdit");
+                    if (box == null)
                     {
                         problems++;
-                        log.AppendLine(tag + " 倍速菜单应有 " + GameSettings.SpeedValues.Length
-                                       + " 项，实际 " + UiDropdown.LastItemCount);
-                    }
-
-                    problems += CheckPopupInside(root, trigger, tag + " 倍速", log);
-
-                    var item0 = Find(root, "Item0");
-                    if (item0 == null)
-                    {
-                        problems++;
-                        log.AppendLine(tag + " 菜单里找不到 Item0");
+                        log.AppendLine(tag + " 输入框节点 SpeedEdit 找不到");
                     }
                     else
                     {
-                        Click(item0.GetComponent<Button>());
-                        if (Mathf.Abs(picked - GameSettings.SpeedValues[0]) > 0.001f)
+                        var bb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, box);
+                        var cb = root.rect;
+                        if (bb.min.x < cb.xMin - 0.5f || bb.max.x > cb.xMax + 0.5f
+                            || bb.min.y < cb.yMin - 0.5f || bb.max.y > cb.yMax + 0.5f)
                         {
                             problems++;
-                            log.AppendLine(tag + " 选了第一项，速度没变（收到 " + picked + "）");
+                            log.AppendLine(tag + " 倍速输入框跑出画布：" + bb.size);
                         }
-                        if (UiDropdown.IsOpen)
-                        {
-                            problems++;
-                            log.AppendLine(tag + " 选完不收起");
-                        }
-                        log.AppendLine(tag + " 倍速菜单：3 项、在画布内、选中后速度="
-                                       + picked.ToString("0.##") + "、已收起");
+                    }
+
+                    hud.SubmitSpeedEdit("1.75");
+                    if (Mathf.Abs(picked - 1.75f) > 0.01f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 输入 1.75 没生效（收到 " + picked.ToString("0.##") + "）");
+                    }
+
+                    hud.SubmitSpeedEdit("999");
+                    if (Mathf.Abs(picked - GameSettings.SpeedMax) > 0.01f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 超出上限没被夹到 " + GameSettings.SpeedMax
+                                       + "（收到 " + picked.ToString("0.##") + "）");
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 倍速输入框：能填 1.75、999 会被夹到 "
+                                       + GameSettings.SpeedMax.ToString("0.##") + "、开着时在画布内");
+                    }
+
+                    if (hud.SpeedEditorOpen)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 提交后输入框没收起");
                     }
                 }
 
@@ -2037,6 +2049,7 @@ namespace IronCrown.EditorTools
                 bool aiBefore = hud != null && hud.AiPanelOpen;
                 bool dropBefore = UiDropdown.IsOpen;
                 int cmdBefore = hud != null ? hud.CommandRowsState : 0;
+                bool speedBefore = hud != null && hud.SpeedEditorOpen;
 
                 var ped = new PointerEventData(EventSystem.current);
                 ped.button = PointerEventData.InputButton.Left;
@@ -2047,7 +2060,11 @@ namespace IronCrown.EditorTools
                 bool reacted = _clicks != before
                                || (hud != null && hud.AiPanelOpen != aiBefore)
                                || (hud != null && hud.CommandRowsState != cmdBefore)
+                               || (hud != null && hud.SpeedEditorOpen != speedBefore)
                                || UiDropdown.IsOpen != dropBefore;
+
+                // 倍速输入框是浮层，留着会挡住后面按钮的点击
+                if (hud != null && hud.SpeedEditorOpen) hud.CloseSpeedEditor();
 
                 // 收起按钮会把那一行藏起来，后面的点击就点不到别的按钮了 —— 立刻展开回去
                 if (hud != null && hud.CommandRowsState != cmdBefore) hud.ResetCommandRows();
