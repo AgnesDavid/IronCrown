@@ -331,27 +331,40 @@ namespace IronCrown.Game
                 () => Mathf.Clamp(GameSettings.MapPreset, 0, Mathf.Max(0, MapPresetNames().Length - 1)),
                 i => GameSettings.MapPreset = i);
 
-            // ---- 中栏下：界面 ----
-            SectionHeader(panel.transform, colB, -118f, w, "界面");
+            // ---- 中栏下：恢复与回放 ----
+            // 2026-12-11 玩家要求："资源/建筑的恢复治疗在玩家侧没有选项"。
+            // 这三行都是**倍率**（关/慢/标准/快），立刻生效，不用重开一局。
+            SectionHeader(panel.transform, colB, -118f, w, "恢复与回放");
             by = -150f;
-
-            // 回放录制开关：关掉就一个字节都不写盘
-            AddRow(panel.transform, "保存回放", colB, by, w, () => OnOff,
-                () => GameSettings.RecordReplays ? 0 : 1,
-                i => GameSettings.RecordReplays = i == 0); by -= step;
 
             // 治疗方式：关 / 免费光环 / 花资源换血。AI 的残血撤退会跟着变。
             AddRow(panel.transform, "治疗方式", colB, by, w, () => GameSettings.HealModeNames,
                 () => Mathf.Clamp(GameSettings.HealMode, 0, 2),
-                i => GameSettings.HealMode = i);
+                i => GameSettings.HealMode = i); by -= step;
 
-            // ---- 右栏：按键（12 行单列，高度正好和左边两栏配平）----
+            // 资源再生：采空的矿点长回来的快慢（倍率，乘在参数面板的"资源再生/秒"上）
+            AddRow(panel.transform, "资源再生", colB, by, w, () => GameSettings.RecoveryModeNames,
+                () => Mathf.Clamp(GameSettings.RegenMode, 0, GameSettings.RecoveryScales.Length - 1),
+                i => GameSettings.RegenMode = i); by -= step;
+
+            // 建筑自修：己方已完工的建筑慢慢回血（塌掉的不会复活）
+            AddRow(panel.transform, "建筑自修", colB, by, w, () => GameSettings.RecoveryModeNames,
+                () => Mathf.Clamp(GameSettings.RepairMode, 0, GameSettings.RecoveryScales.Length - 1),
+                i => GameSettings.RepairMode = i); by -= step;
+
+            // 回放录制开关：关掉就一个字节都不写盘
+            AddRow(panel.transform, "保存回放", colB, by, w, () => OnOff,
+                () => GameSettings.RecordReplays ? 0 : 1,
+                i => GameSettings.RecordReplays = i == 0);
+
+            // ---- 右栏：按键（13 行单列，高度正好和左边两栏配平）----
             var actions = KeyBindings.AllActions();
             int keyIndex = 0;
             foreach (GameAction act in actions)
             {
                 var a = act;
-                float ky = 198f - keyIndex * 44f;
+                // 步长 44 → 42：加了"镜头左转/右转"两行，不压紧会顶到下面的分隔线
+                float ky = 198f - keyIndex * 42f;
                 keyIndex++;
 
                 var btn = MakeButton(panel.transform, KeyBindings.LabelOf(a) + "     -",
@@ -603,8 +616,10 @@ namespace IronCrown.Game
             if (_labels != null) _labels.SetMode((LabelMode)GameSettings.LabelMode);
             if (_onSpeedChanged != null) _onSpeedChanged(GameSettings.Speed);
 
-            // 治疗方式直接写进 Sim 的参数层：改完下一 tick 就生效，不用重开一局
+            // 恢复三项直接写进 Sim 的参数层：改完下一 tick 就生效，不用重开一局
             SimTuning.HealMode = Mathf.Clamp(GameSettings.HealMode, 0, 2);
+            SimTuning.NodeRegenScale = GameSettings.RegenScale;
+            SimTuning.RepairScale = GameSettings.RepairScale;
 
             // 画面风格：重建单位/建筑的网格批次（BattleBootstrap 自己判断有没有真的变）
             if (OnRenderStyleChanged != null) OnRenderStyleChanged();

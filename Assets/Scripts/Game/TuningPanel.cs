@@ -112,8 +112,16 @@ namespace IronCrown.Game
         private readonly TextMeshProUGUI[] _valueTexts = new TextMeshProUGUI[Tunables.Count];
         private readonly TMP_InputField[] _valueInputs = new TMP_InputField[Tunables.Count];
 
+        /// <summary>游戏速度那一行的控件。它不进 Tunables（那是 Sim 的参数），所以单独存三件。</summary>
+        private TextMeshProUGUI _speedText;
+        private TMP_InputField _speedInput;
+        private Image _speedBox;
+
         /// <summary>点「应用并重开」时回调，由 BattleBootstrap 注入。</summary>
         public Action OnApplyRestart;
+
+        /// <summary>倍速改了（立刻生效，不用重开）：由 BattleBootstrap 接到 SetSpeed。</summary>
+        public Action<float> OnSpeedChanged;
 
         public bool IsOpen { get { return _open; } }
 
@@ -326,21 +334,19 @@ namespace IronCrown.Game
             }
         }
 
-        private static readonly Image[] _speedImgs = new Image[3];
-        private static readonly TextMeshProUGUI[] _speedInks = new TextMeshProUGUI[3];
-
         /// <summary>
-        /// 游戏速度三档：写 <see cref="GameSettings.SpeedIndex"/>，和顶栏那个"×1"是同一个值。
-        /// 它不属于 SimTuning（那是模拟参数），所以不进 Tunables 表，单独画一行按钮。
+        /// 游戏速度：**和别的参数长得一模一样的一行**（标题 + − / 输入框 / +，也能直接打字）。
+        /// 2026-12-11 玩家要求"可以像其它参数一样自己输入" —— 原来的三档按钮换成了步进器；
+        /// 它不属于 SimTuning（那是模拟参数），所以不进 Tunables 表，单独画一行、单独绑行为。
         /// </summary>
         private static void BuildSpeedBlock(Transform parent, Font font)
         {
-            // 单行：左边标题、右边三档按钮。**不要小标题那一行** ——
+            // 单行：左边标题、右边步进器。**不要小标题那一行** ——
             // 多一层 Head 会把窗体顶到 921px，超过自检允许的 900。
             var row = MakeNode(parent, "SpeedRow");
             var rh = row.AddComponent<HorizontalLayoutGroup>();
-            rh.padding = new RectOffset(14, 14, 0, 0);
-            rh.spacing = 8f;
+            rh.padding = new RectOffset(14, 10, 0, 0);
+            rh.spacing = 6f;
             rh.childAlignment = TextAnchor.MiddleLeft;
             rh.childControlWidth = true;
             rh.childControlHeight = true;
@@ -354,56 +360,95 @@ namespace IronCrown.Game
             barImg.raycastTarget = false;
             Size(bar, 3f, 13f);
 
-            var titleText = MakeText(row.transform, "Title", "游戏速度", 14, FontStyles.Bold, SectionInk,
+            var titleText = MakeText(row.transform, "Title", "游戏速度", 16, FontStyles.Normal, Ink,
                 TextAnchor.MiddleLeft, font);
             var tle = titleText.gameObject.AddComponent<LayoutElement>();
-            tle.minWidth = 110f;
-            tle.preferredWidth = 110f;
+            tle.flexibleWidth = 1f;
+            tle.minWidth = 90f;
 
-            for (int i = 0; i < GameSettings.SpeedValues.Length && i < _speedImgs.Length; i++)
-            {
-                int idx = i;
-                var b = MakeNode(row.transform, "Speed" + idx);
-                var img = b.AddComponent<Image>();
-                img.sprite = HudUI.RoundedSprite;
-                img.type = Image.Type.Sliced;
-                img.raycastTarget = true;
+            // 范围提示：和别的行不一样 —— 它们的最小/最大值靠 ± 试出来，速度只有一个数，
+            // 写清楚"能填多大"比让玩家撞墙好。
+            var hint = MakeText(row.transform, "Range", "0.25 – 4.00", 13, FontStyles.Normal, Muted,
+                TextAnchor.MiddleRight, font);
+            var hle = hint.gameObject.AddComponent<LayoutElement>();
+            hle.minWidth = 84f;
+            hle.preferredWidth = 84f;
 
-                var btn = b.AddComponent<Button>();
-                btn.targetGraphic = img;
-                btn.onClick.AddListener(() =>
-                {
-                    GameSettings.SpeedIndex = idx;
-                    RefreshSpeedBlock();
-                });
+            Size(MakeButton(row.transform, "Minus", "−", StepBg, Ink, 18, font), StepW, StepH);
 
-                var ink = MakeText(b.transform, "T",
-                    GameSettings.SpeedValues[idx].ToString("0.##") + "×",
-                    15, FontStyles.Bold, ValueInk, TextAnchor.MiddleCenter, font);
-                var le = ink.gameObject.AddComponent<LayoutElement>();
-                le.flexibleWidth = 1f;
+            // 数值框：外框（Image）+ 里面的文字（TMP + 运行时挂 InputField），和别的行走同一条路
+            var boxGo = MakeNode(row.transform, "ValueBox");
+            var box = boxGo.AddComponent<Image>();
+            box.sprite = HudUI.RoundedSprite;
+            box.type = Image.Type.Sliced;
+            box.color = ValueBg;
+            box.raycastTarget = true;
+            Size(boxGo, ValueW, StepH);
 
-                var ble = b.AddComponent<LayoutElement>();
-                ble.minWidth = 90f;
-                ble.flexibleWidth = 1f;
+            var value = MakeText(boxGo.transform, "Value", "1.00", 16, FontStyles.Bold, ValueInk,
+                TextAnchor.MiddleRight, font);
+            Stretch(value.rectTransform);
+            value.rectTransform.offsetMin = new Vector2(7f, 0f);
+            value.rectTransform.offsetMax = new Vector2(-7f, 0f);
 
-                _speedImgs[idx] = img;
-                _speedInks[idx] = ink;
-            }
+            // 单位单独放，别塞进输入框：它是"倍的符号"，不是可编辑内容
+            var unit = MakeText(row.transform, "Unit", "×", 16, FontStyles.Bold, Muted,
+                TextAnchor.MiddleCenter, font);
+            var ule = unit.gameObject.AddComponent<LayoutElement>();
+            ule.minWidth = 16f;
+            ule.preferredWidth = 16f;
 
-            RefreshSpeedBlock();
+            Size(MakeButton(row.transform, "Plus", "+", StepBg, Ink, 18, font), StepW, StepH);
+
+            LiftLabel(FindDeep(row.transform, "Minus"), 3f);
+            LiftLabel(FindDeep(row.transform, "Plus"), 3f);
         }
 
-        private static void RefreshSpeedBlock()
+        /// <summary>把数值框里显示的字同步成当前倍速（改过的值同样变黄，和别的行一致）。</summary>
+        private void RefreshSpeed()
         {
-            int cur = Mathf.Clamp(GameSettings.SpeedIndex, 0, GameSettings.SpeedValues.Length - 1);
-            for (int i = 0; i < _speedImgs.Length; i++)
+            if (_speedText == null) return;
+
+            string text = GameSettings.Speed.ToString("0.00");
+            if (_speedInput != null)
             {
-                if (_speedImgs[i] == null) continue;
-                bool on = i == cur;
-                _speedImgs[i].color = on ? Accent : StepBg;
-                if (_speedInks[i] != null) _speedInks[i].color = on ? new Color(0.97f, 0.94f, 0.86f) : ValueInk;
+                if (!_speedInput.isFocused && _speedInput.text != text) _speedInput.text = text;
             }
+            else if (_speedText.text != text)
+            {
+                _speedText.text = text;
+            }
+
+            bool dirty = Mathf.Abs(GameSettings.Speed - 1f) > 0.001f;
+            _speedText.color = dirty ? ValueDirty : ValueInk;
+        }
+
+        private void StepSpeed(int direction)
+        {
+            GameSettings.SetSpeed(GameSettings.Speed + GameSettings.SpeedStep * direction);
+            ApplySpeed();
+        }
+
+        /// <summary>速度是**立刻生效**的（不用重开一局），所以每次改完都要通知外面。</summary>
+        private void ApplySpeed()
+        {
+            if (OnSpeedChanged != null) OnSpeedChanged(GameSettings.Speed);
+            RefreshSpeed();
+        }
+
+        /// <summary>输入框提交：解析不了就还原显示，解析得了就夹到范围里并立刻生效。</summary>
+        private void CommitSpeed(string s)
+        {
+            float v;
+            if (!float.TryParse(s, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out v))
+            {
+                RefreshSpeed();
+                return;
+            }
+
+            GameSettings.SetSpeed(v);
+            ApplySpeed();
         }
 
         private static void BuildSection(Transform parent, string title, int[] ids, Font font)
@@ -556,36 +601,73 @@ namespace IronCrown.Game
                 if (value != null)
                 {
                     var text = value.GetComponent<TextMeshProUGUI>();
-                    if (text != null) text.raycastTarget = true;
-
-                    var input = value.gameObject.GetComponent<TMP_InputField>();
-                    if (input == null) input = value.gameObject.AddComponent<TMP_InputField>();
-                    input.textViewport = value.GetComponent<RectTransform>();
-                    input.textComponent = text;
-                    input.fontAsset = UiFont.Asset;
-                    input.pointSize = 16;
-                    input.lineType = TMP_InputField.LineType.SingleLine;
-                    input.characterLimit = 8;
-                    // 只让输入数字/小数点：非法字符根本敲不进去，比"提交后再还原"体验好
-                    input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
-                    input.caretWidth = 2;
-                    input.customCaretColor = true;
-                    input.caretColor = new Color(0.45f, 0.26f, 0.06f);
-                    input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
-
-                    // 聚焦时数值框亮起来：这是"现在可以打字"的唯一直观提示
                     var box = value.parent != null ? value.parent.GetComponent<Image>() : null;
-                    input.onSelect.AddListener(_ => { if (box != null) box.color = ValueFocusBg; });
-                    input.onDeselect.AddListener(_ => { if (box != null) box.color = ValueBg; });
-
-                    input.onEndEdit.AddListener(s => CommitTyped(id, s));
-                    _valueInputs[id] = input;
-                    input.text = Tunables.Format(id);   // TMP_InputField 加进来会把文本清空，立刻填回去
+                    var input = MakeNumberInput(text, box);
+                    if (input != null)
+                    {
+                        input.onEndEdit.AddListener(s => CommitTyped(id, s));
+                        _valueInputs[id] = input;
+                        input.text = Tunables.Format(id);   // TMP_InputField 加进来会把文本清空，立刻填回去
+                    }
                 }
 
                 WireButton(Find(row, "Minus"), () => Step(id, -1));
                 WireButton(Find(row, "Plus"), () => Step(id, +1));
             }
+
+            // 游戏速度那一行：交互和其它参数**完全一样**，只是写的是 GameSettings 而不是 SimTuning。
+            var speedRow = FindDeep(_root.transform, "SpeedRow");
+            if (speedRow != null)
+            {
+                var value = FindDeep(speedRow, "Value");
+                _speedText = value != null ? value.GetComponent<TextMeshProUGUI>() : null;
+                _speedBox = value != null && value.parent != null ? value.parent.GetComponent<Image>() : null;
+
+                _speedInput = MakeNumberInput(_speedText, _speedBox);
+                if (_speedInput != null)
+                {
+                    _speedInput.onEndEdit.AddListener(CommitSpeed);
+                    _speedInput.text = GameSettings.Speed.ToString("0.00");
+                }
+
+                WireButton(Find(speedRow, "Minus"), () => StepSpeed(-1));
+                WireButton(Find(speedRow, "Plus"), () => StepSpeed(+1));
+                RefreshSpeed();
+            }
+        }
+
+        /// <summary>
+        /// 把一个数值文本变成"能打字的输入框"。所有参数行和游戏速度行走的都是这一段，
+        /// 体验才会一致：只收数字/小数点、聚焦时框变亮、回车或失焦提交。
+        /// </summary>
+        private static TMP_InputField MakeNumberInput(TextMeshProUGUI text, Image box)
+        {
+            if (text == null) return null;
+            text.raycastTarget = true;
+
+            var input = text.gameObject.GetComponent<TMP_InputField>();
+            if (input == null) input = text.gameObject.AddComponent<TMP_InputField>();
+            input.textViewport = text.rectTransform;
+            input.textComponent = text;
+            input.fontAsset = UiFont.Asset;
+            input.pointSize = 16;
+            input.lineType = TMP_InputField.LineType.SingleLine;
+            input.characterLimit = 8;
+            // 只让输入数字/小数点：非法字符根本敲不进去，比"提交后再还原"体验好
+            input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
+            input.caretWidth = 2;
+            input.customCaretColor = true;
+            input.caretColor = new Color(0.45f, 0.26f, 0.06f);
+            input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
+
+            // 聚焦时数值框亮起来：这是"现在可以打字"的唯一直观提示
+            if (box != null)
+            {
+                input.onSelect.AddListener(_ => box.color = ValueFocusBg);
+                input.onDeselect.AddListener(_ => box.color = ValueBg);
+            }
+
+            return input;
         }
 
         /// <summary>输入框提交：解析不了就还原显示，解析得了就夹到范围内并立刻生效。</summary>
@@ -647,6 +729,7 @@ namespace IronCrown.Game
         private void RefreshAll()
         {
             for (int i = 0; i < _valueTexts.Length; i++) RefreshOne(i);
+            RefreshSpeed();
         }
 
         private void RefreshOne(int id)

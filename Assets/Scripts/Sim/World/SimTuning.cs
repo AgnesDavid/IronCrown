@@ -74,6 +74,20 @@ namespace IronCrown.Sim
         /// <summary>治疗半径（米）。三种模式共用。</summary>
         public static float CastleHealRadius = 9f;
 
+        // ---- 恢复（2026-12-11 玩家要求：「资源/建筑的恢复在玩家侧没有选项」）----
+        // 设置面板里各给三档（关/慢/标准/快），这里存的是**倍率**，
+        // 基准值仍然是 NodeRegen / BuildingRepairRate —— 参数面板里改基准值不会被设置覆盖。
+
+        /// <summary>资源再生倍率（0 / 0.5 / 1 / 2），乘在 <see cref="NodeRegen"/> 上。</summary>
+        public static float NodeRegenScale = 1f;
+
+        /// <summary>建筑自修倍率（0 / 0.5 / 1 / 2），乘在 <see cref="BuildingRepairRate"/> 上。
+        /// 默认 0（关）：开着自修时整局回归里出现过 2272 秒的僵持，攻城白打。</summary>
+        public static float RepairScale = 0f;
+
+        /// <summary>建筑自修的基准速度（HP/秒）。只修己方**已完工**的建筑，塌了的不会复活。</summary>
+        public static float BuildingRepairRate = 1.5f;
+
         // ---- 采集 ----
         /// <summary>农民一趟能背多少。</summary>
         public static float CarryCapacity = 20f;
@@ -136,6 +150,9 @@ namespace IronCrown.Sim
             CastleHealRadius = 9f;
             HealMode = 1;
             HealCostScale = 1f;
+            NodeRegenScale = 1f;
+            RepairScale = 0f;
+            BuildingRepairRate = 1.5f;
 
             CarryCapacity = 20f;
             GatherRate[0] = 0.65f;

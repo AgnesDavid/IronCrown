@@ -57,7 +57,9 @@ namespace IronCrown.Game
 
             var go = new GameObject("Fog");
             go.transform.SetParent(transform, false);
-            go.transform.position = new Vector3(0f, 0.35f, 0f);
+            // 迷雾平面要高于地形起伏（山抬到 0.55，见 BattleBootstrap.TerrainHeight），
+            // 否则山会从迷雾里"戳出来"——未探索的山峰能看见，等于免费侦察。
+            go.transform.position = new Vector3(0f, 0.9f, 0f);
             go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
             go.transform.localScale = new Vector3(size, size, 1f);
             _quad = go.transform;

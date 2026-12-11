@@ -97,10 +97,11 @@ namespace IronCrown.Sim
         public const float LeashRange = 14f;
 
         /// <summary>
-        /// 资源点再生速度（每秒，每个点）。默认 0.35，可在参数面板里改。
+        /// 资源点再生速度（每秒，每个点）。默认 0.35，可在参数面板里改；
+        /// 设置面板的「资源再生」是**倍率**（0/0.5/1/2），乘在这个基准值上。
         /// 攒到 20 才算"复活"、才能重新被采（见 World.RegenNodes）。
         /// </summary>
-        public static float NodeRegenPerSecond { get { return SimTuning.NodeRegen; } }
+        public static float NodeRegenPerSecond { get { return SimTuning.NodeRegen * SimTuning.NodeRegenScale; } }
 
         /// <summary>
         /// 一座建筑最多能排多少个训练单。原来是写死的 4，现在默认 8 且可在参数面板里改。

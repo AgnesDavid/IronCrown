@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using IronCrown.Sim;
 using UnityEngine;
 using UnityEngine.UI;
@@ -172,31 +173,80 @@ namespace IronCrown.Game
             StartCoroutine(StartupRoutine());
         }
 
+        /// <summary>
+        /// 启动流程**分帧**跑：占位画面先出去，然后一段一段地建，每段之间 yield 一帧，
+        /// 并把"正在做什么"写到占位画面上。
+        ///
+        /// 为什么（2026-12-11 第三次启动优化）：原来 BuildWorld 一口气 1183 ms，
+        /// 占位画面虽然挡住了黑屏，但整帧被卡死 —— "载入中…" 一动不动，玩家以为卡死了；
+        /// 日志里也只有一个总数，看不出该优化哪一块。拆开之后进度文字会走，
+        /// 每一段的花费单独打出来，再优化就有数可依。
+        /// </summary>
         private System.Collections.IEnumerator StartupRoutine()
         {
-            // 等一帧：让占位画面先出去，再开始建世界
-            yield return null;
+            yield return null;   // 让占位画面先 present 出去
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            long t0 = sw.ElapsedMilliseconds;
+            long mark = sw.ElapsedMilliseconds;
 
+            // 0. 设置与参数先读盘：后面每一步都按玩家上次选的值来，省掉"先按默认建一遍、再重建"
+            SetStartupStatus("读取设置", 0.05f);
+            GameSettings.Load();
+            CustomMaps.ImportLegacy();   // 老版本的单文件地图搬进 1 号槽位，别让玩家的图丢了
+            Tunables.Load();             // 参数面板的值也是"下一局生效"，所以必须在造世界之前
+            yield return null;
+
+            SetStartupStatus("放置相机与灯光", 0.10f);
             SetupCameraAndLight();
-            long t1 = sw.ElapsedMilliseconds;
-            BuildWorld();
-            long t2 = sw.ElapsedMilliseconds;
+            long tCam = sw.ElapsedMilliseconds;
+            yield return null;
+
+            SetStartupStatus("生成地图", 0.25f);
+            BuildWorldCore();
+            long tWorld = sw.ElapsedMilliseconds;
+            yield return null;
+
+            SetStartupStatus("准备模型与地形", 0.45f);
             BuildAssets();
-            long t3 = sw.ElapsedMilliseconds;
             BuildTerrainMesh();
-            long t4 = sw.ElapsedMilliseconds;
+            long tArt = sw.ElapsedMilliseconds;
+            yield return null;
+
+            SetStartupStatus("构建界面", 0.70f);
+            BuildHudSystems();
+            long tHud = sw.ElapsedMilliseconds;
+            yield return null;
+
+            SetStartupStatus("初始化系统", 0.85f);
+            BuildGameSystems();
+            long tSys = sw.ElapsedMilliseconds;
+            yield return null;
+
+            SetStartupStatus("准备菜单", 0.97f);
+            BuildMenus();
+            long tMenu = sw.ElapsedMilliseconds;
 
             DestroyStartupPlaceholder();
+            _startupDone = true;
 
-            Debug.Log(string.Format("[启动] 相机 {0} ms，世界 {1} ms，批次材质 {2} ms，地形 {3} ms，合计 {4} ms（地图 {5}）",
-                t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0,
+            Debug.Log(string.Format(
+                "[启动] 相机 {0} ms，世界 {1} ms，模型地形 {2} ms，界面 {3} ms，系统 {4} ms，菜单 {5} ms，合计 {6} ms（地图 {7}）",
+                tCam - mark, tWorld - tCam, tArt - tWorld, tHud - tArt, tSys - tHud, tMenu - tSys,
+                tMenu - mark,
                 _world != null ? _world.Map.Size + "×" + _world.Map.Size : "无"));
 
             yield return null;
             MaybeStartShotCapture();
+        }
+
+        /// <summary>启动期间 Update 一律不跑：世界建了一半时渲染/推进都会读到空批次。</summary>
+        private bool _startupDone;
+
+        /// <summary>更新占位画面上的进度文字（占了 5 个字段，比"一直显示载入中"好判断）。</summary>
+        private void SetStartupStatus(string what, float percent)
+        {
+            if (_startupText == null) return;
+            _startupText.text = string.Format("载入中…  {0}  {1}%", what, Mathf.RoundToInt(percent * 100f));
         }
 
         /// <summary>启动占位：纯色底 + 一行字，几十毫秒就能建好，专门用来吃掉落黑的那一帧。</summary>
@@ -234,6 +284,7 @@ namespace IronCrown.Game
             t.color = new Color(0.85f, 0.78f, 0.60f);
             t.text = "载入中…";
             t.raycastTarget = false;
+            _startupText = t;
 
             _startupPlaceholder = go;
         }
@@ -278,6 +329,9 @@ namespace IronCrown.Game
         private string _shotPath;
         /// <summary>启动占位画面（见 BuildStartupPlaceholder）。</summary>
         private GameObject _startupPlaceholder;
+
+        /// <summary>占位画面上那行"载入中… x%"，分帧启动时逐段更新。</summary>
+        private TMPro.TextMeshProUGUI _startupText;
         private int _diagFrames;
 
         private void LogRenderDiagnostics()
@@ -403,7 +457,11 @@ namespace IronCrown.Game
             Application.targetFrameRate = 120;
         }
 
-        private void BuildWorld()
+        /// <summary>
+        /// 第 1 段：造世界 + 框选 + 地面覆盖层。必须先跑 —— 后面每一段都要 <c>_world</c>。
+        /// 分段的原因见 <see cref="StartupRoutine"/>。
+        /// </summary>
+        private void BuildWorldCore()
         {
             _world = World.CreateDefault(mapSize);
             _world.Ais.Add(new SimpleAi(Team.Enemy));
@@ -416,7 +474,11 @@ namespace IronCrown.Game
             _overlay = GetComponent<WorldOverlay>();
             if (_overlay == null) _overlay = gameObject.AddComponent<WorldOverlay>();
             _overlay.Init(_cam);
+        }
 
+        /// <summary>第 2 段：HUD 画布（最贵的一段：几百个 UI 物体）+ 下拉弹层 + 头顶血条。</summary>
+        private void BuildHudSystems()
+        {
             _hud = GetComponent<HudUI>();
             if (_hud == null) _hud = gameObject.AddComponent<HudUI>();
             _hud.Init(_world, _selection, TrainUnit, BeginPlace, Restart, UpgradeUnit, UpgradeSelectedBuilding);
@@ -441,7 +503,11 @@ namespace IronCrown.Game
             _labels.Init(_hud.CanvasRoot, _cam, _hud.Font);
             _labels.SetSelection(_selection);
             _labels.Bind(_world);
+        }
 
+        /// <summary>第 3 段：跟世界绑定的系统（小地图 / 迷雾 / 音效 / 音乐 / 粒子 / 箭矢 / 警报）。</summary>
+        private void BuildGameSystems()
+        {
             _minimap = GetComponent<Minimap>();
             if (_minimap == null) _minimap = gameObject.AddComponent<Minimap>();
             _minimap.Init(_world, _rig, _selection, (RectTransform)_hud.CanvasRoot, new Vector2(-20f, 26f), 210f);
@@ -475,7 +541,11 @@ namespace IronCrown.Game
             _alert = GetComponent<AlertSystem>();
             if (_alert == null) _alert = gameObject.AddComponent<AlertSystem>();
             _alert.Init(_world, _rig, _sfx, _hud.CanvasRoot, _hud.Font);
+        }
 
+        /// <summary>第 4 段：各种面板（启动页 / 设置 / 参数 / 结算 / 回放 / 教程 / 编辑器）。</summary>
+        private void BuildMenus()
+        {
             // 启动页放最后：它会盖住上面所有 UI，点"开始"之后才真正开始推进模拟
             _splash = GetComponent<SplashScreen>();
             if (_splash == null) _splash = gameObject.AddComponent<SplashScreen>();
@@ -516,9 +586,7 @@ namespace IronCrown.Game
                 if (_hud != null) _hud.FlashMessage("教程完成 —— 拆掉对方主城就赢");
             };
 
-            // 设置面板：先读盘，再把设置应用到引擎
-            GameSettings.Load();
-            CustomMaps.ImportLegacy();   // 老版本的单文件地图搬进 1 号槽位，别让玩家的图丢了
+            // 设置面板：值在 StartupRoutine 开头已经读过盘了（见那里），这里只按读到的值装配并应用。
             _settings = GetComponent<SettingsPanel>();
             if (_settings == null) _settings = gameObject.AddComponent<SettingsPanel>();
             _settings.Init(_hud.Font, _labels, _minimap, SetSpeed);
@@ -533,7 +601,7 @@ namespace IronCrown.Game
             _end.OnWatchReplay = PlayReplay;
             _hud.OnOpenSettings = OpenSettings;
 
-            // 地图编辑器现在有两个入口（启动页 / 设置面板），不用非记住 E 键
+            // 地图编辑器现在有两个入口（启动页 / 设置面板），不用非记住 F9
             _settings.OnOpenEditor = () =>
             {
                 _settings.SetOpen(false);
@@ -546,14 +614,16 @@ namespace IronCrown.Game
             _settings.ApplyAll();
 
             // 自定义参数面板：玩家自己填数字（起始资源、载重、采集速率、兵种血量…）
-            Tunables.Load();
+            // 参数值同样在 StartupRoutine 开头就 Load 过了（造世界之前），这里只建界面
             _tuning = GetComponent<TuningPanel>();
             if (_tuning == null) _tuning = gameObject.AddComponent<TuningPanel>();
             _tuning.Build(_hud.CanvasRoot, _hud.Font);
             _tuning.OnApplyRestart = Restart;
+            // 参数面板里的游戏速度是立刻生效的（不用重开一局）
+            _tuning.OnSpeedChanged = SetSpeed;
             _settings.OnOpenTuning = OpenTuning;
 
-            // 地图编辑器：E 键进出，编辑时自动暂停。打开/关闭/试玩/读盘的行为全部注入进来 ——
+            // 地图编辑器：F9 进出，编辑时自动暂停。打开/关闭/试玩/读盘的行为全部注入进来 ——
             // 编辑器自己不负责恢复 HUD / 迷雾 / 回主菜单（以前各管一半，关掉之后就是一片黑）
             _editor = GetComponent<MapEditor>();
             if (_editor == null) _editor = gameObject.AddComponent<MapEditor>();
@@ -928,6 +998,8 @@ namespace IronCrown.Game
         private void Update()
         {
             if (_world == null) return;
+            // 启动分帧还没跑完：读世界/批次会读到 null（见 StartupRoutine）
+            if (!_startupDone) return;
 
             UpdateMusicMood();
 
@@ -949,7 +1021,9 @@ namespace IronCrown.Game
             // 否则这一行会把编辑器里刚关掉的迷雾又打开（表现就是"编辑器一片黑"）。
             if (_fog != null) _fog.SetVisible(!(_editor != null && _editor.IsOpen) && GameSettings.Fog);
 
-            if (!_waitingForStart && !modal && Input.GetKeyDown(KeyCode.E))
+            // 地图编辑器：F9（原来用 E，2026-12-11 把 Q/E 让给"镜头左右转"了；
+// 编辑器还有启动页和设置面板两个入口，不靠这个快捷键也能进）
+            if (!_waitingForStart && !modal && Input.GetKeyDown(KeyCode.F9))
             {
                 ToggleMapEditor();
             }
@@ -1317,16 +1391,21 @@ namespace IronCrown.Game
                     float tiltZ = (((h >> 8) & 0xFF) / 255f - 0.5f) * 0.10f;
                     Vector3 n = new Vector3(tiltX, 1f, tiltZ).normalized;
 
-                    int baseIndex = verts.Count;
-                    verts.Add(new Vector3(x0, 0f, z0));
-                    verts.Add(new Vector3(x0, 0f, z1));
-                    verts.Add(new Vector3(x1, 0f, z1));
-                    verts.Add(new Vector3(x1, 0f, z0));
-                    for (int k = 0; k < 4; k++) { normals.Add(n); uvs.Add(Vector2.zero); }
-
                     IronCrown.Sim.Terrain t = map.GetTerrain(x, y);
                     int ti = (int)t;
                     if (ti < 0 || ti > 5) ti = 0;
+
+                    // 地形起伏（2026-12-11）：山和树林抬起来、水面略微下沉。
+                    // 以前整张图是一块平板，只有颜色差别 —— 俯视角下"山"看起来就是一块灰地板。
+                    // 抬起来之后，山脊/河岸有了厚度，配合侧面的暗色就有了体积感。
+                    float y0 = TerrainHeight(t);
+
+                    int baseIndex = verts.Count;
+                    verts.Add(new Vector3(x0, y0, z0));
+                    verts.Add(new Vector3(x0, y0, z1));
+                    verts.Add(new Vector3(x1, y0, z1));
+                    verts.Add(new Vector3(x1, y0, z0));
+                    for (int k = 0; k < 4; k++) { normals.Add(n); uvs.Add(Vector2.zero); }
 
                     // 色阶按 2×2 格成块（不是逐格随机）：逐格随机会像噪点，成块才像草地/土地的深浅斑
                     int tone = (int)((Hash(x >> 1, y >> 1) >> 16) & 0xFF) % Tones;
@@ -1337,6 +1416,10 @@ namespace IronCrown.Game
                     list.Add(baseIndex);
                     list.Add(baseIndex + 2);
                     list.Add(baseIndex + 3);
+
+                    // 侧面：只有比邻居高才画（矮的一侧是别人的顶面，画了反而叠出双层）。
+                    // 侧面放进**同一种地形的最暗色阶**，不用额外材质，draw call 不变。
+                    AddTerrainSides(map, tris, Tones, verts, normals, uvs, ti, x, y, x0, x1, z0, z1, y0);
                 }
             }
 
@@ -1382,6 +1465,76 @@ namespace IronCrown.Game
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterials = materials;
             _terrainGo = go;
+        }
+
+        /// <summary>
+        /// 每种地形抬多高。只有"看着像有体积"的才抬：山最高，树林次之，水面压下去一点。
+        /// 草地/土路仍然是 0 —— 单位、建筑、资源点全都按 y=0 摆，动它们就是全工程连锁改动。
+        /// </summary>
+        private static float TerrainHeight(IronCrown.Sim.Terrain t)
+        {
+            switch (t)
+            {
+                case IronCrown.Sim.Terrain.Mountain: return 0.55f;
+                case IronCrown.Sim.Terrain.Forest: return 0.10f;
+                case IronCrown.Sim.Terrain.Water: return -0.12f;
+                case IronCrown.Sim.Terrain.Marsh: return -0.04f;
+                default: return 0f;
+            }
+        }
+
+        /// <summary>
+        /// 给一格地形补侧面墙：邻居比自己矮才补，否则会叠出双层面。
+        /// 侧面用**同一种地形的最暗色阶**，所以 submesh 数量不变、draw call 不增加。
+        ///
+        /// 绕序按 cross(b-a, c-a) 推出来的（朝向必须朝外，否则会被背面剔除，看起来像山壁缺了一块）。
+        /// </summary>
+        private static void AddTerrainSides(GridMap map, List<int>[] tris, int tones,
+                                            List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs,
+                                            int ti, int x, int y, float x0, float x1, float z0, float z1, float top)
+        {
+            int size = map.Size;
+            var list = tris[ti * tones];
+
+            for (int side = 0; side < 4; side++)
+            {
+                int nx = x + (side == 0 ? -1 : side == 1 ? 1 : 0);
+                int ny = y + (side == 2 ? -1 : side == 3 ? 1 : 0);
+
+                float bottom;
+                if (nx < 0 || ny < 0 || nx >= size || ny >= size)
+                {
+                    bottom = top - 0.25f;      // 地图边缘：补一圈矮墙，别让最外圈看起来是悬空的
+                }
+                else
+                {
+                    bottom = TerrainHeight(map.GetTerrain(nx, ny));
+                    if (bottom >= top - 0.001f) continue;
+                }
+
+                Vector3 a, b, nrm;
+                switch (side)
+                {
+                    case 0:  a = new Vector3(x0, top, z1); b = new Vector3(x0, top, z0); nrm = Vector3.left; break;
+                    case 1:  a = new Vector3(x1, top, z0); b = new Vector3(x1, top, z1); nrm = Vector3.right; break;
+                    case 2:  a = new Vector3(x0, top, z0); b = new Vector3(x1, top, z0); nrm = Vector3.back; break;
+                    default: a = new Vector3(x1, top, z1); b = new Vector3(x0, top, z1); nrm = Vector3.forward; break;
+                }
+
+                int i0 = verts.Count;
+                verts.Add(a);
+                verts.Add(b);
+                verts.Add(new Vector3(a.x, bottom, a.z));
+                verts.Add(new Vector3(b.x, bottom, b.z));
+                for (int k = 0; k < 4; k++) { normals.Add(nrm); uvs.Add(Vector2.zero); }
+
+                list.Add(i0);
+                list.Add(i0 + 1);
+                list.Add(i0 + 2);
+                list.Add(i0 + 2);
+                list.Add(i0 + 1);
+                list.Add(i0 + 3);
+            }
         }
 
         /// <summary>地形被编辑器改过之后重建网格（先销毁旧的，避免叠一层）。</summary>
@@ -1508,7 +1661,7 @@ namespace IronCrown.Game
             if (_selection != null) _selection.SelectMilitaryOnScreen();
         }
 
-        /// <summary>开关地图编辑器（E 键或底部「地图编辑」按钮）。打开时模拟自动暂停（ModalOpen）。</summary>
+        /// <summary>开关地图编辑器（F9 或底部「地图编辑」按钮）。打开时模拟自动暂停（ModalOpen）。</summary>
         private void ToggleMapEditor()
         {
             if (_editor == null) return;
@@ -1736,8 +1889,11 @@ namespace IronCrown.Game
 
         private void SetSpeed(float speed)
         {
-            _speed = speed;
-            if (_hud != null) _hud.SetSpeed(speed);
+            // 倍速现在是**一个可以自己填的数**（参数面板里那行），所以这里既改运行时、也写回设置，
+            // 否则"参数面板填了 1.75、顶栏还显示 ×1、下一局又回到 ×1"。
+            _speed = Mathf.Clamp(speed, GameSettings.SpeedMin, GameSettings.SpeedMax);
+            GameSettings.SetSpeed(_speed);
+            if (_hud != null) _hud.SetSpeed(_speed);
             _pauseManual = false;
             if (_hud != null) _hud.SetPaused(Paused);
         }
@@ -1805,6 +1961,9 @@ namespace IronCrown.Game
 
             LoadWorld(w);
             FocusOnPlayerCastle();   // 开局镜头对准自己的主城，不用玩家自己拖
+
+            // 上一局存下的倍速（参数面板里可以填任意值）在这一局接着用
+            SetSpeed(GameSettings.Speed);
         }
 
         // ---------------- 回放 ----------------
@@ -1942,8 +2101,10 @@ namespace IronCrown.Game
                 Persona = GameSettings.AiPersona,
             };
 
-            // 治疗方式：跟着设置走（参数面板「恢复默认」会把 Sim 的默认值写回来，这里再对齐一次）
+            // 恢复三项：跟着设置走（参数面板「恢复默认」会把 Sim 的默认值写回来，这里再对齐一次）
             SimTuning.HealMode = Mathf.Clamp(GameSettings.HealMode, 0, 2);
+            SimTuning.NodeRegenScale = GameSettings.RegenScale;
+            SimTuning.RepairScale = GameSettings.RepairScale;
 
             var w = setup.Build();
             if (w == null) return null;

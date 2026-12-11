@@ -93,7 +93,9 @@ namespace IronCrown.Game
                 case BuildingType.Castle:
                     Ring(list, n, 0f, "wall", "wall-window-round");     // 一层
                     Ring(list, n, 1f, "wall", "wall-doorway-square");   // 二层，正面开大门洞
+                    // 四角砌实心方楼（1×1×1 的角块），两层都砌，看起来才像"角楼"
                     Corners(list, n, 0f);
+                    Corners(list, n, 1f);
                     RoofFlat(list, n, 2f);
                     // 中央主楼：1×1 小塔 + 尖顶
                     Ring(list, 1, 2f, "wall", "wall");
@@ -101,10 +103,10 @@ namespace IronCrown.Game
                     break;
 
                 case BuildingType.Barracks:
+                    // 两层墙 + 平屋顶，中间是空的（别再用角块把 2×2 填成实心方块：
+                    // 那样墙全被埋进方块里，白算一遍）
                     Ring(list, n, 0f, "wall", "wall-doorway-square");
                     Ring(list, n, 1f, "wall", "wall-window-round");
-                    Corners(list, n, 0f);
-                    Corners(list, n, 1f);
                     RoofFlat(list, n, 2f);
                     Add(list, "banner-red", new Vector3(half - 0.5f, 2f, -half + 0.5f), 0f);
                     break;
@@ -112,7 +114,9 @@ namespace IronCrown.Game
                 case BuildingType.House:
                     Ring(list, n, 0f, "wall", "wall-doorway-square");
                     Add(list, "roof-gable", new Vector3(0f, 1f, 0f), 0f);
-                    Add(list, "chimney", new Vector3(0.22f, 1.35f, 0.2f), 0f);
+                    // 烟囱要压矮一半：零件本身是 1 米高，原样放上去会从屋脊上窜出 0.78 米，
+                    // 归一化时还会把整栋房子"压扁"（屋顶占比变大，实测俯视图整块都是屋顶）
+                    AddScaled(list, "chimney", new Vector3(0.22f, 1.0f, 0.2f), 0f, 0.6f);
                     break;
 
                 case BuildingType.Warehouse:
@@ -129,11 +133,11 @@ namespace IronCrown.Game
 
                 case BuildingType.Farm:
                     // 农田（2026-12-11 玩家要求）：不盖房子，铺木板当地垄 + 一圈木栅栏。
-                    // 农场渲染高度是 0.5，栅栏 0.38 → 归一化后正好是一圈矮栅栏。
+                    // 农场渲染高度是 0.5，栅栏压到 0.42 → 归一化后正好是一圈矮栅栏。
                     for (int i = 0; i < n; i++)
                         for (int k = 0; k < n; k++)
                             Add(list, "planks", new Vector3(-half + 0.5f + i, 0.02f, -half + 0.5f + k), 0f);
-                    RingHalf(list, n, "fence");
+                    RingFence(list, n, "fence");
                     break;
 
                 default:   // 城墙：一个实心方块最像"墙段"
@@ -145,7 +149,17 @@ namespace IronCrown.Game
             return Combine(type, list);
         }
 
-        /// <summary>四面墙：每面沿长度方向铺 n 段，正面（+Z）用 front 零件（一般是门洞）。</summary>
+        /// <summary>
+        /// 四面墙：每面沿长度方向铺 n 段，正面（+Z）用 front 零件（一般是门洞）。
+        ///
+        /// **零件的约定是"原点在格子中心、墙贴在这一格的某一侧边上"**（实测 wall 的顶点在
+        /// 局部 x∈[-0.5,-0.4]，fence 在 x∈[-0.5,-0.42]）。所以：把墙摆到 +Z 边 = 绕 Y 转 +90°，
+        /// +X 边 = 转 180°，-Z 边 = -90°，-X 边 = 0°。
+        ///
+        /// 2026-12-11 修正：以前四个面的朝向全反了 180°，1×1 的房子恰好没错（那一格既是
+        /// "最外格"也是"唯一格"），但 2×2 以上的墙会落到正中间 —— 农场栅栏那个"十字架"
+        /// 就是同一个错误，玩家截图里看得一清二楚。
+        /// </summary>
         private static void Ring(List<CombineInstance> list, int n, float y, string side, string front)
         {
             float half = n * 0.5f;
@@ -154,33 +168,46 @@ namespace IronCrown.Game
             for (int i = 0; i < n; i++)
             {
                 float t = -half + 0.5f + i;
-
-                // +Z 面：yaw -90 让墙的外侧朝 +Z；其中 i==0 那段换成门洞
-                Add(list, i == 0 && front != side ? front : side, new Vector3(t, y, off), -90f);
-                // -Z 面：yaw +90
-                Add(list, side, new Vector3(t, y, -off), 90f);
+                Add(list, side, new Vector3(t, y, off), 90f);     // +Z 边
+                Add(list, side, new Vector3(t, y, -off), -90f);   // -Z 边
             }
+
+            // 正面（+Z）换门洞：只换一段，不然整面墙都是门
+            if (front != side && n > 0)
+                Add(list, front, new Vector3(-half + 0.5f, y, off), 90f);
 
             for (int i = 0; i < n; i++)
             {
                 float t = -half + 0.5f + i;
-                Add(list, side, new Vector3(off, y, t), 0f);
-                Add(list, side, new Vector3(-off, y, t), 180f);
+                Add(list, side, new Vector3(off, y, t), 180f);    // +X 边
+                Add(list, side, new Vector3(-off, y, t), 0f);     // -X 边
             }
         }
 
-        /// <summary>只有半高墙（农场用）：四周一圈，不开门。</summary>
-        private static void RingHalf(List<CombineInstance> list, int n, string part)
+        /// <summary>
+        /// 农场四周的矮栅栏。和 <see cref="Ring"/> 的区别只有"压矮"这一条，方向和落位用同一套规则
+        /// （零件的原点在格子中心、栏杆贴在格子外侧边）。实测 fence 是 0.08 × 0.38 × 1.00（长轴 Z），
+        /// 所以 +Z 边转 90°、+X 边转 180°。
+        ///
+        /// 2026-12-11 修正：以前照"墙贴 footprint 内侧"的写法，2×2 的田里栅栏正好落在两条中线上，
+        /// 玩家看到的是一个十字架；而且没压高度，栏杆比整块田还高。
+        /// </summary>
+        private static void RingFence(List<CombineInstance> list, int n, string part)
         {
+            var mesh = Part(part);
+            if (mesh == null) return;
+
             float half = n * 0.5f;
             float off = half - 0.5f;
+            float yScale = 0.42f / Mathf.Max(0.0001f, mesh.bounds.size.y);
+
             for (int i = 0; i < n; i++)
             {
                 float t = -half + 0.5f + i;
-                Add(list, part, new Vector3(t, 0f, off), -90f);
-                Add(list, part, new Vector3(t, 0f, -off), 90f);
-                Add(list, part, new Vector3(off, 0f, t), 0f);
-                Add(list, part, new Vector3(-off, 0f, t), 180f);
+                AddScaled(list, part, new Vector3(off, 0f, t), 180f, yScale);    // +X 边
+                AddScaled(list, part, new Vector3(-off, 0f, t), 0f, yScale);     // -X 边
+                AddScaled(list, part, new Vector3(t, 0f, off), 90f, yScale);     // +Z 边
+                AddScaled(list, part, new Vector3(t, 0f, -off), -90f, yScale);   // -Z 边
             }
         }
 
@@ -214,6 +241,18 @@ namespace IronCrown.Game
             {
                 mesh = mesh,
                 transform = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f), Vector3.one),
+            });
+        }
+
+        /// <summary>同上，但可以只压 Y（栅栏要矮一点）。只绕 Y 旋转时，局部 Y 仍是世界高度。</summary>
+        private static void AddScaled(List<CombineInstance> list, string part, Vector3 pos, float yaw, float yScale)
+        {
+            var mesh = Part(part);
+            if (mesh == null) return;
+            list.Add(new CombineInstance
+            {
+                mesh = mesh,
+                transform = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f), new Vector3(1f, yScale, 1f)),
             });
         }
 

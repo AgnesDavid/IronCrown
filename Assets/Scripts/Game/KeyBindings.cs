@@ -11,6 +11,10 @@ namespace IronCrown.Game
         PanRight,
         PanUp,
         PanDown,
+        /// <summary>镜头左转 45°（2026-12-11 加的可调视角）。</summary>
+        RotateLeft,
+        /// <summary>镜头右转 45°。</summary>
+        RotateRight,
         Pause,
         SelectArmy,
         SelectOnScreen,
@@ -39,6 +43,9 @@ namespace IronCrown.Game
                 { GameAction.PanRight, KeyCode.D },
                 { GameAction.PanUp, KeyCode.W },
                 { GameAction.PanDown, KeyCode.S },
+                // 旋转和 W/A/S/D 同一个手区：Q/E 是 RTS 里最通用的"转镜头"键位
+                { GameAction.RotateLeft, KeyCode.Q },
+                { GameAction.RotateRight, KeyCode.E },
                 { GameAction.Pause, KeyCode.P },
                 { GameAction.SelectArmy, KeyCode.R },
                 { GameAction.SelectOnScreen, KeyCode.T },
@@ -57,6 +64,8 @@ namespace IronCrown.Game
                 { GameAction.PanRight, "镜头右移" },
                 { GameAction.PanUp, "镜头上移" },
                 { GameAction.PanDown, "镜头下移" },
+                { GameAction.RotateLeft, "镜头左转" },
+                { GameAction.RotateRight, "镜头右转" },
                 { GameAction.Pause, "暂停 / 继续" },
                 { GameAction.SelectArmy, "选中全军" },
                 { GameAction.SelectOnScreen, "选中屏幕内" },

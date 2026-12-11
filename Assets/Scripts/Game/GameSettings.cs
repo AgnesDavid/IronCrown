@@ -14,6 +14,7 @@ namespace IronCrown.Game
         private const string KMinimap = "IronCrown.Settings.Minimap";
         private const string KLabels = "IronCrown.Settings.Labels";
         private const string KSpeed = "IronCrown.Settings.SpeedIndex";
+        private const string KSpeedValue = "IronCrown.Settings.SpeedValue";
         private const string KFullscreen = "IronCrown.Settings.Fullscreen";
         private const string KMapSize = "IronCrown.Settings.MapSize";
         private const string KResIndex = "IronCrown.Settings.ResourceIndex";
@@ -25,6 +26,8 @@ namespace IronCrown.Game
         private const string KAiPersona = "IronCrown.Settings.AiPersona";
         private const string KRecord = "IronCrown.Settings.RecordReplays";
         private const string KHealMode = "IronCrown.Settings.HealMode";
+        private const string KRegenMode = "IronCrown.Settings.RegenMode";
+        private const string KRepairMode = "IronCrown.Settings.RepairMode";
         private const string KStyle = "IronCrown.Settings.RenderStyle";
         private const string KBuildStyle = "IronCrown.Settings.BuildStyle";
         private const string KMusicMode = "IronCrown.Settings.MusicMode";
@@ -38,8 +41,19 @@ namespace IronCrown.Game
         public static bool Minimap = true;
         /// <summary>0=全部 1=仅受伤/选中 2=关闭。</summary>
         public static int LabelMode = 0;
-        /// <summary>默认倍速档位：0=×0.5 1=×1 2=×2。</summary>
+        /// <summary>
+        /// 倍速档位下标（只用于顶栏那个 ×N 下拉的"当前是哪一档"）。
+        /// 真正的数值是 <see cref="SpeedValue"/> —— 2026-12-11 玩家要求"速度能像别的参数一样自己填"，
+        /// 三档按钮就装不下了，所以存一个浮点值，档位只是"它恰好等于某个常用值"。
+        /// </summary>
         public static int SpeedIndex = 1;
+
+        /// <summary>倍速的真实数值。范围见 <see cref="SpeedMin"/>/<see cref="SpeedMax"/>。</summary>
+        public static float SpeedValue = 1f;
+        public const float SpeedMin = 0.25f;
+        public const float SpeedMax = 4f;
+        public const float SpeedStep = 0.25f;
+
         /// <summary>全屏（打包后默认全屏，按 F11 切换）。</summary>
         public static bool Fullscreen = true;
 
@@ -91,6 +105,34 @@ namespace IronCrown.Game
         public static int HealMode = 1;
 
         public static readonly string[] HealModeNames = { "关闭", "主城光环", "花资源" };
+
+        /// <summary>
+        /// 资源再生档位：0 关 / 1 慢 / 2 标准 / 3 快。
+        /// 它是**倍率**，乘在「自定义参数」里的"资源再生/秒"上 —— 两边都改也不会互相覆盖。
+        /// </summary>
+        public static int RegenMode = 2;
+
+        /// <summary>
+        /// 建筑自修档位：0 关 / 1 慢 / 2 标准 / 3 快。只修己方已完工的建筑，塌了的不复活。
+        ///
+        /// 默认**关**：整局回归里开着自修时 3v3 出现过 2272 秒的僵持（同一天另外两次是 634 / 1271 秒），
+        /// 攻下来的伤害又被修回去，是玩家最讨厌的"推不动"。功能留着，按需打开。
+        /// </summary>
+        public static int RepairMode = 0;
+
+        /// <summary>两档"恢复"共用一套倍率与名字。改完立刻生效（不用重开一局）。</summary>
+        public static readonly float[] RecoveryScales = { 0f, 0.5f, 1f, 2f };
+        public static readonly string[] RecoveryModeNames = { "关", "慢", "标准", "快" };
+
+        public static float RegenScale
+        {
+            get { return RecoveryScales[Mathf.Clamp(RegenMode, 0, RecoveryScales.Length - 1)]; }
+        }
+
+        public static float RepairScale
+        {
+            get { return RecoveryScales[Mathf.Clamp(RepairMode, 0, RecoveryScales.Length - 1)]; }
+        }
 
         /// <summary>
         /// 画面风格：0 = 极简（每个兵一个几何体，和以前一样）/ 1 = 精细（多部件剪影）。
@@ -168,9 +210,40 @@ namespace IronCrown.Game
         }        public static float ResourceScale { get { return ResourceScales[Mathf.Clamp(ResourceIndex, 0, ResourceScales.Length - 1)]; } }
         public static float AiScale { get { return AiIncomeScale[Mathf.Clamp(AiDifficulty, 0, AiIncomeScale.Length - 1)]; } }
 
-        public static readonly float[] SpeedValues = { 0.5f, 1f, 2f };
+        /// <summary>顶栏下拉里的常用档位（点一下就跳到这些值，但仍然可以自己填任意值）。</summary>
+        public static readonly float[] SpeedValues = { 0.5f, 1f, 2f, 4f };
 
-        public static float Speed { get { return SpeedValues[Mathf.Clamp(SpeedIndex, 0, SpeedValues.Length - 1)]; } }
+        /// <summary>当前倍速。写进来会自动夹到 [SpeedMin, SpeedMax] 并同步档位下标。</summary>
+        public static float Speed
+        {
+            get { return Mathf.Clamp(SpeedValue, SpeedMin, SpeedMax); }
+            set { SetSpeed(value); }
+        }
+
+        /// <summary>
+        /// 设定倍速：夹范围 → 同步档位下标 → 写 PlayerPrefs（只写这一个键，不整份 Save）。
+        /// 顶栏按钮、参数面板输入框、快捷键都走这里，免得"存了一个值、显示另一个值"。
+        /// </summary>
+        public static void SetSpeed(float value)
+        {
+            SpeedValue = Mathf.Clamp(value, SpeedMin, SpeedMax);
+            SpeedIndex = NearestSpeedIndex(SpeedValue);
+            PlayerPrefs.SetFloat(KSpeedValue, SpeedValue);
+            PlayerPrefs.SetInt(KSpeed, SpeedIndex);
+        }
+
+        /// <summary>这个值恰好等于第几档？都不是就返回最接近的那一档（只影响下拉里的小勾）。</summary>
+        public static int NearestSpeedIndex(float value)
+        {
+            int best = 0;
+            float bestGap = float.MaxValue;
+            for (int i = 0; i < SpeedValues.Length; i++)
+            {
+                float gap = Mathf.Abs(SpeedValues[i] - value);
+                if (gap < bestGap) { bestGap = gap; best = i; }
+            }
+            return best;
+        }
 
         public static void Load()
         {
@@ -179,6 +252,9 @@ namespace IronCrown.Game
             Minimap = PlayerPrefs.GetInt(KMinimap, 1) == 1;
             LabelMode = PlayerPrefs.GetInt(KLabels, 0);
             SpeedIndex = PlayerPrefs.GetInt(KSpeed, 1);
+            // 老版本只存了档位下标：没有浮点键时按档位回推，玩家的"默认 ×1"不会丢
+            SpeedValue = PlayerPrefs.GetFloat(KSpeedValue,
+                SpeedValues[Mathf.Clamp(SpeedIndex, 0, SpeedValues.Length - 1)]);
             Fullscreen = PlayerPrefs.GetInt(KFullscreen, 1) == 1;
             MapSize = PlayerPrefs.GetInt(KMapSize, 1);
             ResourceIndex = PlayerPrefs.GetInt(KResIndex, 1);
@@ -190,6 +266,8 @@ namespace IronCrown.Game
             AiPersona = PlayerPrefs.GetInt(KAiPersona, 0);
             RecordReplays = PlayerPrefs.GetInt(KRecord, 1) == 1;
             HealMode = PlayerPrefs.GetInt(KHealMode, 1);
+            RegenMode = PlayerPrefs.GetInt(KRegenMode, 2);
+            RepairMode = PlayerPrefs.GetInt(KRepairMode, 0);
             RenderStyle = PlayerPrefs.GetInt(KStyle, 1);
             BuildStyle = PlayerPrefs.GetInt(KBuildStyle, 0);
             MusicMode = PlayerPrefs.GetInt(KMusicMode, 0);
@@ -204,6 +282,7 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KMinimap, Minimap ? 1 : 0);
             PlayerPrefs.SetInt(KLabels, LabelMode);
             PlayerPrefs.SetInt(KSpeed, SpeedIndex);
+            PlayerPrefs.SetFloat(KSpeedValue, SpeedValue);
             PlayerPrefs.SetInt(KFullscreen, Fullscreen ? 1 : 0);
             PlayerPrefs.SetInt(KMapSize, MapSize);
             PlayerPrefs.SetInt(KResIndex, ResourceIndex);
@@ -215,6 +294,8 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KAiPersona, AiPersona);
             PlayerPrefs.SetInt(KRecord, RecordReplays ? 1 : 0);
             PlayerPrefs.SetInt(KHealMode, HealMode);
+            PlayerPrefs.SetInt(KRegenMode, RegenMode);
+            PlayerPrefs.SetInt(KRepairMode, RepairMode);
             PlayerPrefs.SetInt(KStyle, RenderStyle);
             PlayerPrefs.SetInt(KBuildStyle, BuildStyle);
             PlayerPrefs.SetInt(KMusicMode, MusicMode);
@@ -230,6 +311,7 @@ namespace IronCrown.Game
             Minimap = true;
             LabelMode = 0;
             SpeedIndex = 1;
+            SpeedValue = 1f;
             Fullscreen = true;
             MapSize = 1;
             ResourceIndex = 1;
@@ -241,6 +323,8 @@ namespace IronCrown.Game
             AiPersona = 0;
             RecordReplays = true;
             HealMode = 1;
+            RegenMode = 2;
+            RepairMode = 0;
             RenderStyle = 1;
             WindowSizeIndex = 1;
             UiScaleIndex = 1;

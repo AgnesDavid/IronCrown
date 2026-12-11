@@ -472,7 +472,7 @@ namespace IronCrown.Game
             _infoText.richText = true;
 
             _hintText = MakeText(_root,
-                "左键框选 · 右键 移动/攻击/采集 · G 全军进攻 · R 全军 · T 屏幕内 · L 文字 · F3 AI 情报 · P 暂停 · 数字 编队 · 滚轮缩放",
+                "左键框选 · 右键 移动/攻击/采集 · G 全军进攻 · R 全军 · T 屏幕内 · L 文字 · F3 AI 情报 · P 暂停 · 数字 编队 · 滚轮缩放到光标 · Q/E 转视角 · Home 回正 · F9 地图编辑",
                 15, TextAnchor.LowerLeft,
                 new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(26f, 14f), new Vector2(1500f, 26f));
             _hintText.color = new Color(0.62f, 0.68f, 0.76f, 0.75f);

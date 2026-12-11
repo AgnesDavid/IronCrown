@@ -23,7 +23,7 @@ namespace IronCrown.Game
         public const string RootName = "AiPanel";
 
         private const float PanelW = 520f;
-        private const float PanelH = 334f;
+        private const float PanelH = 362f;
         private const float Pad = 16f;
 
         private static readonly Color PanelBg = new Color(0.055f, 0.070f, 0.095f, 0.94f);
@@ -41,6 +41,8 @@ namespace IronCrown.Game
 
         private Image _armyFill;
         private TextMeshProUGUI _armyText;
+        private TextMeshProUGUI _armyHint;
+        private TextMeshProUGUI _summaryText;
         private TextMeshProUGUI _peasantText, _planText;
 
         private readonly TextMeshProUGUI[] _resValue = new TextMeshProUGUI[4];
@@ -149,55 +151,65 @@ namespace IronCrown.Game
 
             MakeRule(go.transform, -44f);
 
-            // ---- 2. 兵力行：进度条 + 农民/计划 ----
-            MakeLabel(go.transform, font, "军队", 12, FontStyles.Normal, Dim, Pad, -52f, 40f, 18f);
-            MakeBar(go.transform, Pad + 44f, -53f, 214f, 11f, out _armyFill,
+            // ---- 结论先行：一句话回答"它现在想干什么" ----
+            // 2026-12-11 玩家反馈"看不清楚"：原来是 15 行小字，得自己拼出结论。
+            // 现在最上面给一句人话（进攻中 / 攒兵 / 集结待命），细节仍然留在下面。
+            _summaryText = MakeLabel(go.transform, font, "", 14, FontStyles.Bold, Ink,
+                Pad, -50f, PanelW - Pad * 2f, 20f);
+
+            // ---- 2. 兵力行：进度条 + 农民/出兵比例 ----
+            MakeLabel(go.transform, font, "军队", 12, FontStyles.Normal, Dim, Pad, -76f, 40f, 18f);
+            MakeBar(go.transform, Pad + 44f, -77f, 214f, 11f, out _armyFill,
                 new Color(0.55f, 0.78f, 0.98f, 0.95f));
-            _armyText = MakeLabel(go.transform, font, "0 / 0", 13, FontStyles.Bold, Ink,
-                Pad + 266f, -52f, 100f, 18f);
+            _armyText = MakeLabel(go.transform, font, "0 / 0", 15, FontStyles.Bold, Ink,
+                Pad + 266f, -75f, 100f, 20f);
+
+            // 差几个才能推：把"12 / 14"翻译成玩家真正关心的那句话
+            _armyHint = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+                Pad + 366f, -76f, 122f, 18f, TextAnchor.MiddleRight);
 
             _peasantText = MakeLabel(go.transform, font, "农民 0", 12, FontStyles.Normal, Dim,
-                Pad, -72f, 120f, 18f);
+                Pad, -98f, 120f, 18f);
             _planText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad + 130f, -72f, 330f, 18f);
+                Pad + 130f, -98f, 330f, 18f);
 
-            MakeRule(go.transform, -94f);
+            MakeRule(go.transform, -120f);
 
             // ---- 3. 经济：四项分栏 + 收入 ----
             float colW = 110f;
             for (int i = 0; i < 4; i++)
             {
                 float x = Pad + i * colW;
-                var head = MakeLabel(go.transform, font, ResName[i], 12, FontStyles.Normal, Ink, x, -102f, 26f, 16f);
+                var head = MakeLabel(go.transform, font, ResName[i], 12, FontStyles.Normal, Ink, x, -128f, 26f, 16f);
                 head.color = HexColor(ResHex[i]);
                 _resValue[i] = MakeLabel(go.transform, font, "0", 18, FontStyles.Bold, Ink,
-                    x + 22f, -99f, 84f, 24f);
+                    x + 22f, -125f, 84f, 24f);
                 _resIncome[i] = MakeLabel(go.transform, font, "", 11, FontStyles.Normal, Dim,
-                    x + 22f, -122f, 84f, 16f);
+                    x + 22f, -148f, 84f, 16f);
             }
 
-            MakeRule(go.transform, -146f);
+            MakeRule(go.transform, -172f);
 
             // ---- 4. 建筑 / 军队 / 升级 / 性格 / 决策 / 动向 ----
             // 12 号字（原来是 11）：玩家反馈"看着费劲"。行距也跟着放宽 2px。
             _buildingText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad, -152f, PanelW - Pad * 2f, 18f);
+                Pad, -178f, PanelW - Pad * 2f, 18f);
 
             _armyCompText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad, -172f, PanelW - Pad * 2f, 18f);
+                Pad, -198f, PanelW - Pad * 2f, 18f);
 
             _levelsText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad, -192f, PanelW - Pad * 2f, 18f);
+                Pad, -218f, PanelW - Pad * 2f, 18f);
 
             // 性格：一句话人设 + 具体数字。玩家要"看出这三种到底差在哪"，
             // 只显示"激进/均衡/龟缩"三个字是不够的。
             _mottoText = MakeLabel(go.transform, font, "", 13, FontStyles.Bold, Ink,
-                Pad, -214f, PanelW - Pad * 2f, 19f);
+                Pad, -240f, PanelW - Pad * 2f, 19f);
 
             _stanceDetailText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad, -232f, PanelW - Pad * 2f, 18f);
+                Pad, -258f, PanelW - Pad * 2f, 18f);
 
-            MakeLabel(go.transform, font, "决策", 12, FontStyles.Normal, Dim, Pad, -258f, 40f, 16f);
+            MakeLabel(go.transform, font, "决策", 12, FontStyles.Normal, Dim, Pad, -284f, 40f, 16f);
             for (int i = 0; i < 4; i++)
             {
                 var seg = new GameObject("Dec" + i, typeof(RectTransform), typeof(Image));
@@ -206,7 +218,7 @@ namespace IronCrown.Game
                 srt.anchorMin = new Vector2(0f, 1f);
                 srt.anchorMax = new Vector2(0f, 1f);
                 srt.pivot = new Vector2(0f, 1f);
-                srt.anchoredPosition = new Vector2(Pad + 44f, -257f);
+                srt.anchoredPosition = new Vector2(Pad + 44f, -283f);
                 srt.sizeDelta = new Vector2(0f, 10f);
 
                 var img = seg.GetComponent<Image>();
@@ -217,14 +229,14 @@ namespace IronCrown.Game
                 _decFill[i] = img;
 
                 _decValue[i] = MakeLabel(go.transform, font, "", 11, FontStyles.Normal, Dim,
-                    Pad + 44f + i * 104f, -272f, 100f, 16f);
+                    Pad + 44f + i * 104f, -298f, 100f, 16f);
             }
 
             _trendText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Ink,
-                Pad, -296f, PanelW - Pad * 2f, 19f);
+                Pad, -320f, PanelW - Pad * 2f, 19f);
 
             _scoutText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad, -316f, PanelW - Pad * 2f, 18f);
+                Pad, -340f, PanelW - Pad * 2f, 18f);
 
             go.SetActive(false);
             _root = go;
@@ -284,8 +296,35 @@ namespace IronCrown.Game
                 : new Color(0.55f, 0.78f, 0.98f, 0.95f);
             _armyText.text = s.Army + " / " + s.ArmyTarget;
 
+            // 一句话结论（"现在在干什么"）：进攻 / 攒兵 / 集结待命
+            string summary;
+            Color sumInk;
+            if (s.Pushing || s.AllIn)
+            {
+                summary = (s.AllIn ? "全军压上" : "正在进攻") + "：前线 " + s.Attackers + " 兵";
+                if (s.DistToEnemy >= 0f) summary += "，距你主城 " + Mathf.RoundToInt(s.DistToEnemy) + " m";
+                sumInk = new Color(0.96f, 0.58f, 0.46f);
+            }
+            else if (s.Army < s.ArmyTarget)
+            {
+                summary = "攒兵中：还差 " + (s.ArmyTarget - s.Army) + " 个就能推（" + s.Army + "/" + s.ArmyTarget + "）";
+                sumInk = new Color(0.78f, 0.85f, 0.96f);
+            }
+            else
+            {
+                summary = "已集结完毕，正在等时机";
+                if (s.WaitToPush > 0.5f) summary += "（已等 " + Mathf.RoundToInt(s.WaitToPush) + " 秒）";
+                sumInk = new Color(0.96f, 0.84f, 0.46f);
+            }
+            _summaryText.text = summary;
+            _summaryText.color = sumInk;
+
+            bool enough = s.ArmyTarget > 0 && s.Army >= s.ArmyTarget;
+            _armyHint.text = enough ? "已够" : "还差 " + Mathf.Max(0, s.ArmyTarget - s.Army);
+            _armyHint.color = enough ? new Color(0.55f, 0.90f, 0.60f) : Dim;
+
             _peasantText.text = "农民 " + s.Peasants;
-            _planText.text = "计划 " + s.Plan;
+            _planText.text = "出兵比例 " + s.Plan;
 
             SetRes(0, p.Gold, _world.Income[(int)ai.Team, 0]);
             SetRes(1, p.Wood, _world.Income[(int)ai.Team, 1]);
@@ -317,7 +356,7 @@ namespace IronCrown.Game
             {
                 float frac = t > 0 ? (float)ticks[i] / t : 0f;
                 var rt = _decFill[i].rectTransform;
-                rt.anchoredPosition = new Vector2(Pad + 44f + cursor, -257f);
+                rt.anchoredPosition = new Vector2(Pad + 44f + cursor, -283f);
                 rt.sizeDelta = new Vector2(Mathf.Max(0f, barW * frac - 1f), 10f);
                 cursor += barW * frac;
 
@@ -391,6 +430,8 @@ namespace IronCrown.Game
             _stanceText.text = "无";
             _phaseText.text = "—";
             _diffText.text = "";
+            _summaryText.text = "";
+            _armyHint.text = "";
             _armyFill.fillAmount = 0f;
             _armyText.text = "0 / 0";
             _peasantText.text = "";

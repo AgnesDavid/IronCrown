@@ -176,6 +176,59 @@ namespace IronCrown.EditorTools
             }
         }
 
+        /// <summary>
+        /// 把网格从上往下拍成一张 ASCII 俯视图（只取低于 55% 高度的三角形 —— 屋顶/尖顶不算）。
+        /// 拼配方的错误在数值上只有一个包围盒，看不出"墙跑到中间去了"；
+        /// 农场十字架那次就是缺这一张图（2026-12-11）。
+        /// </summary>
+        private static void DumpTopView(string name, Mesh m)
+        {
+            const int N = 20;
+            var v = m.vertices;
+            var tri = m.triangles;
+            var b = m.bounds;
+            float yMax = b.min.y + b.size.y * 0.55f;
+
+            var sb = new System.Text.StringBuilder();
+            sb.Append("[俯视] ").Append(name).AppendLine();
+            for (int gz = N - 1; gz >= 0; gz--)
+            {
+                sb.Append("       ");
+                for (int gx = 0; gx < N; gx++)
+                {
+                    float x = b.min.x + (gx + 0.5f) * b.size.x / N;
+                    float z = b.min.z + (gz + 0.5f) * b.size.z / N;
+
+                    bool hit = false;
+                    for (int k = 0; k + 2 < tri.Length && !hit; k += 3)
+                    {
+                        Vector3 a = v[tri[k]], c = v[tri[k + 1]], d = v[tri[k + 2]];
+                        if ((a.y + c.y + d.y) / 3f > yMax) continue;
+
+                        // 竖直的面投影到 XZ 会退化成一条线：这种三角形必须跳过，
+                        // 否则"点在三角形内"的判定对任何点都成立（第一版俯视图全黑就是这么来的）
+                        float area = (c.x - a.x) * (d.z - a.z) - (d.x - a.x) * (c.z - a.z);
+                        if (Mathf.Abs(area) < 1e-5f) continue;
+
+                        hit = InTri(x, z, a.x, a.z, c.x, c.z, d.x, d.z);
+                    }
+                    sb.Append(hit ? '#' : '.');
+                }
+                sb.AppendLine();
+            }
+            Debug.Log(sb.ToString());
+        }
+
+        private static bool InTri(float px, float pz, float ax, float az, float bx, float bz, float cx, float cz)
+        {
+            float d1 = (px - bx) * (az - bz) - (ax - bx) * (pz - bz);
+            float d2 = (px - cx) * (bz - cz) - (bx - cx) * (pz - cz);
+            float d3 = (px - ax) * (cz - az) - (cx - ax) * (pz - az);
+            bool neg = d1 < 0f || d2 < 0f || d3 < 0f;
+            bool pos = d1 > 0f || d2 > 0f || d3 > 0f;
+            return !(neg && pos);
+        }
+
         private static void Check(bool ok, string what)
         {
             if (ok)
@@ -298,6 +351,70 @@ namespace IronCrown.EditorTools
                 Check(data[i] != null && data[i].Length == BgmSynth.SampleCount,
                     "真缓存第 " + i + " 条长度 " + (data[i] == null ? -1 : data[i].Length) + " / " + BgmSynth.SampleCount);
             }
+        }
+
+        // ---------------- 4. 零件尺寸探针（改配方前先量一遍） ----------------
+
+        /// <summary>
+        /// 把 Resources/Models/Town 下每个零件的**原始**包围盒、顶点数打出来，
+        /// 外加七种建筑合并后的包围盒。拼配方时"墙段厚度轴是 +X、长度轴是 Z"这种约定
+        /// 只能靠实测确认 —— 农场栅栏穿到田里那次（2026-12-11），就是因为懒了一手没量。
+        ///
+        /// 用法：
+        ///   Tuanjie.exe -batchmode -nographics -projectPath &lt;项目&gt; \
+        ///       -executeMethod IronCrown.EditorTools.StartupCheck.DumpParts -logFile parts.log
+        /// </summary>
+        public static void DumpParts()
+        {
+            var guids = AssetDatabase.FindAssets("t:GameObject", new[] { "Assets/Resources/Models/Town" });
+            Debug.Log("[零件] 共 " + guids.Length + " 个资源");
+            foreach (var g in guids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(g);
+                var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                var mf = go != null ? go.GetComponentInChildren<MeshFilter>() : null;
+                var mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh == null)
+                {
+                    Debug.LogWarning("[零件] 读不到网格：" + path);
+                    continue;
+                }
+
+                var b = mesh.bounds;
+                Debug.Log(string.Format("[零件] {0,-26} 顶点 {1,5}  尺寸 ({2:0.00}, {3:0.00}, {4:0.00})  中心 ({5:0.00}, {6:0.00}, {7:0.00})",
+                    System.IO.Path.GetFileNameWithoutExtension(path), mesh.vertexCount,
+                    b.size.x, b.size.y, b.size.z, b.center.x, b.center.y, b.center.z));
+            }
+
+            for (int i = 0; i < 7; i++)
+            {
+                var type = (BuildingType)i;
+                var m = BuildingModels.Get(type);
+                if (m == null) { Debug.Log("[零件] " + type + " 合并失败"); continue; }
+                var b = m.bounds;
+
+                // 中心区检测：正常建筑是"墙在四周、中间是空的"。
+                // 如果这个数很大，说明墙/栅栏落到了正中间（农场十字架就是这么发现的）。
+                int center = 0, centerLow = 0;
+                var v = m.vertices;
+                var tri = m.triangles;
+                for (int k = 0; k + 2 < tri.Length; k += 3)
+                {
+                    Vector3 c = (v[tri[k]] + v[tri[k + 1]] + v[tri[k + 2]]) / 3f;
+                    if (Mathf.Abs(c.x) > b.size.x * 0.2f || Mathf.Abs(c.z) > b.size.z * 0.2f) continue;
+                    center++;
+                    if (c.y < b.size.y * 0.55f) centerLow++;
+                }
+
+                Debug.Log(string.Format("[零件] 合并 {0,-10} 顶点 {1,5}  尺寸 ({2:0.00}, {3:0.00}, {4:0.00})  中心区三角 {5}/{6}（下半 {7}）",
+                    type, m.vertexCount, b.size.x, b.size.y, b.size.z, center, tri.Length / 3, centerLow));
+
+                // 俯视图：只画"墙"那一段高度（屋顶、尖顶会被排除），
+                // 正常建筑应该是一个边框，而不是一整块或者一条十字。
+                DumpTopView(type.ToString(), m);
+            }
+
+            EditorApplication.Exit(0);
         }
     }
 }

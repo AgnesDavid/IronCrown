@@ -46,7 +46,9 @@ namespace IronCrown.Sim
 
             int n = Math.Max(48, size);
             var data = new MapData(n);
-            int b = n / 4;                       // 基地中心
+            // 主城位置：n/5（不是 n/4）。两个主城的直线距离从 0.71n 拉到 0.85n，
+            // 96 图上约 81 格 ≈ 33 秒 —— 落在竞技 RTS 的"接敌 33~38 秒"区间（2026-12-11 按调研改）。
+            int b = n / 5;                       // 基地中心
             data.AddBase(b, b, 0);               // 蓝方（我方）
             data.AddBase(n - 1 - b, n - 1 - b, 1);   // 红方（AI），180° 对称
 
@@ -67,22 +69,32 @@ namespace IronCrown.Sim
             Clear(data, foe.X, foe.Y, 4);
 
             AddStandardNodes(data, preset, n, b);
+            // 除了"中央金矿"（那张图自己就有中心矿区），其余每张图的中央都补一圈争夺点：
+            // 调研里"中央必须有意义"——没有目标的开阔地带会让对局变成两边各自推线。
+            if (preset != 4) AddContestedNodes(data, n);
             return data;
         }
 
         // ==================== 各张地图 ====================
 
-        /// <summary>峡口：竖直山脊 + 正中一个缺口。</summary>
+        /// <summary>峡口：竖直山脊 + 正中一个主缺口 + 侧面一条远道——两条路线，不是单口互推。</summary>
         private static void BuildChokepoint(MapData d, int n, int b)
         {
             int mid = n / 2;
-            int gap = Math.Max(3, n / 18);          // 缺口半宽
+            // 缺口半宽：96 图上 = 2（宽度 5 格）。调研给的通行隘口是 3~6 格，
+            // 以前是 n/18 = 5（宽 11 格），根本不算隘口，两军就是在这里对着堆兵。
+            int gap = Math.Max(1, n / 48);
             int half = Math.Max(1, n / 64);         // 山脊半厚
+            int flank = n / 6;                      // 侧面远道的位置
+            int flankGap = Math.Max(1, n / 40);
 
-            // 山脊：x 在 mid 附近，y 除去缺口
             for (int y = 0; y < n; y++)
             {
-                if (Math.Abs(y - mid) <= gap) continue;
+                bool mainGap = Math.Abs(y - mid) <= gap;
+                // 侧面远道：y 在两处对称位置，绕远但能过 —— 给"打不下正面"的一方一条路
+                bool sideGap = Math.Abs(y - flank) <= flankGap || Math.Abs(y - (n - 1 - flank)) <= flankGap;
+                if (mainGap || sideGap) continue;
+
                 for (int x = mid - half; x < mid + half; x++)
                     d.Set(x, y, Terrain.Mountain);
             }
@@ -104,7 +116,8 @@ namespace IronCrown.Sim
         {
             int r1 = n / 3, r2 = 2 * n / 3;
             int thick = Math.Max(2, n / 32);
-            int fordW = Math.Max(2, n / 24);
+            // 渡口宽 5（n/40 是半宽）：太宽就不叫渡口了，谁都能过 = 河白挖
+            int fordW = Math.Max(2, n / 40);
             int f1 = n / 4, f2 = 3 * n / 4;
 
             for (int y = -thick; y <= thick; y++)
@@ -200,8 +213,11 @@ namespace IronCrown.Sim
         /// <summary>环形要塞：每个基地被山围住，城门朝向地图中心。</summary>
         private static void BuildRingFortress(MapData d, int n, int b)
         {
-            RingWithGate(d, b, b, Math.Max(6, n / 12), Math.Max(1, n / 64), 45f, 0.55f, Terrain.Mountain);
-            RingWithGate(d, n - 1 - b, n - 1 - b, Math.Max(6, n / 12), Math.Max(1, n / 64), 45f, 0.55f, Terrain.Mountain);
+            // 城门半角 0.30（≈17°）：96 图上半径 8 → 缺口约 5 格。
+            // 以前是 0.55（≈31°，缺口 8.8 格），"城门"比兵营还宽，山墙等于没有。
+            int r = Math.Max(6, n / 12);
+            RingWithGate(d, b, b, r, Math.Max(1, n / 64), 45f, 0.30f, Terrain.Mountain);
+            RingWithGate(d, n - 1 - b, n - 1 - b, r, Math.Max(1, n / 64), 45f, 0.30f, Terrain.Mountain);
 
             // 城外零星林地（对称）
             Disc(d, n / 2, n / 6, Math.Max(2, n / 26), Terrain.Forest);
@@ -210,7 +226,7 @@ namespace IronCrown.Sim
             Disc(d, n - 1 - n / 6, n - 1 - n / 2, Math.Max(2, n / 26), Terrain.Forest);
         }
 
-        /// <summary>开阔平原：几乎没有障碍，资源成环形铺开。</summary>
+        /// <summary>开阔平原：没有天然的墙，靠"中央岩丘 + 几块林地"给远程和骑兵一点地形可用。</summary>
         private static void BuildOpenPlain(MapData d, int n, int b)
         {
             // 只有几块小林地当参照物（对称）
@@ -219,6 +235,14 @@ namespace IronCrown.Sim
             Disc(d, n - 1 - b - 10, n - 1 - b + 6, r, Terrain.Forest);
             Disc(d, b - 6, b + 10, r, Terrain.Forest);
             Disc(d, n - 1 - (b - 6), n - 1 - (b + 10), r, Terrain.Forest);
+
+            // 中央岩丘：原本这张图中间什么都没有，争夺点也就没有掩护。
+            // 现在中间是唯一的地标，绕它走 = 多花时间，绕不过去就只能正面打。
+            Disc(d, n / 2, n / 2, Math.Max(3, n / 20), Terrain.Mountain);
+
+            // 中线两侧各一块林地（180° 对称）：绕行和埋伏的落点
+            Disc(d, n / 2 - n / 6, n / 2 + n / 6, Math.Max(2, n / 22), Terrain.Forest);
+            Disc(d, n - 1 - (n / 2 - n / 6), n - 1 - (n / 2 + n / 6), Math.Max(2, n / 22), Terrain.Forest);
         }
 
         // ==================== 资源点 ====================
@@ -280,6 +304,21 @@ namespace IronCrown.Sim
                     NodePair(d, b - 10, b + 2, ResType.Stone, 700);
                     break;
             }
+        }
+
+        /// <summary>
+        /// 中央争夺点：围绕地图中心摆几对资源，位置在**垂直于两主城连线**的方向上 ——
+        /// 离双方等距，谁先到都不亏，谁想长期占住就得分兵守（调研里"争夺型分矿"的定义）。
+        /// NodePair 自己会做 180° 镜像，所以这里每写一处就等于两侧各一处。
+        /// </summary>
+        private static void AddContestedNodes(MapData d, int n)
+        {
+            int mid = n / 2;
+            int r = Math.Max(3, n / 8);
+
+            NodePair(d, mid - r, mid + r, ResType.Gold, 2600);    // 中心两侧的金
+            NodePair(d, mid - r / 2, mid + r / 2, ResType.Wood, 1800);
+            NodePair(d, mid + r / 2, mid - r / 2, ResType.Stone, 1200);
         }
 
         /// <summary>加一对镜像资源点。落点会自动挪到最近的空地上，保证不会种在山里。</summary>

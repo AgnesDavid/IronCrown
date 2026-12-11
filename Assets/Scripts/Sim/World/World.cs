@@ -1930,6 +1930,7 @@ namespace IronCrown.Sim
             UpdateIncome(dt);
             UpdateUnits(dt);
             HealNearCastles(dt);
+            RepairBuildings(dt);
             UpdateFog(dt);
             _aiPhase = true;
             try
@@ -2012,6 +2013,29 @@ namespace IronCrown.Sim
                     HealFood += food;
                     break;
                 }
+            }
+        }
+
+        /// <summary>
+        /// 建筑自修（2026-12-11 玩家要求"建筑被打残之后就永远残着，能不能修"）。
+        ///
+        /// 规则刻意保守，免得变成"推不掉":
+        ///   * 只修**已完工**的建筑 —— 在建的是进度，不是损伤；
+        ///   * 只回血、不复活：塌掉的建筑不会自己站起来（那要靠重建）；
+        ///   * 按 <see cref="SimTuning.RepairScale"/> 决定快慢，关掉就是 0（默认档位标准 = 1.5 HP/秒，
+        ///     一座 600 血的箭塔从半血修回来要三分多钟，打下来的伤害仍然"留得住"）。
+        /// </summary>
+        private void RepairBuildings(float dt)
+        {
+            float rate = SimTuning.BuildingRepairRate * SimTuning.RepairScale;
+            if (rate <= 0f || dt <= 0f) return;
+
+            float add = rate * dt;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || !b.Complete || b.Hp >= b.MaxHp) continue;
+                b.Hp = Math.Min(b.MaxHp, b.Hp + add);
             }
         }
 

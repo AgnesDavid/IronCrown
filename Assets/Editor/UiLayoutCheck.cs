@@ -563,7 +563,7 @@ namespace IronCrown.EditorTools
                 {
                     "音量", "阴影", "小地图", "血条文字", "全屏", "地图大小", "对战地图",
                     "对局规模", "队友 AI 难度", "起始资源", "敌方 AI 难度", "AI 性格", "战争迷雾", "界面大小",
-                    "保存回放", "治疗方式", "画面风格", "建筑外观", "音乐",
+                    "保存回放", "治疗方式", "资源再生", "建筑自修", "画面风格", "建筑外观", "音乐",
                 };
 
                 var boxes = new List<KeyValuePair<string, Rect>>();
@@ -1791,10 +1791,36 @@ namespace IronCrown.EditorTools
                         problems++;
                         log.AppendLine(tag + " 「游戏速度」行尺寸不对：" + sb.size.ToString("F1"));
                     }
+
+                    // 2026-12-11 玩家要求"速度像别的参数一样能自己填"：这一行必须有输入框，
+                    // 点 − / + 要真的改 GameSettings.Speed（不是只改界面上的字）。
+                    var sv = Find(speedRow, "Value");
+                    var sInput = sv != null ? sv.GetComponent<TMP_InputField>() : null;
+                    if (sInput == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 「游戏速度」没有输入框（应该是和别的行一样的 TMP_InputField）");
+                    }
                     else
                     {
-                        log.AppendLine(tag + " 「游戏速度」行：" + sb.size.x.ToString("0") + "×" + sb.size.y.ToString("0")
-                                       + "，三个档位按钮");
+                        float before = GameSettings.Speed;
+                        Click(FindButton(panel.transform, "SpeedRow", "Plus"));
+                        float plus = GameSettings.Speed;
+                        Click(FindButton(panel.transform, "SpeedRow", "Minus"));
+                        float back = GameSettings.Speed;
+                        GameSettings.SetSpeed(before);
+
+                        if (plus <= before + 0.001f || Mathf.Abs(back - before) > 0.001f)
+                        {
+                            problems++;
+                            log.AppendLine(string.Format("{0} 「游戏速度」步进不对：{1:0.00} → + {2:0.00} → − {3:0.00}",
+                                tag, before, plus, back));
+                        }
+                        else
+                        {
+                            log.AppendLine(string.Format("{0} 「游戏速度」行：{1:0}×{2:0}，可输入（步长 {3:0.00}，{4:0.00} → {5:0.00}）",
+                                tag, sb.size.x, sb.size.y, GameSettings.SpeedStep, before, plus));
+                        }
                     }
                 }
 
