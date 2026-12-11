@@ -486,8 +486,15 @@ namespace IronCrown.Game
             chevImg.raycastTarget = false;
             _chevrons.Add(chevRt);
 
-            var row = new Row { Name = name, Go = go, Label = label, Value = value, Names = names, Get = get, Hint = hint };
+            var row = new Row
+            {
+                Name = name, Go = go, Label = label, Value = value,
+                Names = names, Get = get, Hint = hint, Visible = visible,
+            };
             _rows.Add(row);
+
+            // 条件行当场判一次：面板刚建好、还没调 RefreshAll 的那一瞬间也不该露出来
+            if (visible != null && !visible()) go.SetActive(false);
 
             btn.onClick.AddListener(() =>
             {

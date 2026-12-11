@@ -39,15 +39,18 @@ namespace IronCrown.Game
         /// <summary>Resources 下的路径（不带扩展名）。编辑器生成 Prefab 时会写到这里。</summary>
         public const string PrefabPath = "UI/TuningPanel";
 
-        // ---- 尺寸（画布参考分辨率 1920×1080；内容宽 972 = 470×2 + 32）----
-        private const float WindowW = 1020f;
-        private const float ColumnW = 470f;
-        private const float ColumnGap = 32f;
+        // ---- 尺寸（画布参考分辨率 1920×1080）----
+        // 2026-12-11：改成三栏。参数从 31 项涨到 35 项（补了四个兵种的移速），
+        // 两栏会把窗体顶到 1100+，三栏之后只有 ~700 高，还把"每行的上下限"也塞进去了。
+        private const float WindowW = 1200f;
+        private const float ColumnW = 370f;
+        private const float ColumnGap = 24f;
         private const float RowH = 34f;
         private const float SectionHeadH = 26f;
         private const float SectionGap = 14f;
         private const float PadX = 24f;
-        private const float ValueW = 96f;
+        private const float ValueW = 88f;
+        private const float RangeW = 74f;
         private const float StepW = 34f;
         private const float StepH = 26f;
         private const float FooterH = 56f;
@@ -90,19 +93,22 @@ namespace IronCrown.Game
                     Tunables.IdAiTowerTarget, Tunables.IdAiScoutInterval },
             new[] { Tunables.IdQueueCap, Tunables.IdHpPeasant, Tunables.IdHpSoldier, Tunables.IdHpArcher,
                     Tunables.IdHpSpear, Tunables.IdHpCavalry },
-            new[] { Tunables.IdAtkSoldier, Tunables.IdAtkArcher, Tunables.IdSpeedCavalry, Tunables.IdAtkCavalry },
+            new[] { Tunables.IdAtkSoldier, Tunables.IdAtkArcher, Tunables.IdAtkCavalry },
+            new[] { Tunables.IdSpeedPeasant, Tunables.IdSpeedSoldier, Tunables.IdSpeedArcher,
+                    Tunables.IdSpeedSpear, Tunables.IdSpeedCavalry },
         };
 
         private static readonly string[] GroupNames =
         {
-            "我方开局", "开局农民", "采集与产出", "AI 开局", "AI 策略", "单位体质", "战斗数值",
+            "我方开局", "开局农民", "采集与产出", "AI 开局", "AI 策略", "单位体质", "战斗数值", "单位速度",
         };
 
-        /// <summary>每栏放哪几组。左 15 行 + 4 个标题、右 16 行 + 3 个标题，两栏高度接近。</summary>
+        /// <summary>每栏放哪几组（三栏）。左 12 行 + 3 标题、中 12 行 + 3、右 10 行 + 2，高度接近。</summary>
         private static readonly int[][] ColumnGroups =
         {
-            new[] { 0, 3, 1, 4 },
-            new[] { 2, 5, 6 },
+            new[] { 0, 2, 1 },
+            new[] { 3, 4, 6 },
+            new[] { 5, 7 },
         };
 
         private Font _font;
@@ -278,7 +284,8 @@ namespace IronCrown.Game
             bh.childForceExpandHeight = false;
 
             BuildColumn(body.transform, "Col.左", 0, font);
-            BuildColumn(body.transform, "Col.右", 1, font);
+            BuildColumn(body.transform, "Col.中", 1, font);
+            BuildColumn(body.transform, "Col.右", 2, font);
 
             MakeGap(win.transform, "Gap18", 18f);
 
@@ -514,7 +521,15 @@ namespace IronCrown.Game
                 TextAnchor.MiddleLeft, font);
             var lle = label.gameObject.AddComponent<LayoutElement>();
             lle.flexibleWidth = 1f;
-            lle.minWidth = 90f;
+            lle.minWidth = 70f;
+
+            // 上下限（2026-12-11 玩家要求"像游戏速度一样把上下限标清楚"）：
+            // 11 号淡字，紧贴在名称右边。范围从 Tunables.Min/Max 生成，改数值表这里跟着变。
+            var range = MakeText(row.transform, "Range", RangeText(id), 11, FontStyles.Normal, Muted,
+                TextAnchor.MiddleRight, font);
+            var rle = range.gameObject.AddComponent<LayoutElement>();
+            rle.minWidth = RangeW;
+            rle.preferredWidth = RangeW;
 
             // 步进器：[−] 数值框 [+]，和网上那张"number stepper"的排布一致。
             // 旧版数值是**裸文本**，点进去只有一根光标，玩家根本看不出这里能打字（截图反馈）。
@@ -543,6 +558,17 @@ namespace IronCrown.Game
             // 字形基线偏下：+ / - 在 26 px 高的圆角块里看着往下沉，往上抬 3px 才对中
             LiftLabel(FindDeep(row.transform, "Minus"), 3f);
             LiftLabel(FindDeep(row.transform, "Plus"), 3f);
+        }
+
+        /// <summary>
+        /// "0–500000" 这种范围串。整数不带小数、浮点最多两位 —— 行里只有 74 px，不能太长。
+        /// </summary>
+        private static string RangeText(int id)
+        {
+            bool isInt = Tunables.IsInt[id];
+            string lo = isInt ? Mathf.RoundToInt(Tunables.Min[id]).ToString() : Tunables.Min[id].ToString("0.##");
+            string hi = isInt ? Mathf.RoundToInt(Tunables.Max[id]).ToString() : Tunables.Max[id].ToString("0.##");
+            return lo + "–" + hi;
         }
 
         /// <summary>把按钮里的文字整体上移一点（修正字体基线造成的视觉偏下）。</summary>

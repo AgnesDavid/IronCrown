@@ -1656,10 +1656,12 @@ namespace IronCrown.EditorTools
                     tag, wb.size.x, wb.size.y, wb.min.x, wb.max.x, wb.min.y, wb.max.y,
                     winImg != null ? winImg.color.a : -1f, root.rect.width, root.rect.height));
 
-                if (Mathf.Abs(wb.size.x - 1020f) > 2f)
+                // 2026-12-11：参数面板改成三栏（参数 31 → 35 项），宽度随之 1020 → 1206。
+                // 这里只守"别越界"：太窄会把数值框挤出去，太宽在 1440 屏上贴边。
+                if (wb.size.x < 1000f || wb.size.x > 1300f)
                 {
                     problems++;
-                    log.AppendLine(tag + " 宽度应为 1020，实际 " + wb.size.x.ToString("0"));
+                    log.AppendLine(tag + " 宽度应在 1000~1300 之间，实际 " + wb.size.x.ToString("0"));
                 }
                 if (wb.size.y < 420f || wb.size.y > 900f)
                 {
@@ -2438,6 +2440,10 @@ namespace IronCrown.EditorTools
 
                 float box = t.rectTransform.rect.width;
                 if (box <= 0.5f) continue;
+
+                // 开了自适应的文字（资源数字：上限一直显示之后会长到 14 个字）不会溢出，
+                // TMP 会自己缩字号 —— 这里跳过，否则每次都要按最大字号算一遍 preferredWidth。
+                if (t.enableAutoSizing) continue;
 
                 float need = t.preferredWidth;
                 if (need > box + 2f && need - box > worst)

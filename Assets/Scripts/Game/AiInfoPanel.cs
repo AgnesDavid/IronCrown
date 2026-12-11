@@ -64,10 +64,12 @@ namespace IronCrown.Game
         // ---- 多对手（2v2/3v3）：贴一排名次按钮，点谁看谁 ----
         // 以前只显示"找到的第一个敌方 AI"，3v3 里另外两个对手完全看不到（玩家实测）。
         private readonly System.Collections.Generic.List<SimpleAi> _foes =
-            new System.Collections.Generic.List<SimpleAi>(3);
+            new System.Collections.Generic.List<SimpleAi>(6);
+        /// <summary>和 _foes 一一对应：这一位是不是我方队友（2v2/3v3 里也会列出来）。</summary>
+        private readonly System.Collections.Generic.List<bool> _foeAlly = new System.Collections.Generic.List<bool>(6);
         private int _foeIndex;
-        private readonly Image[] _foeChip = new Image[3];
-        private readonly TextMeshProUGUI[] _foeChipText = new TextMeshProUGUI[3];
+        private readonly Image[] _foeChip = new Image[6];
+        private readonly TextMeshProUGUI[] _foeChipText = new TextMeshProUGUI[6];
         private TextMeshProUGUI _f3Hint;
 
         // 颜色板：资源和顶部资源栏保持一致，减少学习成本
@@ -112,10 +114,10 @@ namespace IronCrown.Game
                 new Color(0.28f, 0.38f, 0.34f, 0.85f));
 
             // AI 等级：难度名 + 这一局的收入倍率（收入倍率是难度真正生效的地方）
-            _diffText = MakeLabel(go.transform, font, "", 11, FontStyles.Normal, Dim,
+            _diffText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
                 Pad + 230f, -14f, 160f, 18f);
 
-            _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 11, FontStyles.Normal, Dim,
+            _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 12, FontStyles.Normal, Dim,
                 PanelW - Pad - 70f, -14f, 70f, 18f, TextAnchor.MiddleRight);
 
             // 对手切换：只在多 AI 的局里出现（1v1 时三个 chip 全部隐藏）
@@ -128,7 +130,7 @@ namespace IronCrown.Game
                 crt.anchorMin = new Vector2(0f, 1f);
                 crt.anchorMax = new Vector2(0f, 1f);
                 crt.pivot = new Vector2(0f, 1f);
-                crt.anchoredPosition = new Vector2(PanelW - Pad - 96f + i * 32f, -11f);
+                crt.anchoredPosition = new Vector2(PanelW - Pad - 6 * 31f + i * 31f, -11f);
                 crt.sizeDelta = new Vector2(28f, 22f);
 
                 var img = chipGo.GetComponent<Image>();
@@ -158,19 +160,19 @@ namespace IronCrown.Game
                 Pad, -50f, PanelW - Pad * 2f, 20f);
 
             // ---- 2. 兵力行：进度条 + 农民/出兵比例 ----
-            MakeLabel(go.transform, font, "军队", 12, FontStyles.Normal, Dim, Pad, -76f, 40f, 18f);
+            MakeLabel(go.transform, font, "军队", 13, FontStyles.Normal, Dim, Pad, -76f, 40f, 18f);
             MakeBar(go.transform, Pad + 44f, -77f, 214f, 11f, out _armyFill,
                 new Color(0.55f, 0.78f, 0.98f, 0.95f));
             _armyText = MakeLabel(go.transform, font, "0 / 0", 15, FontStyles.Bold, Ink,
                 Pad + 266f, -75f, 100f, 20f);
 
             // 差几个才能推：把"12 / 14"翻译成玩家真正关心的那句话
-            _armyHint = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+            _armyHint = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
                 Pad + 366f, -76f, 122f, 18f, TextAnchor.MiddleRight);
 
-            _peasantText = MakeLabel(go.transform, font, "农民 0", 12, FontStyles.Normal, Dim,
+            _peasantText = MakeLabel(go.transform, font, "农民 0", 13, FontStyles.Normal, Dim,
                 Pad, -98f, 120f, 18f);
-            _planText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+            _planText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
                 Pad + 130f, -98f, 330f, 18f);
 
             MakeRule(go.transform, -120f);
@@ -184,7 +186,7 @@ namespace IronCrown.Game
                 head.color = HexColor(ResHex[i]);
                 _resValue[i] = MakeLabel(go.transform, font, "0", 18, FontStyles.Bold, Ink,
                     x + 22f, -125f, 84f, 24f);
-                _resIncome[i] = MakeLabel(go.transform, font, "", 11, FontStyles.Normal, Dim,
+                _resIncome[i] = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
                     x + 22f, -148f, 84f, 16f);
             }
 
@@ -192,13 +194,13 @@ namespace IronCrown.Game
 
             // ---- 4. 建筑 / 军队 / 升级 / 性格 / 决策 / 动向 ----
             // 12 号字（原来是 11）：玩家反馈"看着费劲"。行距也跟着放宽 2px。
-            _buildingText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+            _buildingText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
                 Pad, -178f, PanelW - Pad * 2f, 18f);
 
-            _armyCompText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+            _armyCompText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
                 Pad, -198f, PanelW - Pad * 2f, 18f);
 
-            _levelsText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+            _levelsText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
                 Pad, -218f, PanelW - Pad * 2f, 18f);
 
             // 性格：一句话人设 + 具体数字。玩家要"看出这三种到底差在哪"，
@@ -213,7 +215,7 @@ namespace IronCrown.Game
             _trendText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Ink,
                 Pad, -266f, PanelW - Pad * 2f, 19f);
 
-            _scoutText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+            _scoutText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
                 Pad, -288f, PanelW - Pad * 2f, 18f);
 
             go.SetActive(false);
@@ -318,9 +320,10 @@ namespace IronCrown.Game
             // 多对手：标题带上"第几个/共几个"，右边三名次按钮点谁看谁
             if (_titleText != null)
             {
+                string side = (_foeAlly.Count > _foeIndex && _foeAlly[_foeIndex]) ? "我方 AI" : "敌方 AI";
                 _titleText.text = _foes.Count > 1
-                    ? "敌方 AI " + (_foeIndex + 1) + "/" + _foes.Count
-                    : "敌方 AI";
+                    ? side + " " + (_foeIndex + 1) + "/" + _foes.Count
+                    : side;
             }
             UpdateFoeChips();
 
@@ -544,12 +547,23 @@ namespace IronCrown.Game
         private void RebuildFoes()
         {
             _foes.Clear();
+            _foeAlly.Clear();
             if (_world == null) return;
+
+            // 2026-12-11：2v2/3v3 时**我方队友的 AI 也要能看**（"它到底在打什么"）。
+            // 顺序是"先队友、后敌人"，标题会标出是哪一边。
+            for (int i = 0; i < _world.Ais.Count; i++)
+            {
+                var ai = _world.Ais[i];
+                if (ai == null || ai.Team == Team.Player) continue;
+                if (_world.IsAlly(Team.Player, ai.Team)) { _foes.Add(ai); _foeAlly.Add(true); }
+            }
 
             for (int i = 0; i < _world.Ais.Count; i++)
             {
                 var ai = _world.Ais[i];
-                if (ai != null && _world.IsFoe(Team.Player, ai.Team)) _foes.Add(ai);
+                if (ai == null || ai.Team == Team.Player) continue;
+                if (_world.IsFoe(Team.Player, ai.Team)) { _foes.Add(ai); _foeAlly.Add(false); }
             }
 
             // 没有敌对 AI（编辑器试玩之类）：退回"任何非玩家 AI"，至少面板不空
@@ -558,7 +572,7 @@ namespace IronCrown.Game
                 for (int i = 0; i < _world.Ais.Count; i++)
                 {
                     var ai = _world.Ais[i];
-                    if (ai != null && ai.Team != Team.Player) _foes.Add(ai);
+                    if (ai != null && ai.Team != Team.Player) { _foes.Add(ai); _foeAlly.Add(false); }
                 }
             }
 

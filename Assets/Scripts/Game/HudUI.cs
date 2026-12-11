@@ -447,6 +447,18 @@ namespace IronCrown.Game
             _speedButton = v.SpeedButton;
             _aiToggleBtn = v.AiButton;
 
+            // 资源数字自动缩字（2026-12-11）：上限一直显示之后，字符串会变成
+            // "金 9919/1000" 这种 14 字的长串，格子只有 108 宽，20 号字必然压到下一格。
+            // 交给 TMP 自适应（10~20 号），数字再长也不会糊在一起。
+            for (int i = 0; i < _resAmount.Length; i++)
+            {
+                var t = _resAmount[i];
+                if (t == null) continue;
+                t.enableAutoSizing = true;
+                t.fontSizeMin = 10f;
+                t.fontSizeMax = 20f;
+            }
+
             if (v.PauseButton != null)
                 v.PauseButton.onClick.AddListener(() => { if (OnTogglePause != null) OnTogglePause(); });
             if (v.SpeedButton != null)
@@ -528,9 +540,10 @@ namespace IronCrown.Game
             var amount = _resAmount[index];
             if (amount == null) return;
 
-            // 接近上限时把上限显示出来（金色数字 → 琥珀色），否则数字没有任何提示就被截断
+            // 上限**一直显示**（2026-12-11 玩家要求）：以前只在接近上限时写"值/上限"，
+            // 数字一多就突然变成 "9919/1000"、把下一格顶掉，看着像重叠。
             bool nearCap = cap > 0 && value >= Mathf.RoundToInt(cap * 0.85f);
-            string s = _resLabel[index] + (nearCap ? value + "/" + cap : value.ToString());
+            string s = _resLabel[index] + (cap > 0 ? value + "/" + cap : value.ToString());
             if (amount.text != s) amount.text = s;
 
             var c = nearCap ? new Color(1f, 0.78f, 0.36f, 1f) : Ink;
