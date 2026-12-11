@@ -37,8 +37,12 @@ namespace IronCrown.Game
         /// <summary>"v0.9.0"。</summary>
         public static string Short { get { return "v" + Major + "." + Minor + "." + Patch; } }
 
-        /// <summary>"v0.9.0 · build 12"。</summary>
-        public static string Text { get { return Short + " · build " + Build; } }
+        /// <summary>
+        /// 完整四段版本："v0.9.0.31"。
+        /// 2026-12-11 玩家反馈"右下角版本号小数点最后几位没了"——以前是 "v0.9.0 · build 31"，
+        /// 看起来像被截断。直接给完整版本号，和 exe 属性页、日志里那行完全一致。
+        /// </summary>
+        public static string Text { get { return "v" + Major + "." + Minor + "." + Patch + "." + Build; } }
 
         /// <summary>启动时写进 Player.log 的那一行 —— 玩家发日志回来，第一眼就能对上版本。</summary>
         public static string LogLine

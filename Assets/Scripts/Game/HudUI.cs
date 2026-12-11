@@ -24,7 +24,7 @@ namespace IronCrown.Game
         private const int RefHeight = 1080;
 
         // 统一的暖深色调（和设置/参数面板同一套）：冷蓝灰在草地上显脏，暖黑 + 米白更像"羊皮纸/irow"那一类中世纪 UI。
-        private static readonly Color Panel = new Color(0.075f, 0.066f, 0.052f, 0.94f);
+        private static readonly Color Panel = new Color(0.17f, 0.16f, 0.135f, 0.94f);
         private static readonly Color Ink = new Color(0.94f, 0.92f, 0.86f, 1f);
         private static readonly Color InkDim = new Color(0.68f, 0.63f, 0.54f, 1f);
         private static readonly Color Warn = new Color(1f, 0.80f, 0.46f, 1f);
@@ -70,6 +70,8 @@ namespace IronCrown.Game
         private readonly List<GameObject> _cmdRow1 = new List<GameObject>(20);
         private readonly List<GameObject> _cmdRow2 = new List<GameObject>(24);
         private GameObject _cmdBar;
+        /// <summary>两块底板：训练行 / 建造行各一块（跟着各自的显隐走）。</summary>
+        private Image _barRow1, _barRow2;
         private bool _row1Visible = true;
         private bool _row2Visible = true;
         private TextMeshProUGUI _row1Toggle;
@@ -364,7 +366,9 @@ namespace IronCrown.Game
                 if (_row2Toggle != null) _row2Toggle.text = _row2Visible ? "收\n起" : "展\n开";
             }
 
-            // 两行都收了，底板也一起收掉，否则底部留一条空黑条
+            // 每块底板跟着自己那行走（2026-12-11：以前是一整块，收起一行后剩一条空黑条）
+            if (_barRow1 != null) _barRow1.gameObject.SetActive(_row1Visible);
+            if (_barRow2 != null) _barRow2.gameObject.SetActive(_row2Visible);
             if (_cmdBar != null) _cmdBar.SetActive(_row1Visible || _row2Visible);
         }
 
@@ -402,10 +406,14 @@ namespace IronCrown.Game
             if (!_row2Visible) ApplyRow(_cmdRow2, false);
         }
 
-        /// <summary>底部条：把命令按钮"放"在一条板上，比直接浮在草地上干净得多。</summary>
+        /// <summary>
+        /// 底部条：**两块独立的底板**（训练行一块、建造行一块）。
+        /// 2026-12-11 玩家指出"两行能分别收起，但底下的黑灰遮罩是一整块"——
+        /// 收起一行时剩下那块会拖出一片空黑条。现在每块底板跟着自己那行走。
+        /// </summary>
         private void BuildCommandBar()
         {
-            var go = new GameObject("CommandBar", typeof(RectTransform), typeof(Image));
+            var go = new GameObject("CommandBar", typeof(RectTransform));
             go.transform.SetParent(_root, false);
             go.transform.SetAsFirstSibling();   // 在所有按钮下面
             var rt = go.GetComponent<RectTransform>();
@@ -415,11 +423,29 @@ namespace IronCrown.Game
             rt.offsetMin = new Vector2(0f, 0f);
             rt.offsetMax = new Vector2(0f, 236f);
 
-            var img = go.GetComponent<Image>();
+            _barRow1 = MakeBarSlab(go.transform, "BarRow1", 118f, 236f);
+            _barRow2 = MakeBarSlab(go.transform, "BarRow2", 0f, 114f);
+        }
+
+        /// <summary>一块底板：从 y0 到 y1（相对 CommandBar 底部）。中间留 4px 缝，看起来是两条。</summary>
+        private static Image MakeBarSlab(Transform parent, string name, float y0, float y1)
+        {
+            var slab = new GameObject(name, typeof(RectTransform), typeof(Image));
+            slab.transform.SetParent(parent, false);
+            var srt = slab.GetComponent<RectTransform>();
+            srt.anchorMin = new Vector2(0f, 0f);
+            srt.anchorMax = new Vector2(1f, 0f);
+            srt.pivot = new Vector2(0.5f, 0f);
+            srt.offsetMin = new Vector2(0f, y0);
+            srt.offsetMax = new Vector2(0f, y1);
+
+            var img = slab.GetComponent<Image>();
             img.sprite = RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.045f, 0.055f, 0.075f, 0.88f);
+            // 2026-12-11 去黑：0.045 → 0.16，并带一点暖色（原来是冷蓝灰，贴在草地上发脏）
+            img.color = new Color(0.16f, 0.15f, 0.13f, 0.86f);
             img.raycastTarget = false;
+            return img;
         }
 
         /// <summary>

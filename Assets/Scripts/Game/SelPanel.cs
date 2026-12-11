@@ -20,7 +20,7 @@ namespace IronCrown.Game
         public const string RootName = "SelPanel";
         public const string PrefabPath = "UI/SelPanel";
 
-        private static readonly Color PanelBg = new Color(0.07f, 0.09f, 0.12f, 0.92f);
+        private static readonly Color PanelBg = new Color(0.19f, 0.17f, 0.14f, 0.92f);
         private static readonly Color Ink = new Color(0.90f, 0.93f, 0.98f, 1f);
         private static readonly Color InkDim = new Color(0.60f, 0.67f, 0.78f, 1f);
 

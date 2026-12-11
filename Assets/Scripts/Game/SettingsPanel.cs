@@ -66,7 +66,10 @@ namespace IronCrown.Game
         private static readonly string[] VolNames = { "0%", "20%", "40%", "60%", "80%", "100%" };
         private static readonly string[] OnOff = { "开", "关" };
         private static readonly string[] ShowHide = { "显示", "隐藏" };
-        private static readonly string[] LabelNames = { "全部", "仅受伤 / 选中", "关闭" };
+        // 顺序必须和 LabelMode 枚举一致：0 = 仅受伤/选中（Smart），1 = 全部（All），2 = 关闭。
+            // 2026-12-11 修：以前这里写成 {"全部","仅受伤/选中","关闭"}，和枚举**反着**——
+            // 玩家选「全部」其实设成了 Smart，所以只有受伤/选中的兵才有血条文字。
+            private static readonly string[] LabelNames = { "仅受伤 / 选中", "全部", "关闭" };
         private static readonly string[] DiffNames = { "简单", "普通", "困难" };
         private static readonly string[] ResNames = { "×0.5", "×1", "×2" };
         private static readonly string[] MapSizeNames = { "64 × 64", "96 × 96", "128 × 128", "160 × 160", "192 × 192" };

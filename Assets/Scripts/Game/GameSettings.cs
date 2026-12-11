@@ -39,7 +39,7 @@ namespace IronCrown.Game
         public static bool Shadows = true;
         /// <summary>小地图显示。</summary>
         public static bool Minimap = true;
-        /// <summary>0=全部 1=仅受伤/选中 2=关闭。</summary>
+        /// <summary>0 = 仅受伤/选中（Smart），1 = 全部，2 = 关闭。和 <see cref="LabelMode"/> 枚举一一对应。</summary>
         public static int LabelMode = 0;
         /// <summary>
         /// 倍速档位下标（只用于顶栏那个 ×N 下拉的"当前是哪一档"）。

@@ -320,6 +320,10 @@ namespace IronCrown.Game
             MakeRightButton(bar.transform, "存 盘", -380f, 90f, SaveMap);
             MakeRightButton(bar.transform, "读 盘", -280f, 90f, LoadMap);
 
+            // 地图尺寸（2026-12-11 玩家要求）：在编辑器里直接换尺寸，换 = 新建一张空白图（会清空当前内容）
+            MakeRightButtonAt(bar.transform, "尺寸 -", -480f, 90f, -96f, () => ResizeMap(-1));
+            MakeRightButtonAt(bar.transform, "尺寸 +", -380f, 90f, -96f, () => ResizeMap(+1));
+
             MakeRightButton(bar.transform, "试 玩", -140f, 130f, () =>
             {
                 var data = MapData.FromWorld(_world);
@@ -463,12 +467,49 @@ namespace IronCrown.Game
         /// <summary>贴在条右侧的按钮：offset 是离右边缘的距离。</summary>
         private void MakeRightButton(Transform bar, string label, float offset, float width, Action onClick)
         {
+            MakeRightButtonAt(bar, label, offset, width, -34f, onClick);
+        }
+
+        /// <summary>同上，但可以指定 y（第二排用 -96）。</summary>
+        private void MakeRightButtonAt(Transform bar, string label, float offset, float width, float y, Action onClick)
+        {
             var t = MakeButton(bar, label, Vector2.zero, new Vector2(width, 46f), onClick);
             var rt = (RectTransform)t.transform.parent;
             rt.anchorMin = new Vector2(1f, 1f);
             rt.anchorMax = new Vector2(1f, 1f);
             rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = new Vector2(offset, -34f);
+            rt.anchoredPosition = new Vector2(offset, y);
+        }
+
+        /// <summary>
+        /// 换地图尺寸：直接新建一张该尺寸的空白图（两座主城），交给 OnLoad 重建。
+        /// 会清空当前编辑内容 —— 所以按钮上写"尺寸"，toast 里明确说"原内容已清空"。
+        /// </summary>
+        private void ResizeMap(int dir)
+        {
+            if (_world == null) return;
+
+            var sizes = GameSettings.MapSizes;
+            int cur = _world.Map.Size;
+            int idx = 0;
+            for (int i = 0; i < sizes.Length; i++) if (sizes[i] <= cur) idx = i;
+            idx = Mathf.Clamp(idx + dir, 0, sizes.Length - 1);
+            int size = sizes[idx];
+
+            if (size == cur)
+            {
+                SetToast("已经是" + (dir < 0 ? "最小" : "最大") + "尺寸（" + cur + "）");
+                return;
+            }
+
+            var md = new MapData(size);
+            int b = size / 5;
+            md.AddBase(b, b, 0);
+            md.AddBase(size - 1 - b, size - 1 - b, 1);
+
+            if (OnLoad != null) OnLoad(md);
+            SetToast("新地图 " + size + "×" + size + "（原内容已清空）");
+            Debug.Log("[地图编辑器] 换尺寸 → " + size + "×" + size);
         }
 
         private void SaveMap()

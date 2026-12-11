@@ -88,7 +88,7 @@ namespace IronCrown.Game
 
             var bg = root.gameObject.GetComponent<Image>();
             if (bg == null) bg = root.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.058f, 0.050f, 0.040f, 0.82f);
+            bg.color = new Color(0.17f, 0.16f, 0.13f, 0.82f);
             bg.raycastTarget = false;   // 顶条不能挡住下面的点击
 
             // 底边 1px 亮线：没有它，深色条和深色草地会糊成一片
@@ -162,7 +162,7 @@ namespace IronCrown.Game
             var img = go.AddComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.085f, 0.074f, 0.058f, 0.94f);
+            img.color = new Color(0.24f, 0.22f, 0.18f, 0.94f);
             img.raycastTarget = true;
 
             var btn = go.AddComponent<Button>();
