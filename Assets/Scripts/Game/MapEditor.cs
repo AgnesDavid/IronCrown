@@ -284,7 +284,7 @@ namespace IronCrown.Game
             barRt.offsetMin = new Vector2(0f, -172f);
             barRt.offsetMax = Vector2.zero;
             var barImg = bar.GetComponent<Image>();
-            barImg.color = new Color(0.04f, 0.06f, 0.09f, 0.94f);
+            barImg.color = new Color(0.18f, 0.20f, 0.24f, 0.94f);
             barImg.raycastTarget = true;
 
             MakeLabel(bar.transform, "地图编辑器 · 左键拖动绘制 · 改完点「试玩」正式开局", 18,
@@ -529,7 +529,7 @@ namespace IronCrown.Game
                 {
                     _brushImages[i].color = on
                         ? new Color(0.30f, 0.34f, 0.16f, 0.98f)
-                        : new Color(0.12f, 0.15f, 0.20f, 0.95f);
+                        : new Color(0.23f, 0.25f, 0.30f, 0.95f);
                 }
             }
         }
@@ -571,7 +571,7 @@ namespace IronCrown.Game
             rt.sizeDelta = size;
 
             var img = go.GetComponent<Image>();
-            img.color = new Color(0.12f, 0.15f, 0.20f, 0.95f);
+            img.color = new Color(0.23f, 0.25f, 0.30f, 0.95f);
             img.raycastTarget = true;
 
             var btn = go.GetComponent<Button>();

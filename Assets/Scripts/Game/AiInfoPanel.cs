@@ -23,7 +23,7 @@ namespace IronCrown.Game
         public const string RootName = "AiPanel";
 
         private const float PanelW = 520f;
-        private const float PanelH = 362f;
+        private const float PanelH = 324f;
         private const float Pad = 16f;
 
         private static readonly Color PanelBg = new Color(0.055f, 0.070f, 0.095f, 0.94f);
@@ -206,37 +206,15 @@ namespace IronCrown.Game
             _mottoText = MakeLabel(go.transform, font, "", 13, FontStyles.Bold, Ink,
                 Pad, -240f, PanelW - Pad * 2f, 19f);
 
-            _stanceDetailText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad, -258f, PanelW - Pad * 2f, 18f);
-
-            MakeLabel(go.transform, font, "决策", 12, FontStyles.Normal, Dim, Pad, -284f, 40f, 16f);
-            for (int i = 0; i < 4; i++)
-            {
-                var seg = new GameObject("Dec" + i, typeof(RectTransform), typeof(Image));
-                seg.transform.SetParent(go.transform, false);
-                var srt = seg.GetComponent<RectTransform>();
-                srt.anchorMin = new Vector2(0f, 1f);
-                srt.anchorMax = new Vector2(0f, 1f);
-                srt.pivot = new Vector2(0f, 1f);
-                srt.anchoredPosition = new Vector2(Pad + 44f, -283f);
-                srt.sizeDelta = new Vector2(0f, 10f);
-
-                var img = seg.GetComponent<Image>();
-                img.sprite = HudRounded;
-                img.type = Image.Type.Sliced;
-                img.color = DecColors[i];
-                img.raycastTarget = false;
-                _decFill[i] = img;
-
-                _decValue[i] = MakeLabel(go.transform, font, "", 11, FontStyles.Normal, Dim,
-                    Pad + 44f + i * 104f, -298f, 100f, 16f);
-            }
-
+            // 2026-12-11 玩家说"还是好难懂"：砍掉两块最费解的东西 ——
+            //   1. 「防守 0% 经济 8% 生产 0% 军事 92%」的决策占比条（这是 AI 内部计数，不是玩家能用的信息）；
+            //   2. 性格那句话后面的长数字（"农民 10→22 进攻 8 兵 / 优势 125% …"）。
+            // 留下的是"它现在在哪、有几个兵、攒到多少会来、经济怎么样"。字段保留，面板不再画它们。
             _trendText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Ink,
-                Pad, -320f, PanelW - Pad * 2f, 19f);
+                Pad, -266f, PanelW - Pad * 2f, 19f);
 
             _scoutText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
-                Pad, -340f, PanelW - Pad * 2f, 18f);
+                Pad, -288f, PanelW - Pad * 2f, 18f);
 
             go.SetActive(false);
             _root = go;
@@ -336,7 +314,6 @@ namespace IronCrown.Game
             _levelsText.text = LevelLine();
             _mottoText.text = s.StanceMotto;
             _mottoText.color = StanceInk(s.Stance);
-            _stanceDetailText.text = s.StanceDetail;
 
             // 多对手：标题带上"第几个/共几个"，右边三名次按钮点谁看谁
             if (_titleText != null)
@@ -347,21 +324,8 @@ namespace IronCrown.Game
             }
             UpdateFoeChips();
 
-            // 决策占比条：四段横向铺开，谁多谁长
-            int t = s.TicksDefend + s.TicksEconomy + s.TicksProduction + s.TicksMilitary;
-            int[] ticks = { s.TicksDefend, s.TicksEconomy, s.TicksProduction, s.TicksMilitary };
-            float cursor = 0f;
-            const float barW = 300f;
-            for (int i = 0; i < 4; i++)
-            {
-                float frac = t > 0 ? (float)ticks[i] / t : 0f;
-                var rt = _decFill[i].rectTransform;
-                rt.anchoredPosition = new Vector2(Pad + 44f + cursor, -283f);
-                rt.sizeDelta = new Vector2(Mathf.Max(0f, barW * frac - 1f), 10f);
-                cursor += barW * frac;
-
-                _decValue[i].text = DecName[i] + " " + (t > 0 ? Mathf.RoundToInt(frac * 100f) : 0) + "%";
-            }
+            // 决策占比条：2026-12-11 撤掉了（玩家反馈看不懂）。
+            // AI 内部计数对玩家没有可执行的含义 —— "军事 92%" 不会告诉你要不要出兵。
 
             // 动向：说清楚"在不在路上、几个人",而不是只写"正在进攻"
             string trend;
@@ -440,14 +404,11 @@ namespace IronCrown.Game
             {
                 _resValue[i].text = "0";
                 _resIncome[i].text = "";
-                _decValue[i].text = "";
-                _decFill[i].rectTransform.sizeDelta = new Vector2(0f, 10f);
             }
             _buildingText.text = "";
             _armyCompText.text = "";
             _levelsText.text = "";
             _mottoText.text = "";
-            _stanceDetailText.text = "";
             _trendText.text = "";
             _scoutText.text = "";
         }

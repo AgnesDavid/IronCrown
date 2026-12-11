@@ -32,11 +32,14 @@ namespace IronCrown.Game
         private sealed class Row
         {
             public string Name;
+            public GameObject Go;
             public TextMeshProUGUI Label;
             public TextMeshProUGUI Value;
             public Func<string[]> Names;
             public Func<int> Get;
             public Func<string> Hint;
+            /// <summary>这一行什么时候该显示（null = 永远显示）。1v1 时的「队友 AI 难度」就靠它藏起来。</summary>
+            public Func<bool> Visible;
         }
 
         private readonly List<Row> _rows = new List<Row>(16);
@@ -283,20 +286,19 @@ namespace IronCrown.Game
                 () => Mathf.Clamp(GameSettings.MusicMode, 0, GameSettings.MusicModeNames.Length - 1),
                 i => GameSettings.MusicMode = i);
 
-            // ---- 左栏下：系统 ----
-            // 上面多了两行（建筑外观 / 音乐），整块下移 96，底栏跟着往下挪（面板同时加高到 900）。
-            SectionHeader(panel.transform, colA, -214f, w, "系统");
-            ay = -246f;
+            // ---- 中栏下：系统（2026-12-11 从左边挪过来：左栏原来最长、中栏最短，整页看着偏） ----
+            SectionHeader(panel.transform, colB, -118f, w, "系统");
+            float gy = -150f;   // 独立游标：这一段在对局那段之前，不能共用 by
 
-            AddRow(panel.transform, "全屏", colA, ay, w, () => OnOff,
+            AddRow(panel.transform, "全屏", colB, gy, w, () => OnOff,
                 () => GameSettings.Fullscreen ? 0 : 1,
-                i => GameSettings.Fullscreen = i == 0); ay -= step;
+                i => GameSettings.Fullscreen = i == 0); gy -= step;
 
-            AddRow(panel.transform, "窗口大小", colA, ay, w, () => GameSettings.WindowSizeNames,
+            AddRow(panel.transform, "窗口大小", colB, gy, w, () => GameSettings.WindowSizeNames,
                 () => Mathf.Clamp(GameSettings.WindowSizeIndex, 0, GameSettings.WindowSizeNames.Length - 1),
-                i => GameSettings.WindowSizeIndex = i); ay -= step;
+                i => GameSettings.WindowSizeIndex = i); gy -= step;
 
-            AddRow(panel.transform, "战争迷雾", colA, ay, w, () => OnOff,
+            AddRow(panel.transform, "战争迷雾", colB, gy, w, () => OnOff,
                 () => GameSettings.Fog ? 0 : 1,
                 i => GameSettings.Fog = i == 0);
 
@@ -308,7 +310,8 @@ namespace IronCrown.Game
 
             AddRow(panel.transform, "队友 AI 难度", colB, by, w, () => DiffNames,
                 () => Mathf.Clamp(GameSettings.AllyDifficulty, 0, 2),
-                i => GameSettings.AllyDifficulty = i); by -= step;
+                i => GameSettings.AllyDifficulty = i,
+                null, () => GameSettings.MatchMode != 0); by -= step;
 
             AddRow(panel.transform, "敌方 AI 难度", colB, by, w, () => DiffNames,
                 () => Mathf.Clamp(GameSettings.AiDifficulty, 0, 2),
@@ -331,54 +334,55 @@ namespace IronCrown.Game
                 () => Mathf.Clamp(GameSettings.MapPreset, 0, Mathf.Max(0, MapPresetNames().Length - 1)),
                 i => GameSettings.MapPreset = i);
 
-            // ---- 中栏下：恢复与回放 ----
-            // 2026-12-11 玩家要求："资源/建筑的恢复治疗在玩家侧没有选项"。
-            // 这三行都是**倍率**（关/慢/标准/快），立刻生效，不用重开一局。
-            SectionHeader(panel.transform, colB, -118f, w, "恢复与回放");
-            by = -150f;
+            // ---- 右栏下：恢复与回放（2026-12-11 从中间挪到右边键位下面，填掉那块空白） ----
+            // 三行都是**倍率**（关/慢/标准/快），立刻生效，不用重开一局。
+            const float colR = 480f;
+            SectionHeader(panel.transform, colR, -70f, w, "恢复与回放");
+            by = -102f;
 
             // 治疗方式：关 / 免费光环 / 花资源换血。AI 的残血撤退会跟着变。
-            AddRow(panel.transform, "治疗方式", colB, by, w, () => GameSettings.HealModeNames,
+            AddRow(panel.transform, "治疗方式", colR, by, w, () => GameSettings.HealModeNames,
                 () => Mathf.Clamp(GameSettings.HealMode, 0, 2),
                 i => GameSettings.HealMode = i); by -= step;
 
             // 资源再生：采空的矿点长回来的快慢（倍率，乘在参数面板的"资源再生/秒"上）
-            AddRow(panel.transform, "资源再生", colB, by, w, () => GameSettings.RecoveryModeNames,
+            AddRow(panel.transform, "资源再生", colR, by, w, () => GameSettings.RecoveryModeNames,
                 () => Mathf.Clamp(GameSettings.RegenMode, 0, GameSettings.RecoveryScales.Length - 1),
                 i => GameSettings.RegenMode = i); by -= step;
 
             // 建筑自修：己方已完工的建筑慢慢回血（塌掉的不会复活）
-            AddRow(panel.transform, "建筑自修", colB, by, w, () => GameSettings.RecoveryModeNames,
+            AddRow(panel.transform, "建筑自修", colR, by, w, () => GameSettings.RecoveryModeNames,
                 () => Mathf.Clamp(GameSettings.RepairMode, 0, GameSettings.RecoveryScales.Length - 1),
                 i => GameSettings.RepairMode = i); by -= step;
 
             // 回放录制开关：关掉就一个字节都不写盘
-            AddRow(panel.transform, "保存回放", colB, by, w, () => OnOff,
+            AddRow(panel.transform, "保存回放", colR, by, w, () => OnOff,
                 () => GameSettings.RecordReplays ? 0 : 1,
                 i => GameSettings.RecordReplays = i == 0);
 
-            // ---- 右栏：按键（两列）。2026-12-11 加了"拉近/拉远/视角变陡/变平/回正"五个动作，
-// 单列 18 行会顶到下面的分隔线，所以拆成两列（每列 9 行，行高 40、步长 46）。
+            // ---- 右栏上：按键（三列）。2026-12-11 动作从 11 个涨到 18 个：
+// 两列 9 行会把"恢复与回放"挤到分隔线下面，改三列 6 行（每格 120 宽、13 号字）。
             var actions = KeyBindings.AllActions();
             int keyCount = actions.Length;
-            int keyPerCol = (keyCount + 1) / 2;
+            int keyPerCol = (keyCount + 2) / 3;
+            float[] keyX = { 350f, 480f, 610f };
 
             for (int i = 0; i < keyCount; i++)
             {
                 var a = (GameAction)actions.GetValue(i);
-                bool second = i >= keyPerCol;
-                int row = second ? i - keyPerCol : i;
-                float kx = second ? 590f : 370f;
+                int col = i / keyPerCol;
+                int row = i % keyPerCol;
+                if (col > 2) col = 2;
                 float ky = 198f - row * 46f;
 
-                var btn = MakeButton(panel.transform, KeyBindings.LabelOf(a) + "   -",
-                    new Vector2(kx, ky), new Vector2(205f, 40f),
-                    new Color(0.755f, 0.685f, 0.535f), 14,
+                var btn = MakeButton(panel.transform, KeyBindings.LabelOf(a) + "  -",
+                    new Vector2(keyX[col], ky), new Vector2(120f, 40f),
+                    new Color(0.755f, 0.685f, 0.535f), 13,
                     () =>
                     {
                         _capturing = a;
                         RefreshKeys();
-                        if (_keyTexts.ContainsKey(a)) _keyTexts[a].text = KeyBindings.LabelOf(a) + "     按键中…";
+                        if (_keyTexts.ContainsKey(a)) _keyTexts[a].text = KeyBindings.LabelOf(a) + "  按键中…";
                     });
                 _keyTexts[a] = btn;
             }
@@ -421,7 +425,8 @@ namespace IronCrown.Game
         /// 旧版是把"名称 + 值 + v"塞进一个居中文本里当按钮 —— 值不对齐、也看不出可点。
         /// </summary>
         private void AddRow(Transform panel, string name, float x, float y, float w,
-                            Func<string[]> names, Func<int> get, Action<int> set, Func<string> hint = null)
+                            Func<string[]> names, Func<int> get, Action<int> set, Func<string> hint = null,
+                            Func<bool> visible = null)
         {
             var go = new GameObject("Btn." + name, typeof(RectTransform), typeof(Image), typeof(Button));
             go.transform.SetParent(panel, false);
@@ -481,7 +486,7 @@ namespace IronCrown.Game
             chevImg.raycastTarget = false;
             _chevrons.Add(chevRt);
 
-            var row = new Row { Name = name, Label = label, Value = value, Names = names, Get = get, Hint = hint };
+            var row = new Row { Name = name, Go = go, Label = label, Value = value, Names = names, Get = get, Hint = hint };
             _rows.Add(row);
 
             btn.onClick.AddListener(() =>
@@ -549,6 +554,14 @@ namespace IronCrown.Game
             for (int r = 0; r < _rows.Count; r++)
             {
                 var row = _rows[r];
+
+                // 条件行：1v1 的时候"队友 AI 难度"没有意义，直接收起来（2026-12-11 玩家要求）
+                if (row.Visible != null && row.Go != null)
+                {
+                    bool show = row.Visible();
+                    if (row.Go.activeSelf != show) row.Go.SetActive(show);
+                }
+
                 if (row.Label == null) continue;
 
                 var names = row.Names();

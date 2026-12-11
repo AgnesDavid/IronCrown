@@ -107,26 +107,26 @@ namespace IronCrown.Game
 
             // 一行三个：设置 / 回放 / 地图编辑。总宽 3×132 + 2×12 = 420，和上下两行对齐成一条竖线。
             MakeButton(root, "设  置", new Vector2(-144f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.15f, 0.19f, 0.26f, 0.95f), 22, () =>
+                new Color(0.26f, 0.28f, 0.33f, 0.95f), 22, () =>
                 {
                     if (OnOpenSettings != null) OnOpenSettings();
                 });
 
             MakeButton(root, "回  放", new Vector2(0f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.15f, 0.19f, 0.26f, 0.95f), 22, () =>
+                new Color(0.26f, 0.28f, 0.33f, 0.95f), 22, () =>
                 {
                     if (OnOpenReplays != null) OnOpenReplays();
                 });
 
             MakeButton(root, "地图编辑", new Vector2(144f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.15f, 0.19f, 0.26f, 0.95f), 22, () =>
+                new Color(0.26f, 0.28f, 0.33f, 0.95f), 22, () =>
                 {
                     if (OnOpenEditor != null) OnOpenEditor();
                     Close();
                 });
 
             MakeButton(root, "退  出", new Vector2(0f, -100f), new Vector2(420f, 52f), font,
-                new Color(0.13f, 0.15f, 0.19f, 0.92f), 22, () =>
+                new Color(0.24f, 0.25f, 0.29f, 0.92f), 22, () =>
                 {
                     if (OnQuit != null) OnQuit();
                 });
@@ -134,7 +134,7 @@ namespace IronCrown.Game
             // 教程入口：做成一条"细条"，不跟上面四行抢视觉重量。
             // 第一次玩的人会去找"怎么玩"，所以它必须在主菜单看得见。
             MakeButton(root, "第一次玩？点这里走一遍教程（约 1 分钟）", new Vector2(0f, -152f), new Vector2(420f, 34f), font,
-                new Color(0.12f, 0.16f, 0.22f, 0.72f), 16, () =>
+                new Color(0.24f, 0.27f, 0.32f, 0.62f), 16, () =>
                 {
                     if (OnStartTutorial != null) OnStartTutorial();
                     Close();

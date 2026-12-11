@@ -142,7 +142,7 @@ namespace IronCrown.Game
             var pimg = panel.GetComponent<Image>();
             pimg.sprite = HudUI.RoundedSprite;
             pimg.type = Image.Type.Sliced;
-            pimg.color = new Color(0.08f, 0.10f, 0.13f, 1f);
+            pimg.color = new Color(0.19f, 0.20f, 0.24f, 1f);
             pimg.raycastTarget = true;
 
             var title = MakeText(panel.transform, "回  放", 34, new Vector2(0f, 292f), new Vector2(600f, 48f));
@@ -160,7 +160,7 @@ namespace IronCrown.Game
                 int index = i;
 
                 var row = MakeButton(panel.transform, "", new Vector2(-40f, y), new Vector2(820f, 46f),
-                    new Color(0.14f, 0.18f, 0.24f, 0.95f), 20, () => Play(index));
+                    new Color(0.25f, 0.28f, 0.33f, 0.95f), 20, () => Play(index));
                 _rowBtn[i] = row;
                 _rowText[i] = LabelOf(row);
 
@@ -188,7 +188,7 @@ namespace IronCrown.Game
                 });
 
             MakeButton(panel.transform, "关  闭", new Vector2(90f, -290f), new Vector2(180f, 54f),
-                new Color(0.16f, 0.20f, 0.27f, 0.97f), 22, () => SetOpen(false));
+                new Color(0.27f, 0.30f, 0.36f, 0.97f), 22, () => SetOpen(false));
         }
 
         // ---------------- 小工具 ----------------
