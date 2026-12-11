@@ -267,8 +267,8 @@ namespace IronCrown.Game
                 () => Mathf.Clamp(GameSettings.UiScaleIndex, 0, GameSettings.UiScales.Length - 1),
                 i => GameSettings.UiScaleIndex = i); ay -= step;
 
-            // 画面风格：极简（每兵一个几何体）/ 精细（多部件剪影）。切了立刻重建批次，不用重开。
-            AddRow(panel.transform, "画面风格", colA, ay, w, () => RenderStyle.Names,
+            // 小兵外观：极简（每兵一个几何体）/ 精细（多部件剪影）/ 模型。切了立刻重建批次，不用重开。
+            AddRow(panel.transform, "小兵外观", colA, ay, w, () => RenderStyle.Names,
                 () => RenderStyle.Clamp(GameSettings.RenderStyle),
                 i => GameSettings.RenderStyle = i); ay -= step;
 

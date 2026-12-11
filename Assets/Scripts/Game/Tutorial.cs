@@ -42,6 +42,12 @@ namespace IronCrown.Game
             public string Title;
             public string Hint;
             public Func<World, bool> Done;
+
+            /// <summary>
+            /// 这一步至少要有多少资源（0 = 不管）。不够就补到够 —— 见 <see cref="EnsureSupply"/>。
+            /// 房屋 50 木、农场 60 木、兵营 150 木，开局只有 200 木：按字面走是**卡死**的。
+            /// </summary>
+            public int NeedGold, NeedWood, NeedFood;
         }
 
         private readonly Step[] _steps =
@@ -63,24 +69,28 @@ namespace IronCrown.Game
                 Title = "造一座房屋",
                 Hint = "选农民 → 底部「房屋」→ 点空地。人口上限靠它涨。",
                 Done = w => w.CountBuildings(Team.Player, BuildingType.House) >= 1,
+                NeedWood = 60,
             },
             new Step
             {
                 Title = "造一座农场",
                 Hint = "食物只来自农场里的农民：建好后再派 2 个农民进去。",
                 Done = w => w.CountBuildings(Team.Player, BuildingType.Farm) >= 1,
+                NeedWood = 70,
             },
             new Step
             {
                 Title = "造兵营",
                 Hint = "兵营 150 木；建好后点它，底部会出四个兵种。",
                 Done = w => w.CountBuildings(Team.Player, BuildingType.Barracks) >= 1,
+                NeedWood = 160,
             },
             new Step
             {
                 Title = "出第一个兵",
                 Hint = "点兵营 → 底部「步兵」。兵要金也要食物。",
                 Done = w => CountMilitary(w, Team.Player) >= 1,
+                NeedGold = 60, NeedFood = 40,
             },
             new Step
             {
@@ -224,6 +234,7 @@ namespace IronCrown.Game
                 _canvasGo.transform.SetAsLastSibling();
             }
             Refresh();
+            ApplyAiGrace();   // 立刻按住 AI，别等第一帧
         }
 
         public void Close()
@@ -243,6 +254,10 @@ namespace IronCrown.Game
             // 玩家在中途输了/赢了：教程就地结束（不然提示会指着已经被拆掉的东西）
             if (_world.GameOver) { Finish(); return; }
 
+            // 新手期按住 AI：新玩家还在第 3 步，AI 的 8 个兵已经打到门口了（2026-12-11 反馈）。
+            // 到"全军进攻"那一步就把手松开 —— 教程得教人打仗，不能教人打木桩。
+            ApplyAiGrace();
+
             if (_delay > 0f) { _delay -= Time.unscaledDeltaTime; return; }
 
             if (!StepDone(_step)) return;
@@ -260,10 +275,36 @@ namespace IronCrown.Game
             return _steps[index].Done != null && _steps[index].Done(_world);
         }
 
+        /// <summary>
+        /// 教程前期：敌方 AI 只守不出（<see cref="SimpleAi.HoldAttacks"/>），到了"全军进攻"那一步放开。
+        /// 每帧调一次：玩家可能跳步（教程不锁操作），所以不能只在切入点设。
+        /// </summary>
+        private void ApplyAiGrace()
+        {
+            if (_world == null) return;
+            bool hold = _step < 8;
+            for (int i = 0; i < _world.Ais.Count; i++)
+            {
+                var ai = _world.Ais[i];
+                if (ai == null) continue;
+                if (ai.Team == Team.Player || _world.IsAlly(Team.Player, ai.Team)) continue;
+                ai.HoldAttacks = hold;
+            }
+        }
+
+        /// <summary>教程结束时把手松开：别让"新手保护"漏到下一局。</summary>
+        private void ReleaseAi()
+        {
+            if (_world == null) return;
+            for (int i = 0; i < _world.Ais.Count; i++)
+                if (_world.Ais[i] != null) _world.Ais[i].HoldAttacks = false;
+        }
+
         private void Finish()
         {
             if (_done) return;
             _done = true;
+            ReleaseAi();
             Close();
             if (OnFinish != null) OnFinish();
         }
@@ -273,9 +314,48 @@ namespace IronCrown.Game
             if (_stepText == null) return;
             if (_step < 0 || _step >= _steps.Length) return;
 
+            EnsureSupply(_step);
+
             _stepText.text = "第 " + (_step + 1) + " / " + _steps.Length + " 步　" + _steps[_step].Title;
-            _hintText.text = _steps[_step].Hint;
+            _hintText.text = _steps[_step].Hint + _supplyNote;
             UpdateRing();
+        }
+
+        /// <summary>上一次补给已经补到第几步（同一关只补一次，别每帧加资源）。</summary>
+        private int _suppliedStep = -1;
+        private string _supplyNote = "";
+
+        /// <summary>
+        /// 教程补给：手头不够这一步要花的东西，就把差额补上。
+        ///
+        /// 为什么必须有：开局 200 木，房屋 50 + 农场 60 = 110，到"造兵营"那步只剩 90，而兵营要 150
+        /// —— 教程按字面走是**卡死**的（2026-12-11 玩家实测）。
+        /// 只补差额、不白送：既不会卡住，也不会把经济平衡弄崩。
+        /// </summary>
+        private void EnsureSupply(int step)
+        {
+            if (step < 0 || step >= _steps.Length) return;
+            if (_suppliedStep == step) return;
+            _suppliedStep = step;
+
+            var s = _steps[step];
+            if (s.NeedGold <= 0 && s.NeedWood <= 0 && s.NeedFood <= 0) return;
+
+            var p = _world.Players[(int)Team.Player];
+            int dg = Math.Max(0, s.NeedGold - p.Gold);
+            int dw = Math.Max(0, s.NeedWood - p.Wood);
+            int df = Math.Max(0, s.NeedFood - p.Food);
+            if (dg + dw + df == 0) return;
+
+            p.Gold += dg;
+            p.Wood += dw;
+            p.Food += df;
+
+            var sb = new System.Text.StringBuilder("　教程补给：");
+            if (dg > 0) sb.Append("金 +").Append(dg).Append(' ');
+            if (dw > 0) sb.Append("木 +").Append(dw).Append(' ');
+            if (df > 0) sb.Append("食 +").Append(df);
+            _supplyNote = sb.ToString().TrimEnd();
         }
 
         // ---------------- 高亮 ----------------
@@ -312,7 +392,9 @@ namespace IronCrown.Game
                         return true;
                     }
 
-                case 3:   // 出兵：自己的兵营（还没造就先指主城）
+                case 5:   // 出第一个兵 / 凑兵：自己的兵营（还没造就先指主城）
+                case 6:
+                case 7:
                     {
                         Building barracks = _world.NearestBuilding(Team.Player, BuildingType.Barracks, 0f, 0f);
                         var b = barracks != null ? barracks : castle;
@@ -321,7 +403,8 @@ namespace IronCrown.Game
                         return true;
                     }
 
-                case 4:   // 进攻：敌方主城
+                case 8:   // 全军进攻 / 最后一步：敌方主城
+                case 11:
                     {
                         for (int i = 0; i < _world.Buildings.Count; i++)
                         {

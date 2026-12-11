@@ -208,8 +208,9 @@ namespace IronCrown.Game
 
             SetStartupStatus("准备模型与地形", 0.45f);
             BuildAssets();
-            BuildTerrainMesh();
             long tArt = sw.ElapsedMilliseconds;
+            BuildTerrainMesh();
+            long tTerrain = sw.ElapsedMilliseconds;
             yield return null;
 
             SetStartupStatus("构建界面", 0.70f);
@@ -230,9 +231,9 @@ namespace IronCrown.Game
             _startupDone = true;
 
             Debug.Log(string.Format(
-                "[启动] 相机 {0} ms，世界 {1} ms，模型地形 {2} ms，界面 {3} ms，系统 {4} ms，菜单 {5} ms，合计 {6} ms（地图 {7}）",
-                tCam - mark, tWorld - tCam, tArt - tWorld, tHud - tArt, tSys - tHud, tMenu - tSys,
-                tMenu - mark,
+                "[启动] 相机 {0} ms，世界 {1} ms，模型 {2} ms，地形 {3} ms，界面 {4} ms，系统 {5} ms，菜单 {6} ms，合计 {7} ms（地图 {8}）",
+                tCam - mark, tWorld - tCam, tArt - tWorld, tTerrain - tArt, tHud - tTerrain,
+                tSys - tHud, tMenu - tSys, tMenu - mark,
                 _world != null ? _world.Map.Size + "×" + _world.Map.Size : "无"));
 
             yield return null;
@@ -546,6 +547,10 @@ namespace IronCrown.Game
         /// <summary>第 4 段：各种面板（启动页 / 设置 / 参数 / 结算 / 回放 / 教程 / 编辑器）。</summary>
         private void BuildMenus()
         {
+            // 这一段实测 3194 ms（0.9.0.26 日志），占启动总时间的一半 —— 拆开计时，
+            // 下次再优化时不用猜是启动页、设置面板还是参数面板贵。
+            var swm = System.Diagnostics.Stopwatch.StartNew();
+
             // 启动页放最后：它会盖住上面所有 UI，点"开始"之后才真正开始推进模拟
             _splash = GetComponent<SplashScreen>();
             if (_splash == null) _splash = gameObject.AddComponent<SplashScreen>();
@@ -563,6 +568,7 @@ namespace IronCrown.Game
             _splash.Init(_hud.Font);
             _splash.OnOpenReplays = OpenReplays;
             _waitingForStart = true;
+            long mSplash = swm.ElapsedMilliseconds;
 
             // 版本号进日志：玩家把 Player.log 发回来，第一行就能对上包
             Debug.Log(VersionInfo.LogLine);
@@ -590,6 +596,7 @@ namespace IronCrown.Game
             _settings = GetComponent<SettingsPanel>();
             if (_settings == null) _settings = gameObject.AddComponent<SettingsPanel>();
             _settings.Init(_hud.Font, _labels, _minimap, SetSpeed);
+            long mSettings = swm.ElapsedMilliseconds;
 
             // 结算面板：主城被拆光时弹出，显示双方战绩
             _end = GetComponent<EndPanel>();
@@ -622,6 +629,7 @@ namespace IronCrown.Game
             // 参数面板里的游戏速度是立刻生效的（不用重开一局）
             _tuning.OnSpeedChanged = SetSpeed;
             _settings.OnOpenTuning = OpenTuning;
+            long mTuning = swm.ElapsedMilliseconds;
 
             // 地图编辑器：F9 进出，编辑时自动暂停。打开/关闭/试玩/读盘的行为全部注入进来 ——
             // 编辑器自己不负责恢复 HUD / 迷雾 / 回主菜单（以前各管一半，关掉之后就是一片黑）
@@ -632,6 +640,9 @@ namespace IronCrown.Game
             _editor.OnLoad = LoadIntoEditor;
             _editor.OnExit = ExitMapEditor;
             _editor.OnFit = FitEditorCamera;
+
+            Debug.Log(string.Format("[启动-菜单] 启动页 {0}，设置 {1}，参数 {2}，编辑器 {3} ms",
+                mSplash, mSettings - mSplash, mTuning - mSettings, swm.ElapsedMilliseconds - mTuning));
         }
 
         private void OpenSettings()
@@ -1463,6 +1474,19 @@ namespace IronCrown.Game
                 }
             }
 
+            // 地形诊断：玩家反馈"看不出地形起伏"，而这类事在无窗口环境里看不见 ——
+            // 把顶点数/三角形数/高度范围打进日志，一眼就知道起伏到底有没有生效。
+            float minY = 0f, maxY = 0f;
+            for (int i = 0; i < verts.Count; i++)
+            {
+                if (verts[i].y < minY) minY = verts[i].y;
+                if (verts[i].y > maxY) maxY = verts[i].y;
+            }
+            int triCount = 0;
+            for (int i = 0; i < tris.Length; i++) triCount += tris[i].Count / 3;
+            Debug.Log(string.Format("[地形] {0}×{0}：顶点 {1}，三角形 {2}，高度 {3:0.00}..{4:0.00}",
+                size, verts.Count, triCount, minY, maxY));
+
             var go = new GameObject("Terrain");
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterials = materials;
@@ -1477,10 +1501,12 @@ namespace IronCrown.Game
         {
             switch (t)
             {
-                case IronCrown.Sim.Terrain.Mountain: return 0.55f;
-                case IronCrown.Sim.Terrain.Forest: return 0.10f;
-                case IronCrown.Sim.Terrain.Water: return -0.12f;
-                case IronCrown.Sim.Terrain.Marsh: return -0.04f;
+                // 2026-12-11 第二次调：第一版山只有 0.55，58° 俯角 + 远镜头下几乎看不出来。
+                // 现在山 0.9（比房子还高）、水 -0.30（明显下沉）、树林 0.22（抬一层台）。
+                case IronCrown.Sim.Terrain.Mountain: return 0.90f;
+                case IronCrown.Sim.Terrain.Forest: return 0.22f;
+                case IronCrown.Sim.Terrain.Water: return -0.30f;
+                case IronCrown.Sim.Terrain.Marsh: return -0.08f;
                 default: return 0f;
             }
         }

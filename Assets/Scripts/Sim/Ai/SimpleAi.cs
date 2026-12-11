@@ -195,6 +195,13 @@ namespace IronCrown.Sim
         /// <summary>火力优势比：我方总血量 / 敌方总血量 达到多少才推。</summary>
         public float PushAdvantage = 1.25f;
 
+        /// <summary>
+        /// 只守不出（2026-12-11 加，给新手教程用）：仍然造兵、升级、防守，但**不主动推出去**。
+        /// 教程前 5 步都在教"造房子/农场/兵营"，新玩家还没出兵，AI 的 8 个兵就已经到了 —— 那次反馈之后加的。
+        /// 正式对局永远是 false，`Tutorial` 在第 8 步把它放开。
+        /// </summary>
+        public bool HoldAttacks;
+
         /// <summary>家里这个半径内出现敌人就算"被骚扰"。</summary>
         public float DefenseRadius = 22f;
 
@@ -1355,6 +1362,14 @@ namespace IronCrown.Sim
 
             // 兵力不够 → 在家门口集结，不要一个两个去送
             if (s.AliveMilitary < MinArmyToPush)
+            {
+                _waitingToPush = 0f;
+                GatherIdle(w, s);
+                return;
+            }
+
+            // 新手保护：够兵也只守不推（教程用；正式对局恒为 false，见 HoldAttacks）
+            if (HoldAttacks && !_pushing)
             {
                 _waitingToPush = 0f;
                 GatherIdle(w, s);

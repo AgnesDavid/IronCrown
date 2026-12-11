@@ -83,18 +83,27 @@ namespace IronCrown.EditorTools
         {
             int problems = 0;
 
-            problems += MainPass(log);
-            problems += FontGlyphPass(log);
-            problems += SelectionPass(log);
-            problems += SplashPass(log);
-            problems += ReplayPass(log);
-            problems += TutorialPass(log);
-            problems += TuningPass(log);
-            problems += SettingsPass(log);
-            problems += DropdownPass(log);
-            problems += EndPass(log);
-            problems += EditorPass(log);
+            // 每个 pass 的增量单独打出来：只报"共 N 个问题"时，日志里找不到是哪一段
+            // （2026-12-11 就卡在这上面：明明每段都打印了成功行，却报 2 个问题）。
+            problems += Step(log, "主界面", MainPass(log));
+            problems += Step(log, "字形", FontGlyphPass(log));
+            problems += Step(log, "选中面板", SelectionPass(log));
+            problems += Step(log, "启动页", SplashPass(log));
+            problems += Step(log, "回放", ReplayPass(log));
+            problems += Step(log, "教程", TutorialPass(log));
+            problems += Step(log, "参数面板", TuningPass(log));
+            problems += Step(log, "设置面板", SettingsPass(log));
+            problems += Step(log, "下拉菜单", DropdownPass(log));
+            problems += Step(log, "结算面板", EndPass(log));
+            problems += Step(log, "地图编辑器", EditorPass(log));
             return problems;
+        }
+
+        /// <summary>记一段自检贡献了几个问题（0 不打印）。</summary>
+        private static int Step(StringBuilder log, string name, int n)
+        {
+            if (n > 0) log.AppendLine("[UI 自检] " + name + " 段：+" + n);
+            return n;
         }
 
         /// <summary>
@@ -563,7 +572,7 @@ namespace IronCrown.EditorTools
                 {
                     "音量", "阴影", "小地图", "血条文字", "全屏", "地图大小", "对战地图",
                     "对局规模", "队友 AI 难度", "起始资源", "敌方 AI 难度", "AI 性格", "战争迷雾", "界面大小",
-                    "保存回放", "治疗方式", "资源再生", "建筑自修", "画面风格", "建筑外观", "音乐",
+                    "保存回放", "治疗方式", "资源再生", "建筑自修", "小兵外观", "建筑外观", "音乐",
                 };
 
                 var boxes = new List<KeyValuePair<string, Rect>>();
