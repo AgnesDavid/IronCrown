@@ -106,6 +106,13 @@ namespace IronCrown.EditorTools
             return n;
         }
 
+        /// <summary>细分探针：某一段贡献了几个问题（0 不打印）。</summary>
+        private static int Probe(StringBuilder log, string name, int n)
+        {
+            if (n > 0) log.AppendLine("[UI 自检]   · " + name + "：+" + n);
+            return n;
+        }
+
         /// <summary>
         /// 字形覆盖：UI 文案里用到的非 ASCII 符号必须在字体资产里真的有字形。
         /// 玩家已经撞到过一次：`▾`（U+25BE）在楷体 SDF 里没有，展开标记直接显示成一个方框。
@@ -1552,10 +1559,10 @@ namespace IronCrown.EditorTools
                 : "代码现搭（没找到 Prefab）"));
             log.AppendLine("[字体] " + (hud.Font != null ? hud.Font.name : "<null>"));
 
-            problems += CheckButtons(go, hud, log);
-            problems += CheckPauseLabel(root, hud, log);
-            problems += CheckTrainPanel(root, go, world, sel, log);
-            problems += CheckFonts(go, log);
+            problems += Probe(log, "按钮", CheckButtons(go, hud, log));
+            problems += Probe(log, "暂停", CheckPauseLabel(root, hud, log));
+            problems += Probe(log, "训练面板", CheckTrainPanel(root, go, world, sel, log));
+            problems += Probe(log, "字体", CheckFonts(go, log));
 
             // AI 情报面板默认是关的，这里打开它 —— 开着的时候也要不压住别的东西
             hud.SetAiPanel(true);
@@ -1563,15 +1570,15 @@ namespace IronCrown.EditorTools
 
             // 批处理里画布尺寸由 Screen 决定（本机是 1440×1080），但玩家用的是 1920×1080。
             // 三个宽度都量一遍：批处理实际尺寸、目标分辨率、5:4 最窄情况。
-            problems += CheckBlocks(root, log, "批处理实际");
-            problems += CheckTextWidth(go, log, "批处理实际");
+            problems += Probe(log, "布局-实际", CheckBlocks(root, log, "批处理实际"));
+            problems += Probe(log, "文字-实际", CheckTextWidth(go, log, "批处理实际"));
 
             ForceCanvasSize(root, 1920f, 1080f);
-            problems += CheckBlocks(root, log, "1920×1080 目标", true);
-            problems += CheckTextWidth(go, log, "1920×1080 目标");
+            problems += Probe(log, "布局-1920", CheckBlocks(root, log, "1920×1080 目标", true));
+            problems += Probe(log, "文字-1920", CheckTextWidth(go, log, "1920×1080 目标"));
 
             ForceCanvasSize(root, 1350f, 1080f);
-            problems += CheckBlocks(root, log, "1350×1080 最窄（5:4）");
+            problems += Probe(log, "布局-1350", CheckBlocks(root, log, "1350×1080 最窄（5:4）"));
 
             ForceCanvasSize(root, 1920f, 1080f);
             DumpBlocks(root, log);

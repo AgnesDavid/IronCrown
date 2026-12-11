@@ -31,7 +31,9 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 $p = Start-Process $Unity -ArgumentList '-batchmode','-nographics','-quit',
     '-projectPath',$Project,
     '-executeMethod','IronCrown.EditorTools.BuildPlayer.BuildWindowsBatch',
-    '-logFile',"$Project\build.log" -PassThru
+    # Log goes into Build\ (which is ignored by the repo and cleaned by Clean.ps1).
+    # It used to be $Project\build.log, so every build left a fresh 250 KB junk file in the project root.
+    '-logFile',"$Project\Build\build.log" -PassThru
 $p.WaitForExit()
 Write-Output ("      exit=" + $p.ExitCode + "  " + [int]$sw.Elapsed.TotalSeconds + "s")
 

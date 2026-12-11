@@ -42,6 +42,18 @@ namespace IronCrown.Sim
         /// <summary>0 = 随机（返回 null，调用方走 World.CreateDefault）。</summary>
         public static MapData Build(int preset, int size)
         {
+            return Build(preset, size, 1);
+        }
+
+        /// <summary>
+        /// <paramref name="perSide"/> = 每边几个玩家（2v2 是 2，3v3 是 3）。
+        ///
+        /// 2026-12-11：以前内置图固定"每边一座城"，2v2/3v3 只能靠 MatchSetup 事后补基地 ——
+        /// 补出来的城和地形没关系，经常贴在山里或者贴着边。现在直接按**一簇**排：
+        /// 沿角平分线（45°）展开，间距 18 格（调研：队友 18~26 格，能互相支援但不会挤在一起）。
+        /// </summary>
+        public static MapData Build(int preset, int size, int perSide)
+        {
             if (preset <= 0 || preset >= Presets.Length) return null;
 
             int n = Math.Max(48, size);
@@ -49,8 +61,10 @@ namespace IronCrown.Sim
             // 主城位置：n/5（不是 n/4）。两个主城的直线距离从 0.71n 拉到 0.85n，
             // 96 图上约 81 格 ≈ 33 秒 —— 落在竞技 RTS 的"接敌 33~38 秒"区间（2026-12-11 按调研改）。
             int b = n / 5;                       // 基地中心
-            data.AddBase(b, b, 0);               // 蓝方（我方）
-            data.AddBase(n - 1 - b, n - 1 - b, 1);   // 红方（AI），180° 对称
+            perSide = Math.Max(1, Math.Min(3, perSide));
+
+            AddSideBases(data, n, b, 0, perSide);          // 蓝方（我方）
+            AddSideBases(data, n, b, 1, perSide);          // 红方（AI），180° 对称
 
             switch (preset)
             {
@@ -62,17 +76,37 @@ namespace IronCrown.Sim
                 default: BuildOpenPlain(data, n, b); break;
             }
 
-            // 主城脚下和出生点必须干净：3×3 城 + 农民站位 + 一圈活动空间
-            var home = data.BaseAt(0, 0);
-            var foe = data.BaseAt(1, 0);
-            Clear(data, home.X, home.Y, 4);
-            Clear(data, foe.X, foe.Y, 4);
+            // 每个主城脚下和出生点必须干净：3×3 城 + 农民站位 + 一圈活动空间
+            for (int i = 0; i < data.Bases.Count; i++)
+                Clear(data, data.Bases[i].X, data.Bases[i].Y, 4);
 
             AddStandardNodes(data, preset, n, b);
             // 除了"中央金矿"（那张图自己就有中心矿区），其余每张图的中央都补一圈争夺点：
             // 调研里"中央必须有意义"——没有目标的开阔地带会让对局变成两边各自推线。
             if (preset != 4) AddContestedNodes(data, n);
             return data;
+        }
+
+        /// <summary>
+        /// 一边的 <paramref name="perSide"/> 座主城：沿 45° 方向排开，整簇关于地图中心对称。
+        /// 偏移按"第 i 座偏离中心多少"算，1v1 时偏移为 0，和以前完全一致。
+        /// </summary>
+        private static void AddSideBases(MapData d, int n, int b, int side, int perSide)
+        {
+            const float Spacing = 18f;
+            const float k = 0.70711f;    // 45°：x 和 y 各让一半，整簇看起来是一个"角"
+
+            for (int i = 0; i < perSide; i++)
+            {
+                float o = (i - (perSide - 1) * 0.5f) * Spacing;
+                int dx = (int)Math.Round(o * k);
+                int x = side == 0 ? b + dx : n - 1 - b - dx;
+                int y = side == 0 ? b - dx : n - 1 - b + dx;
+
+                x = Math.Max(3, Math.Min(n - 4, x));
+                y = Math.Max(3, Math.Min(n - 4, y));
+                d.AddBase(x, y, side);
+            }
         }
 
         // ==================== 各张地图 ====================

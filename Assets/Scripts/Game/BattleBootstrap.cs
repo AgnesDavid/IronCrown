@@ -1981,7 +1981,7 @@ namespace IronCrown.Game
             {
                 if (customSlot > 0)
                     Debug.LogWarning("[IronCrown] 自定义地图不可用（槽位 " + customSlot + "），退回程序生成");
-                data = MapLibrary.Build(GameSettings.MapPreset, GameSettings.MapSizeValue);
+                data = MapLibrary.Build(GameSettings.MapPreset, GameSettings.MapSizeValue, perSide);
             }
 
             var w = BuildWorld(data, perSide);

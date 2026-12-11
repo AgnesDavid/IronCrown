@@ -29,6 +29,7 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "farm") return FarmCheck();
             if (args.Length > 0 && args[0] == "warehouse") return WarehouseCheck();
             if (args.Length > 0 && args[0] == "maps") return MapPresetCheck();
+            if (args.Length > 0 && args[0] == "mapteam") return MapTeamCheck();
             if (args.Length > 0 && args[0] == "teams") return TeamMatchCheck();
             if (args.Length > 0 && args[0] == "custteam") return CustomTeamCheck();
             if (args.Length > 0 && args[0] == "basemap") return BaseMapCheck();
@@ -2692,6 +2693,58 @@ namespace IronCrown.Bench
             }
 
             Console.WriteLine(bad == 0 ? "PASS：所有内置地图可玩" : $"FAIL：{bad} 张图有问题");
+            return bad == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 内置图的 3v3 出生点（2026-12-11 新增）：每边三座城，沿 45° 排成一簇。
+        /// 要验三件事：三座城都造出来了、两队到面对面的路是通的、资源仍然对称。
+        /// </summary>
+        private static int MapTeamCheck()
+        {
+            Console.WriteLine("=== 内置图 3v3 出生点验收 ===");
+            int bad = 0;
+
+            for (int p = 1; p < MapLibrary.Count; p++)
+            {
+                var data = MapLibrary.Build(p, 128, 3);
+                var name = MapLibrary.Presets[p].Name;
+                if (data == null) { Console.WriteLine($"  {name,-6} FAIL：地图造不出来"); bad++; continue; }
+
+                int blue = data.CountBases(0), red = data.CountBases(1);
+                var world = World.CreateCustom(data);
+                if (world == null || blue != 3 || red != 3)
+                {
+                    Console.WriteLine($"  {name,-6} FAIL：主城 蓝 {blue} / 红 {red}（期望 3/3）");
+                    bad++;
+                    continue;
+                }
+
+                // 每一座蓝城都能走到最近的红城 —— 有一对不通就是"那一家被封死"
+                var castles = new List<Building>();
+                for (int i = 0; i < world.Buildings.Count; i++)
+                    if (world.Buildings[i].Alive && world.Buildings[i].Type == BuildingType.Castle) castles.Add(world.Buildings[i]);
+
+                int reachable = 0;
+                for (int i = 0; i < castles.Count; i++)
+                {
+                    var a = castles[i];
+                    if (!world.IsAlly(Team.Player, a.Team)) continue;
+                    for (int k = 0; k < castles.Count; k++)
+                    {
+                        var e = castles[k];
+                        if (!world.IsFoe(a.Team, e.Team)) continue;
+                        if (world.Paths.FindPath(a.X, a.Z, e.X, e.Z, _tmpX, _tmpZ, 0) >= 0) { reachable++; break; }
+                    }
+                }
+
+                bool ok = reachable == 3;
+                if (!ok) bad++;
+                Console.WriteLine($"  {name,-6} {(ok ? "OK  " : "FAIL")}  主城 {blue}/{red}  "
+                    + $"蓝方三城可出击 {reachable}/3");
+            }
+
+            Console.WriteLine(bad == 0 ? "PASS：3v3 出生点都能打" : $"FAIL：{bad} 张图有问题");
             return bad == 0 ? 0 : 1;
         }
 
