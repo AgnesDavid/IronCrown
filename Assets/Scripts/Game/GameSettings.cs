@@ -1,4 +1,5 @@
 using System;
+using IronCrown.Sim;
 using UnityEngine;
 
 namespace IronCrown.Game
@@ -26,12 +27,38 @@ namespace IronCrown.Game
         private const string KAiPersona = "IronCrown.Settings.AiPersona";
         private const string KRecord = "IronCrown.Settings.RecordReplays";
         private const string KHealMode = "IronCrown.Settings.HealMode";
+        private const string KAutoFormation = "IronCrown.Settings.AutoFormation";
+
+        /// <summary>
+        /// 自动列阵的**持久值**。以前直接拿 SimTuning.AutoFormation 当存档字段：
+        /// 启动时 GameSettings.Load() 先把它设对，紧接着 Tunables.Load() 的
+        /// CaptureDefaults() 又调用 SimTuning.ResetDefaults() 把它冲回 true ——
+        /// 于是玩家关掉自动列阵，下次打开又变成开。现在设置层自己保存一份，再同步给 Sim。
+        /// </summary>
+        private static bool _autoFormation = true;
+
+        /// <summary>自动列阵：改完立刻生效，同时保留独立的存档值。</summary>
+        public static bool AutoFormation
+        {
+            get { return _autoFormation; }
+            set { _autoFormation = value; SimTuning.AutoFormation = value; }
+        }
+
+        public static readonly string[] AutoFormationNames = { "开", "关" };
         private const string KRegenMode = "IronCrown.Settings.RegenMode";
         private const string KRepairMode = "IronCrown.Settings.RepairMode";
-        private const string KStyle = "IronCrown.Settings.RenderStyle";
-        private const string KBuildStyle = "IronCrown.Settings.BuildStyle";
+    private const string KStyle = "IronCrown.Settings.RenderStyle";
+    private const string KBuildStyle = "IronCrown.Settings.BuildStyle";
+    private const string KTerrain = "IronCrown.Settings.TerrainLook";
         private const string KMusicMode = "IronCrown.Settings.MusicMode";
         private const string KWindow = "IronCrown.Settings.WindowSize";
+        /// <summary>
+        /// 设置格式版本。2026-12-15：以前每次 Load 都调用 Migrate/MigrateMenu，
+        /// 相当于把已经迁移过的新值再迁一次（高清→精细、高清→写实建筑），
+        /// 玩家看到的就是"外观设置没保存"。迁移只允许做一次，做完写这个标记。
+        /// </summary>
+        private const string KSchema = "IronCrown.Settings.Schema";
+        private const int SchemaVersion = 1;
 
         /// <summary>主音量 0~1，按 0.1 一档。</summary>
         public static float Volume = 0.8f;
@@ -148,20 +175,25 @@ namespace IronCrown.Game
         public static int RenderStyle = 1;
 
         /// <summary>
-        /// 建筑外观：0 = 跟小兵一样，1 = 纯方块，2 = 带屋顶轮廓，3 = 写实模型，4 = 写实模型 + 垛口。
-        /// 兵的外观仍由 <see cref="RenderStyle"/> 管 —— 这两个是**分开**的。
-        ///
-        /// 2026-12-11 改过一次说辞：玩家反馈"这几个选项很模糊、是不是重复了"。
-        /// 原来叫「跟随画面风格/极简方块/精细剪影/低多边形模型/加固石砌」——
-        /// "跟随画面风格"和后面几档确实会重合（小兵选模型时，它等于"低多边形模型"），
-        /// 现在第 0 档改叫「自动（跟小兵一样）」，让人一眼看出它是"自动"而不是"另一种风格"。
+        /// 建筑外观（2026-12-13 精简成三档）：0 = 纯方块，1 = 写实模型+垛口，2 = 高清。
+        /// 存的是**菜单下标**，实际风格用 <see cref="BuildingStyle.FromMenu"/> 换算；
+        /// 兵的外观由 <see cref="RenderStyle"/> 单独管。
         /// </summary>
         public static int BuildStyle = 0;
 
         public static readonly string[] BuildStyleNames =
         {
-            "自动（跟小兵一样）", "纯方块", "带屋顶轮廓", "写实模型", "写实模型+垛口",
+            "纯方块", "写实模型+垛口", "高清（写实建筑）",
         };
+
+        /// <summary>
+        /// 地形外观（2026-12-14 玩家要求"原来的地形可以保存，在设置里切换"）：
+        /// 0 = 扫描贴图 + 青草（新），1 = 原来的纯色 × 灰度细节（旧）。
+        /// 切换后立刻重建地形网格，不用重开一局。
+        /// </summary>
+        public static int TerrainLook = 0;
+
+        public static readonly string[] TerrainLookNames = { "贴图 + 青草", "原来的纯色" };
 
         /// <summary>
         /// 音乐来源：0 = 自动（合成曲 + `Music\` 文件夹里的曲子）/ 1 = 只用合成曲 /
@@ -192,7 +224,7 @@ namespace IronCrown.Game
             get { return AiIncomeScale[Mathf.Clamp(AllyDifficulty, 0, AiIncomeScale.Length - 1)]; }
         }
 
-        public static readonly int[] MapSizes = { 64, 96, 128, 160, 192 };
+        public static readonly int[] MapSizes = { 64, 96, 128, 160, 192, 224, 256 };
         public static readonly float[] ResourceScales = { 0.5f, 1f, 2f };
         public static readonly float[] AiIncomeScale = { 0.8f, 1f, 1.3f };
 
@@ -242,6 +274,7 @@ namespace IronCrown.Game
             SpeedIndex = NearestSpeedIndex(SpeedValue);
             PlayerPrefs.SetFloat(KSpeedValue, SpeedValue);
             PlayerPrefs.SetInt(KSpeed, SpeedIndex);
+            PlayerPrefs.Save();
         }
 
         /// <summary>这个值恰好等于第几档？都不是就返回最接近的那一档（只影响下拉里的小勾）。</summary>
@@ -259,32 +292,47 @@ namespace IronCrown.Game
 
         public static void Load()
         {
-            Volume = PlayerPrefs.GetFloat(KVolume, 0.8f);
+            int schema = PlayerPrefs.GetInt(KSchema, 0);
+
+            Volume = Mathf.Clamp01(PlayerPrefs.GetFloat(KVolume, 0.8f));
             Shadows = PlayerPrefs.GetInt(KShadows, 1) == 1;
             Minimap = PlayerPrefs.GetInt(KMinimap, 1) == 1;
-            LabelMode = PlayerPrefs.GetInt(KLabels, 0);
-            SpeedIndex = PlayerPrefs.GetInt(KSpeed, 1);
+            LabelMode = Mathf.Clamp(PlayerPrefs.GetInt(KLabels, 0), 0, 2);
+            SpeedIndex = Mathf.Clamp(PlayerPrefs.GetInt(KSpeed, 1), 0, SpeedValues.Length - 1);
             // 老版本只存了档位下标：没有浮点键时按档位回推，玩家的"默认 ×1"不会丢
-            SpeedValue = PlayerPrefs.GetFloat(KSpeedValue,
-                SpeedValues[Mathf.Clamp(SpeedIndex, 0, SpeedValues.Length - 1)]);
+            SpeedValue = Mathf.Clamp(PlayerPrefs.GetFloat(KSpeedValue,
+                SpeedValues[Mathf.Clamp(SpeedIndex, 0, SpeedValues.Length - 1)]), SpeedMin, SpeedMax);
             Fullscreen = PlayerPrefs.GetInt(KFullscreen, 1) == 1;
-            MapSize = PlayerPrefs.GetInt(KMapSize, 1);
-            ResourceIndex = PlayerPrefs.GetInt(KResIndex, 1);
-            AiDifficulty = PlayerPrefs.GetInt(KAiDiff, 1);
+            MapSize = Mathf.Clamp(PlayerPrefs.GetInt(KMapSize, 1), 0, MapSizes.Length - 1);
+            ResourceIndex = Mathf.Clamp(PlayerPrefs.GetInt(KResIndex, 1), 0, 2);
+            AiDifficulty = Mathf.Clamp(PlayerPrefs.GetInt(KAiDiff, 1), 0, 2);
             Fog = PlayerPrefs.GetInt(KFog, 1) == 1;
             MapPreset = PlayerPrefs.GetInt(KMapPreset, 0);
-            MatchMode = PlayerPrefs.GetInt(KMatchMode, 0);
-            AllyDifficulty = PlayerPrefs.GetInt(KAllyDiff, 1);
-            AiPersona = PlayerPrefs.GetInt(KAiPersona, 0);
+            MatchMode = Mathf.Clamp(PlayerPrefs.GetInt(KMatchMode, 0), 0, 2);
+            AllyDifficulty = Mathf.Clamp(PlayerPrefs.GetInt(KAllyDiff, 1), 0, 2);
+            AiPersona = Mathf.Clamp(PlayerPrefs.GetInt(KAiPersona, 0), 0, PersonaNames.Length - 1);
             RecordReplays = PlayerPrefs.GetInt(KRecord, 1) == 1;
-            HealMode = PlayerPrefs.GetInt(KHealMode, 1);
-            RegenMode = PlayerPrefs.GetInt(KRegenMode, 2);
-            RepairMode = PlayerPrefs.GetInt(KRepairMode, 0);
-            RenderStyle = PlayerPrefs.GetInt(KStyle, 1);
-            BuildStyle = PlayerPrefs.GetInt(KBuildStyle, 0);
-            MusicMode = PlayerPrefs.GetInt(KMusicMode, 0);
-            WindowSizeIndex = PlayerPrefs.GetInt(KWindow, 1);
-            UiScaleIndex = PlayerPrefs.GetInt("IronCrown.Settings.UiScale", 1);
+            HealMode = Mathf.Clamp(PlayerPrefs.GetInt(KHealMode, 1), 0, 2);
+            AutoFormation = PlayerPrefs.GetInt(KAutoFormation, 1) != 0;
+            RegenMode = Mathf.Clamp(PlayerPrefs.GetInt(KRegenMode, 2), 0, 3);
+            RepairMode = Mathf.Clamp(PlayerPrefs.GetInt(KRepairMode, 0), 0, 3);
+            // 旧存档里「模型」档是下标 2（已删），必须迁移，否则老玩家的档位会整体错一位
+            int unitStyle = PlayerPrefs.GetInt(KStyle, 1);
+            if (schema < SchemaVersion) unitStyle = IronCrown.Game.RenderStyle.MigrateLegacy(unitStyle);
+            RenderStyle = IronCrown.Game.RenderStyle.Clamp(unitStyle);
+            TerrainLook = Mathf.Clamp(PlayerPrefs.GetInt(KTerrain, 0), 0, 1);
+            // 建筑外观以前存的是风格下标（0 自动 / 1 纯方块 / … / 5 高清），现在存菜单下标
+            int buildStyle = PlayerPrefs.GetInt(KBuildStyle, 0);
+            if (schema < SchemaVersion) buildStyle = IronCrown.Game.BuildingStyle.MigrateLegacyMenu(buildStyle);
+            BuildStyle = Mathf.Clamp(buildStyle, 0, BuildStyleNames.Length - 1);
+            MusicMode = Mathf.Clamp(PlayerPrefs.GetInt(KMusicMode, 0), 0, MusicModeNames.Length - 1);
+            WindowSizeIndex = Mathf.Clamp(PlayerPrefs.GetInt(KWindow, 1), 0, WindowSizeNames.Length - 1);
+            UiScaleIndex = Mathf.Clamp(PlayerPrefs.GetInt("IronCrown.Settings.UiScale", 1),
+                0, UiScales.Length - 1);
+
+            // 第一次读到旧存档时把版本标记写进内存；即使玩家这次没改设置，
+            // 退出时 Unity 也会把它一起写盘，下一次就不会再把新值当旧值迁移。
+            if (schema < SchemaVersion) PlayerPrefs.SetInt(KSchema, SchemaVersion);
         }
 
         public static void Save()
@@ -306,13 +354,16 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KAiPersona, AiPersona);
             PlayerPrefs.SetInt(KRecord, RecordReplays ? 1 : 0);
             PlayerPrefs.SetInt(KHealMode, HealMode);
+            PlayerPrefs.SetInt(KAutoFormation, AutoFormation ? 1 : 0);
             PlayerPrefs.SetInt(KRegenMode, RegenMode);
             PlayerPrefs.SetInt(KRepairMode, RepairMode);
             PlayerPrefs.SetInt(KStyle, RenderStyle);
+            PlayerPrefs.SetInt(KTerrain, TerrainLook);
             PlayerPrefs.SetInt(KBuildStyle, BuildStyle);
             PlayerPrefs.SetInt(KMusicMode, MusicMode);
             PlayerPrefs.SetInt(KWindow, WindowSizeIndex);
             PlayerPrefs.SetInt("IronCrown.Settings.UiScale", UiScaleIndex);
+            PlayerPrefs.SetInt(KSchema, SchemaVersion);
             PlayerPrefs.Save();
         }
 
@@ -335,9 +386,14 @@ namespace IronCrown.Game
             AiPersona = 0;
             RecordReplays = true;
             HealMode = 1;
+            AutoFormation = true;
+            Speed = 1f;          // 2026-12-13：恢复默认也要把倍速拉回 ×1（之前漏了）
             RegenMode = 2;
             RepairMode = 0;
             RenderStyle = 1;
+            BuildStyle = 0;
+            TerrainLook = 0;
+            MusicMode = 0;
             WindowSizeIndex = 1;
             UiScaleIndex = 1;
             Save();

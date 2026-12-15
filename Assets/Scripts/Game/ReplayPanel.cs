@@ -15,10 +15,18 @@ namespace IronCrown.Game
     /// </summary>
     public sealed class ReplayPanel : MonoBehaviour
     {
-        /// <summary>一页显示几行。再多就只保留最近这么多（文件本身留 60 份，见 <see cref="Replays.MaxFiles"/>）。</summary>
-        private const int Rows = 8;
+        /// <summary>一屏显示 8 行、可以滚完全部 60 份录像（2026-12-15 玩家要求支持滚动）。</summary>
+        private const int VisibleRows = 8;
+        private const int Rows = Replays.MaxFiles;
+        private const float RowPitch = 56f;
+        private const float RowHeight = 46f;
+        private const float RowWidth = 790f;
+        private const float DeleteX = 798f;
 
         private GameObject _canvasGo;
+        private RectTransform _viewport;
+        private RectTransform _content;
+        private ScrollRect _scroll;
         private readonly List<Replays.Entry> _entries = new List<Replays.Entry>();
         private readonly Button[] _rowBtn = new Button[Rows];
         private readonly Button[] _rowDel = new Button[Rows];
@@ -72,6 +80,13 @@ namespace IronCrown.Game
                     _rowText[i].text = e.When.ToString("MM-dd HH:mm") + "   ·   " + e.Title;
                 }
             }
+
+            if (_content != null)
+            {
+                float viewH = _viewport != null ? _viewport.rect.height : VisibleRows * RowPitch;
+                _content.sizeDelta = new Vector2(0f, Mathf.Max(viewH, _entries.Count * RowPitch));
+            }
+            if (_scroll != null) _scroll.verticalNormalizedPosition = 1f;
 
             if (_empty != null) _empty.gameObject.SetActive(_entries.Count == 0);
 
@@ -129,7 +144,7 @@ namespace IronCrown.Game
             dimRt.offsetMin = Vector2.zero;
             dimRt.offsetMax = Vector2.zero;
             var dimImg = dim.GetComponent<Image>();
-            dimImg.color = new Color(0f, 0f, 0f, 0.66f);
+            dimImg.color = UiTheme.Scrim;
             dimImg.raycastTarget = true;
 
             var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
@@ -142,53 +157,135 @@ namespace IronCrown.Game
             var pimg = panel.GetComponent<Image>();
             pimg.sprite = HudUI.RoundedSprite;
             pimg.type = Image.Type.Sliced;
-            pimg.color = new Color(0.30f, 0.28f, 0.24f, 1f);
+            pimg.color = UiTheme.Paper;          // 2026-12-12：整块面板改成羊皮纸
             pimg.raycastTarget = true;
 
             var title = MakeText(panel.transform, "回  放", 34, new Vector2(0f, 292f), new Vector2(600f, 48f));
             title.fontStyle = FontStyles.Bold;
-            title.color = new Color(0.95f, 0.93f, 0.86f);
+            title.color = UiTheme.Ink;
 
             MakeText(panel.transform, "每局打完自动存一份（设置里可关）。点一行重看，右侧「删」删这一份。", 18,
                      new Vector2(0f, 252f), new Vector2(860f, 30f))
-                .color = new Color(0.62f, 0.70f, 0.82f);
+                .color = UiTheme.InkSoft;
 
-            // 8 行：y 从 200 起，步长 56（行高 46 + 缝 10），最后一行到 -192，底部按钮在 -286
-            float y = 200f;
+            // 滚动列表：一屏 8 行，最多 60 份。行对象一次性建好（避免每次刷新
+            // Destroy/Instantiate），刷新时只切显隐和高度。
+            var viewportGo = new GameObject("Viewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
+            viewportGo.transform.SetParent(panel.transform, false);
+            _viewport = viewportGo.GetComponent<RectTransform>();
+            _viewport.anchorMin = new Vector2(0.5f, 0.5f);
+            _viewport.anchorMax = new Vector2(0.5f, 0.5f);
+            _viewport.pivot = new Vector2(0.5f, 0.5f);
+            _viewport.anchoredPosition = new Vector2(0f, -4f);
+            _viewport.sizeDelta = new Vector2(880f, VisibleRows * RowPitch);
+            var viewImg = viewportGo.GetComponent<Image>();
+            viewImg.color = new Color(0f, 0f, 0f, 0f);
+            viewImg.raycastTarget = true;
+
+            _scroll = viewportGo.AddComponent<ScrollRect>();
+            _scroll.viewport = _viewport;
+            _scroll.horizontal = false;
+            _scroll.vertical = true;
+            _scroll.movementType = ScrollRect.MovementType.Clamped;
+            _scroll.scrollSensitivity = 48f;
+
+            var contentGo = new GameObject("Content", typeof(RectTransform));
+            contentGo.transform.SetParent(viewportGo.transform, false);
+            _content = contentGo.GetComponent<RectTransform>();
+            _content.anchorMin = new Vector2(0f, 1f);
+            _content.anchorMax = new Vector2(1f, 1f);
+            _content.pivot = new Vector2(0f, 1f);
+            _content.anchoredPosition = Vector2.zero;
+            _content.sizeDelta = new Vector2(0f, VisibleRows * RowPitch);
+            _scroll.content = _content;
+
+            var barGo = new GameObject("Scrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            barGo.transform.SetParent(panel.transform, false);
+            var barRt = barGo.GetComponent<RectTransform>();
+            barRt.anchorMin = new Vector2(0.5f, 0.5f);
+            barRt.anchorMax = new Vector2(0.5f, 0.5f);
+            barRt.pivot = new Vector2(0.5f, 0.5f);
+            barRt.anchoredPosition = new Vector2(452f, -4f);
+            barRt.sizeDelta = new Vector2(14f, VisibleRows * RowPitch);
+            var track = barGo.GetComponent<Image>();
+            track.sprite = HudUI.RoundedSprite;
+            track.type = Image.Type.Sliced;
+            track.color = UiTheme.A(UiTheme.PaperShade, 0.85f);
+            track.raycastTarget = true;
+
+            var slide = new GameObject("Sliding Area", typeof(RectTransform));
+            slide.transform.SetParent(barGo.transform, false);
+            var slideRt = slide.GetComponent<RectTransform>();
+            slideRt.anchorMin = Vector2.zero;
+            slideRt.anchorMax = Vector2.one;
+            slideRt.offsetMin = new Vector2(2f, 2f);
+            slideRt.offsetMax = new Vector2(-2f, -2f);
+
+            var handle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handle.transform.SetParent(slide.transform, false);
+            var handleRt = handle.GetComponent<RectTransform>();
+            handleRt.anchorMin = new Vector2(0f, 0f);
+            handleRt.anchorMax = new Vector2(1f, 0.25f);
+            handleRt.offsetMin = Vector2.zero;
+            handleRt.offsetMax = Vector2.zero;
+            var handleImg = handle.GetComponent<Image>();
+            handleImg.sprite = HudUI.RoundedSprite;
+            handleImg.type = Image.Type.Sliced;
+            handleImg.color = UiTheme.Accent;
+
+            var bar = barGo.GetComponent<Scrollbar>();
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            bar.handleRect = handleRt;
+            bar.targetGraphic = handleImg;
+            bar.value = 1f;
+            _scroll.verticalScrollbar = bar;
+            _scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+            _scroll.verticalScrollbarSpacing = 8f;
+
             for (int i = 0; i < Rows; i++)
             {
                 int index = i;
+                float y = -i * RowPitch;
 
-                var row = MakeButton(panel.transform, "", new Vector2(-40f, y), new Vector2(820f, 46f),
-                    new Color(0.37f, 0.34f, 0.29f, 0.96f), 20, () => Play(index));
+                var row = MakeButton(_content, "", new Vector2(0f, y), new Vector2(RowWidth, RowHeight),
+                    UiTheme.PaperLight, 20, () => Play(index));
                 _rowBtn[i] = row;
                 _rowText[i] = LabelOf(row);
+                // MakeButton 返回的是 Button 本身（不是文本）；按钮的 RectTransform 就是 row.transform。
+                // 之前写成 row.transform.parent，等于每建一行就把 Content 的锚点/位置改一次，
+                // 结果整个列表被推到右半边（玩家截图 2026-12-15）。
+                var rowRt = (RectTransform)row.transform;
+                rowRt.anchorMin = rowRt.anchorMax = new Vector2(0f, 1f);
+                rowRt.pivot = new Vector2(0f, 1f);
+                rowRt.anchoredPosition = new Vector2(0f, y);
 
-                var del = MakeButton(panel.transform, "删", new Vector2(420f, y), new Vector2(70f, 46f),
-                    new Color(0.26f, 0.14f, 0.14f, 0.95f), 20, () => Delete(index));
+                var del = MakeButton(_content, "删", new Vector2(DeleteX, y), new Vector2(70f, RowHeight),
+                    UiTheme.Tinted(UiTheme.Bad, 0.30f), 20, () => Delete(index));
                 LabelOf(del).alignment = TextAlignmentOptions.Center;
                 _rowDel[i] = del;
-
-                y -= 56f;
+                var delRt = (RectTransform)del.transform;
+                delRt.anchorMin = delRt.anchorMax = new Vector2(0f, 1f);
+                delRt.pivot = new Vector2(0f, 1f);
+                delRt.anchoredPosition = new Vector2(DeleteX, y);
             }
 
             _empty = MakeText(panel.transform, "还没有录像 —— 打完一局就会出现在这里。", 22,
-                              new Vector2(0f, 20f), new Vector2(860f, 40f));
-            _empty.color = new Color(0.72f, 0.76f, 0.84f);
+                              new Vector2(0f, -4f), new Vector2(860f, 40f));
+            _empty.color = UiTheme.InkFaint;
 
             // 占用统计：玩家问过"回放会占多少空间"，那就直接把数字摆在脸上
-            _usage = MakeText(panel.transform, "", 16, new Vector2(0f, -240f), new Vector2(860f, 24f));
-            _usage.color = new Color(0.60f, 0.66f, 0.76f);
+            _usage = MakeText(panel.transform, "", 16, new Vector2(0f, -250f), new Vector2(860f, 24f));
+            _usage.color = UiTheme.InkSoft;
 
             MakeButton(panel.transform, "清空", new Vector2(-110f, -290f), new Vector2(160f, 54f),
-                new Color(0.28f, 0.15f, 0.15f, 0.97f), 20, () =>
+                UiTheme.Tinted(UiTheme.Bad, 0.34f), 20, () =>
                 {
                     Replays.DeleteAll();
                     Refresh();
                 });
 
             MakeButton(panel.transform, "关  闭", new Vector2(90f, -290f), new Vector2(180f, 54f),
-                new Color(0.40f, 0.37f, 0.32f, 0.97f), 22, () => SetOpen(false));
+                UiTheme.PaperDeep, 22, () => SetOpen(false));
         }
 
         // ---------------- 小工具 ----------------
@@ -214,8 +311,8 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
-            shadow.effectDistance = new Vector2(1f, -1f);
+            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
+            shadow.effectDistance = new Vector2(0.6f, -0.8f);
 
             return t;
         }
@@ -241,13 +338,7 @@ namespace IronCrown.Game
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
-
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.35f, 1.40f, 1.50f, 1f);
-            colors.pressedColor = new Color(1.7f, 1.7f, 1.8f, 1f);
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);
             if (onClick != null) btn.onClick.AddListener(() => onClick());
 
             var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -263,7 +354,7 @@ namespace IronCrown.Game
             t.fontSize = fontSize;
             t.text = label;
             t.alignment = TextAlignmentOptions.Left;
-            t.color = new Color(0.90f, 0.93f, 0.98f);
+            t.color = UiTheme.Ink;
             t.raycastTarget = false;
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 

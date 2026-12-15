@@ -26,8 +26,14 @@ namespace IronCrown.Game
         private const float ButtonW = 104f;
 
         // 资源格：字、颜色、是否显示收入
+        // 颜色来自 UiTheme.ResourceHex（纸底上必须压暗，否则亮金/亮绿糊在米色纸上）
         private static readonly string[] Glyphs = { "金", "木", "食", "石", "人" };
-        private static readonly string[] Hex = { "F5D65A", "7FD0A0", "E8A05C", "C6CBD6", "8CC4FF" };
+        private static readonly string[] Hex =
+        {
+            UiTheme.ResourceHex[0].Substring(1), UiTheme.ResourceHex[1].Substring(1),
+            UiTheme.ResourceHex[2].Substring(1), UiTheme.ResourceHex[3].Substring(1),
+            UiTheme.ResourceHex[4].Substring(1),
+        };
         private static readonly bool[] ShowIncome = { true, true, true, true, false };
 
         // 右上角按钮：名字、显示字、距右边距（从右往左排）
@@ -35,8 +41,8 @@ namespace IronCrown.Game
         private static readonly string[] ButtonLabels = { "暂停", "×1", "退出", "设置", "AI 情报", "主菜单" };
         private static readonly float[] ButtonX = { -26f, -140f, -254f, -368f, -482f, -596f };
 
-        private static readonly Color Ink = new Color(0.94f, 0.92f, 0.86f, 1f);
-        private static readonly Color InkDim = new Color(0.68f, 0.63f, 0.54f, 1f);
+        private static readonly Color Ink = UiTheme.Ink;
+        private static readonly Color InkDim = UiTheme.InkSoft;
 
         public sealed class View
         {
@@ -45,6 +51,7 @@ namespace IronCrown.Game
             public readonly TextMeshProUGUI[] Income = new TextMeshProUGUI[5];
             public readonly string[] LabelHtml = new string[5];
             public TextMeshProUGUI Clock;
+            public TextMeshProUGUI Peace;
             public TextMeshProUGUI Pause;
             public TextMeshProUGUI Speed;
             public RectTransform SpeedButton;
@@ -88,30 +95,39 @@ namespace IronCrown.Game
 
             var bg = root.gameObject.GetComponent<Image>();
             if (bg == null) bg = root.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.30f, 0.27f, 0.22f, 0.92f);
+            // 2026-12-12 羊皮纸：整条顶栏是一张纸，不再是 0.30 的深褐板
+            bg.color = UiTheme.PaperA(0.95f);
             bg.raycastTarget = false;   // 顶条不能挡住下面的点击
 
-            // 底边 1px 亮线：没有它，深色条和深色草地会糊成一片
+            // 底边 1px 深褐线：纸和亮草地之间需要一道"装订线"
             var edge = MakeNode(root, "TopEdge");
             var ert = (RectTransform)edge.transform;
             ert.anchorMin = new Vector2(0f, 0f);
             ert.anchorMax = new Vector2(1f, 0f);
             ert.pivot = new Vector2(0.5f, 0f);
             ert.offsetMin = Vector2.zero;
-            ert.offsetMax = new Vector2(0f, 1f);
+            ert.offsetMax = new Vector2(0f, 2f);
             var eimg = edge.AddComponent<Image>();
-            eimg.color = new Color(0.72f, 0.58f, 0.34f, 0.34f);
+            eimg.color = UiTheme.A(UiTheme.Edge, 0.55f);
             eimg.raycastTarget = false;
 
             // 资源格
             float x = 12f;
             for (int i = 0; i < Glyphs.Length; i++) x = BuildChip(root, i, x, font);
 
-            // 时钟
-            var clock = MakeText(root, "Clock", "", 15, TextAnchor.UpperLeft, font,
+            // 时钟（2026-12-12 玩家："最上面那一行，那两个时间，字体太小" → 15 号提到 17 号）
+            var clock = MakeText(root, "Clock", "", 17, TextAnchor.UpperLeft, font,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(x + 14f, -17f), new Vector2(150f, 24f));
+                new Vector2(x + 14f, -16f), new Vector2(160f, 26f));
             clock.color = InkDim;
+
+            // 和平期倒计时（2026-12-12）：开局的免战时段，玩家得知道还剩多久才能打
+            var peace = MakeText(root, "Peace", "", 17, TextAnchor.UpperLeft, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(x + 158f, -16f), new Vector2(220f, 26f));
+            peace.color = UiTheme.Warn;
+            peace.fontStyle = FontStyles.Bold;
+            peace.gameObject.SetActive(false);
 
             // 右上角按钮
             for (int i = 0; i < ButtonNames.Length; i++)
@@ -162,17 +178,12 @@ namespace IronCrown.Game
             var img = go.AddComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.36f, 0.33f, 0.27f, 0.95f);
+            img.color = UiTheme.PaperDeep;
             img.raycastTarget = true;
 
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.35f, 1.35f, 1.42f, 1f);
-            colors.pressedColor = new Color(1.6f, 1.6f, 1.7f, 1f);
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);
 
             var t = MakeText(go.transform, "Label", withArrow ? label + "  v" : label, 17,
                 TextAnchor.MiddleCenter, font, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
@@ -195,6 +206,7 @@ namespace IronCrown.Game
             }
 
             v.Clock = FindText(tr, "Clock");
+            v.Peace = FindText(tr, "Peace");
 
             // 按钮上的文字是**按钮的子物体 "Label"**，不是按钮本身（按钮身上是 Image + Button）
             var pauseT = FindDeep(tr, "Top.暂停");

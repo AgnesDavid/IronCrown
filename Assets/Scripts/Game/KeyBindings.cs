@@ -88,7 +88,7 @@ namespace IronCrown.Game
                 { GameAction.ResetView, "视角回正" },
                 { GameAction.Pause, "暂停 / 继续" },
                 { GameAction.SelectArmy, "选中全军" },
-                { GameAction.SelectOnScreen, "选中屏幕内" },
+                { GameAction.SelectOnScreen, "选中屏幕内军队" },
                 { GameAction.ToggleLabels, "血条文字" },
                 { GameAction.AllAttack, "全军进攻" },
                 { GameAction.AllRetreat, "全军撤退" },
@@ -142,6 +142,29 @@ namespace IronCrown.Game
         public static Array AllActions()
         {
             return Enum.GetValues(typeof(GameAction));
+        }
+
+        /// <summary>
+        /// 键码的显示名。设置里的重绑定和「规则与数据」页的快捷键说明必须用同一套写法，
+        /// 否则玩家会看到同一个键在两处叫不同名字。`LeftBracket`/`RightBracket` 用短符号，
+        /// 长名字（RightBracket 12 个字符）会把设置里的按钮撑破。
+        /// </summary>
+        public static string NameOf(KeyCode k)
+        {
+            switch (k)
+            {
+                case KeyCode.Escape: return "Esc";
+                case KeyCode.LeftShift: return "左Shift";
+                case KeyCode.RightShift: return "右Shift";
+                case KeyCode.Space: return "空格";
+                case KeyCode.LeftArrow: return "左箭头";
+                case KeyCode.RightArrow: return "右箭头";
+                case KeyCode.UpArrow: return "上箭头";
+                case KeyCode.DownArrow: return "下箭头";
+                case KeyCode.LeftBracket: return "[";
+                case KeyCode.RightBracket: return "]";
+                default: return k.ToString();
+            }
         }
     }
 }

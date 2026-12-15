@@ -23,11 +23,13 @@ namespace IronCrown.Game
         private const int RefWidth = 1920;
         private const int RefHeight = 1080;
 
-        // 统一的暖深色调（和设置/参数面板同一套）：冷蓝灰在草地上显脏，暖黑 + 米白更像"羊皮纸/irow"那一类中世纪 UI。
-        private static readonly Color Panel = new Color(0.30f, 0.27f, 0.22f, 0.94f);
-        private static readonly Color Ink = new Color(0.94f, 0.92f, 0.86f, 1f);
-        private static readonly Color InkDim = new Color(0.68f, 0.63f, 0.54f, 1f);
-        private static readonly Color Warn = new Color(1f, 0.80f, 0.46f, 1f);
+        // 羊皮纸主题（2026-12-12）：色值统一在 UiTheme.cs，这里只留 HUD 用的四个别名。
+        // 以前是"暖深色"（0.30 的深褐底 + 米白字），玩家反馈"游戏界面也不要那么黑暗"，
+        // 现在反过来：纸色底 + 深墨字，和设置/参数/选中面板是同一张纸。
+        private static readonly Color Panel = UiTheme.PaperA(0.94f);
+        private static readonly Color Ink = UiTheme.Ink;
+        private static readonly Color InkDim = UiTheme.InkSoft;
+        private static readonly Color Warn = UiTheme.Warn;
 
         private World _world;
         private SelectionSystem _selection;
@@ -49,8 +51,9 @@ namespace IronCrown.Game
         private readonly TextMeshProUGUI[] _resIncome = new TextMeshProUGUI[5];
         private readonly string[] _resLabel = new string[5];
         private TextMeshProUGUI _clockText;
+        /// <summary>和平期倒计时（顶栏时钟右边）。开局的免战时段，只剩 0 时自动隐藏。</summary>
+        private TextMeshProUGUI _peaceText;
 
-        private TextMeshProUGUI _upgradeLabel;
         private TextMeshProUGUI _attackLabel;
         private Button _attackButton;
         private TextMeshProUGUI _retreatLabel;
@@ -60,6 +63,7 @@ namespace IronCrown.Game
         private Button _sellFoodBtn;
         private Button _sellWoodBtn;
         private Action _onUpgradeBuilding;
+        private Action _onDemolishBuilding;
 
         private TextMeshProUGUI _pauseLabel;
 
@@ -105,6 +109,13 @@ namespace IronCrown.Game
         private TextMeshProUGUI _selHpText;
         private TextMeshProUGUI _selStats;
         private TextMeshProUGUI _selNote;
+        private Button _selUpgradeBtn;
+        private TextMeshProUGUI _selUpgradeText;
+        private Button _selDemolishBtn;
+        private TextMeshProUGUI _selDemolishText;
+        /// <summary>二次确认拆除：同一座建筑 3 秒内再点一次才真的拆。</summary>
+        private int _demolishConfirmId = -1;
+        private float _demolishConfirmUntil;
         private readonly int[] _selCounts = new int[5];
         private readonly List<int> _selIds = new List<int>(256);
         private readonly StringBuilder _sb = new StringBuilder(192);
@@ -205,11 +216,13 @@ namespace IronCrown.Game
 
         public void Init(World world, SelectionSystem sel,
                          Action<UnitType> onTrain, Action<BuildingType> onPlace, Action onRestart,
-                         Action<UnitType> onUpgradeUnit, Action onUpgradeBuilding)
+                         Action<UnitType> onUpgradeUnit, Action onUpgradeBuilding,
+                         Action onDemolishBuilding = null)
         {
             _world = world;
             _selection = sel;
             _onUpgradeBuilding = onUpgradeBuilding;
+            _onDemolishBuilding = onDemolishBuilding;
 
             // 重开一局时只换数据，不重建 Canvas，否则会叠出第二套 UI
             if (_built)
@@ -318,7 +331,8 @@ namespace IronCrown.Game
                 string n = go.name;
 
                 if (n == "CommandBar") { _cmdBar = go; continue; }
-                if (!(n.StartsWith("Btn.") || n.StartsWith("Sm.") || n == "训练单位" || n == "建造建筑")) continue;
+                if (!(n.StartsWith("Btn.") || n.StartsWith("Sm.")
+                      || n.StartsWith("训练单位") || n.StartsWith("建造建筑"))) continue;
 
                 var rt = child as RectTransform;
                 float y = rt != null ? rt.anchoredPosition.y : 0f;
@@ -342,12 +356,12 @@ namespace IronCrown.Game
             TintToggle(_row2Toggle);
         }
 
-        /// <summary>收起按钮染成半透明深色，和普通命令按钮区分开（不然看起来像第 6 个训练按钮）。</summary>
+        /// <summary>收起按钮染成"压深一档的纸"，和普通命令按钮区分开（不然看起来像第 6 个训练按钮）。</summary>
         private static void TintToggle(TextMeshProUGUI label)
         {
             if (label == null) return;
             var img = label.GetComponentInParent<Image>();
-            if (img != null) img.color = new Color(0.16f, 0.19f, 0.25f, 0.92f);
+            if (img != null) img.color = UiTheme.PaperShade;
         }
 
         /// <summary>收起 / 展开某一行（true = 训练行，false = 建造行）。</summary>
@@ -442,8 +456,9 @@ namespace IronCrown.Game
             var img = slab.GetComponent<Image>();
             img.sprite = RoundedSprite;
             img.type = Image.Type.Sliced;
-            // 2026-12-11 去黑：0.045 → 0.16，并带一点暖色（原来是冷蓝灰，贴在草地上发脏）
-            img.color = new Color(0.30f, 0.27f, 0.22f, 0.90f);
+            // 2026-12-12 羊皮纸：底板是纸，不再是深褐（0.30）。0.92 的不透明度让草地隐约透出来，
+            // 既不像一块盖住战场的板子，又足够托住黑色的字。
+            img.color = UiTheme.PaperA(0.92f);
             img.raycastTarget = false;
             return img;
         }
@@ -468,6 +483,7 @@ namespace IronCrown.Game
             }
 
             _clockText = v.Clock;
+            _peaceText = v.Peace;
             _pauseLabel = v.Pause;
             _speedLabel = v.Speed;
             _speedButton = v.SpeedButton;
@@ -506,14 +522,15 @@ namespace IronCrown.Game
             _infoText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
                 new Vector2(14f, -(TopBar.BarHeight + 4f)), new Vector2(1800f, 24f));
-            _infoText.color = new Color(0.80f, 0.86f, 0.95f, 0.90f);
+            _infoText.color = UiTheme.InkOnDark;
             _infoText.richText = true;
+            DarkShadow(_infoText);
 
             _hintText = MakeText(_root,
-                "左键框选 · 右键 移动/攻击/采集 · G 全军进攻 · R 全军 · T 屏幕内 · L 文字 · F3 AI 情报 · P 暂停 · 数字 编队 · 滚轮缩放到光标 · Q/E 转视角 · Home 回正 · F9 地图编辑",
+                "左键框选 · 右键 移动/攻击/采集 · G 全军进攻 · R 全军 · T 屏幕内军队 · L 文字 · F3 AI 情报 · P 暂停 · 数字 编队 · 滚轮缩放到光标 · Q/E 转视角 · Home 回正",
                 15, TextAnchor.LowerLeft,
                 new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(26f, 14f), new Vector2(1500f, 26f));
-            _hintText.color = new Color(0.62f, 0.68f, 0.76f, 0.75f);
+            _hintText.color = UiTheme.A(UiTheme.InkSoft, 0.92f);
 
             SetSpeed(GameSettings.Speed);   // 倍速按钮上的字（"×1  v"）
         }
@@ -572,7 +589,7 @@ namespace IronCrown.Game
             string s = _resLabel[index] + (cap > 0 ? value + "/" + cap : value.ToString());
             if (amount.text != s) amount.text = s;
 
-            var c = nearCap ? new Color(1f, 0.78f, 0.36f, 1f) : Ink;
+            var c = nearCap ? UiTheme.Warn : Ink;
             if (amount.color != c) amount.color = c;
 
             var inc = _resIncome[index];
@@ -583,8 +600,8 @@ namespace IronCrown.Game
             if (inc.text != t) inc.text = t;
 
             var incColor = perMin > 0
-                ? new Color(0.55f, 0.90f, 0.60f, 0.95f)
-                : new Color(0.55f, 0.60f, 0.70f, 0.55f);
+                ? UiTheme.Ok
+                : UiTheme.A(UiTheme.InkFaint, 0.85f);
             if (inc.color != incColor) inc.color = incColor;
         }
 
@@ -615,6 +632,17 @@ namespace IronCrown.Game
             return sb.Length > 0 ? sb.ToString() : "免费";
         }
 
+        /// <summary>
+        /// 玩家 2026-12-14："希望可以……批量生产"。按住 Shift 点兵种按钮 = 一次连排 5 个
+        /// （AoE2/AoE4 的标准手势）。每次仍单独校验资源/人口/队列，排不下就停在中间并提示。
+        /// </summary>
+        private static void TrainWithBatch(UnitType type, Action<UnitType> onTrain)
+        {
+            if (onTrain == null) return;
+            int n = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) ? 5 : 1;
+            for (int i = 0; i < n; i++) onTrain(type);
+        }
+
         private void BuildLeftCommands(Action<UnitType> onTrain, Action<BuildingType> onPlace, Action onRestart)
         {
             const float w = 158f;
@@ -623,7 +651,7 @@ namespace IronCrown.Game
             float x;
 
             // 左边留出 52px 给"收起"按钮（玩家要求按钮贴在该行最左侧）
-            MakeSectionLabel("训练单位", new Vector2(78f, 224f));
+            MakeSectionLabel("训练单位（Shift 点 ×5）", new Vector2(78f, 224f));
 
             // 价格一律从 Defs 生成，不再手写。
             // 2026-12-04 改兵种数值时才发现这些数字是**硬编码在界面里**的：
@@ -639,7 +667,7 @@ namespace IronCrown.Game
             {
                 var t = trains[i];
                 var text = MakeButton(_root, Defs.Unit(t).Name + "\n" + UnitPrice(t),
-                    new Vector2(x, 148f), new Vector2(w, h), () => onTrain(t));
+                    new Vector2(x, 148f), new Vector2(w, h), () => TrainWithBatch(t, onTrain));
                 _trainButtons.Add(new CommandButton
                 {
                     Button = text.GetComponentInParent<Button>(),
@@ -649,7 +677,7 @@ namespace IronCrown.Game
                 x += w + gap;
             }
 
-            MakeSectionLabel("建造建筑", new Vector2(78f, 132f));
+            MakeSectionLabel("建造建筑（Shift 连放）", new Vector2(78f, 132f));
 
             var builds = new[]
             {
@@ -685,7 +713,7 @@ namespace IronCrown.Game
             });
             x += sw + gap;
 
-            MakeSmallButton(_root, "屏幕内\nT", new Vector2(x, 56f), new Vector2(sw, h), () =>
+            MakeSmallButton(_root, "屏幕内军队\nT", new Vector2(x, 56f), new Vector2(sw, h), () =>
             {
                 if (OnSelectOnScreen != null) OnSelectOnScreen();
             });
@@ -694,26 +722,23 @@ namespace IronCrown.Game
             // 「文字」按钮去掉了：它和设置里的「血条文字」是同一件事，摆两个地方只会让人困惑
             // （而且它的初始显示和实际模式容易不同步）。设置面板里那份保留。
 
-            // 地图编辑器原来只能按 E，没有入口 —— 这里补一个按钮
-            MakeSmallButton(_root, "地图编辑\nE", new Vector2(x, 56f), new Vector2(sw, h), () =>
-            {
-                if (OnOpenEditor != null) OnOpenEditor();
-            });
+            // 2026-12-15 玩家要求：对战界面的底部不再放地图编辑器入口。
+            // 编辑器仍可从启动页进入；F9 调试快捷键保留在 BattleBootstrap 里。
 
             // 选中信息改到独立面板（见 BuildSelectionPanel），
             // 原来那两行文字在 1080p 下挤在一起，也放不下血条。
 
             // 放置模式提示（原来用 IMGUI 画，现在统一到 UGUI）
-            _placeHint = MakeText(_root, "放置模式：左键确认 · 右键 / Esc 取消", 19, TextAnchor.MiddleCenter,
+            _placeHint = MakeText(_root, "放置模式：左键确认 · 按住 Shift 连续放置 · 右键 / Esc 取消", 19, TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -170f), new Vector2(800f, 30f));
-            _placeHint.color = new Color(1f, 0.86f, 0.45f);
+            _placeHint.color = UiTheme.PaperLight;   // 压在草地上，跟着主题用米白（带深色投影）
+            DarkShadow(_placeHint);
             _placeHint.gameObject.SetActive(false);
 
-            _upgradeLabel = MakeButton(_root, "升级", new Vector2(26f + 5 * (w + gap), 148f),
-                new Vector2(150f, h), () =>
-                {
-                    if (_onUpgradeBuilding != null) _onUpgradeBuilding();
-                });
+            // 2026-12-12 修重叠：训练按钮从 x=78 起、5 个宽 158+缝 9，第 5 个到 904；
+            // 这里原来按 `26 + 5*(w+gap)` 算，落在 861..1011，和「骑兵」压了 43 px
+            // （玩家截图里"下面两行的按钮叠在一起"就是它）。
+            // 2026-12-12：「升级」按钮搬进选中面板（点开建筑就能看到），命令条这一格不再创建按钮。
 
             // 全军进攻：不用先框选，一键把所有作战单位派去打对方主城。
             // 和"全军(R) + 右键点主城"是同一个效果，但少两步操作，被偷家时也不用先找兵。
@@ -724,7 +749,7 @@ namespace IronCrown.Game
             _attackButton = _attackLabel.GetComponentInParent<Button>();
 
             var attackImg = _attackLabel.GetComponentInParent<Image>();
-            if (attackImg != null) attackImg.color = new Color(0.44f, 0.13f, 0.11f, 0.95f);
+            if (attackImg != null) attackImg.color = UiTheme.Tinted(UiTheme.Bad, 0.32f);
 
             // 全军撤退：和"全军进攻"对称。点一下所有人回主城，并取消攻击移动 ——
             // 不然退到半路又被旧指令拉回去。被偷家、推不动、或者想先回家补兵时用。
@@ -735,7 +760,7 @@ namespace IronCrown.Game
             _retreatButton = _retreatLabel.GetComponentInParent<Button>();
 
             var retreatImg = _retreatLabel.GetComponentInParent<Image>();
-            if (retreatImg != null) retreatImg.color = new Color(0.14f, 0.26f, 0.40f, 0.95f);
+            if (retreatImg != null) retreatImg.color = UiTheme.Tinted(UiTheme.Info, 0.30f);
 
             // 市场：把富余资源按 4 折换金。
             // World.SellFood / SellWood 一直存在，但只有 AI 在调用，玩家没有入口 —— 这是个漏洞，补上。
@@ -757,7 +782,12 @@ namespace IronCrown.Game
         {
             // 标题 17 号、**居中对齐在按钮列上方**：原来右对齐到屏幕边缘，四个字离得太远，
             // 看着像和按钮没关系（玩家反馈"太靠右了"）。按钮本身再往右挪 8px。
-            MakeSectionLabel("部队升级", new Vector2(-16f, -126f), TextAnchor.UpperCenter, true, 17, 160f);
+            // 2026-12-12：标题下补一行小字，把"升级到底加什么"写在玩家抬手就能看到的地方
+            // （数值从 Defs 的常量来，不在界面里写死）。
+            // 2026-12-13：上一版这行写全 "+20% 攻 · +15% 生命 · +2 护甲"，150 宽的列放不下、
+// 挤到相邻按钮上。现在只留最短的两项，护甲在规则页里查。
+            MakeSectionLabel("部队升级\n<size=10><color=" + UiTheme.Hex(UiTheme.InkSoft) + ">+20%攻 +15%血</color></size>",
+                new Vector2(-16f, -118f), TextAnchor.UpperCenter, true, 17, 150f);
 
             for (int i = 1; i < 5; i++)
             {
@@ -766,7 +796,7 @@ namespace IronCrown.Game
                 // 按钮 206 → 150 宽，右边缘从 -24 挪到 -16
                 var text = MakeButtonTopRight(_root,
                     Defs.Unit(t).Name + " Lv1",
-                    new Vector2(-16f, -152f - (idx - 1) * 70f),
+                    new Vector2(-16f, -178f - (idx - 1) * 70f),
                     new Vector2(150f, 62f),
                     () => onUpgradeUnit(t));
                 _upgradeButtons.Add(new CommandButton
@@ -851,14 +881,14 @@ namespace IronCrown.Game
             var bg = go.GetComponent<Image>();
             bg.sprite = RoundedSprite;
             bg.type = Image.Type.Sliced;
-            bg.color = new Color(0.09f, 0.12f, 0.16f, 0.97f);
+            bg.color = UiTheme.PaperA(0.97f);
             bg.raycastTarget = true;
 
             var hint = MakeText(go.transform,
                 "倍速 " + GameSettings.SpeedMin.ToString("0.##") + " – " + GameSettings.SpeedMax.ToString("0.##") + "（回车确认）",
                 13, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f),
                 new Vector2(10f, -8f), new Vector2(190f, 20f));
-            hint.color = new Color(0.72f, 0.78f, 0.86f, 0.95f);
+            hint.color = UiTheme.InkSoft;
 
             var boxGo = new GameObject("Box", typeof(RectTransform), typeof(Image));
             boxGo.transform.SetParent(go.transform, false);
@@ -872,7 +902,7 @@ namespace IronCrown.Game
             var box = boxGo.GetComponent<Image>();
             box.sprite = RoundedSprite;
             box.type = Image.Type.Sliced;
-            box.color = new Color(0.96f, 0.94f, 0.88f, 1f);
+            box.color = UiTheme.PaperLight;
             box.raycastTarget = true;
 
             var textGo = new GameObject("Value", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -887,7 +917,7 @@ namespace IronCrown.Game
             text.font = UiFont.Asset;
             text.fontSize = 18;
             text.fontStyle = FontStyles.Bold;
-            text.color = new Color(0.16f, 0.11f, 0.05f, 1f);
+            text.color = UiTheme.Ink;
             text.alignment = UiFont.Align(TextAnchor.MiddleRight);
             text.raycastTarget = true;
 
@@ -969,6 +999,7 @@ namespace IronCrown.Game
         {
             _overText = MakeText(_root, "", 72, TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 96f), new Vector2(1200f, 160f));
+            DarkShadow(_overText);
             _overText.gameObject.SetActive(false);
 
             _toastText = MakeText(_root, "", 20, TextAnchor.MiddleCenter,
@@ -993,7 +1024,7 @@ namespace IronCrown.Game
                 rightAnchored ? new Vector2(1f, 1f) : new Vector2(0f, 0f),
                 rightAnchored ? new Vector2(1f, 1f) : new Vector2(0f, 0f),
                 pos, new Vector2(width, 26f));
-            t.color = new Color(0.72f, 0.78f, 0.88f, 0.98f);
+            t.color = UiTheme.Accent;
             t.fontStyle = FontStyles.Bold;
 
             // 名字必须和标题文字一致：命令区收起时按名字找对象，名字不对就收不掉标题
@@ -1047,9 +1078,11 @@ namespace IronCrown.Game
                 bool won = _world.IsAlly(Team.Player, _world.Winner);
                 _overText.gameObject.SetActive(true);
                 _overText.text = won ? "胜  利" : "失  败";
+                // 这条 72 号大字压在**战场**上（不是纸底），所以要亮色 + 深投影；
+                // 直接用 UiTheme.Ok/Bad 的深墨版会看不清，往白色提亮。
                 _overText.color = won
-                    ? new Color(0.45f, 0.95f, 0.55f)
-                    : new Color(0.96f, 0.38f, 0.32f);
+                    ? Color.Lerp(UiTheme.Ok, Color.white, 0.55f)
+                    : Color.Lerp(UiTheme.Bad, Color.white, 0.42f);
             }
         }
 
@@ -1098,7 +1131,7 @@ namespace IronCrown.Game
             if (b != null && b.interactable != ok) b.interactable = ok;
             if (label != null)
             {
-                var c = ok ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                var c = ok ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
                 if (label.color != c) label.color = c;
             }
         }
@@ -1115,14 +1148,14 @@ namespace IronCrown.Game
             if (_attackButton.interactable != ok) _attackButton.interactable = ok;
             if (_attackLabel != null)
             {
-                var target = ok ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                var target = ok ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
                 if (_attackLabel.color != target) _attackLabel.color = target;
             }
 
             if (_retreatButton != null && _retreatButton.interactable != ok) _retreatButton.interactable = ok;
             if (_retreatLabel != null)
             {
-                var target = ok ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                var target = ok ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
                 if (_retreatLabel.color != target) _retreatLabel.color = target;
             }
         }
@@ -1135,7 +1168,7 @@ namespace IronCrown.Game
             // 变灰要连文字一起灰：只灰面板、文字还亮着，看着像"能点但没反应"。
             if (b.Label != null)
             {
-                var target = enabled ? Ink : new Color(0.44f, 0.47f, 0.53f, 0.85f);
+                var target = enabled ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
                 if (b.Label.color != target) b.Label.color = target;
             }
         }
@@ -1155,8 +1188,46 @@ namespace IronCrown.Game
             _selHpText = view.HpText;
             _selStats = view.Stats;
             _selNote = view.Note;
+            _selUpgradeBtn = view.UpgradeButton;
+            _selUpgradeText = view.UpgradeText;
+            _selDemolishBtn = view.DemolishButton;
+            _selDemolishText = view.DemolishText;
+
+            // 「升级」按钮现在长在选中面板里（2026-12-12），onClick 必须在这里接
+            if (_selUpgradeBtn != null)
+                _selUpgradeBtn.onClick.AddListener(() =>
+                {
+                    if (_onUpgradeBuilding != null) _onUpgradeBuilding();
+                });
+
+            if (_selDemolishBtn != null)
+                _selDemolishBtn.onClick.AddListener(OnDemolishClicked);
 
             if (_selPanel != null) _selPanel.SetActive(false);
+        }
+
+        /// <summary>
+        /// 拆除按钮：第一次点记下 id、按钮变"再点确认"；3 秒内对同一座建筑再点才真的调用拆除。
+        /// 玩家 2026-12-14："希望可以删除建筑" —— 不能拆错了没法撤销，所以加二次确认。
+        /// </summary>
+        private void OnDemolishClicked()
+        {
+            if (_selection == null) return;
+            int id = _selection.SelectedBuildingId;
+            if (id < 0) return;
+            var b = _world.GetEntity(id) as Building;
+            if (b == null || !b.Alive) return;
+            float now = Time.unscaledTime;
+            if (_demolishConfirmId == id && now < _demolishConfirmUntil)
+            {
+                _demolishConfirmId = -1;
+                if (_onDemolishBuilding != null) _onDemolishBuilding();
+                return;
+            }
+            _demolishConfirmId = id;
+            _demolishConfirmUntil = now + 3f;
+            FlashMessage("再点一次「确认拆除」才会拆掉（退一半资源）");
+            ShowBuilding(b);
         }
 
         /// <summary>血条颜色本身就是信息：绿 → 橙 → 红。</summary>
@@ -1167,9 +1238,9 @@ namespace IronCrown.Game
             float r = maxHp > 0.01f ? Mathf.Clamp01(hp / maxHp) : 0f;
             if (!Mathf.Approximately(_selHpFill.fillAmount, r)) _selHpFill.fillAmount = r;
 
-            var c = r > 0.6f ? new Color(0.42f, 0.84f, 0.52f, 0.95f)
-                  : r > 0.3f ? new Color(0.95f, 0.75f, 0.30f, 0.95f)
-                             : new Color(0.95f, 0.36f, 0.30f, 0.95f);
+            var c = r > 0.6f ? UiTheme.Ok
+                  : r > 0.3f ? UiTheme.Warn
+                             : UiTheme.Bad;
             if (_selHpFill.color != c) _selHpFill.color = c;
 
             if (_selHpText != null)
@@ -1205,6 +1276,27 @@ namespace IronCrown.Game
             }
         }
 
+        private void SetSelUpgrade(bool show, string text, bool enabled)
+        {
+            if (_selUpgradeBtn == null) return;
+            var go = _selUpgradeBtn.gameObject;
+            if (go.activeSelf != show) go.SetActive(show);
+            if (!show) return;
+
+            if (_selUpgradeText != null && _selUpgradeText.text != text) _selUpgradeText.text = text;
+            if (_selUpgradeBtn.interactable != enabled) _selUpgradeBtn.interactable = enabled;
+        }
+
+        private void SetSelDemolish(bool show, string text, bool enabled)
+        {
+            if (_selDemolishBtn == null) return;
+            var go = _selDemolishBtn.gameObject;
+            if (go.activeSelf != show) go.SetActive(show);
+            if (!show) return;
+            if (_selDemolishText != null && _selDemolishText.text != text) _selDemolishText.text = text;
+            if (_selDemolishBtn.interactable != enabled) _selDemolishBtn.interactable = enabled;
+        }
+
         private void UpdateSelectionPanel()
         {
             if (_selPanel == null || _world == null) return;
@@ -1220,12 +1312,14 @@ namespace IronCrown.Game
             if (_selIds.Count == 0)
             {
                 if (_selPanel.activeSelf) _selPanel.SetActive(false);
-                if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+                SetSelUpgrade(false, null, false);
+                SetSelDemolish(false, null, false);
                 return;
             }
 
             if (!_selPanel.activeSelf) _selPanel.SetActive(true);
-            if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+            SetSelUpgrade(false, null, false);
+            SetSelDemolish(false, null, false);
 
             for (int k = 0; k < _selCounts.Length; k++) _selCounts[k] = 0;
 
@@ -1296,7 +1390,12 @@ namespace IronCrown.Game
 
         private void ShowBuilding(Building b)
         {
+            if (b == null) return;
             if (!_selPanel.activeSelf) _selPanel.SetActive(true);
+
+            // 拆除按钮：按建筑 id 做二次确认（3 秒内再点一次才真的拆）
+            bool confirming = _demolishConfirmId == b.Id && Time.unscaledTime < _demolishConfirmUntil;
+            SetSelDemolish(true, confirming ? "确认\n拆除" : "拆除", true);
 
             _sb.Length = 0;
             _sb.Append(b.Def.Name).Append("   Lv").Append(b.Level);
@@ -1352,7 +1451,7 @@ namespace IronCrown.Game
                 _selNote.color = Warn;
                 _selNote.text = "施工中 " + Mathf.RoundToInt(b.Progress * 100f)
                                 + "%　（选中农民右键点它可继续施工）";
-                if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+                SetSelUpgrade(false, null, false);
                 return;
             }
 
@@ -1361,24 +1460,29 @@ namespace IronCrown.Game
             if (b.Level >= Defs.MaxBuildingLevel)
             {
                 _selNote.text = "已满级";
-                if (_upgradeLabel != null) _upgradeLabel.gameObject.SetActive(false);
+                SetSelUpgrade(false, null, false);
                 return;
             }
 
-            int wood = Defs.BuildingUpgradeWood(b.Level);
-            int stone = Defs.BuildingUpgradeStone(b.Level);
-            _selNote.text = "升级 Lv" + (b.Level + 1) + "：" + wood + " 木 " + stone + " 石　（"
-                            + UpgradeGain(b.Type) + "）";
+            // 2026-12-14 玩家："升级一种建筑，希望能统一升级所有建筑" ——
+            // 和兵种升级统一口径：点一次，同类已建成建筑全部升到下一级（每座各自算价、总价一次扣）。
+            int target = b.Level + 1;
+            int wood, stone, count;
+            _world.SumUpgradeAllCost(Team.Player, b.Type, target, out wood, out stone, out count);
+            if (count <= 0) { SetSelUpgrade(false, null, false); return; }
+            var me = _world.Players[(int)Team.Player];
 
-            if (_upgradeLabel != null)
-            {
-                _upgradeLabel.text = "升级 Lv" + (b.Level + 1) + "\n" + wood + "木 " + stone + "石";
-                _upgradeLabel.gameObject.SetActive(true);
+            if (count > 1)
+                _selNote.text = "同类 " + count + " 座一起升 Lv" + target + "：" + UpgradeGain(b.Type);
+            else
+                _selNote.text = "升级 Lv" + target + "：" + wood + " 木 " + stone + " 石　（"
+                                + UpgradeGain(b.Type) + "）";
 
-                var p = _world.Players[(int)Team.Player];
-                var btn = _upgradeLabel.GetComponentInParent<Button>();
-                if (btn != null) btn.interactable = p.Wood >= wood && p.Stone >= stone;
-            }
+            // 按钮直接长在面板里：玩家点开建筑就能看到"升级要多少、加了什么"
+            SetSelUpgrade(true,
+                (count > 1 ? "升级同类 " + count + " 座 → Lv" + target : "升级 Lv" + target)
+                + "\n" + wood + "木 " + stone + "石",
+                me.Wood >= wood && me.Stone >= stone);
         }
 
         private void RefreshTexts()
@@ -1396,7 +1500,7 @@ namespace IronCrown.Game
                 string pop = _resLabel[4] + p.Pop + "/" + p.PopCap;
                 if (_resAmount[4].text != pop) _resAmount[4].text = pop;
                 // 人口满了就变红：这是"该盖房子了"的信号，比等生产按钮变灰更早
-                var c = p.Pop >= p.PopCap ? new Color(0.95f, 0.42f, 0.36f, 1f) : Ink;
+                var c = p.Pop >= p.PopCap ? UiTheme.Bad : Ink;
                 if (_resAmount[4].color != c) _resAmount[4].color = c;
             }
 
@@ -1404,6 +1508,20 @@ namespace IronCrown.Game
             {
                 int total = (int)_world.Time;
                 _clockText.text = string.Format("第 {0}:{1:00}", total / 60, total % 60);
+            }
+
+            // 和平期倒计时：玩家要求"总得有个倒计时显示在界面上"。
+            // `PeaceMinutes` 是参数面板里的自定义项（默认 0 = 没有和平期，那就完全不显示）。
+            if (_peaceText != null)
+            {
+                float left = SimTuning.PeaceMinutes * 60f - _world.Time;
+                bool show = left > 0.01f && !_world.GameOver;
+                if (_peaceText.gameObject.activeSelf != show) _peaceText.gameObject.SetActive(show);
+                if (show)
+                {
+                    int sec = Mathf.CeilToInt(left);
+                    _peaceText.text = string.Format("和平 {0}:{1:00}", sec / 60, sec % 60);
+                }
             }
 
             int peasants = _world.CountUnits(Team.Player, UnitType.Peasant);
@@ -1466,7 +1584,7 @@ namespace IronCrown.Game
                 if (label == null) continue;
 
                 if (lvl >= Defs.MaxUnitLevel)
-                    label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n<color=#8A93A6>满级</color>";
+                    label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n<color=" + UiTheme.Hex(UiTheme.InkFaint) + ">满级</color>";
                 else
                     label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n"
                                  + Defs.UnitUpgradeGold(lvl) + " 金";
@@ -1526,7 +1644,7 @@ namespace IronCrown.Game
             var bbg = barBg.GetComponent<Image>();
             bbg.sprite = RoundedSprite;
             bbg.type = Image.Type.Sliced;
-            bbg.color = new Color(1f, 1f, 1f, 0.10f);
+            bbg.color = UiTheme.A(UiTheme.Ink, 0.16f);
             bbg.raycastTarget = false;
 
             var fillGo = new GameObject("BarFill", typeof(RectTransform), typeof(Image));
@@ -1542,7 +1660,7 @@ namespace IronCrown.Game
             _trainBarFill.type = Image.Type.Filled;
             _trainBarFill.fillMethod = Image.FillMethod.Horizontal;
             _trainBarFill.fillOrigin = (int)Image.OriginHorizontal.Left;
-            _trainBarFill.color = new Color(0.42f, 0.82f, 0.55f, 0.95f);
+            _trainBarFill.color = UiTheme.Ok;
             _trainBarFill.raycastTarget = false;
             _trainBarFill.fillAmount = 0f;
 
@@ -1576,7 +1694,7 @@ namespace IronCrown.Game
                 var cimg = chip.GetComponent<Image>();
                 cimg.sprite = RoundedSprite;
                 cimg.type = Image.Type.Sliced;
-                cimg.color = new Color(1f, 1f, 1f, 0.12f);
+                cimg.color = UiTheme.PaperDeep;
                 cimg.raycastTarget = true;
 
                 var btn = chip.GetComponent<Button>();
@@ -1758,7 +1876,10 @@ namespace IronCrown.Game
             {
                 var img = _aiToggleBtn.GetComponent<Image>();
                 if (img != null)
-                    img.color = open ? new Color(0.16f, 0.34f, 0.30f, 0.95f) : Panel;
+                    img.color = open ? UiTheme.Tinted(UiTheme.Accent, 0.40f) : UiTheme.PaperDeep;
+                // 字跟着底色走：纸底用墨，染过的纸也用墨（两种都是浅底）
+                var t = _aiToggleBtn.GetComponentInChildren<TextMeshProUGUI>(true);
+                if (t != null) t.color = UiTheme.Ink;
             }
         }
 
@@ -1841,22 +1962,15 @@ namespace IronCrown.Game
         {
             img.sprite = RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = Panel;
+            // 按钮比底板深一档：同一个纸色会让按钮"融进"命令条，看不出哪里能点
+            img.color = UiTheme.PaperDeep;
             img.raycastTarget = true;   // 按钮必须能被射线命中
         }
 
         private void StyleButton(Button btn, Image img, Action onClick)
         {
             btn.targetGraphic = img;
-
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.45f, 1.45f, 1.55f, 1f);
-            colors.pressedColor = new Color(1.85f, 1.85f, 1.95f, 1f);
-            colors.selectedColor = Color.white;
-            colors.disabledColor = new Color(0.40f, 0.40f, 0.44f, 1f);   // 保持不透明，否则像块玻璃
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);
 
             // 这里必须真的挂上回调：按钮看着正常、按下也有反馈，
             // 但监听列表是空的时候，表现就是"点了完全没反应"。
@@ -1884,8 +1998,8 @@ namespace IronCrown.Game
             t.raycastTarget = false;   // 文字不能吃掉按钮的点击
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.75f);
-            shadow.effectDistance = new Vector2(1f, -1f);
+            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
+            shadow.effectDistance = new Vector2(0.6f, -0.8f);
 
             return t;
         }
@@ -1914,10 +2028,22 @@ namespace IronCrown.Game
             text.raycastTarget = false;
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
-            shadow.effectDistance = new Vector2(1f, -1f);
+            // 默认是"纸上写字"的淡暖影；压在地形上的那几条（状态行/放置提示/胜负大字）
+            // 由 DarkShadow() 换成深色硬投影。
+            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
+            shadow.effectDistance = new Vector2(0.6f, -0.8f);
 
             return text;
+        }
+
+        /// <summary>给压在 3D 地形上的文字加重投影（纸底上的字反而不能用它，会显脏）。</summary>
+        private static void DarkShadow(TextMeshProUGUI t)
+        {
+            if (t == null) return;
+            var sh = t.GetComponent<Shadow>();
+            if (sh == null) return;
+            sh.effectColor = new Color(0f, 0f, 0f, 0.80f);
+            sh.effectDistance = new Vector2(1.2f, -1.2f);
         }
 
         // ---------------- 自动化测试用 ----------------

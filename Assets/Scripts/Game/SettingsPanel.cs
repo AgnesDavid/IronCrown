@@ -19,6 +19,10 @@ namespace IronCrown.Game
     /// </summary>
     public sealed class SettingsPanel : MonoBehaviour
     {
+        /// <summary>设置页的分页数。改布局时自检和界面共用这个数字。</summary>
+        public const int TabCount = 3;
+        public static readonly string[] TabTitles = { "显示与系统", "对局", "按键" };
+
         private Font _font;
         private UnitLabels _labels;
         private Minimap _minimap;
@@ -46,6 +50,12 @@ namespace IronCrown.Game
 
         /// <summary>所有展开箭头：一次只允许一个朝上，点开新的一行时要把别的转回去。</summary>
         private readonly List<RectTransform> _chevrons = new List<RectTransform>(24);
+        private readonly List<GameObject> _pages = new List<GameObject>(TabCount);
+        private readonly List<Image> _tabImages = new List<Image>(TabCount);
+        private readonly List<TextMeshProUGUI> _tabTexts = new List<TextMeshProUGUI>(TabCount);
+
+        /// <summary>当前显示的分页（打开设置时保留上一次的选择）。</summary>
+        public int CurrentTab { get; private set; }
 
         private GameAction? _capturing;
 
@@ -72,7 +82,8 @@ namespace IronCrown.Game
             private static readonly string[] LabelNames = { "仅受伤 / 选中", "全部", "关闭" };
         private static readonly string[] DiffNames = { "简单", "普通", "困难" };
         private static readonly string[] ResNames = { "×0.5", "×1", "×2" };
-        private static readonly string[] MapSizeNames = { "64 × 64", "96 × 96", "128 × 128", "160 × 160", "192 × 192" };
+        private static readonly string[] MapSizeNames =
+        { "64 × 64", "96 × 96", "128 × 128", "160 × 160", "192 × 192", "224 × 224", "256 × 256" };
 
         private static string[] SpeedNames()
         {
@@ -123,7 +134,32 @@ namespace IronCrown.Game
             _canvasGo.SetActive(open);
             _capturing = null;
             UiDropdown.Close();          // 关面板时把还开着的下拉一起收掉
-            if (open) RefreshAll();
+            if (open)
+            {
+                ShowTab(CurrentTab);
+                RefreshAll();
+            }
+        }
+
+        /// <summary>切到某一页（也供无窗口自检逐页检查布局）。</summary>
+        public void ShowTab(int index)
+        {
+            if (_pages.Count == 0) return;
+            CurrentTab = Mathf.Clamp(index, 0, _pages.Count - 1);
+            for (int i = 0; i < _pages.Count; i++)
+                if (_pages[i] != null) _pages[i].SetActive(i == CurrentTab);
+
+            for (int i = 0; i < _tabImages.Count; i++)
+            {
+                if (_tabImages[i] != null)
+                {
+                    _tabImages[i].color = i == CurrentTab
+                        ? UiTheme.Tinted(UiTheme.Accent, 0.42f)
+                        : UiTheme.PaperDeep;
+                }
+                if (_tabTexts[i] != null)
+                    _tabTexts[i].fontStyle = i == CurrentTab ? FontStyles.Bold : FontStyles.Normal;
+            }
         }
 
         private void Update()
@@ -199,15 +235,19 @@ namespace IronCrown.Game
             dimImg.color = new Color(0f, 0f, 0f, 0.62f);
             dimImg.raycastTarget = true;
 
-            // 面板：三栏（显示与音频+系统 / 对局+界面 / 按键）。以前 18 行挤成一列，
-            // 分行之后每一类自成一块；三栏高度也刻意配平（左边 10 行、中间 9 行、右边 12 个按键）。
+            // 面板：分页 + 两列/三列配平（2026-12-15 玩家要求重排）。
+            //
+            // 旧版是三栏把 24 行和 18 个键位硬塞进 900 高：按键只有 120 宽，
+            // RightBracket 这样的键名直接挤出按钮，三栏的行数也配不平。
+            // 现在改成三页（显示与系统 / 对局 / 按键），每页最多 12 项，
+            // 按键页给每格 380 宽，长键名和长动作名都不会再溢出。
             var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
             panel.transform.SetParent(root, false);
             var prt = panel.GetComponent<RectTransform>();
             prt.anchorMin = new Vector2(0.5f, 0.5f);
             prt.anchorMax = new Vector2(0.5f, 0.5f);
             prt.pivot = new Vector2(0.5f, 0.5f);
-            prt.sizeDelta = new Vector2(1440f, 900f);
+            prt.sizeDelta = new Vector2(1320f, 660f);
             var pimg = panel.GetComponent<Image>();
             pimg.sprite = HudUI.RoundedSprite;
             pimg.type = Image.Type.Sliced;
@@ -219,12 +259,12 @@ namespace IronCrown.Game
             pshadow.effectColor = new Color(0f, 0f, 0f, 0.65f);
             pshadow.effectDistance = new Vector2(0f, -8f);
 
-            var title = MakeText(panel.transform, "设  置", 30, new Vector2(0f, 320f), new Vector2(600f, 44f));
+            var title = MakeText(panel.transform, "设  置", 30, new Vector2(0f, 292f), new Vector2(600f, 44f));
             title.fontStyle = FontStyles.Bold;
             title.color = new Color(0.34f, 0.19f, 0.05f);   // 羊皮纸底上用深棕，替代原来的暖金
 
             var sub = MakeText(panel.transform, "点一行展开选项　·　Esc 关闭",
-                14, new Vector2(0f, 288f), new Vector2(900f, 24f));
+                14, new Vector2(0f, 260f), new Vector2(900f, 24f));
             sub.color = new Color(0.45f, 0.35f, 0.20f);
 
             // 标题下的分隔线（金色，短，只做视觉分界）
@@ -234,184 +274,195 @@ namespace IronCrown.Game
             hrRt.anchorMin = new Vector2(0.5f, 0.5f);
             hrRt.anchorMax = new Vector2(0.5f, 0.5f);
             hrRt.pivot = new Vector2(0.5f, 0.5f);
-            hrRt.anchoredPosition = new Vector2(0f, 266f);
-            hrRt.sizeDelta = new Vector2(1376f, 1f);
+            hrRt.anchoredPosition = new Vector2(0f, 242f);
+            hrRt.sizeDelta = new Vector2(1250f, 1f);
             headRule.GetComponent<Image>().color = new Color(0.50f, 0.33f, 0.12f, 0.45f);
             headRule.GetComponent<Image>().raycastTarget = false;
 
-            SectionHeader(panel.transform, -500f, 240f, 400f, "显示与音频");
-            SectionHeader(panel.transform, -70f, 240f, 400f, "对局");
-            SectionHeader(panel.transform, 480f, 240f, 440f, "按键");
+            // 分页按钮（点一下切换整页；不再把所有内容挤在一张纸上）。
+            for (int i = 0; i < TabCount; i++)
+            {
+                int index = i;
+                var tabText = MakeButton(panel.transform, TabTitles[i],
+                    new Vector2((i - 1) * 214f, 210f), new Vector2(200f, 42f),
+                    UiTheme.PaperDeep, 18, () => ShowTab(index));
+                var tabGo = tabText.transform.parent.gameObject;
+                tabGo.name = "Tab." + TabTitles[i];
+                tabText.alignment = TextAlignmentOptions.Center;
+                _tabImages.Add(tabGo.GetComponent<Image>());
+                _tabTexts.Add(tabText);
+            }
 
-            // 两栏的行位置：y 从上往下，步长 48（行高 42 + 间 6）
-            const float colA = -500f, colB = -70f;
-            const float w = 400f;
-            float y0 = 204f;
-            const float step = 48f;
+            // 三页共用同一块位置，只显示当前页。行仍然用面板中心坐标系（锚点居中），
+            // 这样 SectionHeader / AddRow 不用改成另一套坐标约定。
+            for (int i = 0; i < TabCount; i++)
+            {
+                var page = new GameObject("Page." + i, typeof(RectTransform));
+                page.transform.SetParent(panel.transform, false);
+                var pageRt = page.GetComponent<RectTransform>();
+                pageRt.anchorMin = Vector2.zero;
+                pageRt.anchorMax = Vector2.one;
+                pageRt.offsetMin = Vector2.zero;
+                pageRt.offsetMax = Vector2.zero;
+                _pages.Add(page);
+            }
 
-            // ---- 左栏上：显示与音频 ----
+            const float col = 320f;
+            const float w = 580f;
+            const float y0 = 120f;
+            const float step = 52f;
+
+            // ---- 第 1 页：显示与系统（左右各 6 行）----
+            SectionHeader(_pages[0].transform, -col, 162f, w, "音频 / 显示");
+            SectionHeader(_pages[0].transform, col, 162f, w, "外观 / 系统");
             float ay = y0;
-            AddRow(panel.transform, "音量", colA, ay, w, () => VolNames,
+            AddRow(_pages[0].transform, "音量", -col, ay, w, () => VolNames,
                 () => Mathf.Clamp(Mathf.RoundToInt(GameSettings.Volume * 5f), 0, 5),
                 i => GameSettings.Volume = i / 5f); ay -= step;
-
-            AddRow(panel.transform, "阴影", colA, ay, w, () => OnOff,
+            AddRow(_pages[0].transform, "音乐", -col, ay, w, () => GameSettings.MusicModeNames,
+                () => Mathf.Clamp(GameSettings.MusicMode, 0, GameSettings.MusicModeNames.Length - 1),
+                i => GameSettings.MusicMode = i); ay -= step;
+            AddRow(_pages[0].transform, "阴影", -col, ay, w, () => OnOff,
                 () => GameSettings.Shadows ? 0 : 1,
                 i => GameSettings.Shadows = i == 0); ay -= step;
-
-            AddRow(panel.transform, "小地图", colA, ay, w, () => ShowHide,
+            AddRow(_pages[0].transform, "小地图", -col, ay, w, () => ShowHide,
                 () => GameSettings.Minimap ? 0 : 1,
                 i => GameSettings.Minimap = i == 0); ay -= step;
-
-            AddRow(panel.transform, "血条文字", colA, ay, w, () => LabelNames,
+            AddRow(_pages[0].transform, "血条文字", -col, ay, w, () => LabelNames,
                 () => Mathf.Clamp(GameSettings.LabelMode, 0, 2),
                 i => GameSettings.LabelMode = i); ay -= step;
-
-            // 游戏速度不在这里了（2026-12-11 玩家要求）：它挪去了「自定义参数」面板顶部，
-// 和别的节奏类参数放在一起；顶栏那个 ×1 按钮仍然可以随时切。
-            AddRow(panel.transform, "界面大小", colA, ay, w, () => GameSettings.UiScaleNames,
+            AddRow(_pages[0].transform, "界面大小", -col, ay, w, () => GameSettings.UiScaleNames,
                 () => Mathf.Clamp(GameSettings.UiScaleIndex, 0, GameSettings.UiScales.Length - 1),
-                i => GameSettings.UiScaleIndex = i); ay -= step;
+                i => GameSettings.UiScaleIndex = i);
 
-            // 小兵外观：极简（每兵一个几何体）/ 精细（多部件剪影）/ 模型。切了立刻重建批次，不用重开。
-            AddRow(panel.transform, "小兵外观", colA, ay, w, () => RenderStyle.Names,
+            ay = y0;
+            AddRow(_pages[0].transform, "小兵外观", col, ay, w, () => RenderStyle.Names,
                 () => RenderStyle.Clamp(GameSettings.RenderStyle),
                 i => GameSettings.RenderStyle = i); ay -= step;
-
-            // 建筑外观：和"画面风格"分开选 —— 画面风格管兵，这一行只管建筑。
-            // 玩家可以"小兵精细、建筑简洁"，也可以反过来；改完立刻重建批次。
-            AddRow(panel.transform, "建筑外观", colA, ay, w, () => GameSettings.BuildStyleNames,
+            AddRow(_pages[0].transform, "建筑外观", col, ay, w, () => GameSettings.BuildStyleNames,
                 () => Mathf.Clamp(GameSettings.BuildStyle, 0, GameSettings.BuildStyleNames.Length - 1),
                 i => GameSettings.BuildStyle = i); ay -= step;
-
-            // 音乐：自动 / 只用合成曲 / 只用 Music 文件夹里的曲子 / 关闭。切换立刻生效。
-            AddRow(panel.transform, "音乐", colA, ay, w, () => GameSettings.MusicModeNames,
-                () => Mathf.Clamp(GameSettings.MusicMode, 0, GameSettings.MusicModeNames.Length - 1),
-                i => GameSettings.MusicMode = i);
-
-            // ---- 中栏下：系统（2026-12-11 从左边挪过来：左栏原来最长、中栏最短，整页看着偏） ----
-            SectionHeader(panel.transform, colB, -118f, w, "系统");
-            float gy = -150f;   // 独立游标：这一段在对局那段之前，不能共用 by
-
-            AddRow(panel.transform, "全屏", colB, gy, w, () => OnOff,
+            AddRow(_pages[0].transform, "地形外观", col, ay, w, () => GameSettings.TerrainLookNames,
+                () => Mathf.Clamp(GameSettings.TerrainLook, 0, GameSettings.TerrainLookNames.Length - 1),
+                i => GameSettings.TerrainLook = i); ay -= step;
+            AddRow(_pages[0].transform, "全屏", col, ay, w, () => OnOff,
                 () => GameSettings.Fullscreen ? 0 : 1,
-                i => GameSettings.Fullscreen = i == 0); gy -= step;
-
-            AddRow(panel.transform, "窗口大小", colB, gy, w, () => GameSettings.WindowSizeNames,
+                i => GameSettings.Fullscreen = i == 0); ay -= step;
+            AddRow(_pages[0].transform, "窗口大小", col, ay, w, () => GameSettings.WindowSizeNames,
                 () => Mathf.Clamp(GameSettings.WindowSizeIndex, 0, GameSettings.WindowSizeNames.Length - 1),
-                i => GameSettings.WindowSizeIndex = i); gy -= step;
-
-            AddRow(panel.transform, "战争迷雾", colB, gy, w, () => OnOff,
+                i => GameSettings.WindowSizeIndex = i); ay -= step;
+            AddRow(_pages[0].transform, "战争迷雾", col, ay, w, () => OnOff,
                 () => GameSettings.Fog ? 0 : 1,
                 i => GameSettings.Fog = i == 0);
 
-            // ---- 中栏上：对局 ----
-            float by = y0;
-            AddRow(panel.transform, "对局规模", colB, by, w, () => GameSettings.ModeNames,
+            // ---- 第 2 页：对局与恢复（左右各 6 行）----
+            SectionHeader(_pages[1].transform, -col, 162f, w, "开局");
+            SectionHeader(_pages[1].transform, col, 162f, w, "地图 / 恢复");
+            ay = y0;
+            AddRow(_pages[1].transform, "对局规模", -col, ay, w, () => GameSettings.ModeNames,
                 () => Mathf.Clamp(GameSettings.MatchMode, 0, GameSettings.ModeNames.Length - 1),
-                i => GameSettings.MatchMode = i); by -= step;
-
-            AddRow(panel.transform, "队友 AI 难度", colB, by, w, () => DiffNames,
+                i => GameSettings.MatchMode = i); ay -= step;
+            AddRow(_pages[1].transform, "队友 AI 难度", -col, ay, w, () => DiffNames,
                 () => Mathf.Clamp(GameSettings.AllyDifficulty, 0, 2),
                 i => GameSettings.AllyDifficulty = i,
-                null, () => GameSettings.MatchMode != 0); by -= step;
-
-            AddRow(panel.transform, "敌方 AI 难度", colB, by, w, () => DiffNames,
+                null, () => GameSettings.MatchMode != 0); ay -= step;
+            AddRow(_pages[1].transform, "敌方 AI 难度", -col, ay, w, () => DiffNames,
                 () => Mathf.Clamp(GameSettings.AiDifficulty, 0, 2),
-                i => GameSettings.AiDifficulty = i); by -= step;
-
-            // 性格：整局不变（和难度不同，难度只改收入倍率）。
-            AddRow(panel.transform, "AI 性格", colB, by, w, () => GameSettings.PersonaNames,
+                i => GameSettings.AiDifficulty = i); ay -= step;
+            AddRow(_pages[1].transform, "AI 性格", -col, ay, w, () => GameSettings.PersonaNames,
                 () => Mathf.Clamp(GameSettings.AiPersona, 0, GameSettings.PersonaNames.Length - 1),
-                i => GameSettings.AiPersona = i); by -= step;
-
-            AddRow(panel.transform, "起始资源", colB, by, w, () => ResNames,
+                i => GameSettings.AiPersona = i); ay -= step;
+            AddRow(_pages[1].transform, "起始资源", -col, ay, w, () => ResNames,
                 () => Mathf.Clamp(GameSettings.ResourceIndex, 0, 2),
-                i => GameSettings.ResourceIndex = i); by -= step;
-
-            AddRow(panel.transform, "地图大小", colB, by, w, () => MapSizeNames,
+                i => GameSettings.ResourceIndex = i); ay -= step;
+            AddRow(_pages[1].transform, "地图大小", -col, ay, w, () => MapSizeNames,
                 () => Mathf.Clamp(GameSettings.MapSize, 0, MapSizeNames.Length - 1),
-                i => GameSettings.MapSize = i); by -= step;
+                i => GameSettings.MapSize = i);
 
-            AddRow(panel.transform, "对战地图", colB, by, w, MapPresetNames,
+            ay = y0;
+            AddRow(_pages[1].transform, "对战地图", col, ay, w, MapPresetNames,
                 () => Mathf.Clamp(GameSettings.MapPreset, 0, Mathf.Max(0, MapPresetNames().Length - 1)),
-                i => GameSettings.MapPreset = i);
-
-            // ---- 右栏下：恢复与回放（2026-12-11 从中间挪到右边键位下面，填掉那块空白） ----
-            // 三行都是**倍率**（关/慢/标准/快），立刻生效，不用重开一局。
-            const float colR = 480f;
-            SectionHeader(panel.transform, colR, -70f, w, "恢复与回放");
-            by = -102f;
-
-            // 治疗方式：关 / 免费光环 / 花资源换血。AI 的残血撤退会跟着变。
-            AddRow(panel.transform, "治疗方式", colR, by, w, () => GameSettings.HealModeNames,
+                i => GameSettings.MapPreset = i); ay -= step;
+            AddRow(_pages[1].transform, "治疗方式", col, ay, w, () => GameSettings.HealModeNames,
                 () => Mathf.Clamp(GameSettings.HealMode, 0, 2),
-                i => GameSettings.HealMode = i); by -= step;
-
-            // 资源再生：采空的矿点长回来的快慢（倍率，乘在参数面板的"资源再生/秒"上）
-            AddRow(panel.transform, "资源再生", colR, by, w, () => GameSettings.RecoveryModeNames,
+                i => GameSettings.HealMode = i); ay -= step;
+            AddRow(_pages[1].transform, "资源再生", col, ay, w, () => GameSettings.RecoveryModeNames,
                 () => Mathf.Clamp(GameSettings.RegenMode, 0, GameSettings.RecoveryScales.Length - 1),
-                i => GameSettings.RegenMode = i); by -= step;
-
-            // 建筑自修：己方已完工的建筑慢慢回血（塌掉的不会复活）
-            AddRow(panel.transform, "建筑自修", colR, by, w, () => GameSettings.RecoveryModeNames,
+                i => GameSettings.RegenMode = i); ay -= step;
+            AddRow(_pages[1].transform, "自动列阵", col, ay, w, () => GameSettings.AutoFormationNames,
+                () => GameSettings.AutoFormation ? 0 : 1,
+                i => GameSettings.AutoFormation = i == 0); ay -= step;
+            AddRow(_pages[1].transform, "建筑自修", col, ay, w, () => GameSettings.RecoveryModeNames,
                 () => Mathf.Clamp(GameSettings.RepairMode, 0, GameSettings.RecoveryScales.Length - 1),
-                i => GameSettings.RepairMode = i); by -= step;
-
-            // 回放录制开关：关掉就一个字节都不写盘
-            AddRow(panel.transform, "保存回放", colR, by, w, () => OnOff,
+                i => GameSettings.RepairMode = i); ay -= step;
+            AddRow(_pages[1].transform, "保存回放", col, ay, w, () => OnOff,
                 () => GameSettings.RecordReplays ? 0 : 1,
                 i => GameSettings.RecordReplays = i == 0);
 
-            // ---- 右栏上：按键（三列）。2026-12-11 动作从 11 个涨到 18 个：
-// 两列 9 行会把"恢复与回放"挤到分隔线下面，改三列 6 行（每格 120 宽、13 号字）。
-            var actions = KeyBindings.AllActions();
-            int keyCount = actions.Length;
-            int keyPerCol = (keyCount + 2) / 3;
-            float[] keyX = { 350f, 480f, 610f };
+            // ---- 第 3 页：按键重绑定（三列 × 6 行，每格 380 宽）----
+            const float keyW = 380f;
+            float[] keyX = { -430f, 0f, 430f };
+            SectionHeader(_pages[2].transform, keyX[0], 162f, keyW, "镜头 / 旋转");
+            SectionHeader(_pages[2].transform, keyX[1], 162f, keyW, "缩放 / 暂停");
+            SectionHeader(_pages[2].transform, keyX[2], 162f, keyW, "选择 / 指挥");
 
-            for (int i = 0; i < keyCount; i++)
+            var actions = KeyBindings.AllActions();
+            int keyPerCol = (actions.Length + 2) / 3;
+            for (int i = 0; i < actions.Length; i++)
             {
                 var a = (GameAction)actions.GetValue(i);
-                int col = i / keyPerCol;
-                int row = i % keyPerCol;
-                if (col > 2) col = 2;
-                float ky = 198f - row * 46f;
+                int colIndex = Mathf.Min(2, i / keyPerCol);
+                int rowIndex = i % keyPerCol;
+                float ky = y0 - rowIndex * step;
 
-                var btn = MakeButton(panel.transform, KeyBindings.LabelOf(a) + "  -",
-                    new Vector2(keyX[col], ky), new Vector2(120f, 40f),
-                    new Color(0.755f, 0.685f, 0.535f), 13,
+                var btn = MakeButton(_pages[2].transform, KeyBindings.LabelOf(a) + "  -",
+                    new Vector2(keyX[colIndex], ky), new Vector2(keyW, 42f),
+                    UiTheme.PaperDeep, 15,
                     () =>
                     {
                         _capturing = a;
                         RefreshKeys();
                         if (_keyTexts.ContainsKey(a)) _keyTexts[a].text = KeyBindings.LabelOf(a) + "  按键中…";
                     });
+                btn.transform.parent.gameObject.name = "Key." + a;
                 _keyTexts[a] = btn;
             }
 
-            // ---- 底部：分隔线 + 四个按钮（右对齐）----
+            // ---- 底部：分隔线 + 四个按钮 ----
             var footRule = new GameObject("FootRule", typeof(RectTransform), typeof(Image));
             footRule.transform.SetParent(panel.transform, false);
             var frRt = footRule.GetComponent<RectTransform>();
             frRt.anchorMin = new Vector2(0.5f, 0.5f);
             frRt.anchorMax = new Vector2(0.5f, 0.5f);
             frRt.pivot = new Vector2(0.5f, 0.5f);
-            frRt.anchoredPosition = new Vector2(0f, -320f);
-            frRt.sizeDelta = new Vector2(1376f, 1f);
+            frRt.anchoredPosition = new Vector2(0f, -198f);
+            frRt.sizeDelta = new Vector2(1250f, 1f);
             footRule.GetComponent<Image>().color = new Color(0.50f, 0.33f, 0.12f, 0.35f);
             footRule.GetComponent<Image>().raycastTarget = false;
 
-            MakeButton(panel.transform, "自定义参数", new Vector2(244f, -348f), new Vector2(200f, 44f),
+            // 2026-12-12：新增「规则与数据」页（从 Defs/SimTuning 现算，不手抄数值）
+            MakeButton(panel.transform, "规则与数据", new Vector2(-281f, -234f), new Vector2(180f, 44f),
+                new Color(0.800f, 0.720f, 0.560f), 17, () =>
+                {
+                    // 父级用**设置面板的 Canvas 根**，不要挂到窗体 RectTransform 上：
+                    // 挂窗体时页面会跟着窗体的缩放/锚点走，出现过"点了没反应"（其实是画到屏幕外）。
+                    Debug.Log("[规则页] 按钮点击");
+                    RulesPage.Show(panel.transform.parent);
+                });
+
+            MakeButton(panel.transform, "自定义参数", new Vector2(-77f, -234f), new Vector2(200f, 44f),
                 new Color(0.800f, 0.720f, 0.560f), 17, () =>
                 {
                     if (OnOpenTuning != null) OnOpenTuning();
                 });
 
-            MakeButton(panel.transform, "恢复默认", new Vector2(441f, -348f), new Vector2(170f, 44f),
+            MakeButton(panel.transform, "恢复默认", new Vector2(122f, -234f), new Vector2(170f, 44f),
                 new Color(0.760f, 0.690f, 0.540f), 17, () =>
                 {
                     GameSettings.ResetToDefaults();
+                    // 2026-12-13：设置里的"恢复默认"是**全局**的 —— 自定义参数（36 项）也一起回厂，
+                    // 否则玩家会以为"恢复默认之后数值还是改过的"。
+                    Tunables.ResetToDefaults();
                     KeyBindings.ResetAll();
                     ApplyAll();
                     RefreshAll();
@@ -419,8 +470,10 @@ namespace IronCrown.Game
 
             // 只留「关闭」：它和「回主菜单」做的事在玩家眼里是一样的（都是退出这层面板），
             // 两个并排反而让人以为"关闭"是关设置、"回主菜单"是关游戏。
-            MakeButton(panel.transform, "关  闭", new Vector2(613f, -348f), new Vector2(150f, 44f),
+            MakeButton(panel.transform, "关  闭", new Vector2(296f, -234f), new Vector2(150f, 44f),
                 new Color(0.720f, 0.620f, 0.420f), 17, () => SetOpen(false));
+
+            ShowTab(0);
         }
 
         /// <summary>
@@ -589,23 +642,7 @@ namespace IronCrown.Game
             foreach (var kv in _keyTexts)
             {
                 if (_capturing.HasValue && _capturing.Value == kv.Key) continue;
-                kv.Value.text = KeyBindings.LabelOf(kv.Key) + "     " + KeyCodeName(KeyBindings.Get(kv.Key));
-            }
-        }
-
-        private static string KeyCodeName(KeyCode k)
-        {
-            switch (k)
-            {
-                case KeyCode.Escape: return "Esc";
-                case KeyCode.LeftShift: return "左Shift";
-                case KeyCode.RightShift: return "右Shift";
-                case KeyCode.Space: return "空格";
-                case KeyCode.LeftArrow: return "左箭头";
-                case KeyCode.RightArrow: return "右箭头";
-                case KeyCode.UpArrow: return "上箭头";
-                case KeyCode.DownArrow: return "下箭头";
-                default: return k.ToString();
+                kv.Value.text = KeyBindings.LabelOf(kv.Key) + "     " + KeyBindings.NameOf(KeyBindings.Get(kv.Key));
             }
         }
 
@@ -647,6 +684,8 @@ namespace IronCrown.Game
             SimTuning.HealMode = Mathf.Clamp(GameSettings.HealMode, 0, 2);
             SimTuning.NodeRegenScale = GameSettings.RegenScale;
             SimTuning.RepairScale = GameSettings.RepairScale;
+            // AutoFormation 有独立存档值：即使别的加载流程重置过 SimTuning，这里也同步回来。
+            SimTuning.AutoFormation = GameSettings.AutoFormation;
 
             // 画面风格：重建单位/建筑的网格批次（BattleBootstrap 自己判断有没有真的变）
             if (OnRenderStyleChanged != null) OnRenderStyleChanged();

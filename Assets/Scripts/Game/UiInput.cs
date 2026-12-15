@@ -33,7 +33,7 @@ namespace IronCrown.Game
             var bg = go.GetComponent<Image>();
             bg.sprite = HudUI.RoundedSprite;
             bg.type = Image.Type.Sliced;
-            bg.color = new Color(0.10f, 0.13f, 0.18f, 0.98f);
+            bg.color = UiTheme.PaperLight;   // 2026-12-12：输入框是纸上的浅色凹槽
             bg.raycastTarget = true;
 
             // Text Area：裁剪用的遮罩容器，TMP 的可见文本必须挂在它下面
@@ -45,10 +45,10 @@ namespace IronCrown.Game
             areaRt.offsetMin = new Vector2(8f, 3f);
             areaRt.offsetMax = new Vector2(-8f, -3f);
 
-            var text = MakeText(areaGo.transform, "", font, 16, new Color(0.94f, 0.96f, 1f, 1f));
+            var text = MakeText(areaGo.transform, "", font, 16, UiTheme.Ink);
             text.alignment = TextAlignmentOptions.Left;
 
-            var ph = MakeText(areaGo.transform, placeholder, font, 15, new Color(0.55f, 0.60f, 0.68f, 0.9f));
+            var ph = MakeText(areaGo.transform, placeholder, font, 15, UiTheme.InkFaint);
             ph.alignment = TextAlignmentOptions.Left;
 
             var field = go.GetComponent<TMP_InputField>();
@@ -61,8 +61,8 @@ namespace IronCrown.Game
             field.characterLimit = maxChars;
             field.caretWidth = 2;
             field.customCaretColor = true;
-            field.caretColor = new Color(0.95f, 0.85f, 0.45f);
-            field.selectionColor = new Color(0.30f, 0.45f, 0.60f, 0.6f);
+            field.caretColor = new Color(0.45f, 0.26f, 0.06f);
+            field.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
             field.text = initial;
 
             if (onChanged != null) field.onValueChanged.AddListener(v => onChanged(v));

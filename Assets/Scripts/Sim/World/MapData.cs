@@ -61,6 +61,10 @@ namespace IronCrown.Sim
         public void Set(int x, int y, Terrain t)
         {
             if (x < 0 || y < 0 || x >= Size || y >= Size) return;
+            // 森林地形**已停用**（玩家 2026-12-14："森林做的不像森林，反正已经有树了，把这个地形删掉"）。
+            // 枚举值保留（录像/存档里有 3 这个字节），但任何写入都落成草地 —— 生成器、地图编辑器、
+            // 预设地图全走这里，所以一处就够，不需要去改十几处 `Terrain.Forest` 调用。
+            if (t == Terrain.Forest) t = Terrain.Grass;
             Cells[y * Size + x] = (byte)t;
         }
 

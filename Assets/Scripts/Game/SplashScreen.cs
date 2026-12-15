@@ -157,12 +157,12 @@ namespace IronCrown.Game
             var vimg = verBg.GetComponent<Image>();
             vimg.sprite = HudUI.RoundedSprite;
             vimg.type = Image.Type.Sliced;
-            vimg.color = new Color(0f, 0f, 0f, 0.45f);
+            vimg.color = UiTheme.A(UiTheme.Paper, 0.94f);
             vimg.raycastTarget = false;
 
             var ver = MakeText(verBg.transform, VersionInfo.Text, 15, Vector2.zero, new Vector2(244f, 26f), font);
             ver.gameObject.name = "Version";
-            ver.color = new Color(0.88f, 0.88f, 0.84f, 0.95f);
+            ver.color = UiTheme.Ink;
 
             IsOpen = true;
             RefreshSummary();

@@ -121,6 +121,24 @@ namespace IronCrown.Sim
         /// </summary>
         public static int QueueCapacity = 20;
 
+        /// <summary>
+        /// 集团移动换算法的门槛（2026-12-12）：
+        ///   · ≥ <see cref="GroupCorridorUnits"/>：共享走廊（1 次 A*，全队沿同一条路）；
+        ///   · ≥ <see cref="FlowFieldUnits"/>：流场（一个目的地只算一次 Dijkstra，单位查表）。
+        /// 为什么不是魔法数字：A* 长路径约 0.6 ms/条，走廊/流场把 k 次搜成 1 次；
+        /// 8 人以下各自 A* 仍然最准，64 人以上流场的固定成本（约 37k 格 Dijkstra）才摊得平。
+        /// </summary>
+        public static int GroupCorridorUnits = 8;
+
+        /// <summary>同目的地人数达到这个值就走流场（带缓存，地图版本变了才重算）。
+        /// 2026-12-12 按玩家意见从 64 降到 32：32 → 10000 跨得太远，32 人已经是
+        /// "32 次 A* ≈ 19 ms"的水平，流场固定成本（约 37k 格）这时已经摊得平。</summary>
+        public static int FlowFieldUnits = 32;
+
+        /// <summary>集团移动是否自动列阵（2026-12-13 玩家要求做成选项）。
+        /// true = 按阵位排成横队；false = 所有人直接冲向目标点，靠分离自然散开。</summary>
+        public static bool AutoFormation = true;
+
         // ---- 单位：生命 / 攻击 / 移速（5 种兵，下标 = (int)UnitType）----
         public static readonly float[] UnitHp = new float[5];
         public static readonly float[] UnitAttack = new float[5];

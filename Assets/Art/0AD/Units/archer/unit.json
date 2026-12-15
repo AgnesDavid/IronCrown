@@ -1,0 +1,38 @@
+{
+    "unit":  "archer",
+    "source":  "units/athenians/infantry_archer_b.xml",
+    "body":  "m_tunic_short.dae",
+    "bodyTex":  "tunic_01_01.png",
+    "props":  [
+                  {
+                      "name":  "head_hele_b",
+                      "attach":  "head",
+                      "mesh":  "dude_head.dae",
+                      "tex":  "hele_a.dds"
+                  },
+                  {
+                      "name":  "headband_generic",
+                      "attach":  "helmet",
+                      "mesh":  "han_bandana.dae",
+                      "tex":  "han_bandana.png"
+                  },
+                  {
+                      "name":  "arrow_back",
+                      "attach":  "weapon_R",
+                      "mesh":  "weap_arrow_back.dae",
+                      "tex":  "prop_weap.dds"
+                  },
+                  {
+                      "name":  "bow_short",
+                      "attach":  "weapon_bow",
+                      "mesh":  "bow_greek.dae",
+                      "tex":  "spart_sail_a.png"
+                  },
+                  {
+                      "name":  "quiver_greek_back",
+                      "attach":  "back",
+                      "mesh":  "quiver_greek_back.dae",
+                      "tex":  "quiver_greek_b.png"
+                  }
+              ]
+}

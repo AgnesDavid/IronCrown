@@ -13,6 +13,8 @@ namespace IronCrown.Sim
         Upgrade = 5,
         /// <summary>弓箭手/箭塔射了一箭。纯表现用：伤害早就结算完了，这个事件只为了让箭飞出去。</summary>
         ArrowShot = 6,
+        /// <summary>资源点被采空（表现层据此播"资源消失"过渡，不需要等再生）。</summary>
+        NodeDepleted = 7,
     }
 
     /// <summary>给表现层（音效/粒子）消费的轻量事件，结构体，不产生 GC。</summary>
@@ -26,6 +28,15 @@ namespace IronCrown.Sim
         /// <summary>射箭的起点（只有 ArrowShot 用）。X/Z 记的是落点。</summary>
         public float FromX;
         public float FromZ;
+
+        /// <summary>
+        /// 事件里带的"是什么"：UnitDied / BuildingDestroyed 是 (int)UnitType / BuildingType，
+        /// NodeDepleted 是 (int)ResType。ArrowShot 里 -1 = 弓箭手、BuildingType.Tower = 箭塔；
+        /// 表现层靠它选模型/箭的起点高度，不用再回头查实体（实体已经被 Cleanup 删了）。
+        /// </summary>
+        public int Kind;
+        /// <summary>建筑等级（UnitDied 不用）。</summary>
+        public int Level;
     }
 
     public abstract class Entity
@@ -46,6 +57,11 @@ namespace IronCrown.Sim
         /// 不用额外维护事件队列，也不用关心是箭塔还是骑兵打的。
         /// </summary>
         public float LastHurtAt = -999f;
+        /// <summary>
+        /// 死亡/被采空/被拆除的时间（秒）。-1 = 还活着。
+        /// 实体本体仍会从 Units/Buildings 里移除，但 World.Remains 会留它一小段时间给表现层播过渡。
+        /// </summary>
+        public float DiedAt = -1f;
 
         public virtual bool IsBuilding { get { return false; } }
 
@@ -85,6 +101,15 @@ namespace IronCrown.Sim
         public float RetargetTimer;
         public float RepathTimer;
         public float StuckTime;
+        /// <summary>
+        /// 朝向（单位向量，X/Z）。由模拟层写入，渲染层只读。
+        /// 以前渲染层拿 Prev→Now 的位置差算朝向，于是"站着打架"时朝向冻结在最后移动方向，
+        /// 两个兵会背对背砍；农民站着采集时也对着空气。现在打架/采集/施工/走路的方向都算进这里。
+        /// </summary>
+        public float FaceX;
+        public float FaceZ = 1f;
+        /// <summary>连续卡住的次数（2026-12-12）：到阈值就侧移换路，再不行就放弃转待命。</summary>
+        public int StuckTries;
         public bool DirectOk = true;
 
         // 攻击移动：打完继续走向原目标

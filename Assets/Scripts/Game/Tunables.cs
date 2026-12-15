@@ -250,7 +250,7 @@ namespace IronCrown.Game
         /// <summary>恢复出厂值（从 Sim 的数值表来，不另写一套数字）。</summary>
         public static void ResetToDefaults()
         {
-            SimTuning.ResetDefaults();
+            ResetSimDefaultsKeepingSettings();
             for (int i = 0; i < Count; i++) Value[i] = Getters[i]();
             Save();
             Apply();
@@ -258,12 +258,23 @@ namespace IronCrown.Game
 
         private static void CaptureDefaults()
         {
-            SimTuning.ResetDefaults();
+            ResetSimDefaultsKeepingSettings();
             for (int i = 0; i < Count; i++)
             {
                 Default[i] = Getters[i]();
                 Value[i] = Default[i];
             }
+        }
+
+        /// <summary>
+        /// 自动列阵属于「设置」页，不属于这里的 36 项参数。SimTuning.ResetDefaults() 会把它一并
+        /// 设回 true；参数面板恢复默认时不应该顺手把玩家的设置改掉，所以这里保留原值。
+        /// </summary>
+        private static void ResetSimDefaultsKeepingSettings()
+        {
+            bool autoFormation = SimTuning.AutoFormation;
+            SimTuning.ResetDefaults();
+            SimTuning.AutoFormation = autoFormation;
         }
 
         public static string Format(int id)

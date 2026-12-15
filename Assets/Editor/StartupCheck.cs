@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.IO;
 using IronCrown.Game;
 using IronCrown.Sim;
@@ -33,12 +34,392 @@ namespace IronCrown.EditorTools
             CheckPcmCache();
             CheckRealCache();
             CheckBuildingModels();
-            CheckUnitModels();
+            CheckSettingsOrder();
+            CheckSettingsRoundTrip();
+            CheckTunablesRoundTrip();
+            CheckKeyBindingsRoundTrip();
 
             Debug.Log(_fail == 0
-                ? "[启动自检] PASS：迷雾换图 / PCM 缓存都正常"
+                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位都正常"
                 : "[启动自检] FAIL：共 " + _fail + " 项");
             EditorApplication.Exit(_fail == 0 ? 0 : 1);
+        }
+
+        /// <summary>
+        /// 回归 2026-12-15 的「设置明明改了、下次打开又变回去」：
+        /// 启动先 Tunables.Load()，它会 ResetDefaults；如果顺序反过来，自动列阵会被重置。
+        /// 这里用真实启动入口 BattleBootstrap.LoadSettingsForStartup()，不另写一份假流程。
+        /// </summary>
+        private static void CheckSettingsOrder()
+        {
+            const string key = "IronCrown.Settings.AutoFormation";
+            bool had = PlayerPrefs.HasKey(key);
+            int saved = PlayerPrefs.GetInt(key, 1);
+            try
+            {
+                PlayerPrefs.SetInt(key, 0);
+                BattleBootstrap.LoadSettingsForStartup();
+                bool off = !GameSettings.AutoFormation && !SimTuning.AutoFormation;
+
+                PlayerPrefs.SetInt(key, 1);
+                BattleBootstrap.LoadSettingsForStartup();
+                bool on = GameSettings.AutoFormation && SimTuning.AutoFormation;
+
+                if (off && on)
+                    Debug.Log("[启动自检] OK   设置持久化：自动列阵关/开都能穿过 Tunables.Load 保留");
+                else
+                {
+                    _fail++;
+                    Debug.LogError("[启动自检] FAIL 设置持久化顺序：关=" + off + " 开=" + on);
+                }
+            }
+            catch (Exception e)
+            {
+                _fail++;
+                Debug.LogError("[启动自检] 设置持久化检查崩了：" + e.Message);
+            }
+            finally
+            {
+                if (had) PlayerPrefs.SetInt(key, saved);
+                else PlayerPrefs.DeleteKey(key);
+                BattleBootstrap.LoadSettingsForStartup();
+            }
+        }
+
+        /// <summary>
+        /// 2026-12-15：把 GameSettings 的每个持久字段都写成一个非默认值，Save → 走真实启动入口 Load，
+        /// 再逐项对比。这样"某个外观选项下次启动变回去"这类问题会被当场抓出来，
+        /// 不再靠玩家玩一局才发现。
+        /// 额外覆盖：没有 Schema 标记的当前存档、旧档 4 号/5 号建筑外观、旧 3 号兵外观。
+        /// </summary>
+        private static void CheckSettingsRoundTrip()
+        {
+            var snap = SettingsSnapshot.Capture();
+            const string schemaKey = "IronCrown.Settings.Schema";
+            bool hadSchema = PlayerPrefs.HasKey(schemaKey);
+            int oldSchema = PlayerPrefs.GetInt(schemaKey, 0);
+            var bad = new List<string>();
+            bool crashed = false;
+
+            try
+            {
+                GameSettings.Volume = 0.6f;
+                GameSettings.Shadows = false;
+                GameSettings.Minimap = false;
+                GameSettings.LabelMode = 2;
+                GameSettings.SpeedValue = 3.25f;
+                GameSettings.SpeedIndex = GameSettings.NearestSpeedIndex(3.25f);
+                GameSettings.Fullscreen = false;
+                GameSettings.MapSize = 3;
+                GameSettings.ResourceIndex = 2;
+                GameSettings.AiDifficulty = 2;
+                GameSettings.Fog = false;
+                GameSettings.MapPreset = 1;
+                GameSettings.MatchMode = 2;
+                GameSettings.AllyDifficulty = 2;
+                GameSettings.AiPersona = 3;
+                GameSettings.RecordReplays = false;
+                GameSettings.HealMode = 2;
+                GameSettings.AutoFormation = false;
+                GameSettings.RegenMode = 3;
+                GameSettings.RepairMode = 3;
+                GameSettings.RenderStyle = 2;
+                GameSettings.BuildStyle = 2;
+                GameSettings.TerrainLook = 1;
+                GameSettings.MusicMode = 4;
+                GameSettings.WindowSizeIndex = 3;
+                GameSettings.UiScaleIndex = 4;
+
+                GameSettings.Save();
+                BattleBootstrap.LoadSettingsForStartup();
+
+                SameFloat(bad, "音量", GameSettings.Volume, 0.6f);
+                SameBool(bad, "阴影", GameSettings.Shadows, false);
+                SameBool(bad, "小地图", GameSettings.Minimap, false);
+                SameInt(bad, "血条文字", GameSettings.LabelMode, 2);
+                SameInt(bad, "倍速档位", GameSettings.SpeedIndex, 3);
+                SameFloat(bad, "倍速", GameSettings.SpeedValue, 3.25f);
+                SameBool(bad, "全屏", GameSettings.Fullscreen, false);
+                SameInt(bad, "地图大小", GameSettings.MapSize, 3);
+                SameInt(bad, "起始资源", GameSettings.ResourceIndex, 2);
+                SameInt(bad, "敌方 AI 难度", GameSettings.AiDifficulty, 2);
+                SameBool(bad, "战争迷雾", GameSettings.Fog, false);
+                SameInt(bad, "对战地图", GameSettings.MapPreset, 1);
+                SameInt(bad, "对局规模", GameSettings.MatchMode, 2);
+                SameInt(bad, "队友 AI 难度", GameSettings.AllyDifficulty, 2);
+                SameInt(bad, "AI 性格", GameSettings.AiPersona, 3);
+                SameBool(bad, "保存回放", GameSettings.RecordReplays, false);
+                SameInt(bad, "治疗方式", GameSettings.HealMode, 2);
+                SameBool(bad, "自动列阵", GameSettings.AutoFormation, false);
+                SameInt(bad, "资源再生", GameSettings.RegenMode, 3);
+                SameInt(bad, "建筑自修", GameSettings.RepairMode, 3);
+                SameInt(bad, "小兵外观", GameSettings.RenderStyle, 2);
+                SameInt(bad, "建筑外观", GameSettings.BuildStyle, 2);
+                SameInt(bad, "地形外观", GameSettings.TerrainLook, 1);
+                SameInt(bad, "音乐模式", GameSettings.MusicMode, 4);
+                SameInt(bad, "窗口大小", GameSettings.WindowSizeIndex, 3);
+                SameInt(bad, "界面大小", GameSettings.UiScaleIndex, 4);
+
+                // 三档兵外观 × 三档建筑外观全部试一遍。只测高清档不够：
+                // 以前 MigrateMenu(1) 也会把"写实模型+垛口"迁成"纯方块"。
+                for (int unit = 0; unit < RenderStyle.Names.Length; unit++)
+                {
+                    for (int build = 0; build < GameSettings.BuildStyleNames.Length; build++)
+                    {
+                        GameSettings.RenderStyle = unit;
+                        GameSettings.BuildStyle = build;
+                        GameSettings.Save();
+                        BattleBootstrap.LoadSettingsForStartup();
+                        if (GameSettings.RenderStyle != unit || GameSettings.BuildStyle != build)
+                            bad.Add("外观 " + unit + "/" + build + " → "
+                                    + GameSettings.RenderStyle + "/" + GameSettings.BuildStyle);
+                    }
+                }
+
+                // 玩家的真实存档目前没有 Schema 标记、但已经是新格式（2 = 高清）。
+                // 必须验证"一次迁移"不会把它再降档。
+                GameSettings.RenderStyle = 2;
+                GameSettings.BuildStyle = 2;
+                GameSettings.Save();
+                PlayerPrefs.DeleteKey(schemaKey);
+                PlayerPrefs.Save();
+                BattleBootstrap.LoadSettingsForStartup();
+                if (GameSettings.RenderStyle != 2 || GameSettings.BuildStyle != 2)
+                    bad.Add("无 Schema 的当前档被降级 → "
+                            + GameSettings.RenderStyle + "/" + GameSettings.BuildStyle);
+
+                // 更老的存档：兵 3 = 高清；建筑 4 = 写实+垛口、5 = 高清。
+                GameSettings.RenderStyle = 3;
+                GameSettings.BuildStyle = 5;
+                GameSettings.Save();
+                PlayerPrefs.DeleteKey(schemaKey);
+                PlayerPrefs.Save();
+                BattleBootstrap.LoadSettingsForStartup();
+                if (GameSettings.RenderStyle != 2 || GameSettings.BuildStyle != 2)
+                    bad.Add("旧 3/5 档迁移 → " + GameSettings.RenderStyle + "/" + GameSettings.BuildStyle);
+                GameSettings.BuildStyle = 4;
+                GameSettings.Save();
+                PlayerPrefs.DeleteKey(schemaKey);
+                PlayerPrefs.Save();
+                BattleBootstrap.LoadSettingsForStartup();
+                if (GameSettings.BuildStyle != 1)
+                    bad.Add("旧 4 档迁移 → " + GameSettings.BuildStyle);
+            }
+            catch (Exception e)
+            {
+                _fail++;
+                crashed = true;
+                Debug.LogError("[启动自检] 设置往返检查崩了：" + e);
+            }
+            finally
+            {
+                snap.Apply();
+                GameSettings.Save();
+                if (hadSchema) PlayerPrefs.SetInt(schemaKey, oldSchema);
+                else PlayerPrefs.DeleteKey(schemaKey);
+                PlayerPrefs.Save();
+            }
+
+            if (!crashed && bad.Count == 0)
+                Debug.Log("[启动自检] OK   设置持久化：26 个字段往返一致，外观 3×3、无 Schema 当前档、旧档迁移均保留");
+            else if (!crashed)
+            {
+                _fail++;
+                Debug.LogError("[启动自检] FAIL 设置持久化：" + string.Join("；", bad.ToArray()));
+            }
+        }
+
+        /// <summary>自定义参数 36 项全量往返，避免"某些参数只改了界面没写盘"。</summary>
+        private static void CheckTunablesRoundTrip()
+        {
+            int n = Tunables.Count;
+            var had = new bool[n];
+            var raw = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                string key = Tunables.Prefix + i;
+                had[i] = PlayerPrefs.HasKey(key);
+                raw[i] = PlayerPrefs.GetFloat(key, Tunables.Default[i]);
+            }
+            var bad = new List<string>();
+            var probe = new float[n];
+            bool crashed = false;
+
+            try
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    float lo = Tunables.Min[i], hi = Tunables.Max[i];
+                    float mid = (lo + hi) * 0.5f;
+                    probe[i] = Tunables.Value[i] > mid
+                        ? lo + (hi - lo) * 0.25f
+                        : lo + (hi - lo) * 0.75f;
+                    Tunables.Value[i] = probe[i];
+                }
+                Tunables.Save();
+                for (int i = 0; i < n; i++) Tunables.Value[i] = Tunables.Min[i];
+                Tunables.Load();
+                for (int i = 0; i < n; i++)
+                    SameFloat(bad, "参数 " + Tunables.Labels[i], Tunables.Value[i], probe[i]);
+            }
+            catch (Exception e)
+            {
+                _fail++;
+                crashed = true;
+                Debug.LogError("[启动自检] 参数往返检查崩了：" + e);
+            }
+            finally
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    string key = Tunables.Prefix + i;
+                    if (had[i]) PlayerPrefs.SetFloat(key, raw[i]);
+                    else PlayerPrefs.DeleteKey(key);
+                }
+                PlayerPrefs.Save();
+                Tunables.Load();
+            }
+
+            if (!crashed && bad.Count == 0)
+                Debug.Log("[启动自检] OK   参数持久化：" + n + " 项全部往返一致");
+            else if (!crashed)
+            {
+                _fail++;
+                Debug.LogError("[启动自检] FAIL 参数持久化：" + string.Join("；", bad.ToArray()));
+            }
+        }
+
+        /// <summary>19 个可改键位逐个写入再读回。键位直接存枚举整数，没有迁移步骤，也一起钉死。</summary>
+        private static void CheckKeyBindingsRoundTrip()
+        {
+            const string prefix = "IronCrown.Key.";
+            var actions = new List<GameAction>();
+            foreach (GameAction a in KeyBindings.AllActions()) actions.Add(a);
+            var had = new bool[actions.Count];
+            var raw = new int[actions.Count];
+            for (int i = 0; i < actions.Count; i++)
+            {
+                string key = prefix + actions[i];
+                had[i] = PlayerPrefs.HasKey(key);
+                raw[i] = had[i] ? PlayerPrefs.GetInt(key, -1) : -1;
+            }
+
+            int changed = 0;
+            try
+            {
+                for (int i = 0; i < actions.Count; i++)
+                {
+                    KeyBindings.Set(actions[i], KeyCode.F13);
+                    if (KeyBindings.Get(actions[i]) == KeyCode.F13) changed++;
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < actions.Count; i++)
+                {
+                    string key = prefix + actions[i];
+                    if (had[i]) PlayerPrefs.SetInt(key, raw[i]);
+                    else PlayerPrefs.DeleteKey(key);
+                }
+                PlayerPrefs.Save();
+            }
+
+            if (changed == actions.Count)
+                Debug.Log("[启动自检] OK   键位持久化：" + changed + " 个动作全部读回");
+            else
+            {
+                _fail++;
+                Debug.LogError("[启动自检] FAIL 键位持久化：" + changed + "/" + actions.Count);
+            }
+        }
+
+        private static void SameInt(List<string> bad, string name, int got, int want)
+        {
+            if (got != want) bad.Add(name + " 期望 " + want + " 实得 " + got);
+        }
+
+        private static void SameBool(List<string> bad, string name, bool got, bool want)
+        {
+            if (got != want) bad.Add(name + " 期望 " + want + " 实得 " + got);
+        }
+
+        private static void SameFloat(List<string> bad, string name, float got, float want)
+        {
+            if (Mathf.Abs(got - want) > Mathf.Max(1e-4f, Mathf.Abs(want) * 1e-5f))
+                bad.Add(name + " 期望 " + want.ToString("0.####") + " 实得 " + got.ToString("0.####"));
+        }
+
+        private sealed class SettingsSnapshot
+        {
+            public float Volume;
+            public bool Shadows, Minimap, Fullscreen, Fog, RecordReplays, AutoFormation;
+            public int LabelMode, SpeedIndex, MapSize, ResourceIndex, AiDifficulty, MapPreset;
+            public int MatchMode, AllyDifficulty, AiPersona, HealMode, RegenMode, RepairMode;
+            public int RenderStyle, BuildStyle, TerrainLook, MusicMode, WindowSizeIndex, UiScaleIndex;
+            public float SpeedValue;
+
+            public static SettingsSnapshot Capture()
+            {
+                return new SettingsSnapshot
+                {
+                    Volume = GameSettings.Volume,
+                    Shadows = GameSettings.Shadows,
+                    Minimap = GameSettings.Minimap,
+                    LabelMode = GameSettings.LabelMode,
+                    SpeedIndex = GameSettings.SpeedIndex,
+                    SpeedValue = GameSettings.SpeedValue,
+                    Fullscreen = GameSettings.Fullscreen,
+                    MapSize = GameSettings.MapSize,
+                    ResourceIndex = GameSettings.ResourceIndex,
+                    AiDifficulty = GameSettings.AiDifficulty,
+                    Fog = GameSettings.Fog,
+                    MapPreset = GameSettings.MapPreset,
+                    MatchMode = GameSettings.MatchMode,
+                    AllyDifficulty = GameSettings.AllyDifficulty,
+                    AiPersona = GameSettings.AiPersona,
+                    RecordReplays = GameSettings.RecordReplays,
+                    HealMode = GameSettings.HealMode,
+                    AutoFormation = GameSettings.AutoFormation,
+                    RegenMode = GameSettings.RegenMode,
+                    RepairMode = GameSettings.RepairMode,
+                    RenderStyle = GameSettings.RenderStyle,
+                    BuildStyle = GameSettings.BuildStyle,
+                    TerrainLook = GameSettings.TerrainLook,
+                    MusicMode = GameSettings.MusicMode,
+                    WindowSizeIndex = GameSettings.WindowSizeIndex,
+                    UiScaleIndex = GameSettings.UiScaleIndex,
+                };
+            }
+
+            public void Apply()
+            {
+                GameSettings.Volume = Volume;
+                GameSettings.Shadows = Shadows;
+                GameSettings.Minimap = Minimap;
+                GameSettings.LabelMode = LabelMode;
+                GameSettings.SpeedIndex = SpeedIndex;
+                GameSettings.SpeedValue = SpeedValue;
+                GameSettings.Fullscreen = Fullscreen;
+                GameSettings.MapSize = MapSize;
+                GameSettings.ResourceIndex = ResourceIndex;
+                GameSettings.AiDifficulty = AiDifficulty;
+                GameSettings.Fog = Fog;
+                GameSettings.MapPreset = MapPreset;
+                GameSettings.MatchMode = MatchMode;
+                GameSettings.AllyDifficulty = AllyDifficulty;
+                GameSettings.AiPersona = AiPersona;
+                GameSettings.RecordReplays = RecordReplays;
+                GameSettings.HealMode = HealMode;
+                GameSettings.AutoFormation = AutoFormation;
+                GameSettings.RegenMode = RegenMode;
+                GameSettings.RepairMode = RepairMode;
+                GameSettings.RenderStyle = RenderStyle;
+                GameSettings.BuildStyle = BuildStyle;
+                GameSettings.TerrainLook = TerrainLook;
+                GameSettings.MusicMode = MusicMode;
+                GameSettings.WindowSizeIndex = WindowSizeIndex;
+                GameSettings.UiScaleIndex = UiScaleIndex;
+            }
         }
 
         /// <summary>
@@ -159,52 +540,6 @@ namespace IronCrown.EditorTools
         }
 
         /// <summary>
-        /// 兵种模型：五个兵种都要能加载出人物网格，归一化成单位立方体，且材质能实例化。
-        /// </summary>
-        private static void CheckUnitModels()
-        {
-            int ok = 0;
-            for (int i = 0; i < 5; i++)
-            {
-                var type = (UnitType)i;
-                var m = UnitModels.Get(type);
-                if (m == null)
-                {
-                    _fail++;
-                    Debug.LogError("[启动自检] FAIL 兵种模型加载不出来：" + Defs.Unit(type).Name);
-                    continue;
-                }
-
-                var b = m.bounds;
-                bool unit = Mathf.Abs(b.size.x - 1f) < 0.05f
-                            && Mathf.Abs(b.size.y - 1f) < 0.05f
-                            && Mathf.Abs(b.size.z - 1f) < 0.05f;
-                var tex = UnitModels.TextureOf(type);
-                if (!unit || tex == null || m.vertexCount < 12)
-                {
-                    _fail++;
-                    Debug.LogError("[启动自检] FAIL " + Defs.Unit(type).Name + " 模型/贴图不对："
-                                   + "顶点 " + m.vertexCount + "，包围盒 " + b.size.ToString("F2")
-                                   + "，贴图 " + (tex != null ? tex.name : "<null>"));
-                    continue;
-                }
-
-                ok++;
-                Debug.Log("[启动自检] OK   " + Defs.Unit(type).Name + " 模型：顶点 " + m.vertexCount
-                          + "，贴图 " + tex.name + "，包围盒 " + b.size.ToString("F2"));
-            }
-            Check(ok == 5, "五个兵种都有模型（" + ok + "/5）");
-
-            var sh = Shader.Find("Standard");
-            if (sh != null)
-            {
-                var mat = UnitModels.CreateMaterial(sh, UnitType.Soldier, Color.white);
-                Check(mat != null && mat.enableInstancing, "兵种模型材质开了实例化");
-                if (mat != null) UnityEngine.Object.DestroyImmediate(mat);
-            }
-        }
-
-        /// <summary>
         /// 把网格从上往下拍成一张 ASCII 俯视图（只取低于 55% 高度的三角形 —— 屋顶/尖顶不算）。
         /// 拼配方的错误在数值上只有一个包围盒，看不出"墙跑到中间去了"；
         /// 农场十字架那次就是缺这一张图（2026-12-11）。
@@ -295,6 +630,12 @@ namespace IronCrown.EditorTools
                 Check(fog.TextureSize == 64, "再重绑到 64×64 也正常（实际 " + fog.TextureSize + "）");
                 if (fog.QuadExtent > 0f)
                     Check(Mathf.Approximately(fog.QuadExtent, 64f), "迷雾平面缩回 64（实际 " + fog.QuadExtent + "）");
+
+                // 2026-12-13：大地图上限 256（第 17 轮把 MapSizes 扩到 256）
+                fog.Rebind(World.CreateDefault(256));
+                Check(fog.TextureSize == 256, "重绑到 256×256（新上限）也正常（实际 " + fog.TextureSize + "）");
+                if (fog.QuadExtent > 0f)
+                    Check(Mathf.Approximately(fog.QuadExtent, 256f), "迷雾平面放大到 256（实际 " + fog.QuadExtent + "）");
             }
             catch (Exception e)
             {

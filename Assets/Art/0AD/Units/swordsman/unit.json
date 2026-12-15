@@ -1,0 +1,32 @@
+{
+    "unit":  "swordsman",
+    "source":  "units/athenians/infantry_swordsman_c.xml",
+    "body":  "m_tunic_short.dae",
+    "bodyTex":  "padded_marine_01_01.png",
+    "props":  [
+                  {
+                      "name":  "head_hele_b",
+                      "attach":  "head",
+                      "mesh":  "dude_head.dae",
+                      "tex":  "hele_a.dds"
+                  },
+                  {
+                      "name":  "xiphos",
+                      "attach":  "weapon_R",
+                      "mesh":  "weap_xiphos_a.dae",
+                      "tex":  "prop_weap.dds"
+                  },
+                  {
+                      "name":  "sheath_xiphos_e",
+                      "attach":  "sheath_01_L",
+                      "mesh":  "sheath_xiphos.dae",
+                      "tex":  "xiphos_red.png"
+                  },
+                  {
+                      "name":  "hele_thracian_b2_crested",
+                      "attach":  "helmet",
+                      "mesh":  "hele_thracian_b.dae",
+                      "tex":  "hele_thracian_02_bronze.png"
+                  }
+              ]
+}

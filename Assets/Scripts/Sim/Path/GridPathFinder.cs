@@ -88,7 +88,7 @@ namespace IronCrown.Sim
                 int cx = node % size;
                 int cy = node / size;
                 float cg = _g[node];
-                float fromCost = _map.GetCost(cx, cy);
+                float fromCost = _map.GetPathCost(cx, cy);
 
                 for (int dy = -1; dy <= 1; dy++)
                 {
@@ -99,7 +99,7 @@ namespace IronCrown.Sim
                         int ny = cy + dy;
                         if (!_map.InBounds(nx, ny)) continue;
 
-                        float cellCost = _map.GetCost(nx, ny);
+                        float cellCost = _map.GetPathCost(nx, ny);
                         if (cellCost >= GridMap.Impassable) continue;
 
                         if (dx != 0 && dy != 0)

@@ -130,16 +130,18 @@ namespace IronCrown.Game
             if (any)
             {
                 float pulse = 0.5f + 0.5f * Mathf.Sin(_pulse * 5.5f);
-                baseAlpha = 0.09f + 0.07f * pulse;
-                if (castleHurt) baseAlpha *= 1.6f;   // 主城挨打，红得更明显
+                // 2026-12-13 玩家："交战之后画面时不时闪一下" —— 全屏红边呼吸太强，
+                // 压到原来的约 1/3；主城挨打仍更明显，但不再整屏闪。
+                baseAlpha = 0.035f + 0.03f * pulse;
+                if (castleHurt) baseAlpha *= 1.3f;
             }
 
-            float alpha = Mathf.Clamp01(baseAlpha + _flash * 0.45f);
+            float alpha = Mathf.Clamp01(baseAlpha + _flash * 0.18f);
             bool show = alpha > 0.005f;
             if (_glow.gameObject.activeSelf != show) _glow.gameObject.SetActive(show);
             if (!show) return;
 
-            var c = new Color(1f, 0.25f, 0.18f, alpha);
+            var c = UiTheme.A(UiTheme.Bad, alpha);
             if (_glow.color != c) _glow.color = c;
         }
 
@@ -169,13 +171,15 @@ namespace IronCrown.Game
                 msg = hurtUnits == 1 ? "^ 我方 1 个兵在战斗" : "^ 我方 " + hurtUnits + " 个兵在战斗";
             }
 
-            _bannerText.text = msg + "　<size=13><color=#FFD9A8>点击跳转</color></size>";
+            _bannerText.text = msg + "　<size=13><color=" + UiTheme.Hex(UiTheme.Accent) + ">点击跳转</color></size>";
 
             if (!_bannerShown) { _banner.SetActive(true); _bannerShown = true; }
 
+            // 2026-12-12：横幅从"深红底"改成"玫瑰纸底 + 呼吸的红边"——
+            // 纸底上写深墨字才看得清，红色靠底色和描边表达（不再靠暗红背景）。
             float k = 0.5f + 0.5f * Mathf.Sin(_pulse * 5.5f);
-            _bannerBg.color = Color.Lerp(new Color(0.42f, 0.07f, 0.06f, 0.94f),
-                                         new Color(0.76f, 0.15f, 0.11f, 0.96f), k);
+            _bannerBg.color = Color.Lerp(UiTheme.Tinted(UiTheme.Bad, 0.22f),
+                                         UiTheme.Tinted(UiTheme.Bad, 0.38f), k);
         }
 
         private void JumpToAlert()
@@ -199,7 +203,7 @@ namespace IronCrown.Game
             _glow = go.GetComponent<Image>();
             _glow.sprite = EdgeGlowSprite;
             _glow.type = Image.Type.Sliced;   // 九宫格：四角不拉伸，边缘按需拉长
-            _glow.color = new Color(1f, 0.25f, 0.18f, 0f);
+            _glow.color = UiTheme.A(UiTheme.Bad, 0f);
             _glow.raycastTarget = false;      // 绝对不能吃掉世界点击
 
             go.SetActive(false);
@@ -220,16 +224,11 @@ namespace IronCrown.Game
             _bannerBg = go.GetComponent<Image>();
             _bannerBg.sprite = HudUI.RoundedSprite;
             _bannerBg.type = Image.Type.Sliced;
-            _bannerBg.color = new Color(0.52f, 0.10f, 0.09f, 0.94f);
+            _bannerBg.color = UiTheme.Tinted(UiTheme.Bad, 0.30f);
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = _bannerBg;
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.30f, 1.30f, 1.30f, 1f);
-            colors.pressedColor = new Color(1.55f, 1.55f, 1.55f, 1f);
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);
             btn.onClick.AddListener(JumpToAlert);
 
             var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
@@ -245,13 +244,13 @@ namespace IronCrown.Game
             _bannerText.fontSize = 19;
             _bannerText.fontStyle = FontStyles.Bold;
             _bannerText.alignment = TextAlignmentOptions.Center;
-            _bannerText.color = new Color(1f, 0.94f, 0.88f);
+            _bannerText.color = UiTheme.Ink;
             _bannerText.richText = true;
             _bannerText.raycastTarget = false;
 
             var shadow = textGo.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
-            shadow.effectDistance = new Vector2(1f, -1f);
+            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
+            shadow.effectDistance = new Vector2(0.6f, -0.8f);
 
             go.SetActive(false);
             _banner = go;

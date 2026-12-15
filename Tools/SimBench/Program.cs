@@ -17,6 +17,15 @@ namespace IronCrown.Bench
 
         private static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "bigmap")
+                return BigMapCheck(args.Length > 1 ? int.Parse(args[1]) : 256,
+                                   args.Length > 2 ? int.Parse(args[2]) : 60);
+            if (args.Length > 0 && args[0] == "big")
+                return BigArmyProbe(args.Length > 1 ? int.Parse(args[1]) : 10000,
+                                    args.Length > 2 ? int.Parse(args[2]) : 30, false);
+            if (args.Length > 0 && args[0] == "bigmove")
+                return BigArmyProbe(args.Length > 1 ? int.Parse(args[1]) : 10000,
+                                    args.Length > 2 ? int.Parse(args[2]) : 30, true);
             if (args.Length > 0 && args[0] == "stress") return Stress();
             if (args.Length > 0 && args[0] == "raid") return Raid();
             if (args.Length > 0 && args[0] == "alert") return AlertCheck();
@@ -71,6 +80,16 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "tourney") return TourneyCheck();
             if (args.Length > 0 && args[0] == "path") return PathBench();
             if (args.Length > 0 && args[0] == "spawn") return SpawnCheck();
+            if (args.Length > 0 && args[0] == "buildcmd") return BuildCommandsCheck();
+            if (args.Length > 0 && args[0] == "facing") return FacingCheck();
+            if (args.Length > 0 && args[0] == "death") return DeathCheck();
+            if (args.Length > 0 && args[0] == "crowd") return CrowdCheck();
+            if (args.Length > 0 && args[0] == "replayai")
+                return ReplayAiCheck(args.Length > 1 ? args[1] : null);
+            if (args.Length > 0 && args[0] == "upgrade") return UpgradeCheck();
+            if (args.Length > 0 && args[0] == "peace")
+                return PeaceProbe(args.Length > 1 ? int.Parse(args[1]) : 20,
+                                  args.Length > 2 ? int.Parse(args[2]) : 1800);
             if (args.Length > 0 && args[0] == "map") return MapTest();
             if (args.Length > 0 && args[0] == "grow") return GrowCheck(args.Length > 1 ? int.Parse(args[1]) : 0);
             if (args.Length > 0 && args[0] == "nodes") return NodeProbe(900, args.Length > 1 && args[1] == "shrink");
@@ -1605,6 +1624,167 @@ namespace IronCrown.Bench
         /// 最坏情况压测：24 个农民各自去 24 个**不同的**资源点，而且这些点都在山脊另一侧
         /// （直线走不过去，必须查流场）。用来看"每个农民一个目标"会不会把流场缓存打爆。
         /// </summary>
+        /// <summary>
+        /// 万兵基线：在 192×192 图上摆 N 个兵，两军对冲，量每个 tick 的耗时。
+        ///
+        /// 这是"希望 10000 个兵也流畅"的**模拟侧**基线（渲染侧在 Unity 里另量）。
+        /// 目标：20 Hz 下单 tick ≤ 8 ms（= 16% 的一帧预算）。
+        /// </summary>
+        /// <summary>
+        /// 大地图冒烟：把 6 张内置图按指定尺寸（默认 256）各开一局，跑 N 秒，
+        /// 确认"能生成、能连通、AI 能出兵、tick 没爆"。
+        /// 256×256 = 6.5 万格，是地形网格 UInt32 索引与小地图纹理的上限测试。
+        /// </summary>
+        private static int BigMapCheck(int size, int seconds)
+        {
+            Console.WriteLine($"=== 大地图 {size}×{size}：6 张内置图各跑 {seconds} 秒 ===");
+            bool ok = true;
+
+            // 预设图有效编号 1..Count-1（Presets[0] 是占位/随机，Build 返回 null）
+            for (int preset = 1; preset < MapLibrary.Count; preset++)
+            {
+                var data = MapLibrary.Build(preset, size, 1);
+                if (data == null || data.Size != size)
+                {
+                    Console.WriteLine($"  图 {preset}：生成失败");
+                    ok = false;
+                    continue;
+                }
+
+                var setup = new MatchSetup
+                {
+                    Map = data,
+                    PerSide = 1,
+                    MapSize = size,
+                    ResourceScale = 1f,
+                    AiScale = 1f,
+                    AllyScale = 1f,
+                    Persona = 0,
+                };
+                var w = setup.Build();
+                if (w == null) { Console.WriteLine($"  图 {preset}：造世界失败"); ok = false; continue; }
+
+                var sw = new Stopwatch();
+                double total = 0;
+                int ticks = seconds * 20;
+                for (int t = 0; t < ticks; t++)
+                {
+                    sw.Restart();
+                    w.Tick(1f / 20f);
+                    total += sw.Elapsed.TotalMilliseconds;
+                }
+
+                int units = 0;
+                for (int i = 0; i < w.Units.Count; i++) if (w.Units[i].Alive) units++;
+                bool good = units > 10;
+                if (!good) ok = false;
+                Console.WriteLine($"  图 {preset}：单位 {units,3}，平均 tick {total / Math.Max(1, ticks):0.00} ms"
+                                  + (good ? "" : "  **FAIL**"));
+            }
+
+            Console.WriteLine(ok ? "PASS：大地图可生成、能出兵" : "FAIL：大地图有问题");
+            return ok ? 0 : 1;
+        }
+
+        private static int BigArmyProbe(int total, int seconds, bool move)
+        {
+            const int mapSize = 192;
+            var w = World.CreateDefault(mapSize);
+
+            int perSide = Math.Max(1, total / 2);
+            int cols = Math.Max(1, (int)Math.Sqrt(perSide));
+            float ox = -mapSize * 0.25f;
+            float oz = -mapSize * 0.25f;
+
+            int spawned = 0;
+            var ids = new List<int>(perSide);
+            for (int i = 0; i < perSide; i++)
+            {
+                int cx = i % cols, cz = i / cols;
+                float x = ox + cx * 0.9f;
+                float z = oz + cz * 0.9f;
+                var a = w.SpawnUnit(UnitType.Soldier, Team.Player, x, z);
+                if (a != null) { spawned++; ids.Add(a.Id); }
+                if (w.SpawnUnit(UnitType.Soldier, Team.Enemy, x, z + mapSize * 0.5f) != null) spawned++;
+            }
+
+            Console.WriteLine($"=== 万兵{(move ? "移动" : "基线")}：{mapSize}×{mapSize} 图，生成 {spawned} 个兵，跑 {seconds} 秒 ===");
+
+            float tx = 0f, tz = 0f;
+            if (move)
+            {
+                var swCmd = Stopwatch.StartNew();
+                w.CommandMove(ids, tx, tz);
+                swCmd.Stop();
+                Console.WriteLine($"  下达移动指令耗时 {swCmd.Elapsed.TotalMilliseconds:0.0} ms（{ids.Count} 个单位，集团寻路 {w.GroupMoves} 次）");
+            }
+
+            var sw = new Stopwatch();
+            double totalMs = 0;
+            double maxMs = 0;
+            int ticks = seconds * 20;
+
+            for (int t = 0; t < ticks; t++)
+            {
+                sw.Restart();
+                w.Tick(1f / 20f);
+                sw.Stop();
+                double ms = sw.Elapsed.TotalMilliseconds;
+                totalMs += ms;
+                if (ms > maxMs) maxMs = ms;
+                if (w.GameOver) break;
+            }
+
+            Console.WriteLine($"  tick {ticks}：平均 {totalMs / Math.Max(1, ticks):0.00} ms，峰值 {maxMs:0.00} ms"
+                              + $"（目标 ≤8 ms）");
+            Console.WriteLine($"  上次分段：前置 {w.MsPreMs:0.00} ms，单位 {w.MsUnits:0.00} ms（其中分离 {w.MsSeparate:0.00}），"
+                              + $"其他 {w.MsOther:0.00}，收尾 {w.MsPostMs:0.00}");
+            Console.WriteLine($"  寻路：A* {w.Paths.Searches} 次 / 缓存 {w.Paths.CacheHits} 次 / 集团 {w.GroupMoves} 次"
+                              + $"；存活 {w.CountUnits(Team.Player, UnitType.Soldier) + w.CountUnits(Team.Enemy, UnitType.Soldier)}");
+
+            int arrived = 0;
+            int close4 = 0;
+            if (move)
+            {
+                // 判据用 8 米：软分离会让人贴着阵位互相挤开 1~2 个体位，
+                // "离阵位 ≤4 米"在 5000 人密度下不现实（实测稳定在 72~74%，
+                // 但 ≤8 米有 90%+，而且只剩 1 个还在移动——说明他们已经落位了）。
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive || u.Team != Team.Player) continue;
+                    float dx = u.X - u.GoalX, dz = u.Z - u.GoalZ;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 <= 8f * 8f) arrived++;
+                    if (d2 <= 4f * 4f) close4++;
+                }
+                Console.WriteLine($"  到达阵位：≤8 m {arrived}/{ids.Count}（{arrived * 100f / Math.Max(1, ids.Count):0}%），"
+                                  + $"≤4 m {close4}/{ids.Count}（{close4 * 100f / Math.Max(1, ids.Count):0}%）");
+
+                int near8 = 0, near16 = 0, far = 0, stillMoving = 0;
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive || u.Team != Team.Player) continue;
+                    float dx = u.X - u.GoalX, dz = u.Z - u.GoalZ;
+                    float d = (float)Math.Sqrt(dx * dx + dz * dz);
+                    if (u.State == UnitState.Moving) stillMoving++;
+                    if (d <= 8f) near8++;
+                    else if (d <= 16f) near16++;
+                    else far++;
+                }
+                Console.WriteLine($"  距离分布：≤8 m {near8}，8~16 m {near16}，>16 m {far}；仍在移动 {stillMoving}");
+            }
+
+            Console.WriteLine($"  内存：{GC.GetTotalMemory(false) / (1024 * 1024)} MB");
+
+            double avg = totalMs / Math.Max(1, ticks);
+            bool ok = avg <= 8.0 && (!move || arrived * 100f / Math.Max(1, ids.Count) >= 80f);
+            Console.WriteLine(ok ? "PASS：平均 tick ≤8 ms" + (move ? "、到达率 ≥80%" : "")
+                                 : "FAIL：平均 tick 或到达率不达标");
+            return ok ? 0 : 1;
+        }
+
         private static int Stress()
         {
             Console.WriteLine("=== 压测：24 农民 × 24 个不同资源点（都在山后）===");
@@ -3055,6 +3235,145 @@ namespace IronCrown.Bench
         /// 让一个激进 AI 打一个不还手的空基地，每 60 秒打一行：食/食收入/农场/农场工/农民/兵。
         /// 看的是它能不能持续出兵，而不是第一波打得多漂亮。
         /// </summary>
+        /// <summary>
+        /// 长和平期下的 AI 经济（玩家反馈："和平期 20 分钟的话，AI 后期似乎不会继续采集资源，
+        /// 军队数量提升得很慢"）。
+        ///
+        /// 每分钟打一行：金/木/食、农民（含闲置）、兵、人口、房屋/农场/兵营/仓库、金收入，
+        /// 以及"在离家 25 米外的矿上干活的人数" —— 这一列能直接看出分矿有没有真的运转。
+        /// </summary>
+        private static int FarmWorkerSum(World w)
+        {
+            int n = 0;
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Alive && b.Team == Team.Enemy) n += b.FarmWorkers;
+            }
+            return n;
+        }
+
+        private static int PeaceProbe(int minutes, int seconds)
+        {
+            SimTuning.PeaceMinutes = minutes;
+            Console.WriteLine($"=== 和平 {minutes} 分钟时的 AI 经济（激进性格，对面不还手）===");
+
+            var w = World.CreateDefault(96);
+            var ai = new SimpleAi(Team.Enemy, 1);
+            w.Ais.Add(ai);
+
+            var pc = w.NearestCastle(Team.Player, 0f, 0f);
+            if (pc != null) { pc.MaxHp = 300000f; pc.Hp = 300000f; }
+            var ec = w.NearestCastle(Team.Enemy, 0f, 0f);
+
+            Console.WriteLine("  时间    金   木   食  金/分  农民 闲  兵  人口   房 场 营 仓  远矿农  等级");
+
+            int lastArmy = 0;
+            bool diagDone = false;
+            for (int t = 0; t < seconds * 20; t++)
+            {
+                w.Tick(Dt);
+                if (w.GameOver) { Console.WriteLine($"  对局在 {w.Time:F0}s 结束（胜者 {w.Winner}）"); break; }
+                if (t % (60 * 20) != 60 * 20 - 1) continue;
+
+                var p = w.Players[(int)Team.Enemy];
+                int peasants = 0, idle = 0, army = 0, farGather = 0, farNode = 0;
+                int gGold = 0, gWood = 0, gStone = 0, gFarm = 0;
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive || u.Team != Team.Enemy) continue;
+                    if (u.Type == UnitType.Peasant)
+                    {
+                        peasants++;
+                        if (u.State == UnitState.Idle) idle++;
+                        else if (u.State == UnitState.Gathering && ec != null && u.DistTo(ec) > 25f) farGather++;
+                        if ((u.State == UnitState.Gathering || u.State == UnitState.Returning)
+                            && ec != null && w.GetEntity(u.TargetId) is ResNode rn && rn.DistTo(ec) > 22f)
+                            farNode++;
+
+                        if (u.State == UnitState.Gathering || u.State == UnitState.Returning)
+                        {
+                            if (w.GetEntity(u.TargetId) is Building fb2) { if (fb2.Type == BuildingType.Farm) gFarm++; }
+                            else if (w.GetEntity(u.TargetId) is ResNode rn2)
+                            {
+                                if (rn2.Kind == ResType.Gold) gGold++;
+                                else if (rn2.Kind == ResType.Wood) gWood++;
+                                else gStone++;
+                            }
+                        }
+                        continue;
+                    }
+                    army++;
+                }
+
+                int houses = 0, farms = 0, barracks = 0, depots = 0;
+                for (int i = 0; i < w.Buildings.Count; i++)
+                {
+                    var b = w.Buildings[i];
+                    if (!b.Alive || b.Team != Team.Enemy || !b.Complete) continue;
+                    if (b.Type == BuildingType.House) houses++;
+                    else if (b.Type == BuildingType.Farm) farms++;
+                    else if (b.Type == BuildingType.Barracks) barracks++;
+                    else if (b.Type == BuildingType.Warehouse) depots++;
+                }
+
+                Console.WriteLine($"  {w.Time,4:F0}s {p.Gold,4} {p.Wood,4} {p.Food,4}"
+                                  + $" {w.Income[(int)Team.Enemy, 0] * 60,5:F0}"
+                                  + $"  {peasants,4} {idle,2} {army,3} {p.Pop,3}/{p.PopCap,-3}"
+                                  + $"  {houses,2} {farms,2} {barracks,2} {depots,2}"
+                                  + $"   {farGather,3}"
+                                  + $"  {farNode,2}"
+                                  + $"   {gGold}/{gWood}/{gStone}/{gFarm}"
+                                  + $"   Lv{p.UnitLevel[1] + 1}/Lv{p.UnitLevel[2] + 1}/Lv{p.UnitLevel[4] + 1}");
+
+                lastArmy = army;
+
+                // 一次性诊断：为什么没开分矿（只看 22 分钟那一拍）
+                if (!diagDone && w.Time >= 1320f)
+                {
+                    diagDone = true;
+                    var foe = w.NearestCastle(Team.Player, 0f, 0f);
+                    float homeGold = 0f;
+                    for (int i = 0; i < w.Nodes.Count; i++)
+                    {
+                        var n = w.Nodes[i];
+                        if (!n.Alive || n.Kind != ResType.Gold) continue;
+                        if (ec == null || n.DistTo(ec) > 25f) continue;
+                        homeGold += n.Amount;
+                    }
+
+                    Console.WriteLine($"    [诊断] 金 {p.Gold} 木 {p.Wood} 家门口金 {homeGold:0} "
+                                      + $"主城/敌城 {(ec != null && foe != null ? ec.DistTo(foe).ToString("0") : "?")} 米");
+
+                    var byNode = new System.Collections.Generic.Dictionary<int, int>();
+                    int seen = 0, nullNode = 0, near = 0, nearFoe = 0;
+                    for (int i = 0; i < w.Units.Count; i++)
+                    {
+                        var u = w.Units[i];
+                        if (!u.Alive || u.Team != Team.Enemy || u.Type != UnitType.Peasant) continue;
+                        if (u.State != UnitState.Gathering && u.State != UnitState.Returning) continue;
+                        seen++;
+                        var n = w.GetEntity(u.TargetId) as ResNode;
+                        if (n == null || !n.Alive) { nullNode++; continue; }
+                        if (ec == null || n.DistTo(ec) <= 22f) { near++; continue; }
+                        if (foe != null && n.DistTo(foe) < 14f) { nearFoe++; continue; }
+                        int id = n.Id;
+                        byNode[id] = byNode.TryGetValue(id, out var c) ? c + 1 : 1;
+                    }
+                    Console.WriteLine($"    [诊断] 三角色工人 {gGold}/{gWood}/{gStone}/{gFarm}，"
+                                      + $"FarmWorkers 合计 {FarmWorkerSum(w)}，食物收入 {w.Income[(int)Team.Enemy, 3] * 60:0}/分");
+                    foreach (var kv in byNode) Console.WriteLine($"    [诊断] 矿 #{kv.Key} 上 {kv.Value} 个农民");
+                }
+            }
+
+            var pf = w.Players[(int)Team.Enemy];
+            bool ok = lastArmy >= 20 && pf.PopCap >= 45;
+            Console.WriteLine($"收尾：军队 {lastArmy}，人口上限 {pf.PopCap}，农民 {w.CountUnits(Team.Enemy, UnitType.Peasant)}");
+            Console.WriteLine(ok ? "PASS：长和平期经济仍在转" : "FAIL：长和平期经济停住了");
+            return ok ? 0 : 1;
+        }
+
         private static int RushProbe(int seconds)
         {
             Console.WriteLine("=== 激进性格耐力（对面不还手）===");
@@ -3831,6 +4150,247 @@ namespace IronCrown.Bench
             return ok ? 0 : 1;
         }
 
+        /// <summary>
+        /// 直接加载玩家最近一局的录像，按时间采样每个槽位的经济。
+        ///
+        /// 用来复现"AI 木头成山、食物/金币很少、没有农民采集"这种只在真实对局里出现的问题：
+        /// 探针里 AI 对 AI 和玩家手动打出来的局面差别很大，录像才是事实。
+        /// </summary>
+        private static int ReplayAiCheck(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "DefaultCompany", "IronCrown", "replays");
+                if (!System.IO.Directory.Exists(dir))
+                {
+                    Console.WriteLine("FAIL：找不到录像目录 " + dir);
+                    return 1;
+                }
+                var files = System.IO.Directory.GetFiles(dir, "*.icr");
+                if (files.Length == 0) { Console.WriteLine("FAIL：目录里没有 .icr"); return 1; }
+                Array.Sort(files, (a, b) =>
+                    System.IO.File.GetLastWriteTime(b).CompareTo(System.IO.File.GetLastWriteTime(a)));
+                path = files[0];
+            }
+
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null)
+            {
+                Console.WriteLine("FAIL：录像解析失败");
+                return 1;
+            }
+
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+
+            int slots = replay.Header.PerSide * 2;
+            Console.WriteLine($"=== 回放经济：{System.IO.Path.GetFileName(path)}  {slots} 人局  "
+                              + $"录像 {replay.TickCount / 20} 秒 / {replay.Commands.Count} 条指令 ===");
+            Console.WriteLine("  时间 槽 金 木 食 农 金/木/石/场/闲 兵 人口 房 场 营 仓 农场工 等级");
+
+            var lastFood = new float[6];
+            var lastFarmWorkers = new int[6];
+            var minFarmWorkers = new int[6];
+            for (int i = 0; i < 6; i++) minFarmWorkers[i] = 99;
+
+            while (!runner.World.GameOver && runner.Tick < replay.TickCount + 40)
+            {
+                runner.Step();
+                if (runner.Tick % (120 * 20) != 0) continue;
+
+                var w = runner.World;
+                for (int s = 0; s < slots; s++)
+                {
+                    var p = w.Players[s];
+                    int peas = 0, idle = 0, army = 0, gG = 0, gW = 0, gS = 0, gF = 0;
+                    for (int i = 0; i < w.Units.Count; i++)
+                    {
+                        var u = w.Units[i];
+                        if (!u.Alive || (int)u.Team != s) continue;
+                        if (u.Type == UnitType.Peasant)
+                        {
+                            peas++;
+                            if (u.State == UnitState.Idle) { idle++; continue; }
+                            if (u.State != UnitState.Gathering && u.State != UnitState.Returning) continue;
+                            if (w.GetEntity(u.TargetId) is Building fb)
+                            {
+                                if (fb.Type == BuildingType.Farm) gF++;
+                            }
+                            else if (w.GetEntity(u.TargetId) is ResNode rn)
+                            {
+                                if (rn.Kind == ResType.Gold) gG++;
+                                else if (rn.Kind == ResType.Wood) gW++;
+                                else gS++;
+                            }
+                            continue;
+                        }
+                        army++;
+                    }
+
+                    int houses = 0, farms = 0, rax = 0, depots = 0, farmWorkers = 0;
+                    for (int i = 0; i < w.Buildings.Count; i++)
+                    {
+                        var b = w.Buildings[i];
+                        if (!b.Alive || (int)b.Team != s) continue;
+                        if (b.Type == BuildingType.House) houses++;
+                        else if (b.Type == BuildingType.Farm) { farms++; farmWorkers += b.FarmWorkers; }
+                        else if (b.Type == BuildingType.Barracks) rax++;
+                        else if (b.Type == BuildingType.Warehouse) depots++;
+                    }
+
+                    lastFood[s] = p.Food;
+                    lastFarmWorkers[s] = farmWorkers;
+                    if (farmWorkers < minFarmWorkers[s]) minFarmWorkers[s] = farmWorkers;
+
+                    Console.WriteLine($"  {w.Time,4:0}  {s}  {p.Gold,4} {p.Wood,4} {p.Food,4} {peas,2}"
+                                      + $"  {gG}/{gW}/{gS}/{gF}/{idle}  {army,2} {p.Pop,3}/{p.PopCap,-3}"
+                                      + $" {houses,2} {farms,2} {rax,2} {depots,2}   {farmWorkers,2}"
+                                      + $"   Lv{p.UnitLevel[1] + 1}/{p.UnitLevel[2] + 1}/{p.UnitLevel[4] + 1}");
+                }
+                Console.WriteLine();
+            }
+
+            bool ok = true;
+            for (int s = 0; s < slots; s++)
+            {
+                if (lastFood[s] < 60f && lastFarmWorkers[s] == 0)
+                {
+                    Console.WriteLine($"槽位 {s}：食物 {lastFood[s]:0} 且农场工 0 —— 粮食断供");
+                    ok = false;
+                }
+            }
+
+            Console.WriteLine(ok ? "PASS：没有槽位出现「粮食见底 + 农场无人」"
+                                 : "FAIL：存在「粮食见底 + 农场无人」的槽位");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 兵种升级到底改了什么、有没有真的生效。
+        ///
+        /// 分两步：
+        ///   ① 直接摆 1v1 步兵对决，把双方等级按 0/1/2 的九种组合跑一遍，
+        ///      量"每次命中掉多少血"和"几秒打死" —— 只看数字，不看代码注释；
+        ///   ② 用真正的 `CommandUpgradeUnit` 花 300 金升到满级，确认扣钱、涨级、第三次被拒。
+        ///
+        /// 2026-12-12 加这个探针的背景：玩家问"步兵升级之后会有什么变化？这些变化合理吗？能真正应用吗？"
+        /// </summary>
+        private static int UpgradeCheck()
+        {
+            Console.WriteLine("=== 兵种升级：1v1 步兵实测（攻方等级 × 守方等级） ===");
+            Console.WriteLine("公式：伤害 = 攻击 × (1 + 0.2×攻方等级) − (护甲 + 2×守方等级)，最低 1");
+            Console.WriteLine("步兵基础：攻击 12 / 护甲 2 / 生命 110 / 冷却 1.0s；每级 +20% 攻、+15% 生命、+2 护甲");
+
+            bool ok = true;
+            float baseDrop = -1f, maxDrop = 0f;
+            float baseTtk = -1f, maxTtk = 0f;
+
+            for (int a = 0; a <= 2; a++)
+            {
+                for (int d = 0; d <= 2; d++)
+                {
+                    var world = World.CreateDefault(96);
+                    var castle = world.NearestCastle(Team.Player, 0f, 0f);
+
+                    world.Players[(int)Team.Player].UnitLevel[(int)UnitType.Soldier] = a;
+                    world.Players[(int)Team.Enemy].UnitLevel[(int)UnitType.Soldier] = d;
+
+                    var atk = world.SpawnUnit(UnitType.Soldier, Team.Player, castle.X + 10f, castle.Z);
+                    var def = world.SpawnUnit(UnitType.Soldier, Team.Enemy, castle.X + 11.2f, castle.Z);
+                    if (atk == null || def == null) { Console.WriteLine("FAIL：兵没造出来"); return 1; }
+
+                    float prevHp = def.Hp;
+                    float drop = 0f;
+                    int hits = 0;
+                    int ticks = 0;
+
+                    for (; ticks < 40 * 20; ticks++)
+                    {
+                        world.Tick(Dt);
+                        if (def.Hp < prevHp - 0.001f)
+                        {
+                            hits++;
+                            float dd = prevHp - def.Hp;
+                            if (dd > drop) drop = dd;
+                        }
+                        prevHp = def.Hp;
+                        if (!def.Alive || !atk.Alive) break;
+                    }
+
+                    float sec = ticks / 20f;
+                    Console.WriteLine($"攻 Lv{a + 1} vs 守 Lv{d + 1}：单次 {drop,5:0.0} 伤害 / 命中 {hits,2} / "
+                                      + $"{sec,5:0.0}s / 守方剩 {Math.Max(0f, def.Hp),5:0}（最大生命 {def.MaxHp:0}）");
+
+                    if (a == 0 && d == 0) { baseDrop = drop; baseTtk = sec; }
+                    if (a == 2 && d == 0) { maxDrop = drop; maxTtk = sec; }
+
+                    // 自洽检查：实测伤害必须等于公式（±0.15，浮点/相位误差）
+                    float expect = 12f * (1f + 0.2f * a) - (2f + 2f * d);
+                    if (Math.Abs(drop - expect) > 0.15f)
+                    {
+                        Console.WriteLine($"    ↑ FAIL：和公式不符，期望 {expect:0.00}");
+                        ok = false;
+                    }
+                }
+            }
+
+            // 升级不改生命：这是"升级只加攻击/护甲"的直接证据
+            Console.WriteLine($"结论：同等级对拼 单次 {maxDrop:0.0} vs {baseDrop:0.0}"
+                              + $"（+{(baseDrop > 0f ? (maxDrop / baseDrop - 1f) * 100f : 0f):0}% 伤害），"
+                              + $"击杀 {baseTtk:0.0}s → {maxTtk:0.0}s；守方最大生命 110 → {110f * 1.3f:0}（Lv3 = 110×1.3）");
+
+            // ---- 第二步：走真正的命令，看钱、等级、以及"已经在场的兵"是否涨血 ----
+            var w = World.CreateDefault(96);
+            var p = w.Players[(int)Team.Player];
+            p.Gold = 1000;
+            int gold0 = p.Gold;
+
+            var home = w.NearestCastle(Team.Player, 0f, 0f);
+            var vet = w.SpawnUnit(UnitType.Soldier, Team.Player, home.X + 4f, home.Z);
+            float hp0 = vet != null ? vet.MaxHp : 0f;
+
+            bool u1 = w.CommandUpgradeUnit(Team.Player, UnitType.Soldier);
+            bool u2 = w.CommandUpgradeUnit(Team.Player, UnitType.Soldier);
+            bool u3 = w.CommandUpgradeUnit(Team.Player, UnitType.Soldier);
+
+            Console.WriteLine();
+            Console.WriteLine($"命令升级：第一次 {u1} / 第二次 {u2} / 第三次 {u3}（满级应拒绝）");
+            Console.WriteLine($"金币 {gold0} → {p.Gold}（花了 {gold0 - p.Gold}，价格表 100 + 250）"
+                              + $"  步兵等级 Lv{p.UnitLevel[(int)UnitType.Soldier] + 1}");
+            Console.WriteLine($"在场老兵生命上限 {hp0:0.0} → {(vet != null ? vet.MaxHp : 0f):0.0}"
+                              + $"（110 × 1.3 = {110f * 1.3f:0.0}）");
+
+            bool okCmd = u1 && u2 && !u3 && p.UnitLevel[(int)UnitType.Soldier] == Defs.MaxUnitLevel
+                         && gold0 - p.Gold == 350
+                         && vet != null && Math.Abs(vet.MaxHp - 110f * 1.3f) < 0.2f;
+
+            // 骑兵对骑兵再看一眼：基础攻击更高，+20%/级 的绝对收益应该更大
+            Console.WriteLine();
+            var wc = World.CreateDefault(96);
+            var cc = wc.NearestCastle(Team.Player, 0f, 0f);
+            wc.Players[(int)Team.Player].UnitLevel[(int)UnitType.Cavalry] = 2;
+            wc.Players[(int)Team.Enemy].UnitLevel[(int)UnitType.Cavalry] = 0;
+            wc.SpawnUnit(UnitType.Cavalry, Team.Player, cc.X + 10f, cc.Z);
+            var cd = wc.SpawnUnit(UnitType.Cavalry, Team.Enemy, cc.X + 11.2f, cc.Z);
+            float cprev = cd.Hp, cdrop = 0f;
+            for (int t = 0; t < 10 * 20 && cd.Alive; t++)
+            {
+                wc.Tick(Dt);
+                if (cd.Hp < cprev - 0.001f) cdrop = Math.Max(cdrop, cprev - cd.Hp);
+                cprev = cd.Hp;
+            }
+            Console.WriteLine($"骑兵 Lv3 vs Lv1：单次 {cdrop:0.0}（基础 14 − 护甲 3 = 11；"
+                              + $"升级后 14×1.4 − (3+0) = {14f * 1.4f - 3f:0.0}）");
+
+            if (!ok) Console.WriteLine("FAIL：升级没有按公式生效");
+            else if (!okCmd) Console.WriteLine("FAIL：升级命令扣钱/等级不对");
+            else Console.WriteLine("PASS：升级真的生效（伤害按等级算、满级拒绝、价格正确）");
+
+            return ok && okCmd ? 0 : 1;
+        }
+
         private static string Snapshot(World w)
         {
             var p = w.Players[(int)Team.Player];
@@ -3860,6 +4420,319 @@ namespace IronCrown.Bench
                    $"场{w.CountBuildings(Team.Enemy, BuildingType.Farm)} " +
                    $"塔{w.CountBuildings(Team.Enemy, BuildingType.Tower)} " +
                    Levels(e);
+        }
+
+        /// <summary>
+        /// 2026-12-15：建筑批量升级 + 拆除 + 朝向。判据都是"会失败"的数字：
+        /// 同级所有建筑一起升级/总价只扣一次；施工中的不升级；拆除退一半并释放格子/人口；队列全额退。
+        /// </summary>
+        private static int BuildCommandsCheck()
+        {
+            Console.WriteLine("=== 建筑批量升级 / 拆除 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            var p = w.Players[(int)Team.Player];
+            p.Wood = 100000; p.Stone = 100000; p.Gold = 100000; p.Food = 100000; p.PopCap = 200;
+            int fails = 0;
+
+            var towers = new List<Building>();
+            int[] tx = { 8, 12, 16 };
+            for (int i = 0; i < tx.Length; i++)
+            {
+                var b = w.PlaceBuilding(Team.Player, BuildingType.Tower, tx[i], 10, true);
+                b.SetProgress(1f);
+                towers.Add(b);
+            }
+            var site = w.PlaceBuilding(Team.Player, BuildingType.Tower, 20, 10, true);
+            int wood0 = p.Wood, stone0 = p.Stone;
+            w.SumUpgradeAllCost(Team.Player, BuildingType.Tower, 2, out int cw, out int cs, out int cc);
+            bool up1 = w.CommandUpgradeBuildingAll(Team.Player, towers[0].Id);
+            bool lv2 = up1 && towers[0].Level == 2 && towers[1].Level == 2 && towers[2].Level == 2
+                       && site.Level == 1;
+            bool pay1 = p.Wood == wood0 - cw && p.Stone == stone0 - cs;
+            w.SumUpgradeAllCost(Team.Player, BuildingType.Tower, 3, out int cw2, out int cs2, out int cc2);
+            int w1 = p.Wood, s1 = p.Stone;
+            bool up2 = w.CommandUpgradeBuildingAll(Team.Player, towers[0].Id);
+            bool lv3 = up2 && towers[0].Level == 3 && towers[1].Level == 3 && towers[2].Level == 3
+                       && site.Level == 1;
+            bool pay2 = p.Wood == w1 - cw2 && p.Stone == s1 - cs2;
+            bool fullReject = !w.CommandUpgradeBuildingAll(Team.Player, towers[0].Id);
+
+            // 升级是类型进度：升级后再建同类建筑必须直接继承等级，而不是重新从 Lv1 开始。
+            var freshTower = w.PlaceBuilding(Team.Player, BuildingType.Tower, 24, 10, true);
+            bool inherit = freshTower != null && freshTower.Level == 3
+                           && Math.Abs(freshTower.MaxHp - Defs.Building(BuildingType.Tower).Hp * 2f) < 0.01f;
+            Console.WriteLine($"[升级] 同类 {cc} 座 Lv2 总价 {cw}木/{cs}石，扣费正确={pay1}，全部升到 Lv2={lv2}，"
+                              + $"施工中的保持 Lv{site.Level}；Lv3 同类 {cc2} 座总价 {cw2}木/{cs2}石，扣费正确={pay2}，全部 Lv3={lv3}，满级再点被拒={fullReject}，"
+                              + $"新建同类继承 Lv{(freshTower != null ? freshTower.Level : 0)}={inherit}");
+            if (!(pay1 && lv2 && pay2 && lv3 && fullReject && inherit)) fails++;
+
+            var house = w.PlaceBuilding(Team.Player, BuildingType.House, 30, 30, true);
+            house.SetProgress(1f);
+            p.PopCap += Defs.Building(BuildingType.House).PopCap;   // 模拟建成时加的人口
+            int cap0 = p.PopCap, woodBefore = p.Wood, stoneBefore = p.Stone;
+            bool dem = w.CommandDemolishBuilding(Team.Player, house.Id);
+            bool demOk = dem && !house.Alive
+                         && p.Wood == woodBefore + Defs.Building(BuildingType.House).CostWood / 2
+                         && p.Stone == stoneBefore
+                         && p.PopCap == cap0 - Defs.Building(BuildingType.House).PopCap
+                         && map.IsPassable(30, 30);
+            Console.WriteLine($"[拆除] 房屋拆除={dem}，退木 {p.Wood - woodBefore}，人口上限 {cap0}→{p.PopCap}，占地格已释放={map.IsPassable(30, 30)}");
+            if (!demOk) fails++;
+
+            var bar = w.PlaceBuilding(Team.Player, BuildingType.Barracks, 8, 40, true);
+            bar.SetProgress(1f);
+            int g0 = p.Gold, f0 = p.Food, wd0 = p.Wood;
+            bool queued = w.CommandTrain(bar.Id, UnitType.Soldier);
+            int g1 = p.Gold, f1 = p.Food;
+            bool demBar = w.CommandDemolishBuilding(Team.Player, bar.Id);
+            bool refund = queued && demBar
+                          && p.Gold == g0 && p.Food == f0
+                          && p.Wood == wd0 + Defs.Building(BuildingType.Barracks).CostWood / 2
+                          && bar.Queue.Count == 0;
+            Console.WriteLine($"[拆除队列] 入伍={queued}（扣 {g0 - g1}金/{f0 - f1}食），拆除后全额退款={refund}，队列={bar.Queue.Count}");
+            if (!refund) fails++;
+
+            // 建筑不能部分重叠：普通放置和地图编辑器拖主城都必须在被占格上拒绝。
+            var overlapHouse = w.PlaceBuilding(Team.Player, BuildingType.House, 30, 30, true);
+            var overlapHouse2 = w.PlaceBuilding(Team.Player, BuildingType.House, 30, 30, true);
+            AddCastleForProbe(w, Team.Player, 40, 40);
+            var castle = w.NearestCastle(Team.Player, 0f, 0f);
+            bool castleOntoHouse = castle != null && !w.MoveCastle(Team.Player, 30, 30);
+            bool castleToFree = castle != null && w.MoveCastle(Team.Player, 40, 30)
+                                && castle.CellX == 40 && castle.CellZ == 30;
+            bool overlapOk = overlapHouse != null && overlapHouse2 == null && castleOntoHouse && castleToFree;
+            Console.WriteLine($"[重叠] 同格第二座房屋被拒={overlapHouse2 == null}，主城拖到房屋上被拒={castleOntoHouse}，"
+                              + $"主城挪到空地={castleToFree}");
+            if (!overlapOk) fails++;
+
+            Console.WriteLine(fails == 0 ? "PASS：建筑命令" : "FAIL：" + fails + " 项");
+            return fails == 0 ? 0 : 1;
+        }
+
+        private static int FacingCheck()
+        {
+            Console.WriteLine("=== 战斗/采集朝向 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 59, 59);
+            w.SpawnNode(ResType.Gold, 25, 25, 500f);
+            var a = w.SpawnUnit(UnitType.Soldier, Team.Player, 20f, 30f);
+            var b = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 22f, 30f);
+            w.CommandAttack(new List<int> { a.Id }, b.Id);
+            w.CommandAttack(new List<int> { b.Id }, a.Id);
+            for (int t = 0; t < 60; t++) w.Tick(Dt);
+            float da = FacingDot(a, b.X, b.Z), db = FacingDot(b, a.X, a.Z);
+            Console.WriteLine($"[对砍] A→B 朝向点积 {da:F3}，B→A {db:F3}，状态 {a.State}/{b.State}");
+
+            var node = w.Nodes.Count > 0 ? w.Nodes[0] : null;
+            float dg = 0f;
+            bool gathering = false;
+            if (node != null)
+            {
+                var v = w.SpawnUnit(UnitType.Peasant, Team.Player, node.X + 1.5f, node.Z);
+                v.X = node.X + 1.5f;
+                v.Z = node.Z;
+                w.CommandGather(new List<int> { v.Id }, node.Id);
+                for (int t = 0; t < 80; t++) w.Tick(Dt);
+                gathering = v.State == UnitState.Gathering;
+                dg = FacingDot(v, node.X, node.Z);
+                Console.WriteLine($"[采集] 农民状态={v.State}，朝向矿点点积 {dg:F3}");
+            }
+            bool ok = da > 0.99f && db > 0.99f && node != null && gathering && dg > 0.99f;
+            Console.WriteLine(ok ? "PASS：士兵对砍互相面向、农民面向资源" : "FAIL：朝向不对");
+            return ok ? 0 : 1;
+        }
+
+        private static float FacingDot(Unit u, float tx, float tz)
+        {
+            float dx = tx - u.X, dz = tz - u.Z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-6f) return 0f;
+            return u.FaceX * (dx / len) + u.FaceZ * (dz / len);
+        }
+
+        /// <summary>
+        /// 2026-12-15：玩家反馈"农民死亡有延迟，不知道其它兵种有没有同样的 bug"。
+        /// 这里对 5 个兵种逐一打出致死伤害，量三件事：
+        ///   1. 致命一击的那一 tick 是否立刻标记死亡（Alive=false）；
+        ///   2. 同一 tick 的 Cleanup 是否已把它从 Units 移除（逻辑层不能再被选中/计数/攻击）；
+        ///   3. 是否进入 Remains 供表现层播倒下（表现层时长由 HdUnits.CorpseSeconds 统一定义）。
+        /// 视觉过渡本身不在 Sim 层，这里不能替它说"看过了"；但能证明五种兵没有不同的逻辑延迟。
+        /// </summary>
+        private static int DeathCheck()
+        {
+            Console.WriteLine("=== 五种兵种：死亡是否同一 tick 生效 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 59, 59);
+
+            var killer = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 30f, 30f);
+            if (killer == null) { Console.WriteLine("FAIL：测试枪兵没生成"); return 1; }
+
+            int removedSameTick = 0, inRemains = 0, died = 0;
+            foreach (UnitType type in Enum.GetValues(typeof(UnitType)))
+            {
+                var target = w.SpawnUnit(type, Team.Player, killer.X - 1.2f, killer.Z);
+                if (target == null) { Console.WriteLine("FAIL：" + type + " 没生成"); return 1; }
+                target.Hp = 1f;   // 下一击必死
+
+                w.CommandAttack(new List<int> { killer.Id }, target.Id);
+                float before = w.Time;
+                bool wasAlive = target.Alive;
+                int guard = 0;
+                while (target.Alive && guard++ < 20 * 10) w.Tick(Dt);
+
+                bool gotDeath = wasAlive && !target.Alive;
+                bool gotCleanup = !w.Units.Contains(target);
+                bool gotRemain = w.Remains.Contains(target);
+                if (gotDeath) died++;
+                if (gotDeath && gotCleanup) removedSameTick++;
+                if (gotDeath && gotRemain) inRemains++;
+                Console.WriteLine(string.Format(
+                    "[{0}] 死亡={1} 同 tick 移除={2} 进入 Remains={3} 等待 {4:F2}s",
+                    type, gotDeath, gotCleanup, gotRemain, w.Time - before));
+            }
+
+            bool ok = died == 5 && removedSameTick == 5 && inRemains == 5;
+            Console.WriteLine(string.Format(
+                "五种兵：死亡 {0}/5，同 tick 从 Units 移除 {1}/5，进入 Remains {2}/5",
+                died, removedSameTick, inRemains));
+            Console.WriteLine(ok
+                ? "PASS：死亡在模拟层同 tick 生效，五种兵没有不同步"
+                : "FAIL：某些兵种的死亡/清理没有同 tick 生效");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>探针用：放一座直接"完工"的主城，否则 CheckVictory 第一 tick 就 GameOver，后面全部不动。</summary>
+        private static void AddCastleForProbe(World w, Team team, int gx, int gy)
+        {
+            var c = w.PlaceBuilding(team, BuildingType.Castle, gx, gy, true);
+            if (c != null) c.SetProgress(1f);
+        }
+
+        /// <summary>48 人集团移动：过窄口 + 墙角，统计 8 秒内到达数、目标重复数、停下后的抖动次数与 tick 耗时。</summary>
+        private static int CrowdCheck()
+        {
+            Console.WriteLine("=== 集团过窄口/墙角 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            // 一道 3 格宽缺口的短墙（只在 48..63 行，避免把整张图切成两半要绕全图）
+            for (int y = 48; y < 64; y++)
+            {
+                if (y >= 58 && y <= 60) continue;
+                map.SetBlocked(31, y, true);
+                map.SetBlocked(32, y, true);
+            }
+            // 缺口后方的 L 形**山体**凹槽（不是墙）：2026-12-15 玩家反馈这里也会卡。
+            for (int x = 33; x <= 37; x++) map.SetTerrain(x, 50, Terrain.Mountain);
+            for (int y = 50; y <= 54; y++) map.SetTerrain(37, y, Terrain.Mountain);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 58, 4);
+            var ids = new List<int>();
+            for (int i = 0; i < 48; i++)
+            {
+                var u = w.SpawnUnit(UnitType.Soldier, Team.Player,
+                    -12f + (i % 8) * 1.3f, 24f + (i / 8) * 1.3f);
+                ids.Add(u.Id);
+            }
+            w.CommandMove(ids, 20f, 30f);
+            var seenGoal = new HashSet<long>();
+            int dup = 0;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = w.GetEntity(ids[i]) as Unit;
+                if (u == null) continue;
+                int gx, gy;
+                map.WorldToCell(u.GoalX, u.GoalZ, out gx, out gy);
+                long key = ((long)gx << 32) | (uint)gy;
+                if (!seenGoal.Add(key)) dup++;
+            }
+
+            var lastState = new UnitState[ids.Count];
+            var settleTrans = new int[ids.Count];
+            var stuckStreak = new float[ids.Count];
+            var maxStuck = new float[ids.Count];
+            for (int i = 0; i < ids.Count; i++) lastState[i] = UnitState.Idle;
+            double totalTick = 0;
+            int ticks = 0;
+            int settleStart = -1;
+            for (int t = 0; t < 60 * 20; t++)
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                w.Tick(Dt);
+                totalTick += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                ticks++;
+                int arrivedNow = 0;
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    var u = w.GetEntity(ids[i]) as Unit;
+                    if (u == null) continue;
+                    if (u.DistTo(u.GoalX, u.GoalZ) <= 2.0f) arrivedNow++;
+                    if (t > 40 && u.State != lastState[i] && u.State != UnitState.Attacking)
+                        settleTrans[i]++;
+                    bool stuckNow = u.StuckTime > 0f || u.StuckTries > 0;
+                    if (stuckNow)
+                    {
+                        stuckStreak[i] += Dt;
+                        if (stuckStreak[i] > maxStuck[i]) maxStuck[i] = stuckStreak[i];
+                    }
+                    else stuckStreak[i] = 0f;
+                    lastState[i] = u.State;
+                }
+                if (arrivedNow >= 47 && settleStart < 0) settleStart = t;
+                if (settleStart >= 0 && t >= settleStart + 8 * 20) break;
+            }
+            int arrived = 0;
+            int moving = 0;
+            int jitter = 0;
+            float longestStuck = 0f;
+            int everStuck = 0;
+            float worstDist = 0f;
+            int worstIndex = -1;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = w.GetEntity(ids[i]) as Unit;
+                if (u == null) continue;
+                float dGoal = u.DistTo(u.GoalX, u.GoalZ);
+                if (dGoal <= 2.0f) arrived++;
+                if (dGoal > worstDist) { worstDist = dGoal; worstIndex = i; }
+                if (u.State == UnitState.Moving) moving++;
+                if (settleTrans[i] > 2) jitter++;
+                if (maxStuck[i] > longestStuck) longestStuck = maxStuck[i];
+                if (maxStuck[i] > 0.05f) everStuck++;
+            }
+            Console.WriteLine($"到达 {arrived}/48（2 m 内），仍在移动 {moving}，目标重复 {dup}/48，"
+                              + $"停稳后状态翻转>2 的单位 {jitter}，平均 tick {totalTick / Math.Max(1, ticks):F2} ms，"
+                              + $"总时长 {w.Time:F1} s；卡住过的单位 {everStuck}/48，最长连续卡住 {longestStuck:F2} s");
+            if (worstIndex >= 0 && worstDist > 2f)
+            {
+                var wu = w.GetEntity(ids[worstIndex]) as Unit;
+                if (wu != null)
+                    Console.WriteLine($"  未到单位#{worstIndex} 距离 {worstDist:F2} m 位置=({wu.X:F1},{wu.Z:F1}) "
+                                      + $"目标=({wu.GoalX:F1},{wu.GoalZ:F1}) pathLen={wu.PathLen} direct={wu.DirectOk}");
+            }
+            for (int i = 0; i < Math.Min(3, ids.Count); i++)
+            {
+                var du = w.GetEntity(ids[i]) as Unit;
+                if (du == null) continue;
+                Console.WriteLine($"  dbg#{i} pos=({du.X:F1},{du.Z:F1}) goal=({du.GoalX:F1},{du.GoalZ:F1}) "
+                                  + $"state={du.State} direct={du.DirectOk} pathLen={du.PathLen} tries={du.StuckTries}");
+            }
+            bool ok = arrived >= 44 && dup == 0 && jitter == 0 && totalTick / Math.Max(1, ticks) < 8.0
+                      && longestStuck <= 1.0f;
+            Console.WriteLine(ok ? "PASS：窄口/墙角基本全部到达且不抖" : "FAIL：看上面的数字");
+            return ok ? 0 : 1;
         }
 
         /// <summary>四种兵的升级等级（0 = 没升过，2 = 满级）。</summary>

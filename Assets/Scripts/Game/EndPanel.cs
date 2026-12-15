@@ -38,8 +38,7 @@ namespace IronCrown.Game
 
         public bool IsOpen { get; private set; }
 
-        private static readonly Color Ink = new Color(0.90f, 0.93f, 0.98f, 1f);
-        private static readonly Color Dim = new Color(0.58f, 0.64f, 0.73f, 1f);
+        // 配色一律走 UiTheme（羊皮纸主题）：纸底 + 深墨字，语义色只用在胜负结论上。
 
         private static readonly string[] RowNames =
         {
@@ -74,7 +73,7 @@ namespace IronCrown.Game
             bool win = mineAlive && !foeAlive;
 
             _title.text = draw ? "平  局" : (win ? "胜  利" : "失  败");
-            _title.color = draw ? Dim : (win ? new Color(0.62f, 0.92f, 0.66f) : new Color(0.95f, 0.52f, 0.45f));
+            _title.color = draw ? UiTheme.InkSoft : (win ? UiTheme.Ok : UiTheme.Bad);
 
             int total = (int)world.Time;
             _subtitle.text = string.Format("用时 {0}:{1:00}   ·   共 {2} 个单位阵亡", total / 60, total % 60,
@@ -193,7 +192,7 @@ namespace IronCrown.Game
             var dim = new GameObject("Dim", typeof(RectTransform), typeof(Image));
             dim.transform.SetParent(root, false);
             Stretch((RectTransform)dim.transform);
-            dim.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.66f);
+            dim.GetComponent<Image>().color = UiTheme.Scrim;   // 模态遮罩：全界面唯一允许的纯黑
             dim.GetComponent<Image>().raycastTarget = true;
 
             var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
@@ -205,21 +204,19 @@ namespace IronCrown.Game
             prt.sizeDelta = new Vector2(820f, 640f);
 
             var pimg = panel.GetComponent<Image>();
-            pimg.sprite = HudUI.RoundedSprite;
-            pimg.type = Image.Type.Sliced;
-            pimg.color = new Color(0.075f, 0.092f, 0.125f, 1f);
+            UiTheme.Card(pimg, 0.99f);   // 纸卡片：圆角 + 纸色 + 深褐描边（模态窗体近乎不透明）
             pimg.raycastTarget = true;
 
             _title = MakeText(panel.transform, "胜  利", 52, new Vector2(0f, 250f), new Vector2(600f, 64f));
             _title.fontStyle = FontStyles.Bold;
 
             _subtitle = MakeText(panel.transform, "", 17, new Vector2(0f, 200f), new Vector2(700f, 26f));
-            _subtitle.color = Dim;
+            _subtitle.color = UiTheme.InkSoft;
 
             _leftName = MakeText(panel.transform, "我方", 18, new Vector2(-220f, 156f), new Vector2(200f, 26f));
-            _leftName.color = new Color(0.62f, 0.82f, 0.98f);
+            _leftName.color = UiTheme.TeamPlayer;
             _rightName = MakeText(panel.transform, "敌方", 18, new Vector2(220f, 156f), new Vector2(200f, 26f));
-            _rightName.color = new Color(0.95f, 0.62f, 0.55f);
+            _rightName.color = UiTheme.TeamFoe;
 
             // 8 行 × 步长 40：116 → -164；提示在 -208，按钮在 -262，窗体半高 320 —— 余量 32
             for (int i = 0; i < RowNames.Length; i++)
@@ -227,15 +224,15 @@ namespace IronCrown.Game
                 float y = 116f - i * 40f;
 
                 var name = MakeText(panel.transform, RowNames[i], 16, new Vector2(0f, y), new Vector2(200f, 26f));
-                name.color = Dim;
+                name.color = UiTheme.InkSoft;
 
                 _leftValues[i] = MakeText(panel.transform, "0", 22, new Vector2(-220f, y), new Vector2(200f, 28f));
                 _leftValues[i].fontStyle = FontStyles.Bold;
-                _leftValues[i].color = Ink;
+                _leftValues[i].color = UiTheme.Ink;
 
                 _rightValues[i] = MakeText(panel.transform, "0", 22, new Vector2(220f, y), new Vector2(200f, 28f));
                 _rightValues[i].fontStyle = FontStyles.Bold;
-                _rightValues[i].color = Ink;
+                _rightValues[i].color = UiTheme.Ink;
 
                 var rule = new GameObject("Rule" + i, typeof(RectTransform), typeof(Image));
                 rule.transform.SetParent(panel.transform, false);
@@ -246,37 +243,38 @@ namespace IronCrown.Game
                 rrt.anchoredPosition = new Vector2(0f, y - 20f);
                 rrt.sizeDelta = new Vector2(620f, 1f);
                 var rimg = rule.GetComponent<Image>();
-                rimg.color = new Color(1f, 1f, 1f, 0.06f);
+                rimg.color = UiTheme.EdgeSoft;   // 行分隔线：半透明深褐
                 rimg.raycastTarget = false;
             }
 
             _resultHint = MakeText(panel.transform, "", 15, new Vector2(0f, -208f), new Vector2(680f, 24f));
-            _resultHint.color = Dim;
+            _resultHint.color = UiTheme.InkSoft;
 
             // 四个按钮等宽 150、间距 20：-255 / -85 / 85 / 255，总跨 660，窗体 820 装得下
+            // 底色只用纸色深浅分主次（主操作最亮、破坏性操作最沉），字统一深墨
             _watchBtn = MakeButton(panel.transform, "再看一遍", new Vector2(-255f, -262f), new Vector2(150f, 52f),
-                new Color(0.15f, 0.26f, 0.36f), 19, () =>
+                UiTheme.PaperDeep, 19, () =>
                 {
                     Hide();
                     if (OnWatchReplay != null && _lastReplayPath != null) OnWatchReplay(_lastReplayPath);
                 });
 
             MakeButton(panel.transform, "再来一局", new Vector2(-85f, -262f), new Vector2(150f, 52f),
-                new Color(0.13f, 0.34f, 0.24f), 19, () =>
+                UiTheme.PaperLight, 19, () =>
                 {
                     Hide();
                     if (OnRestart != null) OnRestart();
                 });
 
             MakeButton(panel.transform, "返回主菜单", new Vector2(85f, -262f), new Vector2(150f, 52f),
-                new Color(0.18f, 0.22f, 0.30f), 18, () =>
+                UiTheme.PaperShade, 18, () =>
                 {
                     Hide();
                     if (OnMainMenu != null) OnMainMenu();
                 });
 
             MakeButton(panel.transform, "退出", new Vector2(255f, -262f), new Vector2(150f, 52f),
-                new Color(0.16f, 0.17f, 0.20f), 19, () =>
+                UiTheme.PaperDeep, 19, () =>
                 {
                     if (OnQuit != null) OnQuit();
                 });
@@ -311,7 +309,7 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var sh = go.GetComponent<Shadow>();
-            sh.effectColor = new Color(0f, 0f, 0f, 0.75f);
+            sh.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);   // 暖色淡影：纸上不要纯黑硬影
             sh.effectDistance = new Vector2(1f, -1f);
             return t;
         }
@@ -337,12 +335,7 @@ namespace IronCrown.Game
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.35f, 1.35f, 1.40f, 1f);
-            colors.pressedColor = new Color(1.6f, 1.6f, 1.7f, 1f);
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);   // 纸底按钮：常态不变、悬停微亮、按下压深（不再用 1.35/1.6 提亮）
             btn.onClick.AddListener(() => onClick());
 
             var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -358,7 +351,7 @@ namespace IronCrown.Game
             t.fontSize = fontSize;
             t.text = label;
             t.alignment = TextAlignmentOptions.Center;
-            t.color = new Color(0.94f, 0.95f, 0.97f);
+            t.color = UiTheme.Ink;
             t.raycastTarget = false;
 
             return go;

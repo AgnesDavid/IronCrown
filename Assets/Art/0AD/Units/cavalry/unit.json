@@ -1,0 +1,72 @@
+{
+    "unit":  "cavalry",
+    "kind":  "cavalry",
+    "horse":  {
+                  "body":  "horse_tessalian.dae",
+                  "bodyTex":  "horse_brown.png",
+                  "source":  "units/athenians/cavalry_swordsman_b_m.xml"
+              },
+    "rider":  {
+                  "body":  "m_tunic_short.dae",
+                  "bodyTex":  "tunic_02_01.png",
+                  "source":  "units/athenians/cavalry_swordsman_b_r.xml",
+                  "props":  [
+                                {
+                                    "name":  "head_hele_b",
+                                    "actor":  "props/units/heads/new/head_hele_b.xml",
+                                    "attach":  "head",
+                                    "mesh":  "dude_head.dae",
+                                    "tex":  "hele_b.dds"
+                                },
+                                {
+                                    "name":  "falcata",
+                                    "actor":  "props/units/weapons/falcata.xml",
+                                    "attach":  "weapon_R",
+                                    "mesh":  "weap_xiphos_a.dae",
+                                    "tex":  "prop_weap.dds"
+                                },
+                                {
+                                    "name":  "hele_straw_01",
+                                    "actor":  "props/units/helmets/hele_straw_01.xml",
+                                    "attach":  "helmet",
+                                    "mesh":  "hele_straw_01.dae",
+                                    "tex":  "hele_straw_01.png"
+                                }
+                            ]
+              },
+    "tack":  [
+                 {
+                     "name":  "cav_rein_leather",
+                     "actor":  "props/horse/cav_rein_leather.xml",
+                     "attach":  "root",
+                     "mesh":  "rein_01.dae",
+                     "tex":  "head_straps.png"
+                 },
+                 {
+                     "name":  "horse_hair_mane_black_brown",
+                     "actor":  "props/horse/horse_hair_mane_black_brown.xml",
+                     "attach":  "hair",
+                     "mesh":  "hair_mane_01.dae",
+                     "tex":  null
+                 },
+                 {
+                     "name":  "horse_hair_tail_black_brown",
+                     "actor":  "props/horse/horse_hair_tail_black_brown.xml",
+                     "attach":  "hair",
+                     "mesh":  "hair_tail_01.dae",
+                     "tex":  null
+                 }
+             ],
+    "horseAnims":  [
+                       "horse_idle_01.dae|Idle",
+                       "horse_walk.dae|Walk",
+                       "horse_gallop.dae|Run",
+                       "horse_attack_01.dae|Attack"
+                   ],
+    "riderAnims":  [
+                       "idle_relax_01.dae|Idle",
+                       "trot_relax.dae|Walk",
+                       "gallop_ready.dae|Run",
+                       "attack_melee_01.dae|Attack"
+                   ]
+}

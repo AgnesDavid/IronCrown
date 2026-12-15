@@ -95,6 +95,22 @@ namespace IronCrown.Game
         private ShapeSet _shapes;
         private GameObject _terrainGo;
 
+        /// <summary>
+        /// 地形网格与 18 个材质：**跨重建复用**。
+        ///
+        /// 2026-12-12 玩家报"地图编辑器画着画着内存吃到 14 GB、然后未响应"。
+        /// 根因就在这里：老代码每次重建 `new Mesh()` + 18 个 `new Material()`，
+        /// 只 `Destroy(_terrainGo)` 那个 GameObject —— **Mesh 和 Material 是原生对象，
+        /// 不跟着 GameObject 一起释放**。编辑器每 0.15 秒重建一次，128×128 的图一次约 2.8 MB，
+        /// 也就是每秒漏 ~19 MB，十几分钟就能吃到十几 GB。
+        /// 现在网格只建一次，之后 `Clear()` + 重填；材质建一次后一直用；渲染器也复用。
+        /// </summary>
+        private Mesh _terrainMesh;
+        private Material[] _terrainMats;
+
+        /// <summary>地形重建次数：每 50 次往日志里写一行内存，用来肉眼确认"画地图不再涨内存"。</summary>
+        private static int _terrainRebuilds;
+
         // ---------------- 批次布局 ----------------
         //
         // 布局表在 <see cref="RenderBatchLayout"/> 里（放在那边是为了让编辑器自检能验算下标）。
@@ -126,6 +142,12 @@ namespace IronCrown.Game
         private const int BatchGold = RenderBatchLayout.Gold;
         private const int BatchWood = RenderBatchLayout.Wood;
         private const int BatchStone = RenderBatchLayout.Stone;
+        private const int BatchGrass = RenderBatchLayout.Grass;
+        private const int BatchGrassCapacity = RenderBatchLayout.GrassCapacity;
+
+        /// <summary>青草丛：交叉的两片带 alpha 的四边形，一个批次画完。</summary>
+        private Mesh _grassMesh;
+        private Material _grassMat;
 
         /// <summary>
         /// 槽位属于哪一边（0 = 蓝方/玩家这边，1 = 红方）。多人对战靠联盟表分色，
@@ -191,9 +213,8 @@ namespace IronCrown.Game
 
             // 0. 设置与参数先读盘：后面每一步都按玩家上次选的值来，省掉"先按默认建一遍、再重建"
             SetStartupStatus("读取设置", 0.05f);
-            GameSettings.Load();
+            LoadSettingsForStartup();
             CustomMaps.ImportLegacy();   // 老版本的单文件地图搬进 1 号槽位，别让玩家的图丢了
-            Tunables.Load();             // 参数面板的值也是"下一局生效"，所以必须在造世界之前
             yield return null;
 
             SetStartupStatus("放置相机与灯光", 0.10f);
@@ -238,6 +259,17 @@ namespace IronCrown.Game
 
             yield return null;
             MaybeStartShotCapture();
+        }
+
+        /// <summary>
+        /// 启动时的读取顺序，单独抽出来让 StartupCheck 能回归：
+        /// 先读可调参数（内部会 ResetDefaults），再读玩家的持久设置。
+        /// 反过来会让「自动列阵」这类映射到 SimTuning 的设置每次启动都被重置。
+        /// </summary>
+        public static void LoadSettingsForStartup()
+        {
+            Tunables.Load();
+            GameSettings.Load();
         }
 
         /// <summary>启动期间 Update 一律不跑：世界建了一半时渲染/推进都会读到空批次。</summary>
@@ -482,7 +514,8 @@ namespace IronCrown.Game
         {
             _hud = GetComponent<HudUI>();
             if (_hud == null) _hud = gameObject.AddComponent<HudUI>();
-            _hud.Init(_world, _selection, TrainUnit, BeginPlace, Restart, UpgradeUnit, UpgradeSelectedBuilding);
+            _hud.Init(_world, _selection, TrainUnit, BeginPlace, Restart, UpgradeUnit, UpgradeSelectedBuilding,
+                DemolishSelectedBuilding);
             _hud.OnTogglePause = TogglePause;
             _hud.OnSpeed = SetSpeed;
             _hud.OnQuit = QuitGame;
@@ -656,25 +689,27 @@ namespace IronCrown.Game
         /// 设置项本身已经写进 <see cref="GameSettings.RenderStyle"/>，这里只处理渲染。
         /// </summary>
         /// <summary>
-        /// 建筑外观实际档位：0 = 跟随画面风格，1 = 极简方块，2 = 精细剪影，3 = 低多边形模型，
-        /// 4 = 加固石砌（模型 + 垛口/角柱）。
-        /// 分开是为了"小兵用极简、建筑用模型"这种组合也能选。
+        /// 建筑外观实际档位（2026-12-13 精简成三档）：菜单下标 → 纯方块 / 写实模型+垛口 / 高清。
+        /// 分开是为了"小兵用极简、建筑用写实"这种组合也能选。
         /// </summary>
         private static int EffectiveBuildingStyle()
         {
-            int b = Mathf.Clamp(GameSettings.BuildStyle, 0, 4);
-            if (b == 0) return RenderStyle.Clamp(GameSettings.RenderStyle);
-            if (b == 4) return BuildingStyle.Fortified;
-            if (b == 3) return BuildingStyle.Model;
-            return b - 1;
+            return BuildingStyle.FromMenu(GameSettings.BuildStyle);
         }
 
         private void ApplyRenderStyle()
         {
             int unit = RenderStyle.Clamp(GameSettings.RenderStyle);
             int build = EffectiveBuildingStyle();
-            if (_shapes != null && _shapes.Style == unit && _shapes.BuildStyle == build) return;
+            bool terrainChanged = GameSettings.TerrainLook != _terrainLookApplied;
+            if (_shapes != null && _shapes.Style == unit && _shapes.BuildStyle == build)
+            {
+                // 只改了地形：不用重建单位/建筑的批次，重建一下地形网格就够（几毫秒）
+                if (terrainChanged) RebuildTerrain();
+                return;
+            }
             BuildAssets();
+            if (terrainChanged) RebuildTerrain();
         }
 
         /// <summary>打开/关闭自定义参数面板（设置里的按钮、F4 都走这里）。</summary>
@@ -767,25 +802,13 @@ namespace IronCrown.Game
                         Color c = sel == 1 ? selColors[side] : teamColors[side];
 
                         int body = UnitBodyBatch(slot);
-                        if (_shapes.Style == RenderStyle.Model)
-                        {
-                            // 人物自带贴图，队伍色只能"染"进去（40%，选中 55%）：
-                            // 照搬原来那种纯色 tint 会把人物压成一坨单色塑料。
-                            var tint = Color.Lerp(Color.white, c, sel == 1 ? 0.55f : 0.40f);
-                            var um = UnitModels.CreateMaterial(shader, (UnitType)k, tint);
-                            _owned.Add(um);
-                            _materials[body] = um;
-                        }
-                        else
-                        {
-                            _materials[body] = NewMaterial(shader, Brighten(c, TypeBrightness[k]));
-                        }
+                        _materials[body] = NewMaterial(shader, Brighten(c, TypeBrightness[k]));
                         _batchMeshes[body] = MeshOr(_shapes.UnitBody[k], _cubeMesh);
 
                         if (_shapes.UnitPart[k] != null)
                         {
                             int part = UnitPartBatch(slot);
-                            _materials[part] = _materials[body];   // 同一块材质，不额外建
+                            _materials[part] = _materials[body];
                             _batchMeshes[part] = _shapes.UnitPart[k];
                         }
                     }
@@ -844,11 +867,39 @@ namespace IronCrown.Game
             _batchMeshes[BatchWood] = MeshOr(_shapes.Res[1], _cubeMesh);
             _batchMeshes[BatchStone] = MeshOr(_shapes.Res[2], _cubeMesh);
 
+            // 0 A.D. 的树/石/矿模型（2026-12-14）：一张贴图一个网格，正好顶掉上面那三个几何体。
+            // 找不到就保留内置几何体，不影响开局。
+            LoadResourceModels();
+
             for (int i = 0; i < BatchCount; i++)
             {
-                if (_materials[i] == null) _materials[i] = NewMaterial(shader, Color.magenta);
-                if (_batchMeshes[i] == null) _batchMeshes[i] = _cubeMesh;
-                _batches[i] = new Matrix4x4[BatchCapacity];
+                // 青草那一格单独处理：网格/材质只建一次，但**每次重建批次都要重新挂**，
+                // 否则会掉回下面的"洋红占位方块"（2026-12-14 玩家截图里那片粉红方块就是它）。
+                if (i == BatchGrass && _grassMesh != null && _grassMat != null)
+                {
+                    _materials[i] = _grassMat;
+                    _batchMeshes[i] = _grassMesh;
+                }
+                else
+                {
+                    if (_materials[i] == null) _materials[i] = NewMaterial(shader, Color.magenta);
+                    if (_batchMeshes[i] == null) _batchMeshes[i] = _cubeMesh;
+                }
+                // 青草是一个格子可能长一丛，实例数比单位多两个数量级，单独给大容量。
+                _batches[i] = new Matrix4x4[i == BatchGrass ? BatchGrassCapacity : BatchCapacity];
+            }
+
+            BuildGrassAssets(shader);
+
+            // 一行证据：批次 96 到底挂着什么。上次就是这里退回成"洋红占位方块 + cube 网格"，
+            // 日志里看不出来，只能在玩家截图里看到一片粉红。现在每次建批次都打一遍。
+            if (_materials[BatchGrass] != null)
+            {
+                var gt = _materials[BatchGrass].mainTexture;
+                Debug.Log("[地形] 青草批次 " + BatchGrass + "：mesh="
+                          + (_batchMeshes[BatchGrass] != null ? _batchMeshes[BatchGrass].name : "null")
+                          + " mat=" + _materials[BatchGrass].name
+                          + " tex=" + (gt != null ? gt.width + "×" + gt.height : "无"));
             }
 
             // 建筑放置预览用的半透明材质（复用覆盖层着色器的"实心"模式）
@@ -1041,6 +1092,19 @@ namespace IronCrown.Game
                 ToggleMapEditor();
             }
 
+            // 水面缓慢流动：只改材质的 UV 偏移，没有额外 draw call，也不碰网格（不涨内存）。
+            // 没有这一步的话，水面就是一块纯蓝平板 —— 玩家 2026-12-14："山水之类的也不真实"。
+            // 旧地形外观不流动（"原来的地形"要原样可切回）。
+            if (_terrainMats != null && GameSettings.TerrainLook != 1)
+            {
+                Vector2 scroll = new Vector2(Time.time * 0.017f, Time.time * 0.011f);
+                for (int k = 0; k < 3; k++)
+                {
+                    var wm = _terrainMats[(int)IronCrown.Sim.Terrain.Water * 3 + k];
+                    if (wm != null) wm.mainTextureOffset = scroll;
+                }
+            }
+
             if (!modal && !_waitingForStart)
             {
                 if (Input.GetKeyDown(KeyBindings.Get(GameAction.Pause))) TogglePause();
@@ -1074,6 +1138,7 @@ namespace IronCrown.Game
                 int maxSteps = _speed > 1.5f ? 8 : 4;
 
                 UnityEngine.Profiling.Profiler.BeginSample("IronCrown.Sim.Tick");
+                float tSim = Time.realtimeSinceStartup;
                 while (_acc >= dt && guard < maxSteps)
                 {
                     if (_replay != null)
@@ -1091,6 +1156,7 @@ namespace IronCrown.Game
                     guard++;
                 }
                 UnityEngine.Profiling.Profiler.EndSample();
+                _statSimMs += (Time.realtimeSinceStartup - tSim) * 1000f;
                 if (guard >= maxSteps) _acc = 0f;
 
                 // 事件交给音效/粒子，然后清空
@@ -1114,11 +1180,14 @@ namespace IronCrown.Game
             float alpha = Mathf.Clamp01(_acc / dt);
 
             UnityEngine.Profiling.Profiler.BeginSample("IronCrown.Render");
+            float tRnd = Time.realtimeSinceStartup;
             RenderStats.BeginFrame();
             RenderBatches(alpha);
             if (_overlay != null) _overlay.Draw(_world, _selection);
             DrawPlacementGhost();
             UnityEngine.Profiling.Profiler.EndSample();
+            _statRenderMs += (Time.realtimeSinceStartup - tRnd) * 1000f;
+            _statFrames++;
 
             if (_shotPath != null && _diagFrames++ == 120) LogRenderDiagnostics();
 
@@ -1133,25 +1202,64 @@ namespace IronCrown.Game
 
         private float _statTimer;
         private int _statSamples;
+        /// <summary>这一段采样窗口里最长的一帧（ms）——均值好看、峰值难看，是两个问题。</summary>
+        private float _statPeakMs;
+        /// <summary>窗口内累计的模拟 / 渲染耗时（ms），用来判断帧时间花在哪。</summary>
+        private float _statSimMs, _statRenderMs;
+        private int _statFrames;
 
         private void LogRenderStatsSample()
         {
             if (_statSamples >= 6) return;
 
+            float ms = Time.unscaledDeltaTime * 1000f;
+            if (ms > _statPeakMs) _statPeakMs = ms;
+
             _statTimer += Time.unscaledDeltaTime;
             if (_statTimer < 10f) return;
+
+            // 统计真实渲染器开销：高清楼每栋 7 个材质，这些都不在 DrawMeshInstanced 的计数里，
+            // 只看"批次数"会以为只有 3 个 draw call（2026-12-13 那次就是这么被误导的）。
+            int rend = 0, slots = 0, shadows = 0;
+            var all = Object.FindObjectsOfType<Renderer>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                var r = all[i];
+                if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                rend++;
+                var mats = r.sharedMaterials;
+                slots += mats.Length;
+                if (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) shadows++;
+            }
 
             _statTimer = 0f;
             _statSamples++;
 
+            int frames = Mathf.Max(1, _statFrames);
+            float simAvg = _statSimMs / frames;
+            float renAvg = _statRenderMs / frames;
+            float totalMs = Time.smoothDeltaTime * 1000f;
+            float otherAvg = Mathf.Max(0f, totalMs - simAvg - renAvg);
+
             Debug.Log(string.Format(
-                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  批次数 {3}（实例 {4}）  单次绘制 {5}  合计 {6}  draw  单位 {7}  建筑 {8}",
+                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  峰值 {3:0.0} ms  模拟 {4:0.00}  渲染 {5:0.00}  其余 {6:0.00}  渲染器 {7}（材质槽 {8}，投影 {9}）  批次 {10}（实例 {11}）  单次 {12}  单位 {13}  建筑 {14}  高清兵 {15}  高清楼 {16}  风格 {17}/{18}",
                 _world.Time,
                 1f / Mathf.Max(0.0001f, Time.smoothDeltaTime),
-                Time.smoothDeltaTime * 1000f,
+                totalMs,
+                _statPeakMs,
+                simAvg, renAvg, otherAvg,
+                rend, slots, shadows,
                 RenderStats.LastInstancedCalls, RenderStats.LastInstances, RenderStats.LastMeshCalls,
-                RenderStats.LastInstancedCalls + RenderStats.LastMeshCalls,
-                _world.Units.Count, _world.Buildings.Count));
+                _world.Units.Count, _world.Buildings.Count,
+                _hdUnits != null ? _hdUnits.LiveCount : 0,
+                _hdBuildings != null ? _hdBuildings.LiveCount : 0,
+                RenderStyle.Names[RenderStyle.Clamp(GameSettings.RenderStyle)],
+                GameSettings.BuildStyleNames[Mathf.Clamp(GameSettings.BuildStyle, 0,
+                    GameSettings.BuildStyleNames.Length - 1)]));
+            _statPeakMs = 0f;
+            _statSimMs = 0f;
+            _statRenderMs = 0f;
+            _statFrames = 0;
         }
 
         // ---------------- 渲染 ----------------
@@ -1169,6 +1277,11 @@ namespace IronCrown.Game
             {
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
+
+                // 高清档：单位交给 HdUnits（SkinnedMeshRenderer）画，这里不再走批次。
+                // 只有高清 Prefab 真的加载成功才跳过，否则至少还能看到旧模型。
+                if (_hdUnits != null && _hdUnits.Ready && _shapes != null && _shapes.Style == RenderStyle.Hd)
+                    continue;
 
                 // 战争迷雾：看不见的敌人不渲染（迷雾**关掉**时要全都能看见）
                 if (!editorView && !FogOff && u.Team != Team.Player && !_world.IsVisible(u.X, u.Z)) continue;
@@ -1197,10 +1310,10 @@ namespace IronCrown.Game
                 if (_shapes != null && _shapes.UnitPart[k] != null)
                 {
                     Vector3 partScale;
-                    if (ShapeLayout.UnitPartScale(k, h, w, out partScale))
+                    if (ShapeLayout.UnitPartScale(k, h, w, out partScale, _shapes.Style))
                     {
                         Add(UnitPartBatch(slot),
-                            ShapeLayout.UnitPartPos(u.Type, x, z, h, w, bob),
+                            ShapeLayout.UnitPartPos(u.Type, x, z, h, w, bob, _shapes.Style),
                             partScale);
                     }
                 }
@@ -1209,10 +1322,39 @@ namespace IronCrown.Game
                 AddEquipment(u, x, z, h, w, bob);
             }
 
+            // 非高清档：倒下的兵也要有个"倒地"过渡（高清档由 HdUnits 播）。
+            if (!(_hdUnits != null && _hdUnits.Ready && _shapes != null && _shapes.Style == RenderStyle.Hd))
+            {
+                for (int i = 0; i < _world.Remains.Count; i++)
+                {
+                    var du = _world.Remains[i] as Unit;
+                    if (du == null) continue;
+                    if (!editorView && !FogOff && du.Team != Team.Player && !_world.IsVisible(du.X, du.Z)) continue;
+                    float et = (_world.Time - du.DiedAt) / HdUnits.CorpseSeconds;
+                    if (et >= 1f) continue;   // 动画走完就别再画画完的尸体，否则看起来又多停了一段
+                    et = Mathf.Clamp01(et);
+                    float ee = et * et * (3f - 2f * et);
+                    int k = (int)du.Type;
+                    int slot = UnitSlot(SideGroup(du.Team), false, du.Type);
+                    float h = du.Def.Height * TypeHeight[k];
+                    float w = du.Radius * 2f * TypeWidth[k];
+                    Vector3 bodyScale = _shapes != null ? _shapes.UnitBodyScale[k] : Vector3.one;
+                    var rot = Quaternion.AngleAxis(90f * ee, Vector3.right);
+                    Add(UnitBodyBatch(slot),
+                        new Vector3(du.X, h * 0.5f - 0.3f * ee, du.Z),
+                        new Vector3(w * bodyScale.x, h * bodyScale.y, w * bodyScale.z), rot);
+                }
+            }
+
             for (int i = 0; i < _world.Buildings.Count; i++)
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive) continue;
+
+                // 高清建筑档：交给 HdBuildings（0 A.D. 的 Prefab）画，这里跳过批次
+                if (_hdBuildings != null && _hdBuildings.Ready
+                    && _shapes != null && _shapes.BuildStyle == BuildingStyle.Hd)
+                    continue;
                 if (!editorView && !FogOff && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
 
                 int side = SideOf(b.Team) == 0 ? 0 : 1;
@@ -1236,10 +1378,38 @@ namespace IronCrown.Game
                 }
             }
 
+            // 非高清档：被打掉/拆掉的建筑压扁下沉（高清档由 HdBuildings 播）。
+            if (!(_hdBuildings != null && _hdBuildings.Ready
+                  && _shapes != null && _shapes.BuildStyle == BuildingStyle.Hd))
+            {
+                for (int i = 0; i < _world.Remains.Count; i++)
+                {
+                    var db = _world.Remains[i] as Building;
+                    if (db == null) continue;
+                    if (!editorView && !FogOff && db.Team != Team.Player && !_world.IsVisible(db.X, db.Z)) continue;
+                    float et = (_world.Time - db.DiedAt) / HdBuildings.CollapseSeconds;
+                    if (et >= 1f) continue;
+                    et = Mathf.Clamp01(et);
+                    float ee = et * et * (3f - 2f * et);
+                    int side = SideOf(db.Team) == 0 ? 0 : 1;
+                    float size = db.Def.Size;
+                    float full = BuildingVisualHeight(db.Type);
+                    float h = full * (1f - 0.85f * ee);
+                    var center = new Vector3(db.X, h * 0.5f, db.Z);
+                    Vector3 bodyScale = _shapes != null ? _shapes.BuildBodyScale[(int)db.Type] : Vector3.one;
+                    Add(BuildingBodyBatch(side, db.Type), center,
+                        new Vector3(size * (1f + 0.12f * ee) * bodyScale.x, h * bodyScale.y,
+                                    size * (1f + 0.12f * ee) * bodyScale.z));
+                }
+            }
+
             for (int i = 0; i < _world.Nodes.Count; i++)
             {
                 var n = _world.Nodes[i];
-                if (!n.Alive) continue;
+                bool deadNode = !n.Alive;
+                float nodeT = deadNode && n.DiedAt >= 0f
+                    ? Mathf.Clamp01((_world.Time - n.DiedAt) / 0.9f) : 0f;
+                if (deadNode && nodeT >= 1f) continue;
                 // 资源点也要服从"迷雾关掉"：以前漏了这一处，关掉迷雾后兵和建筑都看得见、
                 // 只有地图上的金矿/树/石料还是不出现（玩家实测）。
                 if (!editorView && !FogOff && !_world.IsExplored(n.X, n.Z)) continue;
@@ -1249,8 +1419,62 @@ namespace IronCrown.Game
                 float scale = n.Kind == ResType.Gold ? 1.0f : (n.Kind == ResType.Wood ? 1.4f : 1.15f);
                 int ri = n.Kind == ResType.Gold ? 0 : (n.Kind == ResType.Wood ? 1 : 2);
                 Vector3 rs = _shapes != null ? _shapes.ResScale[ri] : Vector3.one;
-                Add(batch, new Vector3(n.X, 0.5f, n.Z),
-                    new Vector3(scale * rs.x, 1.0f * rs.y, scale * rs.z));
+                // 资源模型（树/石/矿）是"底面贴地、总高 1 m、XZ 保持真实比例"，所以**等比**
+                // 缩放到目标米数：只拉 Y 会把树拉成一根细杆（冠幅和高度必须一起长）。
+                // 内置几何体还是老的那一套。
+                bool model = _resModel[ri];
+                // 采空过渡：树倒下/缩没，石矿金矿下沉缩没（玩家 2026-12-14："资源枯竭动画"）。
+                float nodeShrink = deadNode ? (1f - 0.6f * nodeT) : 1f;
+                float nodeSink = deadNode ? -0.35f * nodeT : 0f;
+                if (model)
+                {
+                    float s = _resScale[ri] * nodeShrink;
+                    // 同一份网格要实例化几十份。全用 0° 时相邻节点看起来就是"复制粘贴"——
+                    // 中央金矿簇只隔 2 m，四块石头叠在一起时尤其明显（2026-12-14 实测预览）。
+                    // 按格子坐标取一个稳定偏航角：同一局每次都一样，录像回放也不会变。
+                    int hash = (Mathf.RoundToInt(n.X) * 397) ^ (Mathf.RoundToInt(n.Z) * 7919);
+                    float yaw = (hash & 1023) * (360f / 1024f);
+                    var q = Quaternion.Euler(0f, yaw, 0f);
+                    if (deadNode && n.Kind == ResType.Wood)
+                        q = q * Quaternion.AngleAxis(65f * nodeT, Vector3.right);
+                    Add(batch, new Vector3(n.X, nodeSink, n.Z), new Vector3(s, s, s), q);
+                }
+                else
+                {
+                    float ns = scale * nodeShrink;
+                    Add(batch, new Vector3(n.X, 0.5f * nodeShrink + nodeSink, n.Z),
+                        new Vector3(ns * rs.x, 1.0f * nodeShrink * rs.y, ns * rs.z));
+                }
+            }
+
+            // 青草：只在草地格子上长，每 3 格长一丛（哈希决定，同一张图每次都一样）。
+            // 站在草地上没有草，是玩家 2026-12-14 直接点名的："能不能加点青草"。
+            // 旧地形外观里不撒草 —— "原来的地形"要能原样切回来。
+            if (GameSettings.TerrainLook != 1 && _grassMesh != null && _grassMat != null)
+            {
+                var map = _world.Map;
+                int gsize = map.Size;
+                float ghalf = gsize * 0.5f;
+                for (int gy = 0; gy < gsize; gy++)
+                {
+                    for (int gx = 0; gx < gsize; gx++)
+                    {
+                        if (map.GetTerrain(gx, gy) != IronCrown.Sim.Terrain.Grass) continue;
+                        uint gh = Hash(gx, gy);
+                        if ((gh & 1) != 0) continue;           // 一半的草地格子（约 0.5 丛/m²）
+                        // 抖动到格子里的随机一点，不要笔直排队
+                        float jx = ((gh >> 8) & 0xFF) / 255f;
+                        float jz = ((gh >> 16) & 0xFF) / 255f;
+                        float wx = gx + jx - ghalf;
+                        float wz = gy + jz - ghalf;
+                        if (!editorView && !FogOff && !_world.IsExplored(wx, wz)) continue;
+                        float gs2 = 0.80f + ((gh >> 24) & 0xFF) / 255f * 0.55f;
+                        float gyaw = ((gh >> 4) & 0xFF) * (360f / 256f);
+                        Add(BatchGrass, new Vector3(wx, 0f, wz),
+                            new Vector3(gs2, gs2 * (0.85f + ((gh >> 12) & 0xFF) / 255f * 0.4f), gs2),
+                            Quaternion.Euler(0f, gyaw, 0f));
+                    }
+                }
             }
 
             for (int i = 0; i < BatchCount; i++)
@@ -1281,7 +1505,7 @@ namespace IronCrown.Game
                 case BuildingType.House: return 1.5f;
                 case BuildingType.Farm: return 0.5f;
                 case BuildingType.Tower: return 3.8f;
-                case BuildingType.Wall: return 1.2f;
+                case BuildingType.Wall: return 2.0f;
                 default: return 1.5f;
             }
         }
@@ -1356,6 +1580,10 @@ namespace IronCrown.Game
                 case UnitType.Spearman:
                     AddWeapon(batch, x, z, h, w, bob, es, 1.50f, 0.06f);
                     break;
+                case UnitType.Cavalry:
+                    // 骑枪：比长枪短一点、握得更高，跟着骑手走
+                    AddWeapon(batch, x, z, h, w, bob, es, 1.30f, 0.055f);
+                    break;
             }
         }
 
@@ -1374,6 +1602,12 @@ namespace IronCrown.Game
             var map = _world.Map;
             int size = map.Size;
             int cellCount = size * size;
+
+            // 地形外观（设置里可切）：0 = 扫描贴图 + 青草（新），1 = 原来的纯色 × 灰度细节（旧）。
+            // 旧样式是玩家 2026-12-14 要求保留的，所以两条路都留着，只是在这里分叉。
+            bool oldLook = GameSettings.TerrainLook == 1;
+            _terrainLookApplied = GameSettings.TerrainLook;
+            float uvPerMeter = oldLook ? (1f / 3f) : (1f / 2f);
 
             var verts = new System.Collections.Generic.List<Vector3>(cellCount * 4);
             var normals = new System.Collections.Generic.List<Vector3>(cellCount * 4);
@@ -1399,11 +1633,6 @@ namespace IronCrown.Game
                     // 每格一个稳定的"随机"值：同一张图每次生成的颜色/法线完全一样（录像回放要稳）
                     uint h = Hash(x, y);
 
-                    // 法线轻微扰动（±3°）：平行光打上去，格子之间就有了像低多边形地形那样的细微明暗
-                    float tiltX = ((h & 0xFF) / 255f - 0.5f) * 0.10f;
-                    float tiltZ = (((h >> 8) & 0xFF) / 255f - 0.5f) * 0.10f;
-                    Vector3 n = new Vector3(tiltX, 1f, tiltZ).normalized;
-
                     IronCrown.Sim.Terrain t = map.GetTerrain(x, y);
                     int ti = (int)t;
                     if (ti < 0 || ti > 5) ti = 0;
@@ -1414,14 +1643,43 @@ namespace IronCrown.Game
                     float y0 = TerrainHeight(t);
 
                     int baseIndex = verts.Count;
+                    // UV 用**世界坐标**：新样式每 2 m 重复一次（原来 3 m），旧样式保持 3 m。
+                    // 侧面另有算法（见 AddTerrainSides）。
                     verts.Add(new Vector3(x0, y0, z0));
                     verts.Add(new Vector3(x0, y0, z1));
                     verts.Add(new Vector3(x1, y0, z1));
                     verts.Add(new Vector3(x1, y0, z0));
-                    for (int k = 0; k < 4; k++) { normals.Add(n); uvs.Add(Vector2.zero); }
+                    uvs.Add(new Vector2(x0 * uvPerMeter, z0 * uvPerMeter));
+                    uvs.Add(new Vector2(x0 * uvPerMeter, z1 * uvPerMeter));
+                    uvs.Add(new Vector2(x1 * uvPerMeter, z1 * uvPerMeter));
+                    uvs.Add(new Vector2(x1 * uvPerMeter, z0 * uvPerMeter));
+                    if (oldLook)
+                    {
+                        // 旧样式：每格一个随机倾斜（±3°），保留原来那种"低多边形"的明暗块
+                        float tiltX = ((h & 0xFF) / 255f - 0.5f) * 0.10f;
+                        float tiltZ = (((h >> 8) & 0xFF) / 255f - 0.5f) * 0.10f;
+                        Vector3 n = new Vector3(tiltX, 1f, tiltZ).normalized;
+                        for (int k2 = 0; k2 < 4; k2++) normals.Add(n);
+                    }
+                    else
+                    {
+                        // 新样式：法线按**高度场**逐角取（邻居高差 + 每角微噪声），相邻四边形连续，
+                        // 不再是一格一格的方块（玩家 2026-12-14："方块状的格子太大了"）。
+                        normals.Add(GroundNormal(map, x, y));
+                        normals.Add(GroundNormal(map, x, y + 1));
+                        normals.Add(GroundNormal(map, x + 1, y + 1));
+                        normals.Add(GroundNormal(map, x + 1, y));
+                    }
 
-                    // 色阶按 2×2 格成块（不是逐格随机）：逐格随机会像噪点，成块才像草地/土地的深浅斑
-                    int tone = (int)((Hash(x >> 1, y >> 1) >> 16) & 0xFF) % Tones;
+                    // 色阶：旧样式 2×2 格成块 ±12%（大方格），新样式逐格 ±5%。
+                    int tone = oldLook
+                        ? (int)((Hash(x >> 1, y >> 1) >> 16) & 0xFF) % Tones
+                        : (int)((h >> 16) & 0xFF) % Tones;
+
+                    // 2026-12-14 让地形更像地形：**斜坡和山体取最暗色阶**。
+                    // 注意 toneK 是 {0.88, 1.00, 1.10}，**下标 0 才是最暗**，不是 Tones-1 ——
+                    // 写成 Tones-1 会把所有起伏提亮 10%，整张图像白花花一片（当天就踩了）。
+                    if (t == IronCrown.Sim.Terrain.Mountain || TerrainStep(map, x, y, y0)) tone = 0;
                     var list = tris[ti * Tones + tone];
                     list.Add(baseIndex);
                     list.Add(baseIndex + 1);
@@ -1436,13 +1694,23 @@ namespace IronCrown.Game
                 }
             }
 
-            var mesh = new Mesh();
-            mesh.name = "Terrain";
+            var mesh = _terrainMesh;
+            if (mesh == null)
+            {
+                mesh = new Mesh { name = "Terrain" };
+                _terrainMesh = mesh;
+            }
+            else
+            {
+                mesh.Clear();   // 复用：不新建原生对象，编辑器反复重建也不会涨内存
+            }
             mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.SetVertices(verts);
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
 
+            // 水没有扫描贴图，仍然用"基色 × 灰度细节图"；其余五种地形直接铺 CC0 扫描贴图
+            // （Poly Haven，Tools/PolyHaven/fetch_tex.ps1 抓下来并缩到 512）。
             Color[] baseColors = new Color[6]
             {
                 new Color(0.30f, 0.42f, 0.24f),
@@ -1453,12 +1721,53 @@ namespace IronCrown.Game
                 new Color(0.50f, 0.46f, 0.36f),
             };
 
-            // 三个色阶的亮度系数：中档就是原来的颜色，深 0.88、浅 1.10
-            float[] toneK = { 0.88f, 1.00f, 1.10f };
+            string[] groundTexNames =
+            {
+                "ground_grass_ground", "ground_dark_rock", null,
+                "ground_forest_floor", "ground_brown_mud_02", "ground_road",
+            };
+            // 贴图自带颜色，tint 只做明度/色温微调：山体那张扫描图偏暗，提亮 1.45；
+            // 水用蓝色基色去乘灰度细节图。
+            Color[] texTint =
+            {
+                // 贴图换成 0 A.D. 的 temperate 地形图集（grass_01 / cliff_01 / forestfloor_003 /
+                // mud_01 / grass_dirt_01），它们的平均亮度都在 0.36~0.44，所以 tint 只做小幅校正。
+                new Color(0.98f, 1.04f, 0.92f), new Color(1.12f, 1.10f, 1.08f),
+                new Color(0.55f, 0.85f, 1.25f), new Color(1.08f, 1.05f, 1.00f),
+                // 土路：0 A.D. 的 road1 贴图本身就是压实的土路面，稍微压暗一点让路在草地上读得出来
+                new Color(0.92f, 0.94f, 0.90f), new Color(0.94f, 0.90f, 0.84f),
+            };
+
+            if (_groundTex == null) _groundTex = new Texture2D[6];
+            for (int i = 0; i < 6; i++)
+            {
+                if (groundTexNames[i] == null || _groundTex[i] != null) continue;
+                _groundTex[i] = Resources.Load<Texture2D>("Textures/" + groundTexNames[i]);
+                if (_groundTex[i] == null)
+                    Debug.LogWarning("[地形] 缺 Textures/" + groundTexNames[i] + "，该地形退回纯色");
+            }
+
+            // 三个色阶的亮度系数：旧样式沿用 -12%/+10%（2×2 成块那套），
+            // 新样式压到 ±5%，只为打破大片纯色、不再制造方格
+            float[] toneK = oldLook ? new[] { 0.88f, 1.00f, 1.10f } : new[] { 0.95f, 1.00f, 1.05f };
 
             var shader = FindLitShader();
 
-            var materials = new Material[6 * Tones];
+            // 地面细节贴图（2026-12-14）：256×256 的灰度细节，**只加纹理不改色相** ——
+            // 基色还是每类地形那一份，贴图乘上去，草地/沙地/泥地各自保留自己的颜色。
+            // 以前 UV 全是 (0,0)，贴图根本显示不出来，所以这次连 UV 一起改成世界坐标（每 3 m 一次）。
+            if (_groundDetail == null)
+            {
+                _groundDetail = Resources.Load<Texture2D>("Textures/ground_detail");
+                if (_groundDetail == null) Debug.LogWarning("[地形] 缺 Resources/Textures/ground_detail.png，地面仍是纯色");
+            }
+
+            var materials = _terrainMats;
+            if (materials == null || materials.Length != 6 * Tones)
+            {
+                materials = new Material[6 * Tones];
+                _terrainMats = materials;
+            }
             mesh.subMeshCount = 6 * Tones;
             for (int i = 0; i < 6; i++)
             {
@@ -1467,10 +1776,22 @@ namespace IronCrown.Game
                     int m = i * Tones + k;
                     mesh.SetTriangles(tris[m], m);
 
-                    Color c = baseColors[i] * toneK[k];
+                    // 旧样式：所有地形都回到"基色 × 灰度细节图"；新样式才用扫描贴图。
+                    bool water = i == (int)IronCrown.Sim.Terrain.Water;
+                    Texture2D tex = oldLook ? _groundDetail : (_groundTex != null ? _groundTex[i] : null);
+                    if (water && tex == null) tex = _groundDetail;
+                    Color c = (oldLook || water ? baseColors[i] : texTint[i]) * toneK[k];
                     c.a = 1f;
-                    materials[m] = new Material(shader);
+                    // 材质只在第一次建；颜色/贴图是常量，重建时重复赋值不产生新对象
+                    if (materials[m] == null) materials[m] = new Material(shader);
                     materials[m].color = c;
+                    if (tex != null)
+                    {
+                        materials[m].mainTexture = tex;
+                        materials[m].mainTextureScale = Vector2.one;
+                    }
+                    // 切回旧样式时把水面的滚动偏移归零，否则会接着上次的相位
+                    if (oldLook) materials[m].mainTextureOffset = Vector2.zero;
                 }
             }
 
@@ -1484,19 +1805,65 @@ namespace IronCrown.Game
             }
             int triCount = 0;
             for (int i = 0; i < tris.Length; i++) triCount += tris[i].Count / 3;
-            Debug.Log(string.Format("[地形] {0}×{0}：顶点 {1}，三角形 {2}，高度 {3:0.00}..{4:0.00}",
-                size, verts.Count, triCount, minY, maxY));
 
-            var go = new GameObject("Terrain");
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterials = materials;
-            _terrainGo = go;
+            // 第 1 次是开局，之后每 50 次（编辑器里约 10 秒）打一行：数字不涨就说明没漏。
+            // 玩家 2026-12-12 报"画着画着吃到 14 GB"，这一行就是给他/我自己看的证据。
+            _terrainRebuilds++;
+            if (_terrainRebuilds == 1 || _terrainRebuilds % 50 == 0)
+            {
+                float mb = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / (1024f * 1024f);
+                Debug.Log(string.Format("[地形] 重建 #{0}：{1}×{1}，顶点 {2}，三角形 {3}，高度 {4:0.00}..{5:0.00}，原生内存 {6:0.0} MB",
+                    _terrainRebuilds, size, verts.Count, triCount, minY, maxY, mb));
+            }
+
+            var go = _terrainGo;
+            if (go == null)
+            {
+                go = new GameObject("Terrain");
+                _terrainGo = go;
+            }
+            var mf = go.GetComponent<MeshFilter>();
+            if (mf == null) mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr == null) mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = materials;
+        }
+
+        /// <summary>
+        /// 地形被编辑器改过之后重建网格。
+        ///
+        /// 不再"先销毁再新建"：网格/材质/GameObject 全部复用（见 `_terrainMesh` 的注释），
+        /// 这样编辑器里连续涂地面只是重填顶点，不产生任何新的原生对象。
+        /// </summary>
+        public void RebuildTerrain()
+        {
+            if (_world == null) return;
+            BuildTerrainMesh();
         }
 
         /// <summary>
         /// 每种地形抬多高。只有"看着像有体积"的才抬：山最高，树林次之，水面压下去一点。
         /// 草地/土路仍然是 0 —— 单位、建筑、资源点全都按 y=0 摆，动它们就是全工程连锁改动。
         /// </summary>
+        /// <summary>这一格和四邻有没有高差（有就是台地边缘，该描深色）。</summary>
+        private static bool TerrainStep(IronCrown.Sim.GridMap map, int x, int y, float y0)
+        {
+            for (int dx = -1; dx <= 1; dx += 2)
+            {
+                int nx = x + dx;
+                if (nx < 0 || nx >= map.Size) continue;
+                if (Mathf.Abs(TerrainHeight(map.GetTerrain(nx, y)) - y0) > 0.05f) return true;
+            }
+            for (int dy = -1; dy <= 1; dy += 2)
+            {
+                int ny = y + dy;
+                if (ny < 0 || ny >= map.Size) continue;
+                if (Mathf.Abs(TerrainHeight(map.GetTerrain(x, ny)) - y0) > 0.05f) return true;
+            }
+            return false;
+        }
+
         private static float TerrainHeight(IronCrown.Sim.Terrain t)
         {
             switch (t)
@@ -1509,6 +1876,29 @@ namespace IronCrown.Game
                 case IronCrown.Sim.Terrain.Marsh: return -0.08f;
                 default: return 0f;
             }
+        }
+
+        /// <summary>
+        /// 地形"高度场"：台地高度 + 每格一点微噪声（±2.5 cm）。
+        ///
+        /// 顶点本身**不抬**（单位、建筑、资源点都按台地高度摆），这个噪声只用来算法线，
+        /// 让平行光在平坦的草地上也有极轻的起伏，同时保证相邻格子的法线是连续的。
+        /// </summary>
+        private static float GroundHeightAt(IronCrown.Sim.GridMap map, int x, int y)
+        {
+            int size = map.Size;
+            if (x < 0 || y < 0 || x >= size || y >= size) return 0f;
+            return TerrainHeight(map.GetTerrain(x, y)) + ((Hash(x, y) & 0xFF) / 255f - 0.5f) * 0.05f;
+        }
+
+        /// <summary>由高度场取法线（中心差分）。格子四角各算一次，明暗就是连续的。</summary>
+        private static Vector3 GroundNormal(IronCrown.Sim.GridMap map, int x, int y)
+        {
+            float hl = GroundHeightAt(map, x - 1, y);
+            float hr = GroundHeightAt(map, x + 1, y);
+            float hd = GroundHeightAt(map, x, y - 1);
+            float hu = GroundHeightAt(map, x, y + 1);
+            return new Vector3(hl - hr, 2f, hd - hu).normalized;
         }
 
         /// <summary>
@@ -1554,7 +1944,16 @@ namespace IronCrown.Game
                 verts.Add(b);
                 verts.Add(new Vector3(a.x, bottom, a.z));
                 verts.Add(new Vector3(b.x, bottom, b.z));
-                for (int k = 0; k < 4; k++) { normals.Add(nrm); uvs.Add(Vector2.zero); }
+                // 侧面：横轴用"沿墙走的米数"，纵轴用"离顶面的高度"，这样细节图不会被拉成长条。
+                const float UvPerMeter = 1f / 3f;
+                float run0 = side < 2 ? a.z : a.x;
+                float run1 = side < 2 ? b.z : b.x;
+                float drop = top - bottom;
+                uvs.Add(new Vector2(run0 * UvPerMeter, top * UvPerMeter));
+                uvs.Add(new Vector2(run1 * UvPerMeter, top * UvPerMeter));
+                uvs.Add(new Vector2(run0 * UvPerMeter, (top - drop) * UvPerMeter));
+                uvs.Add(new Vector2(run1 * UvPerMeter, (top - drop) * UvPerMeter));
+                for (int k = 0; k < 4; k++) normals.Add(nrm);
 
                 list.Add(i0);
                 list.Add(i0 + 1);
@@ -1563,14 +1962,6 @@ namespace IronCrown.Game
                 list.Add(i0 + 1);
                 list.Add(i0 + 3);
             }
-        }
-
-        /// <summary>地形被编辑器改过之后重建网格（先销毁旧的，避免叠一层）。</summary>
-        public void RebuildTerrain()
-        {
-            if (_terrainGo != null) Destroy(_terrainGo);
-            _terrainGo = null;
-            BuildTerrainMesh();
         }
 
         /// <summary>格子的稳定哈希：地形色阶和法线扰动都用它，保证同一张图每次生成一模一样。</summary>
@@ -1674,7 +2065,23 @@ namespace IronCrown.Game
         {
             if (_replay != null) return;
             if (_selection == null || _selection.SelectedBuildingId < 0) return;
-            _world.CommandUpgradeBuilding(Team.Player, _selection.SelectedBuildingId);
+            if (!_world.CommandUpgradeBuildingAll(Team.Player, _selection.SelectedBuildingId))
+            {
+                if (_hud != null) _hud.FlashMessage("资源不够，或同类建筑都在升级/满级");
+            }
+        }
+
+        /// <summary>选中面板的"拆除"按钮（二次确认在 HudUI 里做）：拆掉选中的己方建筑。</summary>
+        private void DemolishSelectedBuilding()
+        {
+            if (_replay != null) return;
+            if (_selection == null || _selection.SelectedBuildingId < 0) return;
+            int id = _selection.SelectedBuildingId;
+            if (_world.CommandDemolishBuilding(Team.Player, id))
+            {
+                _selection.SelectedBuildingId = -1;
+                if (_hud != null) _hud.FlashMessage("已拆除，退回一半木石");
+            }
         }
 
         // ---------------- 快捷选中 / 头顶文字 ----------------
@@ -1853,6 +2260,165 @@ namespace IronCrown.Game
         }
 
         /// <summary>市场：一次换 100，按 4 折折金。World.SellFood/SellWood 本来就有，之前只有 AI 在用。</summary>
+        /// <summary>资源点的目标高度（米），顺序同 `ResType`：金矿 / 树 / 石料。
+        /// 2026-12-14 调整史：石料 1.8 → 2.4（"小的看不见"）→ 1.8（"有些大"）→ **1.7**；
+        /// 金矿 1.6 → **1.5**。石料/金矿的网格换成 Poly Haven 的 CC0 岩石扫描件
+        /// （见 Tools/PolyHaven + Tools/Blender/make_ph_res.py），原来 0 A.D. 的石/矿
+        /// 玩家评价是"看不出来是石头，像木头""金色成分不高"。</summary>
+        private static readonly float[] ResHeight = { 1.15f, 4.2f, 1.25f };
+
+        /// <summary>地面细节贴图（灰度，乘在地形基色上）。</summary>
+        private Texture2D _groundDetail;
+
+        /// <summary>每种地形的扫描贴图（水为 null，改用灰度细节图 × 蓝色基色）。</summary>
+        private Texture2D[] _groundTex;
+
+        /// <summary>上一次建地形用的外观下标（0 新 / 1 旧）；变了才重建，没变就不白跑一遍。</summary>
+        private int _terrainLookApplied = -1;
+
+        /// <summary>对应资源是不是用上了 0 A.D. 的模型（没用上就还按老的"1 m 立方体居中"摆）。</summary>
+        private readonly bool[] _resModel = new bool[3];
+
+        /// <summary>模型 → 目标米数的等比缩放。用**世界尺寸**反算：FBX 里可能留着节点缩放
+        /// （实测石料 0.287），只看 `mesh.bounds` 会算错。</summary>
+        private readonly float[] _resScale = { 1f, 1f, 1f };
+
+        /// <summary>
+        /// 把 `Resources/Models/Res/{gold,wood,stone}.fbx` 换成资源点的网格+材质。
+        ///
+        /// 为什么能这么省事：资源点本来就"一个批次 = 一个网格 + 一个材质"，而树（0 A.D.）
+        /// 和石/矿（Poly Haven 的岩石扫描件）都是"一个网格 + 一张贴图"。模型在 Blender 里
+        /// 已经归一到"底面贴地、总高 1 m"，运行时只按 `ResHeight` 拉高度。
+        /// 缺文件时保留内置几何体，不影响开局。
+        /// </summary>
+        private void LoadResourceModels()
+        {
+            string[] names = { "gold", "wood", "stone" };
+            int[] batches = { BatchGold, BatchWood, BatchStone };
+            int ok = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                var go = Resources.Load<GameObject>("Models/Res/" + names[i]);
+                if (go == null)
+                {
+                    Debug.LogWarning("[资源] 缺 Models/Res/" + names[i] + ".fbx，继续用内置几何体");
+                    continue;
+                }
+                var mf = go.GetComponentInChildren<MeshFilter>(true);
+                var mr = go.GetComponentInChildren<MeshRenderer>(true);
+                if (mf == null || mf.sharedMesh == null)
+                {
+                    Debug.LogWarning("[资源] " + names[i] + " 没有网格");
+                    continue;
+                }
+                _batchMeshes[batches[i]] = mf.sharedMesh;
+                // 世界高度 = 本地包围盒 × 节点缩放。Blender 侧已经烘成"1 m 高"，但 FBX 里
+                // 可能还留着一个节点缩放（石料实测 0.287），所以按世界尺寸反算，结果才是对的。
+                float worldH = mf.sharedMesh.bounds.size.y * Mathf.Abs(mf.transform.lossyScale.y);
+                _resScale[i] = worldH > 0.01f ? ResHeight[i] / worldH : ResHeight[i];
+                if (mr != null && mr.sharedMaterial != null)
+                {
+                    var old = _materials[batches[i]];
+                    var mat = new Material(mr.sharedMaterial) { name = "Res." + names[i] };
+                    mat.enableInstancing = true;    // DrawMeshInstanced 的必要条件
+                    if (i == (int)ResType.Wood) MakeCutout(mat);  // 树叶是 alpha 贴图
+                    _materials[batches[i]] = mat;
+                    if (old != null) Destroy(old);  // 老材质是 NewMaterial 建的，不销毁就漏一个
+                }
+                _resModel[i] = true;
+                ok++;
+            }
+            Debug.Log("[资源] 资源点模型 " + ok + "/3（树 " + ResHeight[(int)ResType.Wood]
+                      + " m / 石 " + ResHeight[(int)ResType.Stone] + " m / 矿 " + ResHeight[(int)ResType.Gold] + " m）");
+        }
+
+        /// <summary>
+        /// 青草丛：两片交叉的带 alpha 四边形 + 一张程序生成的贴图（`Tools\MakeGrassTuft.ps1`）。
+        ///
+        /// 为什么用"交叉面片"而不是模型：一丛草在 RTS 镜头里只有十几个像素，三角面越少越好；
+        /// 两张面片 + alpha 裁切 = 8 个三角形，一个批次能撒几千丛。
+        /// 法线统一朝上（不管面片朝向），这样背面和侧面受光一致，不会一半亮一半死黑。
+        /// </summary>
+        private void BuildGrassAssets(Shader shader)
+        {
+            // 注意：`BuildAssets()` 每次都会**重建 `_materials`/`_batchMeshes` 两个数组**，并把每一格
+            // 先填成"洋红色占位材质 + 方块网格"。所以这里**不能简单 return** —— 第 96 格会在第 2 次
+            // 建批次后退回占位方块。玩家 2026-12-14 的截图里那片"粉红色方块"就是这个：
+            // 近看是方块、斜着看还能挡住兵。已建的网格/材质只建一次，但**每次都要重新挂上去**。
+            if (_grassMesh != null && _grassMat != null)
+            {
+                _batchMeshes[BatchGrass] = _grassMesh;
+                _materials[BatchGrass] = _grassMat;
+                return;
+            }
+
+            var tex = Resources.Load<Texture2D>("Textures/grass_tuft");
+            if (tex == null)
+            {
+                Debug.LogWarning("[地形] 缺 Resources/Textures/grass_tuft.png，青草关闭");
+                return;
+            }
+
+            const float w = 0.46f;
+            const float hgt = 0.34f;
+            var verts = new List<Vector3>(8);
+            var uvs = new List<Vector2>(8);
+            var normals = new List<Vector3>(8);
+            var tris = new List<int>(12);
+            for (int k = 0; k < 2; k++)
+            {
+                float a = k * Mathf.PI * 0.5f;
+                Vector3 right = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * (w * 0.5f);
+                int b = verts.Count;
+                verts.Add(-right);
+                verts.Add(right);
+                verts.Add(right + Vector3.up * hgt);
+                verts.Add(-right + Vector3.up * hgt);
+                uvs.Add(new Vector2(0f, 0f));
+                uvs.Add(new Vector2(1f, 0f));
+                uvs.Add(new Vector2(1f, 1f));
+                uvs.Add(new Vector2(0f, 1f));
+                for (int n = 0; n < 4; n++) normals.Add(Vector3.up);
+                tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
+                tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
+            }
+            var mesh = new Mesh { name = "GrassTuft" };
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetNormals(normals);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            _grassMesh = mesh;
+
+            if (shader == null) shader = FindLitShader();
+            var mat = new Material(shader) { name = "Grass" };
+            mat.mainTexture = tex;
+            mat.color = new Color(0.86f, 0.94f, 0.74f);
+            mat.enableInstancing = true;
+            // 交叉面片必须双面可见，否则从一侧看过去整丛消失
+            mat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            MakeCutout(mat);
+            _grassMat = mat;
+            _batchMeshes[BatchGrass] = mesh;
+            _materials[BatchGrass] = mat;
+            Debug.Log("[地形] 青草：交叉面片 " + tex.width + "×" + tex.height + "，批次 " + BatchGrass
+                      + "，容量 " + BatchGrassCapacity);
+        }
+
+        /// <summary>把 Standard 材质切到 Alpha Cutout（树叶用）。</summary>
+        private static void MakeCutout(Material m)
+        {
+            m.SetFloat("_Mode", 1f);
+            m.SetOverrideTag("RenderType", "TransparentCutout");
+            m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.Zero);
+            m.SetInt("_ZWrite", 1);
+            m.DisableKeyword("_ALPHABLEND_ON");
+            m.EnableKeyword("_ALPHATEST_ON");
+            m.renderQueue = 2450;
+            m.SetFloat("_Cutoff", 0.35f);
+        }
+
         private void SellResource(bool food)
         {
             if (_world == null || _world.GameOver) return;
@@ -2181,7 +2747,8 @@ namespace IronCrown.Game
             if (_end != null) _end.Hide();
 
             _selection.Init(_cam, _world);
-            _hud.Init(_world, _selection, TrainUnit, BeginPlace, Restart, UpgradeUnit, UpgradeSelectedBuilding);
+            _hud.Init(_world, _selection, TrainUnit, BeginPlace, Restart, UpgradeUnit, UpgradeSelectedBuilding,
+                DemolishSelectedBuilding);
             if (_fog != null) _fog.Rebind(_world);
             if (_labels != null) _labels.SetSelection(_selection);
             if (_labels != null) _labels.Bind(_world);
@@ -2189,9 +2756,61 @@ namespace IronCrown.Game
             if (_alert != null) _alert.Bind(_world);
             if (_editor != null) _editor.Bind(_world);
 
-            if (_terrainGo != null) Destroy(_terrainGo);
-            _terrainGo = null;
+            // 地形：网格/材质/GameObject 都复用，这里只重填顶点（2026-12-12 修内存泄漏）
             BuildTerrainMesh();
+
+            EnsureHdUnits();
+            EnsureHdBuildings();
+        }
+
+        private HdBuildings _hdBuildings;
+
+        private void EnsureHdBuildings()
+        {
+            if (_hdBuildings == null)
+            {
+                var go = new GameObject("HdBuildingsRoot");
+                go.transform.SetParent(transform, false);
+                _hdBuildings = go.AddComponent<HdBuildings>();
+                _hdBuildings.Init(_world, _cam);
+            }
+            else
+            {
+                _hdBuildings.SetWorld(_world);
+            }
+        }
+
+        private HdUnits _hdUnits;
+
+        /// <summary>高清单位渲染器（只在 RenderStyle.Hd 档真正工作）。</summary>
+        private void EnsureHdUnits()
+        {
+            if (_hdUnits == null)
+            {
+                var go = new GameObject("HdUnitsRoot");
+                go.transform.SetParent(transform, false);
+                _hdUnits = go.AddComponent<HdUnits>();
+                _hdUnits.Init(_world, _cam);
+            }
+            else
+            {
+                _hdUnits.SetWorld(_world);
+            }
+        }
+
+        /// <summary>
+        /// 退出时把地形这块原生资源收掉。Unity 不会自动回收 `new Mesh()` / `new Material()`，
+        /// 玩家关窗口时留着它们没有意义（编辑器里反复进 Play 还会累积）。
+        /// </summary>
+        private void OnDestroy()
+        {
+            if (_terrainMesh != null) { Destroy(_terrainMesh); _terrainMesh = null; }
+            if (_terrainMats != null)
+            {
+                for (int i = 0; i < _terrainMats.Length; i++)
+                    if (_terrainMats[i] != null) Destroy(_terrainMats[i]);
+                _terrainMats = null;
+            }
         }
 
         /// <summary>编辑器里点"试玩"：把当前编辑的地图数据变成真正的一局。</summary>

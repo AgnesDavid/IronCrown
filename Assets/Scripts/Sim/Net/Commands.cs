@@ -24,6 +24,10 @@ namespace IronCrown.Sim
         AllRetreat = 12,
         SellFood = 13,
         SellWood = 14,
+        /// <summary>把某座建筑所属类型的全部同型建筑一起升到下一级（玩家 2026-12-14）。</summary>
+        UpgradeBuildingAll = 15,
+        /// <summary>玩家主动拆除自己的一座建筑（按已投入资源退一半）。</summary>
+        DemolishBuilding = 16,
     }
 
     /// <summary>

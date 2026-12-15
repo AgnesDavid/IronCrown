@@ -13,7 +13,7 @@ namespace IronCrown.Game
     ///   WASD / 方向键   平移（按住 Shift 两倍速）
     ///   滚轮             缩放到**鼠标光标**（滚轮上 = 拉近）
     ///   中键拖动         抓地平移
-    ///   Q / E            左右转 45°
+    ///   Q / E            左右转 22.5°
     ///   PageUp / PageDown 俯角 40°~66°
     ///   Home             回正（朝向 / 俯角 / 缩放一起复位）
     ///
@@ -35,12 +35,12 @@ namespace IronCrown.Game
 
         [Header("旋转")]
         [Tooltip("Q / E 一次转多少度。")]
-        public float rotateStep = 45f;
+        public float rotateStep = 22.5f;
         [Tooltip("旋转的缓动时间（秒）。太小会一顿一顿的，太大像在打滑。")]
         public float rotateSmooth = 0.14f;
 
         [Header("缩放")]
-        public float minZoom = 9f;
+        public float minZoom = 5f;
         [Tooltip("最远能拉到多远（正交 half-size）。会随地图尺寸放大，见 maxZoomMapFactor。")]
         public float maxZoom = 44f;
         public float defaultZoom = 16f;

@@ -161,7 +161,8 @@ namespace IronCrown.EditorTools
 
         // ---------------- 10.7 新手教程 ----------------
         /// <summary>
-        /// 教程条：能打开、第一步文案非空、「跳过」真的能点（点了要关掉并回调）。
+        /// 教程条：能打开、第一步文案非空、「跳过这步」只跳当前一步（2026-12-13 改：
+        /// 以前这个按钮是"跳过整段教程"，玩家反馈和它写的位置对不上）。
         /// 教程的"条件检测"没法在这里验 —— 那要真的玩一局；这里只管界面和接线。
         /// </summary>
         private static int TutorialPass(StringBuilder log)
@@ -181,6 +182,15 @@ namespace IronCrown.EditorTools
                 tutorial.Begin(world, null);
 
                 if (!tutorial.IsOpen) { problems++; log.AppendLine(tag + " Begin 之后 IsOpen 还是 false"); }
+
+                // 教程补给要"给足"（2026-12-13 玩家要求）：第一步就该有金/木/食/石四样垫底
+                var p0 = world.Players[(int)Team.Player];
+                if (p0.Gold < 300 || p0.Wood < 400 || p0.Food < 300 || p0.Stone < 300)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 教程补给不足：金 " + p0.Gold + " 木 " + p0.Wood
+                                   + " 食 " + p0.Food + " 石 " + p0.Stone + "（期望 ≥300/400/300/300）");
+                }
 
                 var canvas = Find(go.transform, "TutorialCanvas") as RectTransform;
                 var panel = canvas != null ? Find(canvas, "Panel") as RectTransform : null;
@@ -221,8 +231,18 @@ namespace IronCrown.EditorTools
                     }
 
                     Click(skip.GetComponent<Button>());
-                    if (skipped == 0) { problems++; log.AppendLine(tag + " 点「跳过」没触发回调"); }
-                    if (tutorial.IsOpen) { problems++; log.AppendLine(tag + " 点「跳过」之后没关掉"); }
+                    Canvas.ForceUpdateCanvases();
+                    string after = texts.Length > 0 ? texts[0].text : "";
+                    if (!tutorial.IsOpen)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 点「跳过这步」把整段教程关掉了 —— 应该只跳这一步");
+                    }
+                    if (!after.Contains("第 2"))
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 点「跳过这步」没有进到第 2 步：「" + after + "」");
+                    }
                 }
 
                 if (Find(go.transform, "Ring") == null)
@@ -231,7 +251,8 @@ namespace IronCrown.EditorTools
                     log.AppendLine(tag + " 缺高亮圈（Ring）—— 教程「指给你看」这一半就没了");
                 }
 
-                log.AppendLine(tag + " 首步提示「" + step + "」，「跳过」可用，高亮圈已建");            }
+                log.AppendLine(tag + " 首步提示「" + step + "」，「跳过这步」可用，高亮圈已建");
+            }
             catch (Exception e)
             {
                 problems++;
@@ -274,19 +295,23 @@ namespace IronCrown.EditorTools
                 replay.Header.GameOver = true;
                 replay.Header.Winner = Team.Player;
 
-                string saved = Replays.Save(replay);
-                if (string.IsNullOrEmpty(saved))
+                // 造 12 份：一屏只能放 8 行，必须真的出现可滚动的余量。
+                for (int i = 0; i < 12; i++)
                 {
-                    problems++;
-                    log.AppendLine(tag + " 存录像失败");
-                    return problems;
+                    string saved = Replays.Save(replay, "scroll" + i);
+                    if (string.IsNullOrEmpty(saved))
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 存录像失败（第 " + i + " 份）");
+                        return problems;
+                    }
                 }
 
-                var listed = Replays.List(8);
-                if (listed.Count != 1)
+                var listed = Replays.List(Replays.MaxFiles);
+                if (listed.Count != 12)
                 {
                     problems++;
-                    log.AppendLine(tag + " 存了一份却列出来 " + listed.Count + " 份");
+                    log.AppendLine(tag + " 存了 12 份却列出来 " + listed.Count + " 份");
                 }
                 else if (!listed[0].Title.Contains("我方胜") || !listed[0].Title.Contains("8:36"))
                 {
@@ -313,19 +338,63 @@ namespace IronCrown.EditorTools
                 var wb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, win);
                 var wr = new Rect(wb.min.x, wb.min.y, wb.size.x, wb.size.y);
 
-                var boxes = new List<KeyValuePair<string, Rect>>();
+                // 列表必须真的能滚：内容高于视口，而且右边有 Scrollbar 手柄。
+                var scroll = canvas.GetComponentInChildren<ScrollRect>(true);
+                bool scrollOk = false;
+                string scrollWhy = "";
+                if (scroll == null || scroll.viewport == null || scroll.content == null)
+                {
+                    scrollWhy = "缺 ScrollRect/Viewport/Content";
+                }
+                else
+                {
+                    float ch = scroll.content.rect.height;
+                    float vh = scroll.viewport.rect.height;
+                    bool bar = scroll.verticalScrollbar != null && scroll.verticalScrollbar.handleRect != null
+                               && scroll.verticalScrollbarVisibility == ScrollRect.ScrollbarVisibility.Permanent;
+                    scrollOk = ch > vh + 1f && bar;
+                    scrollWhy = "contentH=" + ch.ToString("0") + " viewportH=" + vh.ToString("0") + " bar=" + bar;
+                }
+                if (!scrollOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 回放列表滚不起来（" + scrollWhy + "）");
+                }
+
+                var viewportRt = Find(win, "Viewport") as RectTransform;
+                var contentRt = Find(win, "Content") as RectTransform;
+                var contentBoxes = new List<KeyValuePair<string, Rect>>();
+                var panelBoxes = new List<KeyValuePair<string, Rect>>();
                 string closeName = "Btn.关  闭";
                 var close = Find(win, closeName) as RectTransform;
                 if (close == null) { problems++; log.AppendLine(tag + " 缺「关闭」按钮"); }
 
-                // 8 行 + 8 个「删」+ 关闭
+                // 只量当前活跃的 12 行 × 2 + 清空 + 关闭；内容里的行只要求横向不超出视口，
+                // 纵向超出视口是滚动列表的正常状态。
                 var btns = new List<RectTransform>();
                 CollectButtons(win, btns);
                 foreach (var b in btns)
                 {
                     var bb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, b);
                     var br = new Rect(bb.min.x, bb.min.y, bb.size.x, bb.size.y);
-                    boxes.Add(new KeyValuePair<string, Rect>(b.name, br));
+                    bool inContent = contentRt != null && b.IsChildOf(contentRt);
+                    if (inContent)
+                    {
+                        contentBoxes.Add(new KeyValuePair<string, Rect>(b.name, br));
+                        if (viewportRt != null)
+                        {
+                            var vb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, viewportRt);
+                            var vr = new Rect(vb.min.x, vb.min.y, vb.size.x, vb.size.y);
+                            if (br.xMin < vr.xMin - 1.5f || br.xMax > vr.xMax + 1.5f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + "「" + b.name + "」横向超出滚动视口");
+                            }
+                        }
+                        continue;
+                    }
+
+                    panelBoxes.Add(new KeyValuePair<string, Rect>(b.name, br));
 
                     const float tol = 1.5f;
                     if (br.xMin < wr.xMin - tol || br.xMax > wr.xMax + tol ||
@@ -336,22 +405,51 @@ namespace IronCrown.EditorTools
                     }
                 }
 
-                if (btns.Count != 8 + 8 + 2)
+                if (btns.Count != 12 + 12 + 2)
                 {
                     problems++;
-                    log.AppendLine(tag + " 按钮数不对：" + btns.Count + "（期望 8 行 + 8 删 + 清空 + 关闭 = 18）");
+                    log.AppendLine(tag + " 按钮数不对：" + btns.Count + "（期望 12 行 + 12 删 + 清空 + 关闭 = 26）");
                 }
 
-                for (int i = 0; i < boxes.Count; i++)
-                    for (int j = i + 1; j < boxes.Count; j++)
+                // 2026-12-15 玩家截图：列表整块跑到面板右半边。这里钉住"第一列必须贴近视口左缘"。
+                if (viewportRt != null && contentBoxes.Count > 0)
+                {
+                    float minRowX = float.MaxValue;
+                    for (int i = 0; i < contentBoxes.Count; i++)
+                        minRowX = Mathf.Min(minRowX, contentBoxes[i].Value.xMin);
+                    var vb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, viewportRt);
+                    if (minRowX > vb.min.x + 12f)
                     {
-                        if (!boxes[i].Value.Overlaps(boxes[j].Value)) continue;
                         problems++;
-                        log.AppendLine(tag + "「" + boxes[i].Key + "」与「" + boxes[j].Key + "」重叠");
+                        log.AppendLine(tag + " 列表没有贴着视口左缘：minX=" + minRowX.ToString("0")
+                                       + " 视口左缘=" + vb.min.x.ToString("0"));
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 列表左对齐：首列 minX=" + minRowX.ToString("0")
+                                       + "，视口左缘=" + vb.min.x.ToString("0"));
+                    }
+                }
+
+                for (int i = 0; i < contentBoxes.Count; i++)
+                    for (int j = i + 1; j < contentBoxes.Count; j++)
+                    {
+                        if (!contentBoxes[i].Value.Overlaps(contentBoxes[j].Value)) continue;
+                        problems++;
+                        log.AppendLine(tag + "「" + contentBoxes[i].Key + "」与「" + contentBoxes[j].Key + "」重叠");
                     }
 
-                log.AppendLine(tag + " 1 份录像可列出、18 个按钮都在窗体内（" + wr.width.ToString("0")
-                                   + "×" + wr.height.ToString("0") + "）、无重叠");
+                for (int i = 0; i < panelBoxes.Count; i++)
+                    for (int j = i + 1; j < panelBoxes.Count; j++)
+                    {
+                        if (!panelBoxes[i].Value.Overlaps(panelBoxes[j].Value)) continue;
+                        problems++;
+                        log.AppendLine(tag + "「" + panelBoxes[i].Key + "」与「" + panelBoxes[j].Key + "」重叠");
+                    }
+
+                log.AppendLine(tag + " 12 份录像可列出、26 个活跃按钮、右侧滚动条 " + scrollWhy
+                               + "；窗体 " + wr.width.ToString("0") + "×" + wr.height.ToString("0")
+                               + " 内的按钮无重叠");
             }
             catch (Exception e)
             {
@@ -370,6 +468,9 @@ namespace IronCrown.EditorTools
 
         private static void CollectButtons(Transform root, List<RectTransform> outList)
         {
+            // 回放列表把 60 行都建好、只激活有录像的行；这里只收活跃按钮，
+            // 否则会把被裁在滚动视口外面的行也当"出界/重叠"。
+            if (!root.gameObject.activeInHierarchy) return;
             var btn = root.GetComponent<UnityEngine.UI.Button>();
             if (btn != null) outList.Add(root as RectTransform);
             for (int i = 0; i < root.childCount; i++) CollectButtons(root.GetChild(i), outList);
@@ -574,75 +675,225 @@ namespace IronCrown.EditorTools
                     log.AppendLine(tag + " 窗体超出画布");
                 }
 
-                // 每一行都得真在：漏一行说明名字改了、行没加上，玩家就看不到那个设置
-                string[] rows =
+                // 分页布局：每一页都真的点开量一遍。行名覆盖所有 24 项，
+                // 漏一行=玩家再也看不到那个设置；键位页还单独量 18 个键位的宽度。
+                string[][] pages =
                 {
-                    "音量", "阴影", "小地图", "血条文字", "全屏", "地图大小", "对战地图",
-                    "对局规模", "队友 AI 难度", "起始资源", "敌方 AI 难度", "AI 性格", "战争迷雾", "界面大小",
-                    "保存回放", "治疗方式", "资源再生", "建筑自修", "小兵外观", "建筑外观", "音乐",
+                    new[]
+                    {
+                        "音量", "音乐", "阴影", "小地图", "血条文字", "界面大小",
+                        "小兵外观", "建筑外观", "地形外观", "全屏", "窗口大小", "战争迷雾",
+                    },
+                    new[]
+                    {
+                        "对局规模", "队友 AI 难度", "敌方 AI 难度", "AI 性格", "起始资源", "地图大小",
+                        "对战地图", "治疗方式", "资源再生", "自动列阵", "建筑自修", "保存回放",
+                    },
+                    new string[0],
                 };
 
-                var boxes = new List<KeyValuePair<string, Rect>>();
-                for (int i = 0; i < rows.Length; i++)
+                var tabBtns = new Button[SettingsPanel.TabCount];
+                for (int i = 0; i < tabBtns.Length; i++)
                 {
-                    var row = Find(win, "Btn." + rows[i]) as RectTransform;
-                    if (row == null)
+                    var tab = Find(win, "Tab." + SettingsPanel.TabTitles[i]) as RectTransform;
+                    tabBtns[i] = tab != null ? tab.GetComponent<Button>() : null;
+                    if (tabBtns[i] == null)
                     {
                         problems++;
-                        log.AppendLine(tag + " 缺行「" + rows[i] + "」");
-                        continue;
-                    }
-
-                    var rb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, row);
-                    var rr = new Rect(rb.min.x, rb.min.y, rb.size.x, rb.size.y);
-                    boxes.Add(new KeyValuePair<string, Rect>(rows[i], rr));
-
-                    if (rr.yMin < wb.min.y - 0.5f || rr.yMax > wb.max.y + 0.5f ||
-                        rr.xMin < wb.min.x - 0.5f || rr.xMax > wb.max.x + 0.5f)
-                    {
-                        problems++;
-                        log.AppendLine(string.Format("{0} 「{1}」跑出窗体：y {2:0}..{3:0}（窗体 y {4:0}..{5:0}）",
-                            tag, rows[i], rr.yMin, rr.yMax, wb.min.y, wb.max.y));
+                        log.AppendLine(tag + " 缺分页「" + SettingsPanel.TabTitles[i] + "」");
                     }
                 }
 
-                // 底部四个按钮也量进来：它们是最容易被新行压住/压住别人的
-                string[] footers = { "自定义参数", "恢复默认", "关  闭" };
+                string[] footers = { "规则与数据", "自定义参数", "恢复默认", "关  闭" };
+                var footerRts = new List<Transform>(footers.Length);
                 for (int i = 0; i < footers.Length; i++)
                 {
-                    var b = Find(win, "Btn." + footers[i]) as RectTransform;
+                    var b = Find(win, "Btn." + footers[i]);
                     if (b == null)
                     {
                         problems++;
                         log.AppendLine(tag + " 缺底部按钮「" + footers[i] + "」");
                         continue;
                     }
-
-                    var bb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, b);
-                    var br = new Rect(bb.min.x, bb.min.y, bb.size.x, bb.size.y);
-                    boxes.Add(new KeyValuePair<string, Rect>(footers[i], br));
+                    footerRts.Add(b);
                 }
 
-                int overlaps = 0;
-                for (int i = 0; i < boxes.Count; i++)
-                    for (int j = i + 1; j < boxes.Count; j++)
+                int totalRows = 0;
+                for (int p = 0; p < SettingsPanel.TabCount; p++)
+                {
+                    if (tabBtns[p] != null) tabBtns[p].onClick.Invoke();
+                    Canvas.ForceUpdateCanvases();
+                    if (panel.CurrentTab != p)
                     {
-                        if (!boxes[i].Value.Overlaps(boxes[j].Value)) continue;
-                        overlaps++;
                         problems++;
-                        log.AppendLine(tag + " 重叠：「" + boxes[i].Key + "」与「" + boxes[j].Key + "」");
+                        log.AppendLine(tag + " 点分页「" + SettingsPanel.TabTitles[p] + "」没切过去（现在 "
+                                       + panel.CurrentTab + "）");
                     }
 
-                if (overlaps == 0)
-                {
-                    // 行距也打出来：以后再加行，看这一行就知道还剩多少余量
+                    var boxes = new List<KeyValuePair<string, Rect>>();
+                    for (int i = 0; i < tabBtns.Length; i++)
+                    {
+                        if (tabBtns[i] == null) continue;
+                        var bb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, tabBtns[i].transform);
+                        boxes.Add(new KeyValuePair<string, Rect>("分页." + SettingsPanel.TabTitles[i],
+                            new Rect(bb.min.x, bb.min.y, bb.size.x, bb.size.y)));
+                    }
+                    for (int i = 0; i < footerRts.Count; i++)
+                    {
+                        var bb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, footerRts[i]);
+                        boxes.Add(new KeyValuePair<string, Rect>(footers[i],
+                            new Rect(bb.min.x, bb.min.y, bb.size.x, bb.size.y)));
+                    }
+
+                    for (int i = 0; i < pages[p].Length; i++)
+                    {
+                        string name = pages[p][i];
+                        var row = Find(win, "Btn." + name) as RectTransform;
+                        if (row == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 缺行「" + name + "」");
+                            continue;
+                        }
+                        totalRows++;
+                        if (!row.gameObject.activeInHierarchy) continue;   // 1v1 时的「队友 AI 难度」隐藏
+
+                        var rb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, row);
+                        var rr = new Rect(rb.min.x, rb.min.y, rb.size.x, rb.size.y);
+                        boxes.Add(new KeyValuePair<string, Rect>(name, rr));
+
+                        if (rr.yMin < wb.min.y - 0.5f || rr.yMax > wb.max.y + 0.5f ||
+                            rr.xMin < wb.min.x - 0.5f || rr.xMax > wb.max.x + 0.5f)
+                        {
+                            problems++;
+                            log.AppendLine(string.Format("{0} 「{1}」跑出窗体：y {2:0}..{3:0}（窗体 y {4:0}..{5:0}）",
+                                tag, name, rr.yMin, rr.yMax, wb.min.y, wb.max.y));
+                        }
+                    }
+
+                    int overlaps = 0;
+                    for (int i = 0; i < boxes.Count; i++)
+                        for (int j = i + 1; j < boxes.Count; j++)
+                        {
+                            if (!boxes[i].Value.Overlaps(boxes[j].Value)) continue;
+                            overlaps++;
+                            problems++;
+                            log.AppendLine(tag + " 页「" + SettingsPanel.TabTitles[p] + "」重叠：「"
+                                           + boxes[i].Key + "」与「" + boxes[j].Key + "」");
+                        }
+
                     float bottom = 0f;
                     for (int i = 0; i < boxes.Count; i++) bottom = Mathf.Min(bottom, boxes[i].Value.yMin);
+                    log.AppendLine(string.Format("{0} 页「{1}」：{2} 个可点项，重叠 {3}；最低点 y {4:0}，窗体底 y {5:0}，余量 {6:0}",
+                        tag, SettingsPanel.TabTitles[p], boxes.Count, overlaps, bottom, wb.min.y, bottom - wb.min.y));
 
-                    log.AppendLine(string.Format("{0} 共 {1} 项（{2} 行 + 3 底部），无重叠；"
-                        + "最低点 y {3:0}，窗体底 y {4:0}，余量 {5:0}",
-                        tag, boxes.Count, rows.Length, bottom, wb.min.y, bottom - wb.min.y));
+                    problems += CheckTextWidth(go, log, tag + "-" + SettingsPanel.TabTitles[p]);
                 }
+
+                if (totalRows != 24)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 行数不对：应为 24，实测 " + totalRows);
+                }
+
+                // 按键页：18 个动作都要有按钮，而且长键名/长动作名不许挤出按钮。
+                var actions = KeyBindings.AllActions();
+                int keyFound = 0;
+                for (int i = 0; i < actions.Length; i++)
+                {
+                    var a = (GameAction)actions.GetValue(i);
+                    var keyGo = Find(win, "Key." + a) as RectTransform;
+                    if (keyGo == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 缺键位按钮「" + KeyBindings.LabelOf(a) + "」");
+                        continue;
+                    }
+                    keyFound++;
+                    var keyText = keyGo.GetComponentInChildren<TMP_Text>(true);
+                    if (keyText != null && keyText.preferredWidth > keyText.rectTransform.rect.width + 2f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 键位文字超出按钮：「" + keyText.text + "」需要 "
+                                       + keyText.preferredWidth.ToString("0") + "，只有 "
+                                       + keyText.rectTransform.rect.width.ToString("0"));
+                    }
+                }
+                if (keyFound != actions.Length)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 键位数不对：应为 " + actions.Length + "，实测 " + keyFound);
+                }
+
+                // ---- 规则与数据页：**通过按钮点开**（不是直接调 Show），确认接线和射线都通 ----
+                try
+                {
+                    var rulesBtn = Find(win, "Btn.规则与数据");
+                    var btnComp = rulesBtn != null ? rulesBtn.GetComponent<Button>() : null;
+                    bool clicked = false;
+                    if (btnComp != null && btnComp.onClick != null)
+                    {
+                        btnComp.onClick.Invoke();
+                        clicked = true;
+                    }
+
+                    var rp = RulesPage.Root;
+                    string body = "";
+                    bool hotkeyDoc = false;
+                    if (rp != null)
+                    {
+                        var texts = rp.GetComponentsInChildren<TextMeshProUGUI>(true);
+                        for (int i = 0; i < texts.Length; i++)
+                        {
+                            if (texts[i].text.Length > body.Length) body = texts[i].text;
+                            if (texts[i].text.Contains("快捷键") && texts[i].text.Contains("左键"))
+                                hotkeyDoc = true;
+                        }
+                    }
+                    bool open = rp != null && rp.activeSelf;
+
+                    bool hasScroll = false, hasBar = false, scrollWorks = false;
+                    string scrollWhy = "";
+                    if (rp != null)
+                    {
+                        var sr = rp.GetComponentInChildren<ScrollRect>(true);
+                        if (sr == null) scrollWhy = "no ScrollRect";
+                        else if (sr.viewport == null) scrollWhy = "no viewport";
+                        else if (sr.content == null) scrollWhy = "no content";
+                        else
+                        {
+                            hasScroll = true;
+                            hasBar = sr.verticalScrollbar != null && sr.verticalScrollbar.handleRect != null
+                                     && sr.verticalScrollbarVisibility == ScrollRect.ScrollbarVisibility.Permanent;
+                            var vg = sr.viewport.GetComponent<Graphic>();
+                            float ch = sr.content.rect.height;
+                            float vh = sr.viewport.rect.height;
+                            scrollWorks = vg != null && vg.raycastTarget && ch > vh + 1f;
+                            scrollWhy = "graphic=" + (vg != null) + " raycast=" + (vg != null && vg.raycastTarget)
+                                        + " contentH=" + ch.ToString("0") + " viewportH=" + vh.ToString("0")
+                                        + " bar=" + hasBar;
+                        }
+                    }
+
+                    bool ok = clicked && open && hasScroll && hasBar && scrollWorks && body.Length > 300 && hotkeyDoc;
+                    if (!ok) problems++;
+                    log.AppendLine(tag + " 规则与数据：" + (ok
+                        ? "按钮可点、页面已打开，" + body.Length + " 字、快捷键说明齐、右侧滚动条存在且可滚"
+                        : "失败（clicked=" + clicked + " open=" + open + " scroll=" + hasScroll + " bar=" + hasBar
+                          + " scrollWorks=" + scrollWorks + "(" + scrollWhy + ") 字数=" + body.Length
+                          + " 快捷键=" + hotkeyDoc + "）"));
+
+                    RulesPage.Hide();
+                    if (rp != null) UnityEngine.Object.DestroyImmediate(rp);
+                }
+                catch (Exception e)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 规则与数据页崩了：" + e.Message);
+                }
+
+                log.AppendLine(tag + " " + SettingsPanel.TabCount + " 页 / 24 行 / " + keyFound + " 键位 / "
+                               + footerRts.Count + " 底部按钮，逐页检查完毕");
             }
             catch (Exception e)
             {
@@ -714,15 +965,16 @@ namespace IronCrown.EditorTools
                 }
 
                 var buttons = canvas.GetComponentsInChildren<Button>(true);
-                log.AppendLine(tag + " 按钮 " + buttons.Length + " 个（12 画笔 + 5 右侧 + 2 槽位 + 2 主城位）");
-                if (buttons.Length < 21)
+                log.AppendLine(tag + " 按钮 " + buttons.Length + " 个（11 画笔 + 3 刷子尺寸 + 7 右侧 + 2 槽位 + 2 主城位）");
+                if (buttons.Length < 25)
                 {
                     problems++;
-                    log.AppendLine(tag + " 按钮数量太少：期望 21，实际 " + buttons.Length);
+                    log.AppendLine(tag + " 按钮数量太少：期望 25，实际 " + buttons.Length);
                 }
 
-                // 1920×1080（16:9）和 1600×1200（4:3 逻辑尺寸）都要放得下、不互相压住
-                Vector2[] sizes = { new Vector2(1920f, 1080f), new Vector2(1600f, 1200f) };
+                // 1920×1080（16:9）、1600×1200（4:3）和最窄的 1350×1080（5:4）都要放得下、不互相压住。
+                // 2026-12-15 玩家截图里槽位/主城压在一起；新布局按 1350 宽的安全区排。
+                Vector2[] sizes = { new Vector2(1920f, 1080f), new Vector2(1600f, 1200f), new Vector2(1350f, 1080f) };
                 for (int s = 0; s < sizes.Length; s++)
                 {
                     ForceCanvasSize(canvas, sizes[s].x, sizes[s].y);
@@ -759,14 +1011,50 @@ namespace IronCrown.EditorTools
                             log.AppendLine("[重叠] " + tag + " " + label + "：" + boxes[i].Key + " 与 " + boxes[j].Key);
                         }
 
-                    if (outside == 0 && overlaps == 0)
-                        log.AppendLine("[布局] " + tag + " " + label + "：全部在画布内，无重叠");
+                    // 按钮之间不叠，不代表文字不压按钮。2026-12-15 玩家截图里就是
+                    // 「槽位 1 · 有存档」压在槽位按钮上。这里把不属于按钮的标签单独量。
+                    int labelHits = 0;
+                    var freeLabels = new List<KeyValuePair<string, Rect>>();
+                    var freeTexts = canvas.GetComponentsInChildren<TMP_Text>(true);
+                    foreach (var ft in freeTexts)
+                    {
+                        if (!ft.gameObject.activeInHierarchy || string.IsNullOrEmpty(ft.text)) continue;
+                        if (ft.GetComponentInParent<Button>() != null) continue;        // 按钮自己的字
+                        if (ft.GetComponentInParent<TMP_InputField>() != null) continue; // 输入框占位/文本
+
+                        var fb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, ft.transform);
+                        var fr = new Rect(fb.min.x, fb.min.y, fb.size.x, fb.size.y);
+                        foreach (var kv in boxes)
+                        {
+                            var br = new Rect(kv.Value.min.x, kv.Value.min.y, kv.Value.size.x, kv.Value.size.y);
+                            if (!fr.Overlaps(br)) continue;
+                            labelHits++;
+                            problems++;
+                            log.AppendLine("[标签重叠] " + tag + " " + label + "：文字「" + ft.text
+                                           + "」压住按钮 " + kv.Key);
+                            break;
+                        }
+                        for (int k = 0; k < freeLabels.Count; k++)
+                        {
+                            if (!fr.Overlaps(freeLabels[k].Value)) continue;
+                            labelHits++;
+                            problems++;
+                            log.AppendLine("[标签重叠] " + tag + " " + label + "：文字「" + ft.text
+                                           + "」和「" + freeLabels[k].Key + "」重叠");
+                        }
+                        freeLabels.Add(new KeyValuePair<string, Rect>(ft.text, fr));
+                    }
+
+                    if (outside == 0 && overlaps == 0 && labelHits == 0)
+                        log.AppendLine("[布局] " + tag + " " + label + "：按钮全部在画布内，无重叠；文字不压按钮");
                 }
 
-                // 12 个画笔都要能选中（点名匹配，不依赖层级顺序）
+                problems += CheckTextWidth(canvas.gameObject, log, tag);
+
+                // 11 个画笔都要能选中（点名匹配，不依赖层级顺序）；「森林」地表已经删掉。
                 var expected = new Dictionary<string, MapEditor.Brush>
                 {
-                    { "草地", MapEditor.Brush.Grass }, { "森林", MapEditor.Brush.Forest },
+                    { "草地", MapEditor.Brush.Grass },
                     { "山", MapEditor.Brush.Mountain }, { "水", MapEditor.Brush.Water },
                     { "沼泽", MapEditor.Brush.Marsh }, { "道路", MapEditor.Brush.Road },
                     { "金矿", MapEditor.Brush.Gold }, { "树林", MapEditor.Brush.Wood },
@@ -797,6 +1085,54 @@ namespace IronCrown.EditorTools
                 {
                     problems++;
                     log.AppendLine(tag + " 只点到 " + brushesChecked + "/" + expected.Count + " 个画笔");
+                }
+
+                if (FindButton(canvas, "Bar", "B.森林") != null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 「森林」刷子还在，玩家已经要求删掉");
+                }
+
+                // 刷子尺寸：三个档位都要能点，点 5×5 之后真的把 5×5 地表刷出来。
+                int sizeChecked = 0;
+                int[] brushSizes = { 1, 3, 5 };
+                for (int i = 0; i < brushSizes.Length; i++)
+                {
+                    var sizeBtn = FindButton(canvas, "Bar", "B." + brushSizes[i] + "×" + brushSizes[i]);
+                    if (sizeBtn == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 缺刷子尺寸「" + brushSizes[i] + "×" + brushSizes[i] + "」");
+                        continue;
+                    }
+                    Click(sizeBtn);
+                    sizeChecked++;
+                    if (editor.BrushSize != brushSizes[i])
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 点「" + brushSizes[i] + "×" + brushSizes[i] + "」后 BrushSize=" + editor.BrushSize);
+                    }
+                }
+                if (sizeChecked != brushSizes.Length)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 刷子尺寸按钮不全：" + sizeChecked + "/" + brushSizes.Length);
+                }
+
+                editor.Current = MapEditor.Brush.Mountain;
+                editor.DebugPaint(30, 30);
+                int painted = 0;
+                for (int z = 28; z <= 32; z++)
+                    for (int x = 28; x <= 32; x++)
+                        if (world.Map.GetTerrain(x, z) == IronCrown.Sim.Terrain.Mountain) painted++;
+                if (painted != 25)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 5×5 刷子只刷出 " + painted + "/25 格山");
+                }
+                else
+                {
+                    log.AppendLine(tag + " 刷子尺寸：1/3/5 可点，5×5 在 (30,30) 实测刷出 25 格山");
                 }
 
                 // 「看全图」必须真的把整张地图装进视野（否则编辑器里只看得到家门口那一圈）
@@ -1563,6 +1899,7 @@ namespace IronCrown.EditorTools
             problems += Probe(log, "暂停", CheckPauseLabel(root, hud, log));
             problems += Probe(log, "训练面板", CheckTrainPanel(root, go, world, sel, log));
             problems += Probe(log, "字体", CheckFonts(go, log));
+            problems += Probe(log, "教程", CheckTutorialSteps(log));
 
             // AI 情报面板默认是关的，这里打开它 —— 开着的时候也要不压住别的东西
             hud.SetAiPanel(true);
@@ -1576,6 +1913,7 @@ namespace IronCrown.EditorTools
             ForceCanvasSize(root, 1920f, 1080f);
             problems += Probe(log, "布局-1920", CheckBlocks(root, log, "1920×1080 目标", true));
             problems += Probe(log, "文字-1920", CheckTextWidth(go, log, "1920×1080 目标"));
+            problems += Probe(log, "命令条-1920", CheckCommandButtons(root, log, "1920×1080"));
 
             ForceCanvasSize(root, 1350f, 1080f);
             problems += Probe(log, "布局-1350", CheckBlocks(root, log, "1350×1080 最窄（5:4）"));
@@ -1936,7 +2274,25 @@ namespace IronCrown.EditorTools
                 panel.SetOpen(true);
                 var closeX = FindButton(Find(root, TuningPanel.WindowName), "Header", "Close");
                 if (closeX == null) { problems++; log.AppendLine(tag + " 标题栏没有关闭按钮"); }
-                else Click(closeX);
+                else
+                {
+                    // 2026-12-15 玩家反馈"改过的下次打开像没保存"：参数面板直接点 × 关闭也必须落盘，
+                    // 不能只有「应用并重开」才写 PlayerPrefs。
+                    var plus0 = FindButton(root, TuningPanel.RowPrefix + Tunables.Labels[0], "Plus");
+                    if (plus0 != null) Click(plus0);
+                    float expectSaved = Tunables.Value[Tunables.IdStartGold];
+                    Click(closeX);
+                    float saved = PlayerPrefs.GetFloat(Tunables.Prefix + Tunables.IdStartGold, -9999f);
+                    if (Mathf.Abs(saved - expectSaved) > 0.5f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 点 × 关闭后参数没有保存：期望 " + expectSaved + "，PlayerPrefs=" + saved);
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 点 × 关闭后参数已保存（起始金 = " + saved.ToString("0.00") + "）");
+                    }
+                }
                 if (panel.IsOpen) { problems++; log.AppendLine(tag + " 标题栏 × 没关掉面板"); }
 
                 panel.SetOpen(true);
@@ -2290,6 +2646,92 @@ namespace IronCrown.EditorTools
 
             root.sizeDelta = new Vector2(w, h);
             Canvas.ForceUpdateCanvases();
+        }
+
+        /// <summary>
+        /// 教程步骤表单：至少 13 步、必须有「升级」和「快捷键一览」。
+        /// 这两步都是"只改数据、不改逻辑"的步骤，最容易在后续重构里被顺手删掉。
+        /// </summary>
+        private static int CheckTutorialSteps(StringBuilder log)
+        {
+            int n = Tutorial.StepCount;
+            bool hasKeys = false, hasUpgrade = false;
+            for (int i = 0; i < n; i++)
+            {
+                var t = Tutorial.TitleOf(i);
+                if (t.Contains("快捷键")) hasKeys = true;
+                if (t.Contains("升级")) hasUpgrade = true;
+                if (t.Contains("升一级")) hasUpgrade = true;
+            }
+
+            int problems = 0;
+            if (n < 13) { problems++; log.AppendLine("[教程] 只有 " + n + " 步（应 ≥13）"); }
+            if (!hasKeys) { problems++; log.AppendLine("[教程] 缺「快捷键一览」"); }
+            if (!hasUpgrade) { problems++; log.AppendLine("[教程] 缺「升级」步骤"); }
+
+            log.AppendLine("[教程] " + n + " 步，快捷键=" + hasKeys + "，升级=" + hasUpgrade);
+            return problems;
+        }
+
+        /// <summary>
+        /// 底部两行命令按钮的**两两重叠 / 出界**检查。
+        ///
+        /// `Blocks` 只列了顶栏、命令条底板、面板这些"块"，从来没量过 `Btn.*` / `Sm.*`
+        /// 这些真正的按钮 —— 所以玩家截图里"下面两行的按钮叠在一起"时，自检仍然是 PASS
+        /// （2026-12-12 反馈）。这里把两行里的按钮全量量一遍，三种画布宽度都跑。
+        /// </summary>
+        private static int CheckCommandButtons(RectTransform root, StringBuilder log, string tag)
+        {
+            var boxes = new List<KeyValuePair<string, Rect>>();
+            var buttons = root.GetComponentsInChildren<Button>(true);
+            var canvasRect = root.rect;
+
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                var b = buttons[i];
+                if (b == null) continue;
+                if (!b.name.StartsWith("Btn.") && !b.name.StartsWith("Sm.")) continue;
+
+                var rt = b.transform as RectTransform;
+                if (rt == null) continue;
+                var bb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, rt);
+                boxes.Add(new KeyValuePair<string, Rect>(b.name,
+                    new Rect(bb.min.x, bb.min.y, bb.size.x, bb.size.y)));
+            }
+
+            int problems = 0;
+            const float tol = 1.5f;
+
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                var r = boxes[i].Value;
+                // 画布 rect 是**以中心为原点**的（pivot 0.5），不能拿 0..width 比
+                if (r.xMin < canvasRect.xMin - tol || r.xMax > canvasRect.xMax + tol ||
+                    r.yMin < canvasRect.yMin - tol || r.yMax > canvasRect.yMax + tol)
+                {
+                    problems++;
+                    log.AppendLine("[命令条] " + tag + "「" + boxes[i].Key + "」出界（"
+                                   + r.xMin.ToString("0") + ".." + r.xMax.ToString("0") + "）");
+                }
+
+                for (int j = i + 1; j < boxes.Count; j++)
+                {
+                    if (!r.Overlaps(boxes[j].Value)) continue;
+                    problems++;
+                    log.AppendLine("[命令条] " + tag + "「" + boxes[i].Key + "」与「"
+                                   + boxes[j].Key + "」重叠");
+                }
+            }
+
+            if (boxes.Count < 10)
+            {
+                problems++;
+                log.AppendLine("[命令条] " + tag + " 只找到 " + boxes.Count + " 个按钮（应当 ≥10）");
+            }
+
+            log.AppendLine("[命令条] " + tag + "：" + boxes.Count + " 个按钮，"
+                           + (problems == 0 ? "无出界、无重叠" : problems + " 处问题"));
+            return problems;
         }
 
         private static int CheckBlocks(RectTransform root, StringBuilder log, string tag, bool checkAllButtons = false)

@@ -29,6 +29,14 @@ namespace IronCrown.Sim
         private readonly Terrain[] _terrain;
         private readonly bool[] _blocked;
         private readonly float[] _cost;
+        /// <summary>
+        /// 墙边惩罚（只给寻路用，不改 PutCost/IsPassable 的语义）：贴着建筑/山/水走的格子
+        /// 每多一个不可通行邻居就加 0.25 的代价，让 A* 和流场尽量离开墙角 1 格走。
+        /// 玩家 2026-12-14："军队经常被卡在拐角处，或者凹陷的地方" —— 全体贴墙角是主因。
+        /// 按地图版本缓存，建筑落地时才重算一次；不在每 tick 的移动里做。
+        /// </summary>
+        private float[] _wallPenalty;
+        private int _wallPenaltyVersion = -1;
 
         // 通行性每变一次就 +1。寻路缓存 / 连通域都靠它判断"要不要重算"，
         // 而不是靠调用方记得手动 Invalidate —— 少一个能忘掉的约定。
@@ -57,6 +65,8 @@ namespace IronCrown.Sim
 
         public void SetTerrain(int x, int y, Terrain t)
         {
+            // 森林已停用：编辑器和运行时写进来的 Forest 一律落成草地（见 MapData.Set 的注释）
+            if (t == Terrain.Forest) t = Terrain.Grass;
             int i = Index(x, y);
             if (_terrain[i] == t) return;
             _terrain[i] = t;
@@ -86,6 +96,44 @@ namespace IronCrown.Sim
         {
             if (x < 0 || y < 0 || x >= Size || y >= Size) return false;
             return GetCost(x, y) < Impassable;
+        }
+
+        /// <summary>
+        /// 寻路专用代价 = 地形代价 + 墙边惩罚。A*/流场用它，实际移动/建筑放置仍用 GetCost。
+        /// 不改变 IsPassable 的判定（所以不会把 1 格宽的缺口封死），只是让路更愿意离墙一格。
+        /// </summary>
+        public float GetPathCost(int x, int y)
+        {
+            int i = Index(x, y);
+            if (_blocked[i] || _cost[i] >= Impassable) return Impassable;
+            EnsureWallPenalty();
+            return _cost[i] + _wallPenalty[i];
+        }
+
+        private void EnsureWallPenalty()
+        {
+            if (_wallPenalty != null && _wallPenaltyVersion == _version) return;
+            if (_wallPenalty == null) _wallPenalty = new float[CellCount];
+            for (int y = 0; y < Size; y++)
+            {
+                for (int x = 0; x < Size; x++)
+                {
+                    int i = Index(x, y);
+                    if (_blocked[i] || _cost[i] >= Impassable) { _wallPenalty[i] = 0f; continue; }
+                    int walls = 0;
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            if (dx == 0 && dy == 0) continue;
+                            int nx = x + dx, ny = y + dy;
+                            if (!InBounds(nx, ny) || !IsPassable(nx, ny)) walls++;
+                        }
+                    }
+                    _wallPenalty[i] = walls * 0.25f;
+                }
+            }
+            _wallPenaltyVersion = _version;
         }
 
         public void WorldToCell(float wx, float wz, out int cx, out int cz)

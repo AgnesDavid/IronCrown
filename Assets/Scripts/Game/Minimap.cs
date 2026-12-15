@@ -40,27 +40,29 @@ namespace IronCrown.Game
 
         private readonly List<int> _cmdIds = new List<int>(64);
 
-        private static readonly Color FrameIdle = new Color(0.46f, 0.54f, 0.64f, 1f);
-        private static readonly Color FrameAlert = new Color(1f, 0.30f, 0.24f, 1f);
-        private static readonly Color PulseDark = new Color(1f, 0.25f, 0.18f, 1f);
-        private static readonly Color PulseLight = new Color(1f, 0.96f, 0.86f, 1f);
+        // 2026-12-12 羊皮纸：框 = 深褐描边，警报时红；地图本体调成"旧地图"的暖色，不再是黑底彩点
+        private static readonly Color FrameIdle = UiTheme.A(UiTheme.Edge, 0.95f);
+        private static readonly Color FrameAlert = UiTheme.Bad;
+        private static readonly Color PulseDark = UiTheme.Bad;
+        private static readonly Color PulseLight = UiTheme.PaperLight;
 
         /// <summary>警报脉冲的相位，让红框一闪一闪而不是死板地一直红。</summary>
         private float _alertPulse;
 
-        private static readonly Color Grass = new Color(0.30f, 0.42f, 0.24f);
-        private static readonly Color Mountain = new Color(0.32f, 0.31f, 0.30f);
-        private static readonly Color Water = new Color(0.16f, 0.30f, 0.45f);
-        private static readonly Color Forest = new Color(0.15f, 0.28f, 0.15f);
-        private static readonly Color Marsh = new Color(0.35f, 0.32f, 0.21f);
-        private static readonly Color Road = new Color(0.50f, 0.46f, 0.36f);
+        private static readonly Color Grass = new Color(0.42f, 0.50f, 0.32f);
+        private static readonly Color Mountain = new Color(0.45f, 0.42f, 0.36f);
+        private static readonly Color Water = new Color(0.30f, 0.42f, 0.52f);
+        private static readonly Color Forest = new Color(0.28f, 0.40f, 0.26f);
+        private static readonly Color Marsh = new Color(0.48f, 0.44f, 0.32f);
+        private static readonly Color Road = new Color(0.62f, 0.57f, 0.44f);
 
-        private static readonly Color UnitPlayer = new Color(0.55f, 0.82f, 1.00f);
-        private static readonly Color UnitAlly = new Color(0.45f, 0.98f, 0.90f);
-        private static readonly Color UnitEnemy = new Color(1.00f, 0.42f, 0.38f);
-        private static readonly Color BuildingPlayer = new Color(0.30f, 0.55f, 0.95f);
-        private static readonly Color BuildingAlly = new Color(0.26f, 0.80f, 0.74f);
-        private static readonly Color BuildingEnemy = new Color(0.90f, 0.32f, 0.28f);
+        // 队伍色往纸色方向提亮一档：小地图是"旧地图上的兵棋"，太饱和会跳出来
+        private static readonly Color UnitPlayer = Color.Lerp(UiTheme.TeamPlayer, Color.white, 0.35f);
+        private static readonly Color UnitAlly = Color.Lerp(UiTheme.TeamAlly, Color.white, 0.40f);
+        private static readonly Color UnitEnemy = Color.Lerp(UiTheme.TeamFoe, Color.white, 0.30f);
+        private static readonly Color BuildingPlayer = UiTheme.TeamPlayer;
+        private static readonly Color BuildingAlly = UiTheme.TeamAlly;
+        private static readonly Color BuildingEnemy = UiTheme.TeamFoe;
 
         /// <summary>小地图颜色：自己 / 队友（2v2、3v3）/ 敌人，三档要能一眼分开。</summary>
         private Color SideColor(Team t, bool building)
@@ -102,7 +104,7 @@ namespace IronCrown.Game
             innerRt.offsetMin = new Vector2(2f, 2f);
             innerRt.offsetMax = new Vector2(-2f, -2f);
             var innerImg = inner.GetComponent<Image>();
-            innerImg.color = new Color(0.03f, 0.04f, 0.06f, 1f);
+            innerImg.color = UiTheme.Darken(UiTheme.PaperDeep, 0.52f);   // 未探明的地方是"旧纸的暗褐"，不是黑洞
             innerImg.raycastTarget = false;
 
             var go = new GameObject("Minimap", typeof(RectTransform), typeof(RawImage));
@@ -147,7 +149,7 @@ namespace IronCrown.Game
                 rt.pivot = Vector2.zero;
 
                 var img = go.GetComponent<Image>();
-                img.color = new Color(1f, 1f, 1f, 0.75f);
+                img.color = UiTheme.A(UiTheme.PaperLight, 0.82f);
                 img.raycastTarget = false;
                 _border[i] = img;
             }

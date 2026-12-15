@@ -276,17 +276,19 @@ namespace IronCrown.Sim
         public const int MaxUnitLevel = 2;
         public const int MaxBuildingLevel = 3;
 
-        /// <summary>每级：攻击 +20%，护甲 +1。</summary>
+        /// <summary>每级：攻击 +20%，生命 +15%，护甲 +2（2026-12-12 调整）。</summary>
         public const float UnitAttackPerLevel = 0.2f;
+        public const float UnitHpPerLevel = 0.15f;
+        public const int UnitArmorPerLevel = 2;
 
         /// <summary>
         /// 兵种升级只花**黄金**（2026-12-03 从"金 + 食"改的）。
         ///
         /// 食物是军队和农民共同的瓶颈，而金是后期最容易堆起来的资源 ——
         /// 让升级吃金，等于给金找了一个出口，也不会和"造兵"抢同一口粮。
-        /// 价格按等级递增：Lv1→2 = 100 金，Lv2→3 = 200 金。
+        /// 价格按等级递增：Lv1→2 = 100 金，Lv2→3 = 250 金（2026-12-12 从 100/200 上调）。
         /// </summary>
-        public static int UnitUpgradeGold(int level) { return 100 + level * 100; }
+        public static int UnitUpgradeGold(int level) { return 100 + level * 150; }
 
         /// <summary>保留这个函数是为了兼容旧调用；现在返回 0，兵种升级不再吃食物。</summary>
         public static int UnitUpgradeFood(int level) { return 0; }

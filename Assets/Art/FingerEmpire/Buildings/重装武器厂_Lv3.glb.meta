@@ -1,0 +1,60 @@
+fileFormatVersion: 2
+guid: XXlN53yuUHxTIrGnn8zZI+SpfWohUdZv6z2Fvh6BpFQcN4YG7IuUf+o=
+ScriptedImporter:
+  internalIDToNameTable: []
+  externalObjects: {}
+  serializedVersion: 2
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+  script: {fileID: 11500000, guid: 715df9372183c47e389bb6e19fbc3b52, type: 3}
+  editorImportSettings:
+    generateSecondaryUVSet: 0
+  importSettings:
+    nodeNameMethod: 1
+    animationMethod: 2
+    generateMipMaps: 1
+    defaultMinFilterMode: 9729
+    defaultMagFilterMode: 9729
+    anisotropicFilterLevel: 1
+  instantiationSettings:
+    mask: -1
+    layer: 0
+    skinUpdateWhenOffscreen: 1
+    lightIntensityFactor: 1
+    sceneObjectCreation: 2
+  assetDependencies:
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\stone_dark.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\stone_dark.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\stone_light.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\stone_light.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\wood_dark.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\wood_dark.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\team_shingle.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\team_shingle.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\plaster.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\plaster.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\brick.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\brick.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\window.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\window.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\metal.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\metal.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\wood.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\wood.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\team_cloth.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\team_cloth.jpg
+  - type: 1
+    originalUri: Assets\Art\FingerEmpire\Buildings\textures\stone_mid.jpg
+    assetPath: Assets\Art\FingerEmpire\Buildings\textures\stone_mid.jpg
+  reportItems: []

@@ -1,0 +1,14 @@
+{
+    "unit":  "villager",
+    "source":  "units/athenians/female_citizen.xml",
+    "body":  "f_dress.dae",
+    "bodyTex":  "dress_female_01.png",
+    "props":  [
+                  {
+                      "name":  "head_female_dudette_b",
+                      "attach":  "head",
+                      "mesh":  "dudette_head_b.dae",
+                      "tex":  "kart_fem_a_cin.dds"
+                  }
+              ]
+}

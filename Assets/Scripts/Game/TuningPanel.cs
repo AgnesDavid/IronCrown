@@ -56,24 +56,24 @@ namespace IronCrown.Game
         private const float FooterH = 56f;
 
         // ---- 配色 ----
-        // 羊皮纸配色（2026-12-10 玩家要求："参数界面更接近羊皮纸"）。
-        // 底色浅、字深棕、强调色用锈金；输入框比底色更亮一档，看起来像"纸上留白"。
-        private static readonly Color WindowBg = new Color(0.885f, 0.835f, 0.695f, 1f);
-        private static readonly Color DimBg = new Color(0.05f, 0.04f, 0.03f, 0.55f);
-        private static readonly Color Ink = new Color(0.22f, 0.15f, 0.08f, 1f);
-        private static readonly Color Muted = new Color(0.42f, 0.33f, 0.20f, 1f);
-        private static readonly Color SectionInk = new Color(0.45f, 0.28f, 0.10f, 1f);
-        private static readonly Color ValueInk = new Color(0.16f, 0.11f, 0.05f, 1f);
+        // 2026-12-12 收敛到 UiTheme：这里不再自己写数值，只留"这一块用什么角色"。
+        // 参数面板是第一个改成羊皮纸的界面，现在它和 HUD / 设置 / 地图编辑器 / 回放共用同一套纸与墨。
+        private static readonly Color WindowBg = UiTheme.Paper;
+        private static readonly Color DimBg = UiTheme.Scrim;
+        private static readonly Color Ink = UiTheme.Ink;
+        private static readonly Color Muted = UiTheme.InkSoft;
+        private static readonly Color SectionInk = UiTheme.Accent;
+        private static readonly Color ValueInk = UiTheme.Ink;
         private static readonly Color ValueDirty = new Color(0.72f, 0.36f, 0.04f, 1f);   // 改过的值用焦糖色标出来
-        private static readonly Color Band = new Color(0.10f, 0.07f, 0.03f, 0.06f);
-        private static readonly Color Rule = new Color(0.10f, 0.07f, 0.03f, 0.14f);
-        private static readonly Color Accent = new Color(0.52f, 0.33f, 0.11f, 1f);
-        private static readonly Color StepBg = new Color(0.815f, 0.755f, 0.610f, 1f);
-        private static readonly Color ValueBg = new Color(0.955f, 0.915f, 0.805f, 1f);
+        private static readonly Color Band = UiTheme.A(UiTheme.Ink, 0.06f);
+        private static readonly Color Rule = UiTheme.A(UiTheme.Ink, 0.14f);
+        private static readonly Color Accent = UiTheme.Accent;
+        private static readonly Color StepBg = UiTheme.PaperDeep;
+        private static readonly Color ValueBg = UiTheme.PaperLight;
         private static readonly Color ValueFocusBg = new Color(0.995f, 0.965f, 0.870f, 1f);
-        private static readonly Color ResetBg = new Color(0.800f, 0.730f, 0.575f, 1f);
-        private static readonly Color ApplyBg = new Color(0.360f, 0.500f, 0.330f, 1f);
-        private static readonly Color CloseBg = new Color(0.760f, 0.690f, 0.540f, 1f);
+        private static readonly Color ResetBg = UiTheme.PaperShade;
+        private static readonly Color ApplyBg = UiTheme.Tinted(UiTheme.Ok, 0.75f);
+        private static readonly Color CloseBg = UiTheme.PaperDeep;
 
         /// <summary>
         /// 31 个参数分 7 组：左栏「双方开局 + 开局农民 + AI 策略」，右栏「采集产出 + 单位体质 + 战斗数值」。
@@ -255,7 +255,7 @@ namespace IronCrown.Game
 
             // ---- 说明 ----
             var sub = MakeText(win.transform, "Subtitle",
-                "改动只对下一局生效 —— 场上的兵不会中途变强 · F4 开关", 13, FontStyles.Normal, Muted,
+                "改动会自动保存，只对下一局生效 —— 场上的兵不会中途变强 · F4 开关", 13, FontStyles.Normal, Muted,
                 TextAnchor.MiddleLeft, font);
             Size(sub.gameObject, -1f, 18f);
 
@@ -600,7 +600,12 @@ namespace IronCrown.Game
             WireButton(Find(_root.transform, WindowName, "Footer", "Reset"), () =>
             {
                 Tunables.ResetToDefaults();
+                // 2026-12-13：倍速不是 Tunables 的 36 项之一（它是 GameSettings.Speed），
+                // 上一版点"恢复默认"不会把它拉回 ×1。这里一起重置并通知运行时。
+                GameSettings.Speed = 1f;
+                if (OnSpeedChanged != null) OnSpeedChanged(1f);
                 RefreshAll();
+                RefreshSpeed();
             });
 
             WireButton(Find(_root.transform, WindowName, "Footer", "Apply"), () =>
@@ -711,6 +716,7 @@ namespace IronCrown.Game
 
             Tunables.Value[id] = Mathf.Clamp(v, Tunables.Min[id], Tunables.Max[id]);
             Tunables.Apply();
+            Tunables.Save();      // 玩家很可能直接点 × 关掉；不能只在"应用并重开"时才落盘
             RefreshOne(id);
         }
 
@@ -743,6 +749,7 @@ namespace IronCrown.Game
             }
 
             if (_root.activeSelf != open) _root.SetActive(open);
+            if (!open) Tunables.Save();   // 关闭即保存；步进/输入两条路径也各自保存
         }
 
         public void Toggle() { SetOpen(!_open); }
@@ -751,6 +758,7 @@ namespace IronCrown.Game
         {
             Tunables.Add(id, direction);
             Tunables.Apply();
+            Tunables.Save();
             RefreshOne(id);
         }
 

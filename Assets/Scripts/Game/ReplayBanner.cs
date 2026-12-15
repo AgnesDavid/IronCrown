@@ -39,7 +39,7 @@ namespace IronCrown.Game
             var img = pill.GetComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.06f, 0.08f, 0.11f, 0.92f);
+            img.color = UiTheme.PaperA(0.95f);
             img.raycastTarget = false;   // 别挡住底下的点击
 
             var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -54,7 +54,7 @@ namespace IronCrown.Game
             _text.font = UiFont.Asset;
             _text.fontSize = 20;
             _text.alignment = TextAlignmentOptions.Center;
-            _text.color = new Color(0.92f, 0.90f, 0.80f);
+            _text.color = UiTheme.Ink;
             _text.raycastTarget = false;
             _text.enableWordWrapping = false;
             _text.overflowMode = TextOverflowModes.Overflow;

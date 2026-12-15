@@ -31,20 +31,32 @@ namespace IronCrown.Game
             Gold, Wood, Stone, Erase, BaseA, BaseB,
         }
 
-        /// <summary>第一行：地表。下标和 Brush 的 0..5 一一对应。</summary>
+        /// <summary>
+        /// 第一行：地表。**森林地形已停用**（2026-12-14 玩家要求删掉），
+        /// 所以这里不再生成「森林」刷子；枚举值保留给旧地图/录像里的字节。
+        /// </summary>
+        private static readonly Brush[] TerrainBrushes =
+        {
+            Brush.Grass, Brush.Mountain, Brush.Water, Brush.Marsh, Brush.Road,
+        };
         private static readonly string[] TerrainBrushNames =
         {
-            "草地", "森林", "山", "水", "沼泽", "道路",
+            "草地", "山", "水", "沼泽", "道路",
         };
 
-        /// <summary>第二行：内容。下标和 Brush 的 6..11 一一对应。</summary>
+        /// <summary>第二行：内容。</summary>
+        private static readonly Brush[] ContentBrushes =
+        {
+            Brush.Gold, Brush.Wood, Brush.Stone, Brush.Erase, Brush.BaseA, Brush.BaseB,
+        };
         private static readonly string[] ContentBrushNames =
         {
             "金矿", "树林", "石矿", "删资源", "我方主城", "敌方主城",
         };
 
-        private const int TerrainBrushFirst = 0;
-        private const int ContentBrushFirst = 6;
+        /// <summary>可选刷子边长。只影响地表和资源绘制/擦除，主城笔刷永远只挪一座城。</summary>
+        private static readonly int[] BrushSizes = { 1, 3, 5 };
+        public int BrushSize = 1;
 
         private World _world;
         private Camera _cam;
@@ -53,6 +65,9 @@ namespace IronCrown.Game
         private GameObject _canvasGo;
         private readonly List<TextMeshProUGUI> _brushTexts = new List<TextMeshProUGUI>(12);
         private readonly List<Image> _brushImages = new List<Image>(12);
+        private readonly List<Brush> _brushOrder = new List<Brush>(12);
+        private readonly List<TextMeshProUGUI> _brushSizeTexts = new List<TextMeshProUGUI>(3);
+        private readonly List<Image> _brushSizeImages = new List<Image>(3);
         private TextMeshProUGUI _toast;
         private TextMeshProUGUI _slotText;
         private TextMeshProUGUI _sizeText;
@@ -89,7 +104,7 @@ namespace IronCrown.Game
         private float _rebuildTimer;
 
         public bool IsOpen { get; private set; }
-        public Brush Current = Brush.Forest;
+        public Brush Current = Brush.Grass;
 
         // 行为由 BattleBootstrap 注入（见文件头的说明）
         public Action<MapData> OnPlay;
@@ -171,6 +186,22 @@ namespace IronCrown.Game
 
         private void Apply(int cx, int cy)
         {
+            // 主城笔刷只是挪一座城，不能一次挪 5 座；其余笔刷按边长铺开。
+            if (Current == Brush.BaseA || Current == Brush.BaseB)
+            {
+                ApplyOne(cx, cy);
+                return;
+            }
+
+            int half = Mathf.Clamp(BrushSize, 1, 5) / 2;
+            for (int dz = -half; dz <= half; dz++)
+                for (int dx = -half; dx <= half; dx++)
+                    ApplyOne(cx + dx, cy + dz);
+        }
+
+        private void ApplyOne(int cx, int cy)
+        {
+            if (!_world.Map.InBounds(cx, cy)) return;
             switch (Current)
             {
                 case Brush.Gold:
@@ -196,6 +227,12 @@ namespace IronCrown.Game
                     _dirty = true;
                     break;
             }
+        }
+
+        /// <summary>自检用：把刷子当作在某个格子上点了一下。</summary>
+        public void DebugPaint(int cx, int cy)
+        {
+            Apply(cx, cy);
         }
 
         /// <summary>
@@ -241,7 +278,7 @@ namespace IronCrown.Game
                 return true;
             }
 
-            SetToast("这里放不下主城（太靠边或地形不行）");
+            SetToast("这里放不下主城（太靠边、被建筑占用或地形不行）");
             return false;
         }
 
@@ -281,36 +318,54 @@ namespace IronCrown.Game
             barRt.anchorMin = new Vector2(0f, 1f);
             barRt.anchorMax = new Vector2(1f, 1f);
             barRt.pivot = new Vector2(0.5f, 1f);
-            barRt.offsetMin = new Vector2(0f, -172f);
+            barRt.offsetMin = new Vector2(0f, -216f);
             barRt.offsetMax = Vector2.zero;
             var barImg = bar.GetComponent<Image>();
-            barImg.color = new Color(0.30f, 0.27f, 0.22f, 0.94f);
+            barImg.color = UiTheme.PaperA(0.95f);   // 2026-12-12：编辑器顶栏改成羊皮纸，彻底去深色
             barImg.raycastTarget = true;
 
-            MakeLabel(bar.transform, "地图编辑器 · 左键拖动绘制 · 改完点「试玩」正式开局", 18,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -8f), new Vector2(760f, 26f),
-                new Color(0.95f, 0.88f, 0.60f));
+            MakeLabel(bar.transform, "地图编辑器 · 左键拖动绘制 · 改完点「试玩」", 18,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -8f), new Vector2(700f, 26f),
+                UiTheme.Ink).fontStyle = FontStyles.Bold;
 
             // 两行调色板：地表 / 内容。一行塞 12 个在 4:3 屏上会顶到右边按钮
-            BuildBrushRow(bar.transform, TerrainBrushNames, TerrainBrushFirst, -38f);
-            BuildBrushRow(bar.transform, ContentBrushNames, ContentBrushFirst, -86f);
+            BuildBrushRow(bar.transform, TerrainBrushNames, TerrainBrushes, -38f);
+            BuildBrushRow(bar.transform, ContentBrushNames, ContentBrushes, -86f);
 
-            // 主城"第几座"：2v2/3v3 时同一边有好几座城，两个主城笔刷都跟着这个档位走
+            // 刷子尺寸：1×1 / 3×3 / 5×5 都只影响地表和资源；主城笔刷仍然只挪一座。
+            MakeLabel(bar.transform, "尺寸", 13,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(448f, -38f), new Vector2(48f, 42f),
+                UiTheme.InkSoft);
+            for (int i = 0; i < BrushSizes.Length; i++)
+            {
+                int size = BrushSizes[i];
+                var t = MakeButton(bar.transform, size + "×" + size, new Vector2(500f + i * 84f, -38f),
+                    new Vector2(80f, 42f), () =>
+                    {
+                        BrushSize = size;
+                        HighlightBrush();
+                    }, 16);
+                _brushSizeTexts.Add(t);
+                _brushSizeImages.Add(t.transform.parent.GetComponent<Image>());
+            }
+
+            // 主城"第几座"：第二行右侧，和内容刷子同排但留足间距；
+            // 2v2/3v3 时同一边有好几座城，两个主城笔刷都跟着这个档位走。
             MakeLabel(bar.transform, "主城位", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(632f, -38f), new Vector2(52f, 42f),
-                new Color(0.62f, 0.68f, 0.76f));
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(532f, -86f), new Vector2(48f, 42f),
+                UiTheme.InkSoft);
 
-            MakeBaseButton(bar.transform, "<", 690f, () => StepBase(-1));
+            MakeBaseButton(bar.transform, "<", 580f, () => StepBase(-1));
             _baseText = MakeLabel(bar.transform, "1/1", 15,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(724f, -38f), new Vector2(64f, 42f),
-                new Color(0.88f, 0.91f, 0.96f));
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(616f, -86f), new Vector2(64f, 42f),
+                UiTheme.Ink);
             _baseText.alignment = TextAlignmentOptions.Center;
-            MakeBaseButton(bar.transform, ">", 792f, () => StepBase(+1));
+            MakeBaseButton(bar.transform, ">", 684f, () => StepBase(+1));
 
             MakeLabel(bar.transform,
-                "槽位 < > 换图（共 6 张）　主城位 < > 选第几座城（2v2/3v3 时用）", 12,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(505f, -138f), new Vector2(560f, 22f),
-                new Color(0.62f, 0.68f, 0.76f));
+                "刷子 1/3/5 作用于地表和资源　·　槽位 < > 换图　主城位 < > 选第几座", 12,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -184f), new Vector2(680f, 22f),
+                UiTheme.InkSoft);
 
             // 右侧按钮**贴右边缘锚定**：写死 x 坐标在窄屏上会被挤出画布（用户实测看不见「退出」）
             MakeRightButton(bar.transform, "看全图", -480f, 100f, () =>
@@ -338,22 +393,25 @@ namespace IronCrown.Game
             });
 
             // 槽位选择：< 槽位 1 > 。用 ASCII 的 < > 而不是 ◀ ▶ —— 楷体没有这两个字形，会显示成方框
-            MakeSlotButton(bar.transform, "<", 640f, () => StepSlot(-1));
+            MakeLabel(bar.transform, "槽位", 13,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -134f), new Vector2(40f, 42f),
+                UiTheme.InkSoft);
+            MakeSlotButton(bar.transform, "<", 64f, () => StepSlot(-1));
             _slotText = MakeLabel(bar.transform, "槽位 1", 14,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(676f, -92f), new Vector2(170f, 22f),
-                new Color(0.88f, 0.91f, 0.96f));
-            MakeSlotButton(bar.transform, ">", 848f, () => StepSlot(+1));
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f, -140f), new Vector2(140f, 22f),
+                UiTheme.Ink);
+            MakeSlotButton(bar.transform, ">", 244f, () => StepSlot(+1));
 
             // 地图尺寸 + 自定义名字
             _sizeText = MakeLabel(bar.transform, "地图 96×96", 14,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -136f), new Vector2(140f, 22f),
-                new Color(0.80f, 0.86f, 0.95f));
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -136f), new Vector2(130f, 22f),
+                UiTheme.Ink);
 
             MakeLabel(bar.transform, "名称", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(168f, -136f), new Vector2(40f, 22f),
-                new Color(0.62f, 0.68f, 0.76f));
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(430f, -136f), new Vector2(36f, 22f),
+                UiTheme.InkSoft);
 
-            _nameField = UiInput.Create(bar.transform, _font, new Vector2(212f, -134f), new Vector2(280f, 26f),
+            _nameField = UiInput.Create(bar.transform, _font, new Vector2(470f, -138f), new Vector2(250f, 26f),
                 "给这张图起个名字", "", 16, null);
             _nameField.onEndEdit.AddListener(v =>
             {
@@ -363,8 +421,8 @@ namespace IronCrown.Game
             });
 
             _toast = MakeLabel(bar.transform, "", 15,
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-20f, -96f), new Vector2(620f, 24f),
-                new Color(0.70f, 0.90f, 0.70f));
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-20f, -184f), new Vector2(620f, 24f),
+                UiTheme.Ok);
             ((RectTransform)_toast.transform).pivot = new Vector2(1f, 1f);
             _toast.alignment = TextAlignmentOptions.Right;
             _toast.raycastTarget = false;
@@ -374,24 +432,24 @@ namespace IronCrown.Game
 
         private void MakeSlotButton(Transform bar, string label, float x, Action onClick)
         {
-            var t = MakeButton(bar, label, new Vector2(x, -86f), new Vector2(34f, 42f), onClick);
+            var t = MakeButton(bar, label, new Vector2(x, -134f), new Vector2(32f, 42f), onClick);
             var rt = (RectTransform)t.transform.parent;
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(x, -86f);
+            rt.anchoredPosition = new Vector2(x, -134f);
         }
 
         /// <summary>主城位档位的 &lt; &gt; 按钮（在调色板第一行的右端）。</summary>
         private void MakeBaseButton(Transform bar, string label, float x, Action onClick)
         {
-            var t = MakeButton(bar, label, new Vector2(x, -38f), new Vector2(34f, 42f), onClick);
+            var t = MakeButton(bar, label, new Vector2(x, -86f), new Vector2(34f, 42f), onClick);
             t.transform.parent.gameObject.name = "B.位" + label;   // 别和"槽位"的 < > 重名
             var rt = (RectTransform)t.transform.parent;
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(x, -38f);
+            rt.anchoredPosition = new Vector2(x, -86f);
         }
 
         private void StepBase(int delta)
@@ -418,9 +476,7 @@ namespace IronCrown.Game
             if (_slotText != null)
             {
                 _slotText.text = "槽位 " + Slot + (CustomMaps.Exists(Slot) ? " · 有存档" : " · 空");
-                _slotText.color = CustomMaps.Exists(Slot)
-                    ? new Color(0.75f, 0.90f, 0.70f)
-                    : new Color(0.62f, 0.66f, 0.72f);
+                _slotText.color = CustomMaps.Exists(Slot) ? UiTheme.Ok : UiTheme.InkFaint;
             }
 
             // 同步名字输入框（会触发 onValueChanged，所以用 _syncingName 挡住回写）
@@ -440,27 +496,25 @@ namespace IronCrown.Game
                 int per = PerSide;
                 BaseIndex = Mathf.Clamp(BaseIndex, 1, per);
                 _baseText.text = BaseIndex + "/" + per;
-                _baseText.color = per > 1
-                    ? new Color(0.75f, 0.90f, 0.70f)
-                    : new Color(0.62f, 0.66f, 0.72f);
+                _baseText.color = per > 1 ? UiTheme.Ok : UiTheme.InkFaint;
             }
         }
 
-        private void BuildBrushRow(Transform bar, string[] names, int firstBrush, float y)
+        private void BuildBrushRow(Transform bar, string[] names, Brush[] brushes, float y)
         {
             float x = 24f;
             for (int i = 0; i < names.Length; i++)
             {
-                int brushIndex = firstBrush + i;
-                var b = (Brush)brushIndex;
-                var t = MakeButton(bar, names[i], new Vector2(x, y), new Vector2(96f, 42f), () =>
+                var b = brushes[i];
+                var t = MakeButton(bar, names[i], new Vector2(x, y), new Vector2(80f, 42f), () =>
                 {
                     Current = b;
                     HighlightBrush();
-                });
+                }, 16);
                 _brushTexts.Add(t);
                 _brushImages.Add(t.transform.parent.GetComponent<Image>());
-                x += 100f;
+                _brushOrder.Add(b);
+                x += 84f;
             }
         }
 
@@ -558,19 +612,35 @@ namespace IronCrown.Game
         {
             for (int i = 0; i < _brushTexts.Count; i++)
             {
-                // _brushTexts 是"先地形行 0..5，再内容行 6..11"，和 Brush 的编号正好同序
-                bool on = (int)Current == i;
+                // 不能再拿 i 直接当 Brush 枚举：森林删掉后枚举编号和按钮顺序不再一一对应。
+                bool on = i < _brushOrder.Count && _brushOrder[i] == Current;
                 if (_brushTexts[i] != null)
                 {
-                    _brushTexts[i].color = on
-                        ? new Color(1f, 0.90f, 0.50f)
-                        : new Color(0.88f, 0.91f, 0.96f);
+                    _brushTexts[i].color = on ? UiTheme.Ink : UiTheme.InkSoft;
+                    _brushTexts[i].fontStyle = on ? FontStyles.Bold : FontStyles.Normal;
                 }
                 if (i < _brushImages.Count && _brushImages[i] != null)
                 {
+                    // 选中 = 染过强调色的纸（不是深色块），未选 = 普通深一档的纸
                     _brushImages[i].color = on
-                        ? new Color(0.30f, 0.34f, 0.16f, 0.98f)
-                        : new Color(0.36f, 0.33f, 0.28f, 0.95f);
+                        ? UiTheme.Tinted(UiTheme.Accent, 0.42f)
+                        : UiTheme.PaperDeep;
+                }
+            }
+
+            for (int i = 0; i < _brushSizeTexts.Count; i++)
+            {
+                bool on = i < BrushSizes.Length && BrushSizes[i] == BrushSize;
+                if (_brushSizeTexts[i] != null)
+                {
+                    _brushSizeTexts[i].color = on ? UiTheme.Ink : UiTheme.InkSoft;
+                    _brushSizeTexts[i].fontStyle = on ? FontStyles.Bold : FontStyles.Normal;
+                }
+                if (i < _brushSizeImages.Count && _brushSizeImages[i] != null)
+                {
+                    _brushSizeImages[i].color = on
+                        ? UiTheme.Tinted(UiTheme.Accent, 0.42f)
+                        : UiTheme.PaperDeep;
                 }
             }
         }
@@ -599,7 +669,8 @@ namespace IronCrown.Game
             return t;
         }
 
-        private TextMeshProUGUI MakeButton(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick)
+        private TextMeshProUGUI MakeButton(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick,
+                                          int fontSize = 17)
         {
             var go = new GameObject("B." + label, typeof(RectTransform), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
@@ -612,11 +683,12 @@ namespace IronCrown.Game
             rt.sizeDelta = size;
 
             var img = go.GetComponent<Image>();
-            img.color = new Color(0.36f, 0.33f, 0.28f, 0.95f);
+            img.color = UiTheme.PaperDeep;
             img.raycastTarget = true;
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
+            UiTheme.StyleButton(btn);
             btn.onClick.AddListener(() => onClick());
 
             var textGo = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -629,10 +701,10 @@ namespace IronCrown.Game
 
             var t = textGo.GetComponent<TextMeshProUGUI>();
             t.font = UiFont.Asset;
-            t.fontSize = 17;
+            t.fontSize = fontSize;
             t.text = label;
             t.alignment = TextAlignmentOptions.Center;
-            t.color = new Color(0.88f, 0.91f, 0.96f);
+            t.color = UiTheme.Ink;
             t.raycastTarget = false;
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
             return t;

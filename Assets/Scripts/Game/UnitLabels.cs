@@ -60,6 +60,12 @@ namespace IronCrown.Game
             public TextMeshProUGUI Name;
             public Image BarFill;
             public TextMeshProUGUI Hp;
+            /// <summary>上一次写进 TMP 的内容。TMP 每次 set_text 都会重建网格，</summary>
+            /// <summary>每帧无脑赋值 = 每个标签每帧重建一次（2026-12-13 帧率掉到 40 的嫌疑人之一）。</summary>
+            public string LastName;
+            public string LastHp;
+            public Color LastColor;
+            public bool HasColor;
         }
 
         /// <summary>默认全开；按 L 循环 全部 → 仅受伤/选中 → 关闭。</summary>
@@ -96,9 +102,18 @@ namespace IronCrown.Game
             Mode = mode;
         }
 
+        /// <summary>
+        /// 标签是屏幕空间 Canvas 上的 TMP 文本：**每帧改任何一个元素的坐标或文字，
+        /// 整个 Canvas 都要重建一次网格**。几十个单位 + 建筑时这是纯 CPU 开销，
+        /// 而且和"绘制批次 3"完全无关（2026-12-14 帧率掉到 15 的嫌疑人）。
+        /// 现在统一降到 ~20 Hz（每 3 帧刷一次），肉眼几乎看不出，CPU 直接省 2/3。
+        /// </summary>
+        private int _labelFrameSkip;
+
         private void LateUpdate()
         {
             if (_world == null || _cam == null || _root == null) return;
+            if (++_labelFrameSkip % 3 != 0) return;
 
             int used = 0;
             _placed.Clear();
@@ -259,8 +274,17 @@ namespace IronCrown.Game
         {
             var color = Friendly(team) ? NamePlayer : NameEnemy;
             color.a *= alpha;
-            label.Name.text = name;
-            label.Name.color = color;
+            if (label.LastName != name)
+            {
+                label.Name.text = name;
+                label.LastName = name;
+            }
+            if (!label.HasColor || label.LastColor != color)
+            {
+                label.Name.color = color;
+                label.LastColor = color;
+                label.HasColor = true;
+            }
 
             float ratio = maxHp > 0.01f ? Mathf.Clamp01(hp / maxHp) : 0f;
             label.BarFill.fillAmount = ratio;
@@ -268,7 +292,13 @@ namespace IronCrown.Game
                 ? new Color(0.35f, 0.82f, 0.40f, 0.95f)
                 : (ratio > 0.28f ? new Color(0.92f, 0.72f, 0.28f, 0.95f) : new Color(0.90f, 0.32f, 0.28f, 0.95f));
 
-            label.Hp.text = Mathf.CeilToInt(hp) + " / " + Mathf.CeilToInt(maxHp);
+            // 血量文字只有受伤/治疗时才变，别每帧都重建
+            string hpText = Mathf.CeilToInt(hp) + " / " + Mathf.CeilToInt(maxHp);
+            if (label.LastHp != hpText)
+            {
+                label.Hp.text = hpText;
+                label.LastHp = hpText;
+            }
         }
 
         private Label Rent(int index)

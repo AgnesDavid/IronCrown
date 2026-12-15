@@ -17,10 +17,12 @@
 #   $env:GITHUB_TOKEN = "github_pat_..."
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Push.ps1 -Message "what changed"
 #   ... -DryRun     # list what would change, touch nothing
+#   ... -Prune      # also delete files that exist remotely but no longer exist locally
 param(
     [string]$Token = $env:GITHUB_TOKEN,
     [string]$Message = "IronCrown update",
     [switch]$DryRun,
+    [switch]$Prune,
     [string]$Repo = "AgnesDavid/IronCrown",
     [string]$Root = ""
 )
@@ -106,11 +108,12 @@ foreach ($rel in ($local.Keys | Sort-Object)) {
     Write-Output ("      + " + $rel + "  (" + $bytes.Length + " B)")
 }
 
-# Files that exist remotely but not locally: only prune the ones we know are junk.
+# Files that exist remotely but not locally. backups/ is junk and is always pruned;
+# anything else is a real deletion from the working tree, so it is only removed with -Prune.
 $removed = 0
 foreach ($rel in $remote.Keys) {
     if ($local.ContainsKey($rel)) { continue }
-    if ($rel -notmatch '^backups/') { Write-Output ("      ? remote-only (kept): " + $rel); continue }
+    if ($rel -notmatch '^backups/' -and -not $Prune) { Write-Output ("      ? remote-only (kept): " + $rel); continue }
     [void]$entries.Add(@{ path = $rel; mode = "100644"; type = "blob"; sha = $null })
     $removed++
     Write-Output ("      - " + $rel)

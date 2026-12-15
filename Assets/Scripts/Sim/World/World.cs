@@ -15,6 +15,12 @@ namespace IronCrown.Sim
         public int PopCap;
         /// <summary>每种单位的升级等级：0=基础，1、2 = 升过一次/两次。</summary>
         public readonly int[] UnitLevel = new int[5];
+
+        /// <summary>
+        /// 每种建筑已经解锁到的等级（1~3）。建筑升级是**按类型**的永久进度：
+        /// 升过同类建筑后，再建同类建筑直接从该等级开始，和兵种升级一样。
+        /// </summary>
+        public readonly int[] BuildingLevel = new int[7] { 1, 1, 1, 1, 1, 1, 1 };
     }
 
     /// <summary>
@@ -32,6 +38,12 @@ namespace IronCrown.Sim
         public readonly List<Unit> Units = new List<Unit>(256);
         public readonly List<Building> Buildings = new List<Building>(64);
         public readonly List<ResNode> Nodes = new List<ResNode>(64);
+        /// <summary>
+        /// 刚死的单位/建筑，给表现层播"倒下/倒塌"过渡用（渲染只读，逻辑层不看）。
+        /// 只是视觉残留，不参与寻路/战斗/胜负；1.2 秒后清掉。
+        /// </summary>
+        public readonly List<Entity> Remains = new List<Entity>(32);
+        public const float DeathLinger = 1.2f;
 
         /// <summary>
         /// 玩家槽位状态。固定 6 个（3v3 上限），前 <see cref="PlayerCount"/> 个才是本局参战的。
@@ -272,16 +284,17 @@ namespace IronCrown.Sim
             return (float)Math.Sqrt(dx * dx + dz * dz);
         }
 
-        private void Emit(GameEventType type, float x, float z, Team team)
+        private void Emit(GameEventType type, float x, float z, Team team, int kind = -1, int level = 1)
         {
             if (Events.Count >= 512) return;
-            Events.Add(new GameEvent { Type = type, X = x, Z = z, Team = team });
+            Events.Add(new GameEvent { Type = type, X = x, Z = z, Team = team, Kind = kind, Level = level });
         }
 
         /// <summary>
         /// 射箭事件：只带"从哪到哪"，伤害已经结算完，表现层拿它画一根飞出去的杆子。
         /// </summary>
-        private void EmitArrow(float fromX, float fromZ, Entity target, Team team)
+        private void EmitArrow(float fromX, float fromZ, Entity target, Team team,
+                               int sourceKind = -1, int sourceLevel = 0)
         {
             if (Events.Count >= 512) return;
             Events.Add(new GameEvent
@@ -292,6 +305,9 @@ namespace IronCrown.Sim
                 FromX = fromX,
                 FromZ = fromZ,
                 Team = team,
+                // 表现层用 Kind 区分射手（-1）和箭塔（BuildingType.Tower），Level 给塔高。
+                Kind = sourceKind,
+                Level = sourceLevel,
             });
         }
 
@@ -322,8 +338,12 @@ namespace IronCrown.Sim
         private const float DirectSightRange = 40f;
         /// <summary>离航点多近算"到了这个拐点"。</summary>
         private const float WaypointReach = 0.7f;
-        /// <summary>撞墙卡多久就认定这条航点不可用、强制重算。</summary>
-        private const float StuckRepathDelay = 1.2f;
+        /// <summary>
+        /// 撞墙卡多久就认定这条航点不可用、强制重算。
+        /// 2026-12-15：从 1.2s 降到 0.35s —— 玩家反馈拐角/山凹槽会僵住一段时间；
+        /// 每次检测只在**确实撞墙**的单位上多跑几条寻路，正常行军不受影响。
+        /// </summary>
+        private const float StuckRepathDelay = 0.35f;
 
         // 战争迷雾：玩家侧可见/已探索（AI 目前是全知的，见 README）
         public readonly bool[] VisibleCells;
@@ -549,6 +569,19 @@ namespace IronCrown.Sim
             int half = castle.Def.Size / 2;
             if (cx - half < 2 || cy - half < 2 || cx + half >= Map.Size - 2 || cy + half >= Map.Size - 2)
                 return false;
+
+            // 主城不能挪到另一座建筑/资源占用上：地图编辑器里拖主城笔刷时最容易撞上。
+            // 旧主城自己的格子允许重合（小步平移）；其它任何 blocked 格都算重叠。
+            for (int y = cy - half; y <= cy + half; y++)
+            {
+                for (int x = cx - half; x <= cx + half; x++)
+                {
+                    if (!Map.InBounds(x, y)) return false;
+                    bool oldCastleCell = x >= castle.CellX - half && x <= castle.CellX + half
+                                         && y >= castle.CellZ - half && y <= castle.CellZ + half;
+                    if (Map.IsBlocked(x, y) && !oldCastleCell) return false;
+                }
+            }
 
             for (int y = castle.CellZ - half; y <= castle.CellZ + half; y++)
                 for (int x = castle.CellX - half; x <= castle.CellX + half; x++)
@@ -962,6 +995,11 @@ namespace IronCrown.Sim
             }
 
             var def = Defs.Unit(type);
+            // 升级过的兵种：新兵一出生就带着当前等级的加成（生命 +15%/级）。
+            // 攻击/护甲不用写在这里 —— 那两项是在 Damage() 里按"攻方/守方等级"实时算的。
+            int unitLvl = Players[(int)team].UnitLevel[(int)type];
+            float maxHp = def.Hp * (1f + Defs.UnitHpPerLevel * unitLvl);
+
             var u = new Unit
             {
                 Type = type,
@@ -972,8 +1010,8 @@ namespace IronCrown.Sim
                 PrevX = x,
                 PrevZ = z,
                 Radius = def.Radius,
-                Hp = def.Hp,
-                MaxHp = def.Hp,
+                Hp = maxHp,
+                MaxHp = maxHp,
                 State = UnitState.Idle,
             };
             u.Id = _nextId++;
@@ -1025,11 +1063,14 @@ namespace IronCrown.Sim
                 Def = def,
                 Team = team,
                 Radius = def.Size * 0.5f,
-                MaxHp = def.Hp,
+                // 同类建筑已经升过级：新建筑直接按已解锁等级建，不从 Lv1 重来。
+                // 升级费是"按类型"的科技进度，已有建筑一起升过；这样再造同类不会再掉回 1 级。
+                Level = Math.Max(1, p.BuildingLevel[(int)type]),
                 Progress = 0f,
                 CellX = gx,
                 CellZ = gy,
             };
+            b.MaxHp = def.Hp * (1f + 0.5f * (b.Level - 1));
             b.Id = _nextId++;
             Map.CellToWorld(gx, gy, out b.X, out b.Z);
             b.SetProgress(0f);
@@ -1139,13 +1180,54 @@ namespace IronCrown.Sim
         {
             Entity best = null;
             float bestD = range;
-            for (int i = 0; i < Units.Count; i++)
+            int bestId = int.MaxValue;
+
+            // 2026-12-12 万兵优化：只查"半径覆盖的格子"，不再扫全表。
+            // range 很大（比如塔/调试查询）时退回线性扫描，避免网格范围退化成全图。
+            if (_grid != null && range <= 20f)
             {
-                var u = Units[i];
-                if (!u.Alive || !IsFoe(team, u.Team)) continue;
-                float d = u.DistTo(x, z);
-                if (d < bestD) { bestD = d; best = u; }
+                int cx0, cz0, cx1, cz1;
+                _grid.Range(x, z, range, out cx0, out cz0, out cx1, out cz1);
+                for (int cz = cz0; cz <= cz1; cz++)
+                {
+                    for (int cx = cx0; cx <= cx1; cx++)
+                    {
+                        int cell = cz * _grid.Cols + cx;
+                        int end = _grid.CellEnd(cell);
+                        for (int k = _grid.CellStart(cell); k < end; k++)
+                        {
+                            // 网格里存的是 Units 的**下标**，而 Units 会在单位死亡时压缩。
+                            // 建筑（箭塔）这一帧是在 UpdateUnits 之前调的，网格可能是上一拍的，
+                            // 下标就越界了 —— 2026-12-14 SimBench 实测直接抛 ArgumentOutOfRange。
+                            // 越界/已失效的格子跳过即可：同样的 tick 顺序在回放里也跳过同样的条目，不影响确定性。
+                            int wi = _grid.ItemAt(k);
+                            if (wi < 0 || wi >= Units.Count) continue;
+                            var u = Units[wi];
+                            if (!u.Alive || !IsFoe(team, u.Team)) continue;
+                            float d = u.DistTo(x, z);
+                            if (d < bestD - 1e-5f || (Math.Abs(d - bestD) <= 1e-5f && u.Id < bestId))
+                            {
+                                bestD = d; best = u; bestId = u.Id;
+                            }
+                        }
+                    }
+                }
             }
+            else
+            {
+                for (int i = 0; i < Units.Count; i++)
+                {
+                    var u = Units[i];
+                    if (!u.Alive || !IsFoe(team, u.Team)) continue;
+                    float d = u.DistTo(x, z);
+                    if (d < bestD - 1e-5f || (Math.Abs(d - bestD) <= 1e-5f && u.Id < bestId))
+                    {
+                        bestD = d; best = u; bestId = u.Id;
+                    }
+                }
+            }
+
+            // 建筑数量很少（个位数到几十），继续线性扫
             for (int i = 0; i < Buildings.Count; i++)
             {
                 var b = Buildings[i];
@@ -1275,6 +1357,8 @@ namespace IronCrown.Sim
                 case CommandType.AllRetreat: return CommandAllRetreat((Team)cmd.Side) > 0;
                 case CommandType.SellFood: return SellFood((Team)cmd.Side, cmd.A);
                 case CommandType.SellWood: return SellWood((Team)cmd.Side, cmd.A);
+                case CommandType.UpgradeBuildingAll: return CommandUpgradeBuildingAll((Team)cmd.Side, cmd.A);
+                case CommandType.DemolishBuilding: return CommandDemolishBuilding((Team)cmd.Side, cmd.A);
             }
             return false;
         }
@@ -1455,6 +1539,8 @@ namespace IronCrown.Sim
         // ---------- 集团移动 ----------
 
         private readonly List<Unit> _moveUnits = new List<Unit>(64);
+        /// <summary>一次集团指令里已经分出去的阵位格（一格一个目的地，绝不把两个人塞进同一格）。</summary>
+        private readonly HashSet<int> _slotClaims = new HashSet<int>();
         private float[] _slotX = new float[64];
         private float[] _slotZ = new float[64];
         private float[] _slotLateral = new float[64];
@@ -1487,6 +1573,7 @@ namespace IronCrown.Sim
             if (n == 0) return;
             cx /= n;
             cz /= n;
+            _slotClaims.Clear();
 
             EnsureMoveBuffers(n);
 
@@ -1502,8 +1589,41 @@ namespace IronCrown.Sim
             BuildSlots(n, x, z, fx, fz, px, pz);
             MatchSlotsToUnits(n, cx, cz, px, pz);
 
-            int corridorLen = Paths.FindPath(cx, cz, x, z, _groupCorridorX, _groupCorridorZ, PathService.MaxWaypoints);
-            if (corridorLen > 0) GroupMoves++;
+            // 2026-12-13 玩家选项：关掉"自动列阵"就所有人冲向目标点，
+            // 靠分离自然散开（省掉阵位分配，观感更像"一窝蜂"而不是排队）。
+            if (!SimTuning.AutoFormation)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    int k = (i * 37) % 9;
+                    _slotX[i] = x + ((k % 3) - 1) * 0.7f;
+                    _slotZ[i] = z + ((k / 3) - 1) * 0.7f;
+                    _slotLateral[i] = 0f;
+                    _slotOrder[i] = i;
+                    _unitOrder[i] = i;
+                }
+            }
+
+            // 2026-12-12：人多就换算法。≥64 人同一个目标 → 流场（一次 Dijkstra，全体查表）；
+// 否则维持共享走廊（1 次 A* + 每单位烘车道）。
+            int corridorLen = 0;
+            FlowField flow = null;
+            if (n >= SimTuning.FlowFieldUnits)
+            {
+                int fgx, fgy;
+                Map.WorldToCell(x, z, out fgx, out fgy);
+                if (Map.NearestPassable(x, z, out fgx, out fgy))
+                {
+                    flow = GetFlow(fgx, fgy);
+                    GroupMoves++;
+                }
+            }
+
+            if (flow == null)
+            {
+                corridorLen = Paths.FindPath(cx, cz, x, z, _groupCorridorX, _groupCorridorZ, PathService.MaxWaypoints);
+                if (corridorLen > 0) GroupMoves++;
+            }
 
             for (int r = 0; r < n; r++)
             {
@@ -1514,9 +1634,11 @@ namespace IronCrown.Sim
                 float sz = _slotZ[slot];
                 int gx, gy;
                 Map.WorldToCell(sx, sz, out gx, out gy);
-                if (Map.NearestPassable(sx, sz, out gx, out gy)) Map.CellToWorld(gx, gy, out sx, out sz);
+                if (ClaimSlotCell(sx, sz, gx, gy, out gx, out gy))
+                    Map.CellToWorld(gx, gy, out sx, out sz);
+                else if (Map.NearestPassable(sx, sz, out gx, out gy))
+                    Map.CellToWorld(gx, gy, out sx, out sz);
 
-                u.State = UnitState.Moving;
                 u.GoalX = sx;
                 u.GoalZ = sz;
                 u.AttackMove = attackMove;
@@ -1529,9 +1651,39 @@ namespace IronCrown.Sim
                 u.PathGoalZ = gy;
                 u.DirectOk = true;
                 u.StuckTime = 0f;
+                u.StuckTries = 0;
                 u.RepathTimer = 0f;
 
-                if (corridorLen > 0)
+                // 已经在阵位 0.75 m 内的闲置单位不再被重新下令（不然 AI 每拍重下同一个集结令，
+                // 一堆人就会原地反复起步/停步，看起来像不停闪）。新指令的其它单位照常走。
+                if (u.State == UnitState.Idle && u.DistTo(sx, sz) <= 0.75f) continue;
+                u.State = UnitState.Moving;
+
+                if (flow != null)
+                {
+                    // 流场烘焙：从单位所在格顺着场走到目标，再把"自己的阵位"接在最后。
+                    int ugx, ugy;
+                    Map.WorldToCell(u.X, u.Z, out ugx, out ugy);
+                    int baked = flow.Bake(ugx, ugy, u.PathX, u.PathZ, PathService.MaxWaypoints - 1);
+                    if (baked > 0)
+                    {
+                        if (baked < PathService.MaxWaypoints)
+                        {
+                            u.PathX[baked] = sx;
+                            u.PathZ[baked] = sz;
+                            baked++;
+                        }
+                        u.PathLen = baked;
+                        u.PathIdx = 0;
+                        u.DirectOk = false;   // 有航点就按航点走
+                    }
+                    else
+                    {
+                        u.PathLen = 0;
+                        u.DirectOk = true;    // 场里没有这条路（自己那格不可达）：直走兜底
+                    }
+                }
+                else if (corridorLen > 0)
                     BakeCorridor(u, corridorLen, _slotLateral[slot], px, pz, sx, sz);
             }
         }
@@ -1552,6 +1704,8 @@ namespace IronCrown.Sim
         /// <summary>方阵：前排居中，后排往后排，避免所有人挤在同一个点上。</summary>
         private void BuildSlots(int n, float x, float z, float fx, float fz, float px, float pz)
         {
+            // 阵位间隔 1.3 米：实测 2.0 米会把队列拉成 140 米长、后排要走更远（到达率反而掉到 68%），
+            // 所以维持 1.3；5000 人落位后 4~8 米偏差是软分离造成的，可接受。
             const float spacing = 1.3f;
             int cols = (int)Math.Ceiling(Math.Sqrt(n));
 
@@ -1587,20 +1741,64 @@ namespace IronCrown.Sim
             InsertionSort(_unitOrder, _unitLateral, n);
         }
 
+        /// <summary>
+        /// 给一个阵位抢一个"没被本指令其它人占用的可通行格"。原来直接 NearestPassable：
+        /// 目标点在墙角/凹陷里时，许多阵位会被吸附到同一格，几十个人抢一个点 → 互相推挤、
+        /// 走不到、看起来一直在闪。现在按离目标格由近到远的环找空位（最多 8 格），
+        /// 一格只给一个人；实在找不到才退回最近的可通行格。
+        /// </summary>
+        private bool ClaimSlotCell(float wantX, float wantZ, int gx, int gy, out int ox, out int oy)
+        {
+            ox = gx;
+            oy = gy;
+            if (Map.InBounds(gx, gy) && Map.IsPassable(gx, gy)
+                && _slotClaims.Add(Map.Index(gx, gy)))
+                return true;
+
+            int bestX = -1, bestY = -1;
+            float bestD = float.MaxValue;
+            for (int r = 1; r <= 8; r++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r) continue;
+                        int x = gx + dx, y = gy + dy;
+                        if (!Map.InBounds(x, y) || !Map.IsPassable(x, y)) continue;
+                        if (_slotClaims.Contains(Map.Index(x, y))) continue;
+                        float wx, wz;
+                        Map.CellToWorld(x, y, out wx, out wz);
+                        float ddx = wx - wantX, ddz = wz - wantZ;
+                        float d = ddx * ddx + ddz * ddz;
+                        if (d < bestD) { bestD = d; bestX = x; bestY = y; }
+                    }
+                }
+                if (bestX >= 0) break;
+            }
+            if (bestX >= 0)
+            {
+                _slotClaims.Add(Map.Index(bestX, bestY));
+                ox = bestX;
+                oy = bestY;
+                return true;
+            }
+
+            // 周围 8 格都没有空位（超大地图极端拥挤）：退回最近的可通行格
+            if (Map.NearestPassable(wantX, wantZ, out ox, out oy)) return true;
+            return false;
+        }
+
         private static void InsertionSort(int[] order, float[] key, int n)
         {
-            for (int i = 1; i < n; i++)
+            // 2026-12-12 万兵：原来是插入排序，n=10000 时是 1 亿次比较 ——
+            // 一次"全军移动"光排队就要几百毫秒。改成 Array.Sort（n log n），
+            // 并且用"键相同按下标"比较，保持原来的**稳定**顺序（确定性不受影响）。
+            Array.Sort(order, 0, n, Comparer<int>.Create((a, b) =>
             {
-                int v = order[i];
-                float kv = key[v];
-                int j = i - 1;
-                while (j >= 0 && key[order[j]] > kv)
-                {
-                    order[j + 1] = order[j];
-                    j--;
-                }
-                order[j + 1] = v;
-            }
+                int c = key[a].CompareTo(key[b]);
+                return c != 0 ? c : a.CompareTo(b);
+            }));
         }
 
         /// <summary>
@@ -1863,6 +2061,21 @@ namespace IronCrown.Sim
             p.Gold -= gold;
             p.Food -= food;
             p.UnitLevel[(int)type] = lvl + 1;
+
+            // 生命加成要**立即作用到已经在场的同类型单位**（不只是以后造的新兵），
+            // 否则"升级"对现有部队毫无感觉 —— 玩家升完看血条不变会以为没生效。
+            // 补的是"新增的那部分上限"，已损失的血量保持不补（不白送治疗）。
+            float k = 1f + Defs.UnitHpPerLevel * (lvl + 1);
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.Team != team || u.Type != type) continue;
+                float newMax = u.Def.Hp * k;
+                if (newMax <= u.MaxHp + 0.001f) continue;
+                u.Hp += newMax - u.MaxHp;
+                u.MaxHp = newMax;
+            }
+
             Emit(GameEventType.Upgrade, 0f, 0f, team);
             return true;
         }
@@ -1884,13 +2097,127 @@ namespace IronCrown.Sim
             p.Wood -= wood;
             p.Stone -= stone;
 
+            ApplyBuildingUpgrade(b, team);
+            return true;
+        }
+
+        /// <summary>
+        /// 玩家 2026-12-14："升级一种建筑，希望能统一升级所有建筑。"
+        /// 和兵种升级（一升就是全体同类兵）同一个口径：点中任意一座，同类已建成的建筑一起升到下一级，
+        /// 每座各自付一次升级费、只扣一次总价。施工中的同类建筑先不升（等它建好再点）。
+        /// </summary>
+        public bool CommandUpgradeBuildingAll(Team team, int buildingId)
+        {
+            RecordTeam(CommandType.UpgradeBuildingAll, team, a: buildingId);
+
+            var seed = GetEntity(buildingId) as Building;
+            if (seed == null || !seed.Alive || seed.Team != team || !seed.Complete) return false;
+            int target = seed.Level + 1;
+            if (target > Defs.MaxBuildingLevel) return false;
+
+            int wood, stone, count;
+            SumUpgradeAllCost(team, seed.Type, target, out wood, out stone, out count);
+            if (count == 0) return false;
+
+            var p = Players[(int)team];
+            if (p.Wood < wood || p.Stone < stone) return false;
+            p.Wood -= wood;
+            p.Stone -= stone;
+
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Team != team || b.Type != seed.Type || !b.Complete) continue;
+                while (b.Level < target) ApplyBuildingUpgrade(b, team);
+            }
+            return true;
+        }
+
+        /// <summary>把同类型的全部已建成建筑升到 targetLevel 需要的总资源与座数（界面按钮也用它算价）。</summary>
+        public void SumUpgradeAllCost(Team team, BuildingType type, int targetLevel,
+                                      out int wood, out int stone, out int count)
+        {
+            wood = 0;
+            stone = 0;
+            count = 0;
+            if (targetLevel <= 1) return;
+            if (targetLevel > Defs.MaxBuildingLevel) targetLevel = Defs.MaxBuildingLevel;
+
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Team != team || b.Type != type || !b.Complete) continue;
+                if (b.Level >= targetLevel) continue;
+                count++;
+                for (int l = b.Level; l < targetLevel; l++)
+                {
+                    wood += Defs.BuildingUpgradeWood(l);
+                    stone += Defs.BuildingUpgradeStone(l);
+                }
+            }
+        }
+
+        private void ApplyBuildingUpgrade(Building b, Team team)
+        {
+            var p = Players[(int)team];
             b.Level++;
+            if (p.BuildingLevel[(int)b.Type] < b.Level)
+                p.BuildingLevel[(int)b.Type] = b.Level;
+            float oldMax = b.MaxHp;
             b.MaxHp = b.Def.Hp * (1f + 0.5f * (b.Level - 1));
-            b.Hp = b.MaxHp;
-
+            // 升级只补"新增的上限"，不白送一次满血（围城时点升级不能当治疗用）
+            b.Hp = Math.Min(b.MaxHp, b.Hp + (b.MaxHp - oldMax));
             if (b.Def.PopCap > 0) p.PopCap += (b.Type == BuildingType.Castle) ? 10 : 4;
-
             Emit(GameEventType.Upgrade, b.X, b.Z, team);
+        }
+
+        /// <summary>
+        /// 玩家主动拆除自己的建筑：退一半已投入的木材/石头（含升级费），队列里没出完的兵全额退。
+        /// 不做确认弹窗（RTS 节奏），界面按钮做成"再点一次确认"的二次确认。
+        /// </summary>
+        public bool CommandDemolishBuilding(Team team, int buildingId)
+        {
+            RecordTeam(CommandType.DemolishBuilding, team, a: buildingId);
+
+            var b = GetEntity(buildingId) as Building;
+            if (b == null || !b.Alive || b.Team != team) return false;
+
+            var p = Players[(int)team];
+            int wood = b.Def.CostWood, stone = b.Def.CostStone;
+            for (int l = 1; l < b.Level; l++)
+            {
+                wood += Defs.BuildingUpgradeWood(l);
+                stone += Defs.BuildingUpgradeStone(l);
+            }
+            p.Wood += wood / 2;
+            p.Stone += stone / 2;
+            for (int i = 0; i < b.Queue.Count; i++)
+            {
+                var d = Defs.Unit(b.Queue[i]);
+                p.Gold += d.CostGold;
+                p.Wood += d.CostWood;
+                p.Food += d.CostFood;
+            }
+            b.Queue.Clear();
+            b.QueueTimer = 0f;
+
+            if (b.Complete && b.Def.PopCap > 0)
+            {
+                int gain = b.Def.PopCap + ((b.Type == BuildingType.Castle) ? 10 : 4) * (b.Level - 1);
+                p.PopCap = Math.Max(0, p.PopCap - gain);
+            }
+
+            // 腾出占地格；Map.Version 会自动让寻路缓存/单位航点失效
+            int half = b.Def.Size / 2;
+            for (int y = b.CellZ - half; y <= b.CellZ + half; y++)
+                for (int x = b.CellX - half; x <= b.CellX + half; x++)
+                    if (Map.InBounds(x, y)) Map.SetBlocked(x, y, false);
+
+            b.Alive = false;
+            b.Hp = 0f;
+            b.DiedAt = Time;
+            Remains.Add(b);
+            Emit(GameEventType.BuildingDestroyed, b.X, b.Z, team, (int)b.Type, b.Level);
             return true;
         }
 
@@ -1909,6 +2236,38 @@ namespace IronCrown.Sim
         }
 
         // ---------------- 主循环 ----------------
+
+        /// <summary>万兵优化用的单位空间网格（惰性创建，跟着地图尺寸走）。</summary>
+        private UnitGrid _grid;
+
+        /// <summary>流场缓存：同一目的地 + 同一地图版本才复用（放建筑/拆墙会 Version+1）。</summary>
+        private FlowField _flow;
+        private int _flowGx = -1, _flowGy = -1, _flowVersion = -1;
+
+        private FlowField GetFlow(int gx, int gy)
+        {
+            if (_flow != null && _flowVersion == Map.Version && _flowGx == gx && _flowGy == gy)
+                return _flow;
+
+            _flow = new FlowField(Map, gx, gy, Map.Version);
+            _flowGx = gx;
+            _flowGy = gy;
+            _flowVersion = Map.Version;
+            return _flow;
+        }
+
+        /// <summary>上一 tick 的分段耗时（毫秒），只给探针/日志看，不参与模拟。</summary>
+        public double MsUnits, MsSeparate, MsOther;
+        /// <summary>tick 里"单位更新之前"（建筑/采集统计/再生/收入）和"之后"（AI/清理/胜负）的耗时。</summary>
+        public double MsPreMs, MsPostMs;
+
+        private void EnsureGrid()
+        {
+            if (_grid != null) return;
+            float half = Map.Size * 0.5f;
+            int cols = (int)Math.Ceiling(Map.Size / 2f) + 2;   // 2 米一格 + 出界余量
+            _grid = new UnitGrid(2f, -half, -half, cols, cols);
+        }
 
         public void Tick(float dt)
         {
@@ -1931,10 +2290,19 @@ namespace IronCrown.Sim
             RefreshGathererCounts(dt);
             RegenNodes(dt);
             UpdateIncome(dt);
+            long tPre = System.Diagnostics.Stopwatch.GetTimestamp();
+            MsPreMs = (tPre - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+            long tUnits = System.Diagnostics.Stopwatch.GetTimestamp();
             UpdateUnits(dt);
+            long tAfterUnits = System.Diagnostics.Stopwatch.GetTimestamp();
+            MsUnits = (tAfterUnits - tUnits) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
             HealNearCastles(dt);
             RepairBuildings(dt);
             UpdateFog(dt);
+            long tOther = System.Diagnostics.Stopwatch.GetTimestamp();
+            MsOther = (tOther - tAfterUnits) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             _aiPhase = true;
             try
             {
@@ -1946,6 +2314,8 @@ namespace IronCrown.Sim
             }
             Cleanup();
             CheckVictory();
+            MsPostMs = (System.Diagnostics.Stopwatch.GetTimestamp() - tOther) * 1000.0
+                       / System.Diagnostics.Stopwatch.Frequency;
             _tickMs(t0);
         }
 
@@ -2062,6 +2432,7 @@ namespace IronCrown.Sim
                 if (!n.Alive && n.Amount >= ReviveAt)
                 {
                     n.Alive = true;   // 能重新被 NearestNode 找到、重新被采集
+                    n.DiedAt = -1f;
                     Emit(GameEventType.BuildingDone, n.X, n.Z, n.Team);   // 借一个"叮"的提示音
                 }
             }
@@ -2218,7 +2589,7 @@ namespace IronCrown.Sim
                             Damage(target, def.Attack + 3f * (b.Level - 1), null);
 
                             // 箭塔也是"射"的：从塔顶到目标画一根箭
-                            EmitArrow(b.X, b.Z, target, b.Team);
+                            EmitArrow(b.X, b.Z, target, b.Team, (int)BuildingType.Tower, b.Level);
                         }
                         else
                         {
@@ -2237,7 +2608,11 @@ namespace IronCrown.Sim
                 {
                     b.QueueTimer = 0f;
                     b.Queue.RemoveAt(0);
-                    var spawned = SpawnUnit(first, b.Team, b.X + 1.4f, b.Z + 1.4f);
+                    // 2026-12-14 玩家："农民和军队刚生成的时候希望生成在建筑外面"。
+                    // 以前固定 +1.4 m，对 6×6 的城堡就是**在墙里面**。现在按建筑占地半宽往外推：
+                    // 半宽 + 0.9 m 的余量，单位就站在门口外侧了。
+                    float off = System.Math.Max(1.2f, b.Def.Size * 0.5f + 0.9f);
+                    var spawned = SpawnUnit(first, b.Team, b.X + off, b.Z + off);
                     UnitsTrained[(int)b.Team]++;
                     if (LogSpawns)
                     {
@@ -2251,6 +2626,11 @@ namespace IronCrown.Sim
 
         private void UpdateUnits(float dt)
         {
+            // 2026-12-12 万兵优化：每个 tick 重建一次空间网格（1 万次插入，计数排序、零分配），
+            // 供 NearestEnemy / Separate 用；不然 10k 兵就是 1 亿次两两距离。
+            EnsureGrid();
+            _grid.Rebuild(Units);
+
             for (int i = 0; i < Units.Count; i++)
             {
                 var u = Units[i];
@@ -2287,6 +2667,16 @@ namespace IronCrown.Sim
                 u.LeashX = u.X;
                 u.LeashZ = u.Z;
             }
+        }
+
+        /// <summary>把朝向转向目标点（只在目标与当前位置不重合时改，避免零向量）。</summary>
+        private static void FaceTarget(Unit u, float tx, float tz)
+        {
+            float dx = tx - u.X, dz = tz - u.Z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-5f) return;
+            u.FaceX = dx / len;
+            u.FaceZ = dz / len;
         }
 
         private void UpdateMoving(Unit u, float dt)
@@ -2357,6 +2747,10 @@ namespace IronCrown.Sim
                 u.Timer = u.Def.Cooldown;
                 Damage(t, u.Def.Attack, u);
             }
+
+            // 进入射程/近战距离后**面向目标**（不再靠最后一次移动方向）。
+            // 两个兵对砍时各自朝对方；弓兵站着放箭也会转身拉弓。
+            FaceTarget(u, t.X, t.Z);
         }
 
         private void UpdateGathering(Unit u, float dt)
@@ -2389,6 +2783,9 @@ namespace IronCrown.Sim
                 return;
             }
 
+            // 站到矿面前就面向矿，别再背对着挖。
+            FaceTarget(u, n.X, n.Z);
+
             float rate = Defs.GatherRateFor(n.Kind) * GatherBonus(u.Team, u.X, u.Z);
             // 采集位：超过 3 个农民挤同一格就开始排队，边际递减
             if (n.Gatherers > Defs.NodeGatherSlots)
@@ -2400,7 +2797,12 @@ namespace IronCrown.Sim
             u.Carry += got;
             u.CarryKind = n.Kind;
 
-            if (n.Amount <= 0f) n.Alive = false;
+            if (n.Amount <= 0f)
+            {
+                n.Alive = false;
+                n.DiedAt = Time;
+                Emit(GameEventType.NodeDepleted, n.X, n.Z, n.Team, (int)n.Kind, 1);
+            }
 
             if (u.Carry >= Defs.CarryCapacity || n.Amount <= 0f)
             {
@@ -2430,6 +2832,7 @@ namespace IronCrown.Sim
 
             float reach = farm.Radius + u.Radius + 0.9f;
             if (u.DistTo(farm) > reach) StepTowards(u, farm.X, farm.Z, reach, dt);
+            else FaceTarget(u, farm.X, farm.Z);
             // 站住不动就是在干活，产出由建筑的 FarmWorkers 计数决定
         }
 
@@ -2455,6 +2858,9 @@ namespace IronCrown.Sim
                 }
                 return;
             }
+
+            // 走到交货点就面向它（卸货），别对着来路。
+            FaceTarget(u, castle.X, castle.Z);
 
             var p = Players[(int)u.Team];
             int amount = (int)u.Carry;
@@ -2502,12 +2908,15 @@ namespace IronCrown.Sim
                 return;
             }
 
+            FaceTarget(u, b.X, b.Z);
+
             float before = b.Progress;
             b.SetProgress(b.Progress + dt / Math.Max(1f, b.Def.BuildTime));
             if (before < 1f && b.Progress >= 1f)
             {
                 b.SetProgress(1f);
-                Players[(int)b.Team].PopCap += b.Def.PopCap;
+                int extra = ((b.Type == BuildingType.Castle) ? 10 : 4) * (b.Level - 1);
+                Players[(int)b.Team].PopCap += b.Def.PopCap + extra;
                 Emit(GameEventType.BuildingDone, b.X, b.Z, b.Team);
                 u.State = UnitState.Idle;
             }
@@ -2533,7 +2942,11 @@ namespace IronCrown.Sim
             if (u.RepathTimer <= 0f)
             {
                 u.RepathTimer = RepathInterval;
-                u.DirectOk = dist < DirectSightRange && Map.LineClear(u.X, u.Z, tx, tz);
+                // 已经卡住时不能每 0.25s 又把"直走"打开：目标是同一条直线时，
+                // 它会重新选回那条被墙挡住的路线，永远等下一次 1.2s 超时。
+                // 让卡住的单位先沿寻路航点走，直到真的移动起来再恢复直走判定。
+                if (u.StuckTries == 0)
+                    u.DirectOk = dist < DirectSightRange && Map.LineClear(u.X, u.Z, tx, tz);
                 if (u.PathGoalX != gx || u.PathGoalZ != gy)
                 {
                     // 目标格变了，旧航点作废
@@ -2587,7 +3000,13 @@ namespace IronCrown.Sim
             int ncx, ncy;
             Map.WorldToCell(nx, nz, out ncx, out ncy);
 
-            if (!Map.IsPassable(ncx, ncy))
+            // 斜向移动也不能切墙角：两个正交相邻格都必须可走。A* / LineClear 已经这么判，
+            // 走到这里再补一次，防止单位在拐角/山凹槽处被滑步顶进墙缝。
+            bool diagonal = ncx != ccx && ncy != ccy;
+            bool blocked = !Map.IsPassable(ncx, ncy)
+                           || (diagonal && (!Map.IsPassable(ncx, ccy) || !Map.IsPassable(ccx, ncy)));
+
+            if (blocked)
             {
                 // 撞墙：试着只沿 X 或只沿 Z 滑一步，避免卡在墙角永远不动
                 if (Map.IsPassable(ncx, ccy)) { nz = u.Z; }
@@ -2598,17 +3017,71 @@ namespace IronCrown.Sim
                     if (u.StuckTime > StuckRepathDelay)
                     {
                         u.StuckTime = 0f;
-                        u.PathLen = 0;   // 强制重算一次
-                        u.PathIdx = 0;
-                        u.DirectOk = false;
-                        u.RepathTimer = 0f;
-                        Paths.InvalidateCache(); // 这条缓存和实际站位对不上，别再命中
+                        u.StuckTries++;
+
+                        // 2026-12-12 迷宫/窄口：老实现只会"清路径重算"，
+                        // 目标没变、障碍没变 → 算出来还是同一条路，于是原地死循环，
+                        // 还每 1.2 秒把整个路径缓存清一次（越卡越慢）。
+                        // 现在分三档：
+                        //   1~2 次：正常重算（可能是被临时挡住）；
+                        //   3~8 次：**侧移一步**换条路线（按 id+次数选方向，确定性）；
+                        //   >8 次：放弃，转待命（保留目标点，让玩家/AI 重新下令）。
+                        if (u.StuckTries <= 2)
+                        {
+                            u.PathLen = 0;
+                            u.PathIdx = 0;
+                            u.DirectOk = false;
+                            u.RepathTimer = 0f;
+                        }
+                        else if (u.StuckTries <= 8)
+                        {
+                            bool moved = false;
+                            for (int k = 0; k < 8; k++)
+                            {
+                                int ang = ((u.Id + u.StuckTries + k) % 8) * 45;
+                                double rad = ang * Math.PI / 180.0;
+                                float sx = u.X + (float)Math.Cos(rad) * 0.7f;
+                                float sz = u.Z + (float)Math.Sin(rad) * 0.7f;
+                                if (Map.NearestPassable(sx, sz, out ncx, out ncy))
+                                {
+                                    // 侧移必须换一格；NearestPassable 可能退回当前格，
+                                    // 那样"移了"等于没移，下一轮继续卡。
+                                    if (ncx == ccx && ncy == ccy) continue;
+                                    Map.CellToWorld(ncx, ncy, out sx, out sz);
+                                    u.X = sx;
+                                    u.Z = sz;
+                                    moved = true;
+                                    break;
+                                }
+                            }
+                            u.PathLen = 0;
+                            u.PathIdx = 0;
+                            u.DirectOk = false;
+                            u.RepathTimer = 0f;
+                            if (!moved) u.StuckTries = 9;
+                        }
+                        else
+                        {
+                            u.State = UnitState.Idle;
+                            u.TargetId = -1;
+                            u.StuckTries = 0;
+                        }
                     }
                     return;
                 }
             }
 
             u.StuckTime = 0f;
+            u.StuckTries = 0;
+            // 朝向只跟着**真正走出来的位移**走（撞墙滑步后也以最终位移为准），
+            // 这样站着被卡住时不会原地乱转。
+            float mvx = nx - u.X, mvz = nz - u.Z;
+            float mlen = (float)Math.Sqrt(mvx * mvx + mvz * mvz);
+            if (mlen > 1e-5f)
+            {
+                u.FaceX = mvx / mlen;
+                u.FaceZ = mvz / mlen;
+            }
             u.X = nx;
             u.Z = nz;
         }
@@ -2669,6 +3142,7 @@ namespace IronCrown.Sim
         /// </summary>
         private void Separate(float dt)
         {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             int n = Units.Count;
             if (n > _sepX.Length)
             {
@@ -2684,33 +3158,61 @@ namespace IronCrown.Sim
             {
                 var a = Units[i];
                 if (!a.Alive) continue;
-                for (int j = i + 1; j < n; j++)
+
+                // 2026-12-12：只和"半径加起来够得着"的邻居算，不再两两配对。
+                // 搜索半径取 a.Radius + 1.0（最大单位半径约 0.46），2 米格子覆盖 3×3 即可。
+                float searchR = a.Radius + 1.0f;
+                int cx0, cz0, cx1, cz1;
+                if (_grid != null)
+                    _grid.Range(a.X, a.Z, searchR, out cx0, out cz0, out cx1, out cz1);
+                else { cx0 = 0; cz0 = 0; cx1 = -1; cz1 = -1; }
+
+                for (int cz = cz0; cz <= cz1; cz++)
                 {
-                    var b = Units[j];
-                    if (!b.Alive) continue;
-                    float dx = b.X - a.X;
-                    float dz = b.Z - a.Z;
-                    float min = a.Radius + b.Radius;
-                    float d2 = dx * dx + dz * dz;
-                    if (d2 >= min * min) continue;
-
-                    float d;
-                    if (d2 < 1e-8f)
+                    for (int cx = cx0; cx <= cx1; cx++)
                     {
-                        float ang = (float)(((i * 37 + j * 17) % 360) * 0.0174532925);
-                        dx = (float)Math.Cos(ang);
-                        dz = (float)Math.Sin(ang);
-                        d = 0.001f;
-                    }
-                    else d = (float)Math.Sqrt(d2);
+                        int cell = cz * _grid.Cols + cx;
+                        int end = _grid.CellEnd(cell);
+                        for (int k = _grid.CellStart(cell); k < end; k++)
+                        {
+                            int j = _grid.ItemAt(k);
+                            if (j <= i) continue;      // 每对只处理一次（与旧实现一致）
+                            var b = Units[j];
+                            if (!b.Alive) continue;
 
-                    float push = (min - d) * 0.5f;
-                    float ux = dx / d;
-                    float uz = dz / d;
-                    _sepX[i] -= ux * push;
-                    _sepZ[i] -= uz * push;
-                    _sepX[j] += ux * push;
-                    _sepZ[j] += uz * push;
+                            float dx = b.X - a.X;
+                            float dz = b.Z - a.Z;
+                            float min = a.Radius + b.Radius;
+                            float d2 = dx * dx + dz * dz;
+                            if (d2 >= min * min) continue;
+
+                            float d;
+                            if (d2 < 1e-8f)
+                            {
+                                float ang = (float)(((i * 37 + j * 17) % 360) * 0.0174532925);
+                                dx = (float)Math.Cos(ang);
+                                dz = (float)Math.Sin(ang);
+                                d = 0.001f;
+                            }
+                            else d = (float)Math.Sqrt(d2);
+
+                            float push = (min - d) * 0.5f;
+
+                            // 2026-12-12 拐角/窄口拥堵：同队且在行军的两个人，推挤只算 35%。
+                            // 流场/走廊会让全队挤成一条"蚂蚁队列"，全额推挤会把队首顶回去、
+                            // 队尾挤成一团（jdxdev 的流场实测也是这个现象）。军令优先，
+                            // 允许轻微重叠，换队伍能通过窄口。敌人/站桩单位仍然全额推。
+                            if (a.Team == b.Team && a.State == UnitState.Moving && b.State == UnitState.Moving)
+                                push *= 0.15f;
+
+                            float ux = dx / d;
+                            float uz = dz / d;
+                            _sepX[i] -= ux * push;
+                            _sepZ[i] -= uz * push;
+                            _sepX[j] += ux * push;
+                            _sepZ[j] += uz * push;
+                        }
+                    }
                 }
             }
 
@@ -2737,6 +3239,9 @@ namespace IronCrown.Sim
                 if (Map.InBounds(cx, cy) && Map.IsPassable(cx, cy)) continue;
                 if (Map.NearestPassable(u.X, u.Z, out cx, out cy)) Map.CellToWorld(cx, cy, out u.X, out u.Z);
             }
+
+            MsSeparate = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0
+                         / System.Diagnostics.Stopwatch.Frequency;
         }
 
         /// <summary>
@@ -2802,7 +3307,7 @@ namespace IronCrown.Sim
             if (tu != null)
             {
                 int tLvl = Players[(int)tu.Team].UnitLevel[(int)tu.Type];
-                amount -= tu.Def.Armor + tLvl;
+                amount -= tu.Def.Armor + tLvl * Defs.UnitArmorPerLevel;
                 // 兵种克制（长枪→骑兵、骑兵→弓兵、弓兵→步兵、步兵→长枪，外加打农民加成）
                 if (attacker != null) amount *= Defs.Counter(attacker.Type, tu.Type);
             }
@@ -2829,8 +3334,13 @@ namespace IronCrown.Sim
 
             target.Hp = 0f;
             target.Alive = false;
-            Emit(target is Unit ? GameEventType.UnitDied : GameEventType.BuildingDestroyed,
-                target.X, target.Z, target.Team);
+            target.DiedAt = Time;
+            Remains.Add(target);
+            if (target is Unit deadUnit)
+                Emit(GameEventType.UnitDied, target.X, target.Z, target.Team, (int)deadUnit.Type, 1);
+            else if (target is Building deadBuilding)
+                Emit(GameEventType.BuildingDestroyed, target.X, target.Z, target.Team,
+                    (int)deadBuilding.Type, deadBuilding.Level);
 
             var u = target as Unit;
             if (u != null)
@@ -2860,6 +3370,10 @@ namespace IronCrown.Sim
             // 资源点**不删**：采空的矿要留着让 RegenNodes 把它喂回来。
             // 提前删掉的后果是"再生"永远不生效 —— 这个 bug 被 SimBench regen 抓过。
             // 场景里那 12 个点很小，留着不占什么，所有遍历方（渲染/标注/拾取）都已经判断 Alive。
+            for (int i = Remains.Count - 1; i >= 0; i--)
+            {
+                if (Time - Remains[i].DiedAt > DeathLinger) Remains.RemoveAt(i);
+            }
         }
 
         private static bool IsDeadUnit(Unit u) { return !u.Alive; }

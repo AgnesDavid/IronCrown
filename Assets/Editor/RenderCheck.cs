@@ -83,6 +83,8 @@ namespace IronCrown.EditorTools
                 problems += CheckStyle(style, lib, log);
 
             problems += CheckHeights(lib, log);
+            problems += CheckResources(log);
+            problems += CheckTerrainTextures(log);
             problems += CheckBatchLayout(log);
             return problems;
         }
@@ -242,9 +244,98 @@ namespace IronCrown.EditorTools
             // 极简档必须是"一个兵一个几何体"：部件必须为空，否则就不是极简了
             if (style == RenderStyle.Simple && unitParts != 0)
             { problems++; log.AppendLine(tag + " 极简档不应该有单位部件"); }
-            if (style == RenderStyle.Detailed && unitParts < 3)
-            { problems++; log.AppendLine(tag + " 精细档的单位部件太少（" + unitParts + " 个），兵种又会分不清"); }
+            // 精细/高清两档都要靠部件把兵种分开（高清档的网格来自 HdUnits，这里只验形状表）
+            if (style != RenderStyle.Simple && unitParts < 3)
+            { problems++; log.AppendLine(tag + RenderStyle.Names[style] + "档的单位部件太少（" + unitParts + " 个），兵种又会分不清"); }
 
+            return problems;
+        }
+
+        /// <summary>
+        /// 资源点模型（2026-12-14）：树/石/矿换成 0 A.D. 的 FBX 之后，最可能出的错是
+        /// "材质没导进来（白模）""网格没归一化（树高 20 m）"。判据都是可能失败的：
+        /// 网格要有面、材质要有贴图、高度要在 1 m 附近（Blender 里归一到 1 m，运行时再乘目标米数）。
+        /// </summary>
+        /// <summary>
+        /// 地形贴图：五种扫描地面（草地/山岩/林地/沼泽/土路）+ 青草丛。
+        /// 缺一张就有一整类地形退回纯色，而纯色地形正是玩家说的"地面很粗糙"。
+        /// </summary>
+        private static int CheckTerrainTextures(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[渲染自检][地形]";
+            string[] names =
+            {
+                "ground_grass_ground", "ground_dark_rock", "ground_forest_floor",
+                "ground_brown_mud_02", "ground_road", "grass_tuft",
+            };
+            for (int i = 0; i < names.Length; i++)
+            {
+                var t = Resources.Load<Texture2D>("Textures/" + names[i]);
+                if (t == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL 缺 Resources/Textures/" + names[i] + ".png");
+                    continue;
+                }
+                bool tuft = names[i] == "grass_tuft";
+                int min = tuft ? 64 : 256;      // 青草是裁切小图，地面贴图必须够细
+                if (t.width < min || t.height < min)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL " + names[i] + " 太小：" + t.width + "×" + t.height);
+                    continue;
+                }
+                log.AppendLine(tag + " OK   " + names[i] + "：" + t.width + "×" + t.height);
+            }
+            return problems;
+        }
+
+        private static int CheckResources(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[渲染自检][资源]";
+            string[] names = { "gold", "wood", "stone" };
+
+            for (int i = 0; i < names.Length; i++)
+            {
+                var go = Resources.Load<GameObject>("Models/Res/" + names[i]);
+                if (go == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL " + names[i] + "：缺 Resources/Models/Res/" + names[i] + ".fbx");
+                    continue;
+                }
+                var mf = go.GetComponentInChildren<MeshFilter>(true);
+                var mr = go.GetComponentInChildren<MeshRenderer>(true);
+                if (mf == null || mf.sharedMesh == null || mf.sharedMesh.vertexCount < 50)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL " + names[i] + "：网格为空或面太少");
+                    continue;
+                }
+                var mat = mr != null ? mr.sharedMaterial : null;
+                if (mat == null || mat.mainTexture == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL " + names[i] + "：材质没有贴图（进游戏是白模）");
+                    continue;
+                }
+                var b = mf.sharedMesh.bounds;
+                // **世界**高度：FBX 可能带节点缩放（石料实测 0.287），只看 mesh.bounds 会误判。
+                float worldH = b.size.y * Mathf.Abs(mf.transform.lossyScale.y);
+                if (worldH < 0.85f || worldH > 1.15f)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL " + names[i] + "：没有归一到 1 m（世界高 " + worldH.ToString("0.00")
+                                     + "，本地 " + b.size.y.ToString("0.00") + " × 节点 "
+                                     + mf.transform.lossyScale.y.ToString("0.000") + "）");
+                    continue;
+                }
+                log.AppendLine(tag + " OK   " + names[i] + "：" + mf.sharedMesh.vertexCount + " 顶点，世界高 "
+                               + worldH.ToString("0.00") + " m，贴图 " + mat.mainTexture.width + "×"
+                               + mat.mainTexture.height);
+            }
             return problems;
         }
 
@@ -303,6 +394,7 @@ namespace IronCrown.EditorTools
             claim(RenderBatchLayout.Gold, "金矿");
             claim(RenderBatchLayout.Wood, "木材");
             claim(RenderBatchLayout.Stone, "石矿");
+            claim(RenderBatchLayout.Grass, "青草");
 
             int free = 0;
             for (int i = 0; i < used.Length; i++) if (!used[i]) free++;

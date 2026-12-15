@@ -26,11 +26,8 @@ namespace IronCrown.Game
         private const float PanelH = 324f;
         private const float Pad = 16f;
 
-        private static readonly Color PanelBg = new Color(0.055f, 0.070f, 0.095f, 0.94f);
-        private static readonly Color Ink = new Color(0.92f, 0.95f, 0.99f, 1f);
-        private static readonly Color Dim = new Color(0.55f, 0.61f, 0.71f, 1f);
-        private static readonly Color Rule = new Color(0.45f, 0.55f, 0.70f, 0.18f);
-        private static readonly Color BarBg = new Color(1f, 1f, 1f, 0.09f);
+        // 配色一律走 UiTheme（羊皮纸主题）：面板是纸、文字是墨、分隔线是深褐。
+        // 原来那套"深底上发亮"的近白字 / 半透明白条在这里已删除（2026-12 统一主题）。
 
         private World _world;
         private GameObject _root;
@@ -68,19 +65,24 @@ namespace IronCrown.Game
         /// <summary>和 _foes 一一对应：这一位是不是我方队友（2v2/3v3 里也会列出来）。</summary>
         private readonly System.Collections.Generic.List<bool> _foeAlly = new System.Collections.Generic.List<bool>(6);
         private int _foeIndex;
+        /// <summary>
+        /// 当前显示的是哪一队（= _foes[_foeIndex].Team）。建筑 / 兵种构成 / 等级三行都必须按这一队统计：
+        /// 以前按"全部非盟友"算，2v2、3v3 里等于把所有对手的兵加在一起 —— 于是每个对手的
+        /// 军队构成看起来一模一样，数字还比它实际的多（玩家实测反馈"数量肯定不能一样"）。
+        /// </summary>
+        private Team _viewTeam;
         private readonly Image[] _foeChip = new Image[6];
         private readonly TextMeshProUGUI[] _foeChipText = new TextMeshProUGUI[6];
         private TextMeshProUGUI _f3Hint;
 
-        // 颜色板：资源和顶部资源栏保持一致，减少学习成本
-        private static readonly string[] ResHex = { "F5D65A", "7FD0A0", "E8A05C", "C6CBD6" };
+        // 资源色跟顶部资源栏共用一张色板（UiTheme.ResourceHex：金 / 木 / 食 / 石 / 人）
         private static readonly string[] ResName = { "金", "木", "食", "石" };
         private static readonly Color[] DecColors =
         {
-            new Color(0.92f, 0.42f, 0.36f),   // 防守
-            new Color(0.95f, 0.78f, 0.35f),   // 经济
-            new Color(0.45f, 0.75f, 0.95f),   // 生产
-            new Color(0.55f, 0.85f, 0.55f),   // 军事
+            UiTheme.Bad,    // 防守
+            UiTheme.Warn,   // 经济
+            UiTheme.Info,   // 生产
+            UiTheme.Ok,     // 军事
         };
         private static readonly string[] DecName = { "防守", "经济", "生产", "军事" };
 
@@ -100,24 +102,21 @@ namespace IronCrown.Game
             rt.sizeDelta = new Vector2(PanelW, PanelH);
 
             var bg = go.GetComponent<Image>();
-            bg.sprite = HudUI.RoundedSprite;
-            bg.type = Image.Type.Sliced;
-            bg.color = PanelBg;
-            bg.raycastTarget = false;
+            UiTheme.Card(bg);   // 纸卡片：九宫格圆角 + 纸色 + 深褐 1px 描边
 
             // ---- 1. 标题行 ----
-            _titleText = MakeLabel(go.transform, font, "敌方 AI", 17, FontStyles.Bold, Ink,
+            _titleText = MakeLabel(go.transform, font, "敌方 AI", 17, FontStyles.Bold, UiTheme.Accent,
                 Pad, -12f, 80f, 24f);
             _stancePill = MakePill(go.transform, out _stanceText, Pad + 80f, -11f, "均衡",
-                new Color(0.30f, 0.42f, 0.55f, 0.85f));
+                UiTheme.A(UiTheme.Ok, 0.95f));
             _phasePill = MakePill(go.transform, out _phaseText, Pad + 152f, -11f, "发展",
-                new Color(0.28f, 0.38f, 0.34f, 0.85f));
+                UiTheme.A(UiTheme.Ok, 0.95f));
 
             // AI 等级：难度名 + 这一局的收入倍率（收入倍率是难度真正生效的地方）
-            _diffText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+            _diffText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, UiTheme.InkSoft,
                 Pad + 230f, -14f, 160f, 18f);
 
-            _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 12, FontStyles.Normal, Dim,
+            _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 12, FontStyles.Normal, UiTheme.InkFaint,
                 PanelW - Pad - 70f, -14f, 70f, 18f, TextAnchor.MiddleRight);
 
             // 对手切换：只在多 AI 的局里出现（1v1 时三个 chip 全部隐藏）
@@ -136,17 +135,18 @@ namespace IronCrown.Game
                 var img = chipGo.GetComponent<Image>();
                 img.sprite = HudRounded;
                 img.type = Image.Type.Sliced;
-                img.color = new Color(0.20f, 0.26f, 0.34f, 0.90f);
+                img.color = UiTheme.A(UiTheme.PaperDeep, 0.95f);
                 img.raycastTarget = true;
 
                 var btn = chipGo.AddComponent<Button>();
                 btn.targetGraphic = img;
+                UiTheme.StyleButton(btn);   // 纸底小按钮：悬停微亮、按下压深
                 int index = i;
                 btn.onClick.AddListener(() => SelectFoe(index));
 
                 _foeChip[i] = img;
                 _foeChipText[i] = MakeLabel(chipGo.transform, font, (i + 1).ToString(), 12,
-                    FontStyles.Bold, Ink, 0f, 0f, 28f, 22f, TextAnchor.MiddleCenter, true);
+                    FontStyles.Bold, UiTheme.InkSoft, 0f, 0f, 28f, 22f, TextAnchor.MiddleCenter, true);
 
                 chipGo.SetActive(false);
             }
@@ -156,23 +156,22 @@ namespace IronCrown.Game
             // ---- 结论先行：一句话回答"它现在想干什么" ----
             // 2026-12-11 玩家反馈"看不清楚"：原来是 15 行小字，得自己拼出结论。
             // 现在最上面给一句人话（进攻中 / 攒兵 / 集结待命），细节仍然留在下面。
-            _summaryText = MakeLabel(go.transform, font, "", 14, FontStyles.Bold, Ink,
+            _summaryText = MakeLabel(go.transform, font, "", 14, FontStyles.Bold, UiTheme.Ink,
                 Pad, -50f, PanelW - Pad * 2f, 20f);
 
             // ---- 2. 兵力行：进度条 + 农民/出兵比例 ----
-            MakeLabel(go.transform, font, "军队", 13, FontStyles.Normal, Dim, Pad, -76f, 40f, 18f);
-            MakeBar(go.transform, Pad + 44f, -77f, 214f, 11f, out _armyFill,
-                new Color(0.55f, 0.78f, 0.98f, 0.95f));
-            _armyText = MakeLabel(go.transform, font, "0 / 0", 15, FontStyles.Bold, Ink,
+            MakeLabel(go.transform, font, "军队", 13, FontStyles.Normal, UiTheme.InkSoft, Pad, -76f, 40f, 18f);
+            MakeBar(go.transform, Pad + 44f, -77f, 214f, 11f, out _armyFill, UiTheme.Info);
+            _armyText = MakeLabel(go.transform, font, "0 / 0", 15, FontStyles.Bold, UiTheme.Ink,
                 Pad + 266f, -75f, 100f, 20f);
 
             // 差几个才能推：把"12 / 14"翻译成玩家真正关心的那句话
-            _armyHint = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
+            _armyHint = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad + 366f, -76f, 122f, 18f, TextAnchor.MiddleRight);
 
-            _peasantText = MakeLabel(go.transform, font, "农民 0", 13, FontStyles.Normal, Dim,
+            _peasantText = MakeLabel(go.transform, font, "农民 0", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -98f, 120f, 18f);
-            _planText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
+            _planText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad + 130f, -98f, 330f, 18f);
 
             MakeRule(go.transform, -120f);
@@ -182,11 +181,11 @@ namespace IronCrown.Game
             for (int i = 0; i < 4; i++)
             {
                 float x = Pad + i * colW;
-                var head = MakeLabel(go.transform, font, ResName[i], 12, FontStyles.Normal, Ink, x, -128f, 26f, 16f);
-                head.color = HexColor(ResHex[i]);
-                _resValue[i] = MakeLabel(go.transform, font, "0", 18, FontStyles.Bold, Ink,
+                var head = MakeLabel(go.transform, font, ResName[i], 12, FontStyles.Normal, UiTheme.Ink, x, -128f, 26f, 16f);
+                head.color = HexColor(UiTheme.ResourceHex[i]);
+                _resValue[i] = MakeLabel(go.transform, font, "0", 18, FontStyles.Bold, UiTheme.Ink,
                     x + 22f, -125f, 84f, 24f);
-                _resIncome[i] = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, Dim,
+                _resIncome[i] = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, UiTheme.InkSoft,
                     x + 22f, -148f, 84f, 16f);
             }
 
@@ -194,28 +193,28 @@ namespace IronCrown.Game
 
             // ---- 4. 建筑 / 军队 / 升级 / 性格 / 决策 / 动向 ----
             // 12 号字（原来是 11）：玩家反馈"看着费劲"。行距也跟着放宽 2px。
-            _buildingText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
+            _buildingText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -178f, PanelW - Pad * 2f, 18f);
 
-            _armyCompText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
+            _armyCompText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -198f, PanelW - Pad * 2f, 18f);
 
-            _levelsText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
+            _levelsText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -218f, PanelW - Pad * 2f, 18f);
 
             // 性格：一句话人设 + 具体数字。玩家要"看出这三种到底差在哪"，
             // 只显示"激进/均衡/龟缩"三个字是不够的。
-            _mottoText = MakeLabel(go.transform, font, "", 13, FontStyles.Bold, Ink,
+            _mottoText = MakeLabel(go.transform, font, "", 13, FontStyles.Bold, UiTheme.Ink,
                 Pad, -240f, PanelW - Pad * 2f, 19f);
 
             // 2026-12-11 玩家说"还是好难懂"：砍掉两块最费解的东西 ——
             //   1. 「防守 0% 经济 8% 生产 0% 军事 92%」的决策占比条（这是 AI 内部计数，不是玩家能用的信息）；
             //   2. 性格那句话后面的长数字（"农民 10→22 进攻 8 兵 / 优势 125% …"）。
             // 留下的是"它现在在哪、有几个兵、攒到多少会来、经济怎么样"。字段保留，面板不再画它们。
-            _trendText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Ink,
+            _trendText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.Ink,
                 Pad, -266f, PanelW - Pad * 2f, 19f);
 
-            _scoutText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, Dim,
+            _scoutText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -288f, PanelW - Pad * 2f, 18f);
 
             go.SetActive(false);
@@ -259,6 +258,7 @@ namespace IronCrown.Game
             }
 
             var ai = _foes[_foeIndex];
+            _viewTeam = ai.Team;   // 下面「建筑 / 军队 / 等级」三行的统计口径都只看这一队
             var s = ai.Capture(_world);
             var p = _world.Players[(int)ai.Team];
 
@@ -271,9 +271,7 @@ namespace IronCrown.Game
             // 军队进度：把"6 / 14"变成一眼能读的条（目标会随人口上限增长）
             float ratio = s.ArmyTarget > 0 ? Mathf.Clamp01((float)s.Army / s.ArmyTarget) : 0f;
             _armyFill.fillAmount = ratio;
-            _armyFill.color = ratio >= 0.99f
-                ? new Color(0.55f, 0.90f, 0.60f, 0.95f)
-                : new Color(0.55f, 0.78f, 0.98f, 0.95f);
+            _armyFill.color = ratio >= 0.99f ? UiTheme.Ok : UiTheme.Info;
             _armyText.text = s.Army + " / " + s.ArmyTarget;
 
             // 一句话结论（"现在在干什么"）：进攻 / 攒兵 / 集结待命
@@ -283,25 +281,42 @@ namespace IronCrown.Game
             {
                 summary = (s.AllIn ? "全军压上" : "正在进攻") + "：前线 " + s.Attackers + " 兵";
                 if (s.DistToEnemy >= 0f) summary += "，距你主城 " + Mathf.RoundToInt(s.DistToEnemy) + " m";
-                sumInk = new Color(0.96f, 0.58f, 0.46f);
+                sumInk = UiTheme.Bad;
             }
             else if (s.Army < s.ArmyTarget)
             {
                 summary = "攒兵中：还差 " + (s.ArmyTarget - s.Army) + " 个就能推（" + s.Army + "/" + s.ArmyTarget + "）";
-                sumInk = new Color(0.78f, 0.85f, 0.96f);
+                sumInk = UiTheme.Info;
             }
             else
             {
                 summary = "已集结完毕，正在等时机";
                 if (s.WaitToPush > 0.5f) summary += "（已等 " + Mathf.RoundToInt(s.WaitToPush) + " 秒）";
-                sumInk = new Color(0.96f, 0.84f, 0.46f);
+                sumInk = UiTheme.Warn;
             }
             _summaryText.text = summary;
             _summaryText.color = sumInk;
 
             bool enough = s.ArmyTarget > 0 && s.Army >= s.ArmyTarget;
-            _armyHint.text = enough ? "已够" : "还差 " + Mathf.Max(0, s.ArmyTarget - s.Army);
-            _armyHint.color = enough ? new Color(0.55f, 0.90f, 0.60f) : Dim;
+
+            // 2026-12-12：补一个"威胁"读数 —— 光看对方有多少兵，看不出它是不是已经到你家门口。
+            // 数的是"指定这一位对手"里，离我方主城 25 米内的活单位。
+            int threat = 0;
+            var myCastle = _world != null ? _world.NearestCastle(Team.Player, 0f, 0f) : null;
+            if (myCastle != null && _world != null)
+            {
+                for (int i = 0; i < _world.Units.Count; i++)
+                {
+                    var u = _world.Units[i];
+                    if (!u.Alive || (int)u.Team != (int)_viewTeam) continue;
+                    if (u.Type == UnitType.Peasant) continue;
+                    if (u.DistTo(myCastle) <= 25f) threat++;
+                }
+            }
+
+            _armyHint.text = (enough ? "已够" : "还差 " + Mathf.Max(0, s.ArmyTarget - s.Army))
+                           + (threat > 0 ? " · 逼近 " + threat : "");
+            _armyHint.color = threat > 0 ? UiTheme.Bad : (enough ? UiTheme.Ok : UiTheme.InkSoft);
 
             _peasantText.text = "农民 " + s.Peasants;
             _planText.text = "出兵比例 " + s.Plan;
@@ -334,12 +349,12 @@ namespace IronCrown.Game
             string trend;
             if (s.Pushing)
             {
-                trend = "<color=#F08A6A>进攻中</color>：前线 " + s.Attackers + " 兵"
+                trend = "<color=" + UiTheme.Hex(UiTheme.Bad) + ">进攻中</color>：前线 " + s.Attackers + " 兵"
                         + (s.AtHome > 0 ? "，家里留 " + s.AtHome : "");
             }
             else if (s.AllIn)
             {
-                trend = "<color=#F08A6A>全军压上</color>：" + s.Attackers + " 兵在外";
+                trend = "<color=" + UiTheme.Hex(UiTheme.Bad) + ">全军压上</color>：" + s.Attackers + " 兵在外";
             }
             else
             {
@@ -356,7 +371,7 @@ namespace IronCrown.Game
             string scout;
             if (s.ScoutState == 1)
             {
-                scout = "侦察：<color=#F0C86A>侦察兵在路上</color>"
+                scout = "侦察：<color=" + UiTheme.Hex(UiTheme.Gold) + ">侦察兵在路上</color>"
                         + (s.ScoutDist >= 0f ? "（离我方主城 " + Mathf.RoundToInt(s.ScoutDist) + " m）" : "");
             }
             else if (s.ScoutState == 2)
@@ -417,9 +432,10 @@ namespace IronCrown.Game
         }
 
         /// <summary>
-        /// 敌方建筑清单："主城 ×1 Lv2　兵营 ×2 Lv1　房屋 ×5 Lv1　农场 ×4 Lv1"。
+        /// 当前这一位 AI 的建筑清单："主城 ×1 Lv2　兵营 ×2 Lv1　房屋 ×5 Lv1　农场 ×4 Lv1"。
         /// 等级**一律显示**（Lv1 也显示）：这个面板的用途之一就是让玩家看清
         /// "对方到底升级了没有"，只在 &gt;1 时标出来等于让玩家自己猜。
+        /// 只统计 <see cref="_viewTeam"/> 这一队：2v2/3v3 里把所有对手加在一起会让每个对手的房子一模一样。
         /// </summary>
         private string BuildingBreakdown()
         {
@@ -433,7 +449,7 @@ namespace IronCrown.Game
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive) continue;
-                if (_world.IsAlly(Team.Player, b.Team)) continue;   // 只看敌方（含 2v2 的敌方联盟）
+                if (b.Team != _viewTeam) continue;   // 只看当前这一位（队友页就是队友），不合并其它对手
 
                 int k = (int)b.Type;
                 if (k < 0 || k >= kinds) continue;
@@ -453,10 +469,13 @@ namespace IronCrown.Game
         }
 
         /// <summary>兵种名高亮用（富文本标签不占宽度，所以不影响排版测量）。</summary>
-        private const string Hi = "<color=#8FD0FF>";
+        private static readonly string Hi = "<color=" + UiTheme.Hex(UiTheme.Info) + ">";
         private const string HiEnd = "</color>";
 
-        /// <summary>敌方部队构成："步兵 ×12 Lv2　弓兵 ×6 Lv2　长枪兵 ×4 Lv1　骑兵 ×3 Lv1"。</summary>
+        /// <summary>
+        /// 当前这一位 AI 的部队构成："步兵 ×12 Lv2　弓兵 ×6 Lv2　长枪兵 ×4 Lv1　骑兵 ×3 Lv1"。
+        /// 只数 <see cref="_viewTeam"/> 自己的兵 —— 2v2/3v3 里按"全部敌人"数会把三个对手加在一起。
+        /// </summary>
         private string ArmyBreakdown()
         {
             if (_world == null) return "无";
@@ -466,7 +485,7 @@ namespace IronCrown.Game
             {
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
-                if (_world.IsAlly(Team.Player, u.Team)) continue;
+                if (u.Team != _viewTeam) continue;   // 只看当前这一位（队友页就是队友）
 
                 int k = (int)u.Type;
                 if (k >= 0 && k < count.Length) count[k]++;
@@ -486,17 +505,14 @@ namespace IronCrown.Game
             return sb.Length > 0 ? sb.ToString().TrimEnd(' ') : "无";
         }
 
-        /// <summary>敌方某一兵种的升级等级（多人时取最高那个）。</summary>
+        /// <summary>当前这一位 AI 的某一兵种升级等级（只看它自己那一队，不取全部敌人的最高值）。</summary>
         private int UnitLevelOf(int type)
         {
-            int lv = 1;
-            for (int t = 0; t < _world.PlayerCount; t++)
-            {
-                if (_world.IsAlly(Team.Player, (Team)t)) continue;
-                int v = _world.Players[t].UnitLevel[type];
-                if (v > lv) lv = v;
-            }
-            return lv;
+            if (_world == null) return 1;
+            int slot = (int)_viewTeam;
+            if (slot < 0 || slot >= _world.PlayerCount) return 1;
+
+            return Mathf.Max(1, _world.Players[slot].UnitLevel[type]);
         }
 
         /// <summary>
@@ -587,7 +603,7 @@ namespace IronCrown.Game
             Refresh();
         }
 
-        /// <summary>名次按钮：选中金色、其余灰；只有一个对手时全藏起来，把位置还给 F3 提示。</summary>
+        /// <summary>名次按钮：选中态强调色、其余纸色；只有一个对手时全藏起来，把位置还给 F3 提示。</summary>
         private void UpdateFoeChips()
         {
             bool multi = _foes.Count > 1;
@@ -601,39 +617,41 @@ namespace IronCrown.Game
                 if (!use) continue;
 
                 bool on = i == _foeIndex;
+                // 选中态：强调色压深当底色、浅纸色当字（深底浅字只限这种小色块）
                 _foeChip[i].color = on
-                    ? new Color(0.78f, 0.61f, 0.33f, 0.95f)
-                    : new Color(0.20f, 0.26f, 0.34f, 0.90f);
+                    ? UiTheme.Darken(UiTheme.Accent, 0.90f)
+                    : UiTheme.A(UiTheme.PaperDeep, 0.95f);
                 if (_foeChipText[i] != null)
-                    _foeChipText[i].color = on ? new Color(0.10f, 0.09f, 0.06f, 1f) : Dim;
+                    _foeChipText[i].color = on ? UiTheme.PaperLight : UiTheme.InkSoft;
             }
         }
 
+        /// <summary>把 `#RRGGBB` 形式的色值（UiTheme.ResourceHex 就是这个格式）转成 Color。</summary>
         private static Color HexColor(string hex)
         {
-            return ColorUtility.TryParseHtmlString("#" + hex, out var c) ? c : Color.white;
+            return ColorUtility.TryParseHtmlString(hex, out var c) ? c : UiTheme.Ink;
         }
 
         private static Color StanceColor(string stance)
         {
-            if (stance == "激进") return new Color(0.55f, 0.26f, 0.24f, 0.90f);
-            if (stance == "龟缩") return new Color(0.26f, 0.38f, 0.50f, 0.90f);
-            return new Color(0.30f, 0.40f, 0.28f, 0.90f);
+            if (stance == "激进") return UiTheme.A(UiTheme.Bad, 0.95f);
+            if (stance == "龟缩") return UiTheme.A(UiTheme.Info, 0.95f);
+            return UiTheme.A(UiTheme.Ok, 0.95f);
         }
 
-        /// <summary>性格那一行的文字颜色：和姿态徽章同一个色系，但亮到能读。</summary>
+        /// <summary>性格那一行的文字颜色：和姿态徽章同一个色系，但要能在纸底上读。</summary>
         private static Color StanceInk(string stance)
         {
-            if (stance == "激进") return new Color(0.99f, 0.66f, 0.58f);
-            if (stance == "龟缩") return new Color(0.62f, 0.80f, 0.99f);
-            return new Color(0.88f, 0.94f, 0.74f);
+            if (stance == "激进") return UiTheme.Bad;
+            if (stance == "龟缩") return UiTheme.Info;
+            return UiTheme.Ok;
         }
 
         private static Color PhaseColor(string phase)
         {
-            if (phase == "进攻") return new Color(0.58f, 0.28f, 0.20f, 0.90f);
-            if (phase == "生产") return new Color(0.26f, 0.34f, 0.46f, 0.90f);
-            return new Color(0.30f, 0.40f, 0.30f, 0.90f);
+            if (phase == "进攻") return UiTheme.A(UiTheme.Bad, 0.95f);
+            if (phase == "生产") return UiTheme.A(UiTheme.Info, 0.95f);
+            return UiTheme.A(UiTheme.Ok, 0.95f);
         }
 
         // ---------------- 小工具 ----------------
@@ -658,7 +676,7 @@ namespace IronCrown.Game
             img.color = color;
             img.raycastTarget = false;
 
-            label = MakeLabel(go.transform, null, text, 12, FontStyles.Bold, Ink,
+            label = MakeLabel(go.transform, null, text, 12, FontStyles.Bold, UiTheme.PaperLight,
                 0f, 0f, 64f, 22f, TextAnchor.MiddleCenter, true);
             return img;
         }
@@ -679,7 +697,7 @@ namespace IronCrown.Game
             var bg = bgGo.GetComponent<Image>();
             bg.sprite = HudRounded;
             bg.type = Image.Type.Sliced;
-            bg.color = BarBg;
+            bg.color = UiTheme.A(UiTheme.PaperShade, 0.9f);   // 槽底：压深纸色
             bg.raycastTarget = false;
 
             var fillGo = new GameObject("BarFill", typeof(RectTransform), typeof(Image));
@@ -714,7 +732,7 @@ namespace IronCrown.Game
             rt.offsetMax = new Vector2(-Pad, y);
 
             var img = go.GetComponent<Image>();
-            img.color = Rule;
+            img.color = UiTheme.EdgeSoft;   // 分隔线：半透明深褐
             img.raycastTarget = false;
         }
 

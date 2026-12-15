@@ -4,42 +4,54 @@ using UnityEngine;
 namespace IronCrown.Game
 {
     /// <summary>
-    /// 画面风格档位。
+    /// 兵的外观档位（2026-12-13 删掉「模型」档，只剩三档）。
     ///
-    /// **为什么需要它**：这个工程没有任何模型资产（`Assets` 里一个 fbx 都没有），
-    /// 单位一直是"一个胶囊 / 一个立方体 + 手上一个方块"。四个步兵兵种**形状完全一样**，
-    /// 只靠明度深浅区分 —— 在 60 人口的混战里，玩家根本分不清对面是弓兵还是长枪兵。
-    ///
-    /// 所以这里给两档，玩家自己在设置里选：
+    /// **为什么需要它**：单位一直是"一个胶囊 / 一个立方体 + 手上一个方块"，
+    /// 四个步兵兵种形状完全一样，只靠明度深浅区分 —— 在 60 人口的混战里分不清兵种。
+    /// 所以给三档，玩家自己在设置里选：
     ///   · <see cref="Simple"/> 极简：每个兵一个几何体，和以前一模一样（最省，人多时最稳）；
     ///   · <see cref="Detailed"/> 精细：每个兵种换用不同基础体 + 一个标志物部件
     ///     （农民圆草帽、步兵盾牌、弓兵箭袋、长枪兵圆枪杆、骑兵马背上的骑手），
-    ///     建筑也从"一种方块"变成"每种一个轮廓"。
+    ///     建筑也从"一种方块"变成"每种一个轮廓"；
+    ///   · <see cref="Hd"/> 高清：KayKit 的 Prefab + Animator，最多 160 个（见 HdUnits）。
     ///
-    /// **两档都走 `DrawMeshInstanced`**：精细档的代价只是多几个批次
-    /// （同一兵种的兵合成一个 draw call），不是"每个兵一个 draw call"。
-    /// 以后真有 fbx 了，把 <see cref="ShapeSet"/> 里的 `Mesh` 换成导入的网格、
-    /// 把 `ShapeLayout` 里的偏移换成骨骼动画即可，设置项和批次结构都不用动。
+    /// **「模型」档（Kenney 的 72 面方块人）已删除**：它比极简档还丑（一整块紫红色方块），
+    /// 又比精细档多一层贴图开销，玩家反馈"这个都很丑"。当初的代码和资源一并删了。
+    ///
+    /// 前两档都走 `DrawMeshInstanced`：精细档的代价只是多几个批次，不是"每个兵一个 draw call"。
     /// </summary>
     public static class RenderStyle
     {
         public const int Simple = 0;
         public const int Detailed = 1;
-        /// <summary>模型档：兵用 Kenney Blocky Characters 的整身网格（2026-12-11）。</summary>
-        public const int Model = 2;
+        /// <summary>高清档：KayKit 蒙皮模型（2026-12-13；万兵渲染待做）。</summary>
+        public const int Hd = 2;
 
-        public static readonly string[] Names = { "极简", "精细", "模型" };
+        public static readonly string[] Names = { "极简", "精细", "高清" };
 
         public static readonly string[] Hints =
         {
             "（一个兵一个几何体，最省）",
             "（多部件剪影，兵种一眼分得清）",
-            "（低多边形人物模型，最像人）",
+            "（KayKit 模型 + 动画；最多 160 个）",
         };
 
         public static int Clamp(int style)
         {
             return Mathf.Clamp(style, 0, Names.Length - 1);
+        }
+
+        /// <summary>
+        /// 旧存档迁移：删掉「模型」档之前，下标是 0 极简 / 1 精细 / **2 模型** / 3 高清。
+        /// 2026-12-15：迁移必须**只做一次**（GameSettings 用 Schema 标记）。
+        /// 旧 2 和新 2（高清）在存档里无法区分；因为当前版本写出的 2 就是高清，
+        /// 这里保留 2，不能把玩家刚选的高清每次启动都降成精细。
+        /// 旧 3（高清）仍然按旧含义迁到 2。
+        /// </summary>
+        public static int MigrateLegacy(int saved)
+        {
+            if (saved >= Hd + 1) return Hd;   // 旧 3（高清）→ 2
+            return Mathf.Clamp(saved, 0, Hd); // 0/1 不变；2 保留（旧模型 → 高清是历史歧义）
         }
     }
 
@@ -54,8 +66,36 @@ namespace IronCrown.Game
         public const int Detailed = 1;
         public const int Model = 2;
         public const int Fortified = 3;
+        /// <summary>高清建筑档：0 A.D. / FingerEmpire 的写实建筑（2026-12-13）。</summary>
+        public const int Hd = 4;
 
-        public static int Clamp(int style) { return Mathf.Clamp(style, 0, Fortified); }
+        /// <summary>
+        /// 设置里只留三档（2026-12-13 玩家要求）：纯方块 / 写实模型+垛口 / 高清。
+        /// `GameSettings.BuildStyle` 存的是**菜单下标**（0..2），不是上面这些枚举值 ——
+        /// 这样以后再删一档，存档只需要迁移一次。
+        /// </summary>
+        public static readonly int[] Menu = { Simple, Fortified, Hd };
+
+        public static int FromMenu(int index)
+        {
+            return Menu[Mathf.Clamp(index, 0, Menu.Length - 1)];
+        }
+
+        /// <summary>
+        /// 旧存档迁移：0 自动 / 1 纯方块 / 2 带屋顶 / 3 写实模型 / 4 写实+垛口 / 5 高清。
+        /// 迁移只允许做一次（GameSettings 的 Schema）。0..2 与当前菜单下标重合，
+        /// 其中 2 已经是"高清"——保留它，否则玩家选的高清每次启动都会退回"写实模型+垛口"。
+        /// 3/4/5 这些不可能出现在新菜单里的值才继续按旧含义迁移。
+        /// </summary>
+        public static int MigrateLegacyMenu(int oldStyle)
+        {
+            if (oldStyle >= 5) return 2;          // 旧 5（高清）
+            if (oldStyle == 4) return 1;          // 旧 4（写实+垛口）
+            if (oldStyle == 3) return 1;          // 旧 3（写实模型）
+            return Mathf.Clamp(oldStyle, 0, 2);   // 0/1 不变；2 保留（新存档里的高清）
+        }
+
+        public static int Clamp(int style) { return Mathf.Clamp(style, 0, Hd); }
     }
 
     /// <summary>
@@ -133,25 +173,7 @@ namespace IronCrown.Game
             Mesh capsule = lib.Capsule != null ? lib.Capsule : cube;
             Mesh cylinder = lib.Cylinder != null ? lib.Cylinder : capsule;
 
-            // 模型档：整身人物网格（已归一化成单位立方体），不配部件和手持物 ——
-            // 人物自己带装备，再叠草帽/剑会变成"两把武器"。
-            if (s.Style == RenderStyle.Model)
-            {
-                bool any = false;
-                for (int i = 0; i < 5; i++)
-                {
-                    var m = UnitModels.Get((UnitType)i);
-                    if (m == null) continue;
-                    s.UnitBody[i] = m;
-                    s.UnitBodyScale[i] = Vector3.one;
-                    s.UnitPart[i] = null;
-                    s.UnitEquip[i] = null;
-                    any = true;
-                }
-                if (any) return;
-                // 一个都没加载到 → 退回下面的几何体
-            }
-
+            // 模型档（Kenney 的 72 面方块人）2026-12-13 已删除：比极简还丑，又多一层贴图开销。
             if (s.Style == RenderStyle.Simple)
             {
                 for (int i = 0; i < 5; i++)
@@ -291,10 +313,13 @@ namespace IronCrown.Game
     /// </summary>
     public static class RenderBatchLayout
     {
-        public const int Count = 96;
+        public const int Count = 97;
 
         /// <summary>每个批次最多塞多少个实例（同屏同类单位的上限；60 人口，256 足够）。</summary>
         public const int Capacity = 256;
+
+        /// <summary>青草要按格子撒，比单位多两个数量级（128×128 的图约 2000 丛）。</summary>
+        public const int GrassCapacity = 4096;
 
         public const int UnitBodyBase = 0;
         public const int UnitPartBase = 30;
@@ -304,6 +329,7 @@ namespace IronCrown.Game
         public const int Gold = 93;
         public const int Wood = 94;
         public const int Stone = 95;
+        public const int Grass = 96;
 
         public static int UnitSlot(int side, bool selected, UnitType type)
         {
@@ -324,7 +350,8 @@ namespace IronCrown.Game
     public static class ShapeLayout
     {
         /// <summary>单位标志物部件的缩放尺寸（相对身高/宽度）。没有部件返回 false。</summary>
-        public static bool UnitPartScale(int unitType, float h, float w, out Vector3 scale)
+        public static bool UnitPartScale(int unitType, float h, float w, out Vector3 scale,
+                                         int style = RenderStyle.Detailed)
         {
             scale = Vector3.one;
             switch ((UnitType)unitType)
@@ -335,7 +362,8 @@ namespace IronCrown.Game
                 case UnitType.Archer:    // 箭袋（圆柱原生高 2，已经压过）
                     scale = new Vector3(w * 0.26f, h * 0.21f, w * 0.26f);
                     return true;
-                case UnitType.Cavalry:   // 骑手（胶囊原生高 4，所以 Y 系数要乘 4 才是世界高度）
+                case UnitType.Cavalry:
+                    // 精细档的骑手（胶囊原生高 4，所以 Y 系数要乘 4 才是世界高度）
                     scale = new Vector3(w * 0.40f, h * 0.55f, w * 0.40f);
                     return true;
                 default:
@@ -344,7 +372,8 @@ namespace IronCrown.Game
         }
 
         /// <summary>单位标志物部件的位置。</summary>
-        public static Vector3 UnitPartPos(UnitType type, float x, float z, float h, float w, float bob)
+        public static Vector3 UnitPartPos(UnitType type, float x, float z, float h, float w, float bob,
+                                          int style = RenderStyle.Detailed)
         {
             switch (type)
             {

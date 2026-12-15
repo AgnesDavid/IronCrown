@@ -1,0 +1,26 @@
+{
+    "unit":  "spearman",
+    "source":  "units/athenians/infantry_spearman_b.xml",
+    "body":  "m_tunic_short.dae",
+    "bodyTex":  "tunic_02_01.png",
+    "props":  [
+                  {
+                      "name":  "head_hele_b",
+                      "attach":  "head",
+                      "mesh":  "dude_head.dae",
+                      "tex":  "hele_a.dds"
+                  },
+                  {
+                      "name":  "spear_hoplite",
+                      "attach":  "weapon_R",
+                      "mesh":  "spear_hoplite.dae",
+                      "tex":  "prop_weap.dds"
+                  },
+                  {
+                      "name":  "hele_pilos",
+                      "attach":  "helmet",
+                      "mesh":  "hele_pilos_a1.dae",
+                      "tex":  "hele_pilos_01_bronze.png"
+                  }
+              ]
+}

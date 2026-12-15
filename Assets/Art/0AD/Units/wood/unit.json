@@ -1,0 +1,9 @@
+{
+    "unit":  "wood",
+    "source":  "flora/trees/deci_1.xml",
+    "body":  "tree_deciduous_a_1.dae",
+    "bodyTex":  "oak-trees.dds",
+    "props":  [
+
+              ]
+}

@@ -35,6 +35,13 @@ namespace IronCrown.Game
         /// <summary>玩家点了「跳过」。</summary>
         public Action OnSkip;
 
+        /// <summary>步骤数 / 第几步的标题：给无窗口自检用（验证"快捷键一览"这一步真的在）。</summary>
+        public static int StepCount { get { return _steps.Length; } }
+        public static string TitleOf(int index)
+        {
+            return index >= 0 && index < _steps.Length ? _steps[index].Title : "";
+        }
+
         public bool IsOpen { get; private set; }
 
         private sealed class Step
@@ -50,7 +57,7 @@ namespace IronCrown.Game
             public int NeedGold, NeedWood, NeedFood;
         }
 
-        private readonly Step[] _steps =
+        private static readonly Step[] _steps =
         {
             new Step
             {
@@ -121,6 +128,14 @@ namespace IronCrown.Game
                 Title = "升一级",
                 Hint = "选中主城/兵营点「升级」；兵种升级在兵营里买。",
                 Done = w => AnyUpgrade(w),
+            },
+            new Step
+            {
+                Title = "快捷键一览",
+                Hint = "视角：Q/E 转 45° · 滚轮 缩放到光标 · [ ] 俯角 · Home 回正\n"
+                     + "指挥：R 全军 · T 屏幕内军队 · G 全军进攻 · 1-9 编队 · Esc 取消 · P 暂停 · F3 AI · F4 参数",
+                // 纯展示的一步：看够 20 秒自动过，不要求玩家做任何操作
+                Done = w => s_stepShownAt > 0f && w.Time > s_stepShownAt + 20f,
             },
             new Step
             {
@@ -282,7 +297,7 @@ namespace IronCrown.Game
         private void ApplyAiGrace()
         {
             if (_world == null) return;
-            bool hold = _step < 8;
+            bool hold = _step < 9;
             for (int i = 0; i < _world.Ais.Count; i++)
             {
                 var ai = _world.Ais[i];
@@ -309,12 +324,33 @@ namespace IronCrown.Game
             if (OnFinish != null) OnFinish();
         }
 
+        /// <summary>
+        /// 「跳过这步」：只把当前这一步标记为看过，接着走下一步（2026-12-13 玩家反馈：
+        /// 以前这个按钮直接 Close + OnSkip，等于"跳过整段教程"，和它写的位置对不上）。
+        /// 最后一步点它 = 教程结束。
+        /// </summary>
+        public void SkipStep()
+        {
+            if (!IsOpen || _world == null || _done) return;
+            _step++;
+            _delay = 0.2f;          // 不闪，但也别让人等 1 秒
+            if (_step >= _steps.Length) { Finish(); return; }
+            Refresh();
+            ApplyAiGrace();
+        }
+
         private void Refresh()
         {
             if (_stepText == null) return;
             if (_step < 0 || _step >= _steps.Length) return;
 
             EnsureSupply(_step);
+
+            if (_shownStep != _step)
+            {
+                _shownStep = _step;
+                s_stepShownAt = _world != null ? _world.Time : 0f;
+            }
 
             _stepText.text = "第 " + (_step + 1) + " / " + _steps.Length + " 步　" + _steps[_step].Title;
             _hintText.text = _steps[_step].Hint + _supplyNote;
@@ -325,13 +361,24 @@ namespace IronCrown.Game
         private int _suppliedStep = -1;
         private string _supplyNote = "";
 
+        /// <summary>当前这一步是什么时候开始显示的（"看 20 秒就过"的步骤要用）。</summary>
+        private int _shownStep = -1;
+        /// <summary>静态：步骤表是字段初始化器，里面的 lambda 不能捕获实例成员。</summary>
+        private static float s_stepShownAt;
+
         /// <summary>
-        /// 教程补给：手头不够这一步要花的东西，就把差额补上。
+        /// 教程补给：每进入一步，把资源补到"这一步的花费 + 一份厚垫"（2026-12-13 玩家要求：
+        /// 补给要大方，别让新手在教程里因为差几十木/石卡住）。
         ///
-        /// 为什么必须有：开局 200 木，房屋 50 + 农场 60 = 110，到"造兵营"那步只剩 90，而兵营要 150
-        /// —— 教程按字面走是**卡死**的（2026-12-11 玩家实测）。
-        /// 只补差额、不白送：既不会卡住，也不会把经济平衡弄崩。
+        /// 以前只补差额、而且没有石头 —— 玩家造完兵营就剩几十石，箭塔/城墙根本起不来。
+        /// 现在四样都在垫：金 300 / 木 400 / 食 300 / 石 300，**只补到目标值，不多给**，
+        /// 所以不会因为反复进出同一步而无限刷资源（`_suppliedStep` 保证一步只补一次）。
         /// </summary>
+        private const int SupplyCushionGold = 300;
+        private const int SupplyCushionWood = 400;
+        private const int SupplyCushionFood = 300;
+        private const int SupplyCushionStone = 300;
+
         private void EnsureSupply(int step)
         {
             if (step < 0 || step >= _steps.Length) return;
@@ -339,22 +386,29 @@ namespace IronCrown.Game
             _suppliedStep = step;
 
             var s = _steps[step];
-            if (s.NeedGold <= 0 && s.NeedWood <= 0 && s.NeedFood <= 0) return;
-
             var p = _world.Players[(int)Team.Player];
-            int dg = Math.Max(0, s.NeedGold - p.Gold);
-            int dw = Math.Max(0, s.NeedWood - p.Wood);
-            int df = Math.Max(0, s.NeedFood - p.Food);
-            if (dg + dw + df == 0) return;
+
+            int tg = s.NeedGold + SupplyCushionGold;
+            int tw = s.NeedWood + SupplyCushionWood;
+            int tf = s.NeedFood + SupplyCushionFood;
+            int ts = SupplyCushionStone;
+
+            int dg = Math.Max(0, tg - p.Gold);
+            int dw = Math.Max(0, tw - p.Wood);
+            int df = Math.Max(0, tf - p.Food);
+            int ds = Math.Max(0, ts - p.Stone);
+            if (dg + dw + df + ds == 0) return;
 
             p.Gold += dg;
             p.Wood += dw;
             p.Food += df;
+            p.Stone += ds;
 
             var sb = new System.Text.StringBuilder("　教程补给：");
             if (dg > 0) sb.Append("金 +").Append(dg).Append(' ');
             if (dw > 0) sb.Append("木 +").Append(dw).Append(' ');
-            if (df > 0) sb.Append("食 +").Append(df);
+            if (df > 0) sb.Append("食 +").Append(df).Append(' ');
+            if (ds > 0) sb.Append("石 +").Append(ds);
             _supplyNote = sb.ToString().TrimEnd();
         }
 
@@ -455,7 +509,7 @@ namespace IronCrown.Game
             float size = 110f + 45f * t;
             _ring.rectTransform.sizeDelta = new Vector2(size, size);
             _ring.rectTransform.anchoredPosition = local;
-            _ring.color = new Color(1f, 0.86f, 0.42f, 0.85f - 0.35f * t);
+            _ring.color = UiTheme.A(UiTheme.Gold, 0.85f - 0.35f * t);
         }
 
         /// <summary>画一个"圆环"贴图（代码生成，不依赖素材）。</summary>
@@ -524,17 +578,17 @@ namespace IronCrown.Game
             var img = panel.GetComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.32f, 0.29f, 0.24f, 0.94f);
+            img.color = UiTheme.PaperA(0.96f);   // 2026-12-12：教程条也是羊皮纸
             img.raycastTarget = false;
 
             _stepText = MakeText(panel.transform, "", 22, new Vector2(0f, 18f), new Vector2(760f, 30f));
             _stepText.fontStyle = FontStyles.Bold;
-            _stepText.color = new Color(0.99f, 0.94f, 0.78f);
+            _stepText.color = UiTheme.Ink;
 
             _hintText = MakeText(panel.transform, "", 17, new Vector2(0f, -16f), new Vector2(760f, 26f));
-            _hintText.color = new Color(0.80f, 0.85f, 0.92f);
+            _hintText.color = UiTheme.InkSoft;
 
-            // 「跳过」贴在右边，别挡住正文
+            // 「跳过这步」贴在右边，别挡住正文（2026-12-13：以前写「跳过」，点一下整段教程都没了）
             var skip = new GameObject("Btn.跳过", typeof(RectTransform), typeof(Image), typeof(Button));
             skip.transform.SetParent(panel.transform, false);
             var srt = skip.GetComponent<RectTransform>();
@@ -542,24 +596,21 @@ namespace IronCrown.Game
             srt.anchorMax = new Vector2(1f, 1f);
             srt.pivot = new Vector2(1f, 1f);
             srt.anchoredPosition = new Vector2(-10f, -10f);
-            srt.sizeDelta = new Vector2(76f, 30f);
+            srt.sizeDelta = new Vector2(96f, 30f);
 
             var simg = skip.GetComponent<Image>();
             simg.sprite = HudUI.RoundedSprite;
             simg.type = Image.Type.Sliced;
-            simg.color = new Color(0.22f, 0.20f, 0.22f, 0.95f);
+            simg.color = UiTheme.PaperDeep;
             simg.raycastTarget = true;
 
             var btn = skip.GetComponent<Button>();
             btn.targetGraphic = simg;
-            btn.onClick.AddListener(() =>
-            {
-                Close();
-                if (OnSkip != null) OnSkip();
-            });
+            UiTheme.StyleButton(btn);
+            btn.onClick.AddListener(SkipStep);
 
-            var label = MakeText(skip.transform, "跳过", 16, Vector2.zero, new Vector2(76f, 30f));
-            label.color = new Color(0.90f, 0.88f, 0.84f);
+            var label = MakeText(skip.transform, "跳过这步", 16, Vector2.zero, new Vector2(96f, 30f));
+            label.color = UiTheme.Ink;
 
             _canvasGo.SetActive(false);
         }
@@ -586,8 +637,8 @@ namespace IronCrown.Game
             t.overflowMode = TextOverflowModes.Overflow;
 
             var sh = go.GetComponent<Shadow>();
-            sh.effectColor = new Color(0f, 0f, 0f, 0.8f);
-            sh.effectDistance = new Vector2(1f, -1f);
+            sh.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
+            sh.effectDistance = new Vector2(0.6f, -0.8f);
 
             return t;
         }

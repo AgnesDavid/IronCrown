@@ -158,8 +158,15 @@ namespace IronCrown.Sim
             return n;
         }
 
-        /// <summary>军队目标的硬上限：人口 60 扣掉 18 个农民，理论上能站 42 个。</summary>
-        public const int MaxArmyTarget = 40;
+        /// <summary>
+        /// 军队目标的硬上限。
+        ///
+        /// 2026-12-12 从 40 提到 60：玩家开了 20 分钟和平期之后发现"AI 后期军队涨得很慢"，
+        /// 探针实测（`SimBench peace 20`）是军队卡在 40、金库贴着 1000 上限、金收入 200+/分
+        /// —— 不是采不到，是**花不出去**。上限 40 是给 60 人口的旧地图定的；
+        /// 现在主城 25 + 5 座房 50 = 85 人口，22 个农民 + 60 兵刚好放得下。
+        /// </summary>
+        public const int MaxArmyTarget = 60;
 
         /// <summary>农民目标的绝对上限（任何性格都不会超过它）。</summary>
         public const int MaxPeasantTarget = 24;
@@ -1315,9 +1322,16 @@ namespace IronCrown.Sim
             var p = w.Players[(int)Team];
             UnitType best = UnitType.Peasant;
             int bestCount = 0;
+
+            // 等级上限随"钱多不多"放开（2026-12-12）：
+            //   · 正常情况只升到 Lv2 —— 100 金换全队 +20% 攻/+2 甲，约 10 个兵才回本；
+            //   · 金库已经超过 700（金收入跑满、花不出去）时允许冲 Lv3，
+            //     否则后期会出现"1000 金躺在库里、军队卡在上限"的僵局（`peace` 探针实测）。
+            int maxTop = p.Gold >= 700 ? Defs.MaxUnitLevel : 1;
+
             for (int i = 1; i < 5; i++)
             {
-                if (p.UnitLevel[i] >= 1) continue;      // 已经 Lv2 了就不再升
+                if (p.UnitLevel[i] >= maxTop) continue;
                 int n = CountOwn(w, (UnitType)i);
                 if (n < UpgradeMinCount) continue;      // 人少的时候升级不回本，钱留给兵
                 if (n > bestCount) { bestCount = n; best = (UnitType)i; }
@@ -1358,7 +1372,9 @@ namespace IronCrown.Sim
             }
 
             // 对面主力出门了才分兵：这时候他们的矿边没人守，3 个兵就能换一堆农民。
-            Harass(w, s);
+            // 2026-12-12 教程反馈：新手保护期间 AI 还是会派兵去打玩家（第 7~8 步就被灭）。
+            // 原因是 `Harass` 在 HoldAttacks 判断**之前**就执行了 —— 只挡住了"总攻"，没挡住骚扰。
+            if (!HoldAttacks) Harass(w, s);
 
             // 打崩了就撤：投入时的兵力掉到 50% 以下，回集结点补
             // 但"总攻"（拖太久）阶段不许撤，否则会变成永远打不下来的拉锯
@@ -1504,19 +1520,29 @@ namespace IronCrown.Sim
             var foeCastle = NearestFoeCastle(w);
             if (foeCastle == null) return;
 
-            // 目标：离家 20 米以外、**离敌人主城 14 米以外**、储量最多的金矿。
-            // 后半句不能省：默认图上的矿全在两个主城门口，不加这条，AI 会派农民去对面家里挖矿。
-            ResNode target = null;
+            // ① 先看"农民已经在远处干活、但附近没仓库"的那片矿 —— 这是最该补仓库的地方。
+            // 玩家 2026-12-12 反馈"AI 似乎不会在离得远的资源点修建仓库"：老逻辑要等家门口金矿
+            // 快采空（homeGold ≤ 1200）才开分矿，于是 20 分钟和平期里 AI 一直在家门口挖，
+            // 偶尔跑远也是白跑（没有交货点）。`peace` 探针里"25 米外 10 个农民、仓库 0 座"就是这个。
+            ResNode busy = PickBusyFarNode(w, castle, foeCastle, out int busyCount);
+
+            // ② 没有"已经在挖的远矿"时，才挑储量最多的那片。
+            // 离敌人主城 14 米以外这条不能省：默认图上的矿全在两个主城门口，
+            // 不加这条，AI 会派农民去对面家里挖矿。
+            ResNode target = busy;
             float bestAmount = 0f;
-            for (int i = 0; i < w.Nodes.Count; i++)
+            if (target == null)
             {
-                var n = w.Nodes[i];
-                if (!n.Alive || n.Kind != ResType.Gold || n.Amount <= 300f) continue;
-                if (n.DistTo(castle) < 20f) continue;
-                if (n.DistTo(foeCastle) < 14f) continue;
-                if (n.Amount <= bestAmount) continue;
-                bestAmount = n.Amount;
-                target = n;
+                for (int i = 0; i < w.Nodes.Count; i++)
+                {
+                    var n = w.Nodes[i];
+                    if (!n.Alive || n.Kind != ResType.Gold || n.Amount <= 300f) continue;
+                    if (n.DistTo(castle) < 20f) continue;
+                    if (n.DistTo(foeCastle) < 14f) continue;
+                    if (n.Amount <= bestAmount) continue;
+                    bestAmount = n.Amount;
+                    target = n;
+                }
             }
             if (target == null) return;
 
@@ -1533,8 +1559,19 @@ namespace IronCrown.Sim
 
             if (depot == null)
             {
-                // 家门口还有 1200 的量（约 5 分钟）就先不折腾
-                if (homeGold > 1200f) return;
+                // 仓库别无限铺：回放里出现过"5 座仓库、0 座农场"（3 号槽位）。
+                // 3 座足够覆盖家门口 + 两个远处的矿点。
+                if (CountDepots(w) >= 3) return;
+                // 家门口还有 1200 的量（约 5 分钟）就先不折腾。
+                // 例外：① 已经有人在远处挖（busyCount ≥ 2）；② 金库贴着上限、时间过了 8 分钟 ——
+                // 说明"家门口够用，但钱花不出去"，这时候开分矿是唯一能继续扩大收入的选择；
+                // ③ 经济已经养得起（10 分钟后、木 ≥160、14 个农民、一座仓库都没有）：
+                //    提前布一个分矿，后面主矿采空时不用现攒木、现跑路（玩家实测 20 分钟和平期 AI 零仓库）。
+                bool rich = p.Gold >= (int)(Defs.BaseResourceCap * 0.9f);
+                bool invest = w.Time > 600f && p.Wood >= 160f
+                              && w.CountUnits(Team, UnitType.Peasant) >= 14
+                              && CountDepots(w) == 0;
+                if (busyCount < 2 && homeGold > 1200f && !rich && !invest) return;
 
                 // 没仓库：派人去盖。木的门槛分两档 —— 家里金还有 2 分钟以上就等攒够 120，
                 // 真快采空了 60 木也认（再不开分矿，经济就断在 300 秒）。
@@ -1542,6 +1579,9 @@ namespace IronCrown.Sim
                 if (p.Wood < woodNeed) return;
 
                 var builder = PickFreePeasant(w, target);
+                // 全在砍木头/种田时，`PickFreePeasant` 会拒绝抽人（rank 4）——
+                // 但"在远处那片矿上干活的人"正是最该去盖仓库的人，从他们里抽一个。
+                if (builder == null && busyCount > 0) builder = PickWorkerAt(w, target);
                 if (builder == null) return;
 
                 int gx, gy;
@@ -1570,6 +1610,100 @@ namespace IronCrown.Sim
                 if (mover == null) return;
                 w.CommandGather(new List<int>(1) { mover.Id }, target.Id);
             }
+        }
+
+        /// <summary>正在这片矿上干活的农民里，离它最近的那个（用来盖仓库/调人）。</summary>
+        private Unit PickWorkerAt(World w, ResNode n)
+        {
+            Unit best = null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team || u.Type != UnitType.Peasant) continue;
+                if (u.State != UnitState.Gathering && u.State != UnitState.Returning) continue;
+                var t = w.GetEntity(u.TargetId) as ResNode;
+                if (t == null || !t.Alive) continue;
+                if (t.DistTo(n) > Defs.WarehouseBonusRadius) continue;
+                float d = u.DistTo(n);
+                if (d >= bestD) continue;
+                bestD = d;
+                best = u;
+            }
+            return best;
+        }
+
+        /// <summary>农民已经在远处干活、但附近没有仓库的那片矿（取人最多的）。没有就返回 null。</summary>
+        private ResNode PickBusyFarNode(World w, Building castle, Building foeCastle, out int count)
+        {
+            count = 0;
+            ResNode best = null;
+            int bestCount = 0;
+            int total = 0;
+
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team || u.Type != UnitType.Peasant) continue;
+                if (u.State != UnitState.Gathering && u.State != UnitState.Returning) continue;
+
+                var n = w.GetEntity(u.TargetId) as ResNode;
+                if (n == null || !n.Alive) continue;
+                if (n.DistTo(castle) <= 22f) continue;      // 家门口不算
+                if (n.DistTo(foeCastle) < 14f) continue;    // 别往对面家跑
+                if (DepotNear(w, n)) continue;              // 这片已经有仓库了
+
+                int c = CountGatherersNear(w, n);
+                total += c;
+                if (c <= bestCount) continue;
+                bestCount = c;
+                best = n;
+            }
+
+            // 门槛按"远处总人数"算，不按单点：10 个人散在 5 片矿上，每片只有 2 个，
+            // 按单点判会永远凑不够 2 个（实测 `peace` 探针：farNode=10 但仓库 0 座）。
+            count = total;
+            return total >= 2 ? best : null;
+        }
+
+        /// <summary>自己有幾座仓库（在建的也算，避免同时下好几张单）。</summary>
+        private int CountDepots(World w)
+        {
+            int n = 0;
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Alive && b.Team == Team && b.Type == BuildingType.Warehouse) n++;
+            }
+            return n;
+        }
+
+        /// <summary>这片矿的光环范围里有没有自己的仓库（正在建的不算）。</summary>
+        private bool DepotNear(World w, ResNode n)
+        {
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (!b.Alive || b.Team != Team || !b.Complete || b.Type != BuildingType.Warehouse) continue;
+                if (b.DistTo(n) <= Defs.WarehouseBonusRadius) return true;
+            }
+            return false;
+        }
+
+        /// <summary>目标就是这片矿、正在赶路/采/运回的农民数。</summary>
+        private int CountGatherersNear(World w, ResNode n)
+        {
+            int c = 0;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team || u.Type != UnitType.Peasant) continue;
+                if (u.State != UnitState.Gathering && u.State != UnitState.Returning) continue;
+                var t = w.GetEntity(u.TargetId) as ResNode;
+                if (t == null || !t.Alive) continue;
+                if (t.DistTo(n) <= Defs.WarehouseBonusRadius) c++;
+            }
+            return c;
         }
 
         /// <summary>
@@ -2274,13 +2408,18 @@ namespace IronCrown.Sim
         /// </summary>
         private ResNode PickNodeFor(World w, ResType kind, float x, float z)
         {
+            // 别把农民派到"敌人主城 14 米以内"的矿上去（2026-12-12）：
+            // `peace` 探针里出现过"10 个农民贴着玩家主城挖矿、家里仓库 0 座"——
+            // 和平期没有战斗，AI 就一路往中间/对面走，等和平期一结束这批人全是白送的。
+            var foeCastle = NearestFoeCastle(w);
+
             ResNode best = null;
             float bestScore = float.MaxValue;
-
             for (int i = 0; i < w.Nodes.Count; i++)
             {
                 var n = w.Nodes[i];
                 if (!n.Alive || n.Amount <= 0f || n.Kind != kind) continue;
+                if (foeCastle != null && n.DistTo(foeCastle) < 14f) continue;
 
                 float score = n.DistTo(x, z);
                 if (n.Gatherers >= Defs.NodeGatherSlots) score += 25f;   // 挤满：宁可多走 25 米
@@ -2288,6 +2427,19 @@ namespace IronCrown.Sim
 
                 if (score < bestScore) { bestScore = score; best = n; }
             }
+
+            // 极端情况（整张图只剩敌人家门口那点矿）：宁可去挖，也别站着不动
+            if (best == null && foeCastle != null)
+            {
+                for (int i = 0; i < w.Nodes.Count; i++)
+                {
+                    var n = w.Nodes[i];
+                    if (!n.Alive || n.Amount <= 0f || n.Kind != kind) continue;
+                    float score = n.DistTo(x, z) + (n.Gatherers >= Defs.NodeGatherSlots ? 25f : n.Gatherers * 3f);
+                    if (score < bestScore) { bestScore = score; best = n; }
+                }
+            }
+
             return best;
         }
 
@@ -2354,6 +2506,26 @@ namespace IronCrown.Sim
 
             // 0.5) 二矿扩张：家门口的金快采完了，去远处最富的那片矿建仓库、派人
             Expand(w);
+
+            // 0.6) 把"贴着敌人主城挖矿"的农民撤回来（2026-12-12）：
+            // 和平期里 AI 会把农民一路派到对面家门口，和平一结束这些人就是白送的；
+            // 而且他们会占住"远处散点"，让分矿判定以为没人需要仓库。
+            var foeCastle = NearestFoeCastle(w);
+            if (foeCastle != null)
+            {
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive || u.Team != Team || u.Type != UnitType.Peasant) continue;
+                    if (u.State != UnitState.Gathering && u.State != UnitState.Returning) continue;
+                    var n = w.GetEntity(u.TargetId) as ResNode;
+                    if (n == null || !n.Alive || n.DistTo(foeCastle) >= 14f) continue;
+
+                    var safe = PickNodeFor(w, n.Kind, u.X, u.Z);
+                    if (safe != null) w.CommandGather(new List<int>(1) { u.Id }, safe.Id);
+                    else { u.State = UnitState.Idle; u.TargetId = -1; }
+                }
+            }
 
             // 1) 闲置农民先派活
             for (int i = 0; i < w.Units.Count; i++)
@@ -2742,6 +2914,14 @@ namespace IronCrown.Sim
             int want = PlanWorkers(w).Farm;
             if (want < farms && p.Food < 60) want = farms;   // 粮见底时每座至少留 1 个，别踩死循环
 
+            // 2026-12-12（玩家回放）：空农场不产粮，但 AI 在"军队已满、粮还够今天"时
+            // 会把农场全部抽空 —— 画面就是"6 座农场、0 个农民、粮食一动不动、木成山"。
+            // 规则：**人口还有空位**（能继续造兵）或粮食没到 300 时，每座农场至少留 1 个工人，
+            // 让粮仓继续长（最多 6 个，别把金矿/木材的人抽干）。
+            int armyRoom = Math.Max(0, p.PopCap - p.Pop);
+            int foodTarget = armyRoom > 6 ? 600 : 300;
+            if (p.Food < foodTarget) want = Math.Max(want, Math.Min(farms, 6));
+
             if (working > want)
             {
                 // 抽人回来：优先补最缺的那种资源
@@ -2835,7 +3015,13 @@ namespace IronCrown.Sim
                 if (u.State != UnitState.Gathering) continue;
 
                 var n = w.GetEntity(u.TargetId) as ResNode;
-                bool matches = n != null ? n.Kind == kind : u.CarryKind == kind;
+                // 农场工人不算"某类资源的采集者"：他们的 TargetId 是建筑，
+                // 老代码退化成 `u.CarryKind == kind`，于是一个"以前挖过金、现在在农场"的农民
+                // 会被当成金矿工抽走 —— 农场被抽空，粮食立刻停（2026-12-12 回放里
+                // "木堆成山、食物/金币见底、没人采集"很可能就是这条）。
+                if (n == null) continue;
+
+                bool matches = n.Kind == kind;
                 if (!matches) continue;
 
                 // 分矿的人（正在往远处的矿走，或者已经在远处）不要动
@@ -2944,7 +3130,13 @@ namespace IronCrown.Sim
             {
                 var u = w.Units[i];
                 if (!u.Alive || u.Team != Team || u.Type != UnitType.Peasant) continue;
-                if (u.State == UnitState.Building) return null;
+
+                // 2026-12-12（回放诊断）：老代码是"只要有一个人在施工就 return null"——
+                // 于是一个农民在盖仓库/房子的 10 秒里，AI **不能开始任何新建筑**；
+                // 如果那个人永远在排队盖东西，整个 AI 就锁死在"不盖房、不盖农场"。
+                // 回放 20261212-152501 的 3 号槽位就是这样：6 个农民全在砍木头、
+                // 人口 14/15 卡死、0 座农场、食物 20、木头上千。
+                if (u.State == UnitState.Building) continue;
 
                 float d = u.DistTo(x, z);
                 if (u.State == UnitState.Idle)

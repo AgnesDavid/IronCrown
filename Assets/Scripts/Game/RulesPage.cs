@@ -1,0 +1,475 @@
+using System.Collections.Generic;
+using System.Text;
+using IronCrown.Sim;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace IronCrown.Game
+{
+    /// <summary>
+    /// 「规则与数据」页（2026-12-12 玩家要求；2026-12-13 改成**真表格**）。
+    ///
+    /// 为什么不用一个大 TMP 文本假装表格：TMP 没有表格控件，`<mspace>` 在楷体动态字体上
+    /// 要么叠字（0.52em）、要么对不齐。现在单位/建筑用真正的 UI 行：每行一个 RectTransform，
+    /// 列宽固定，文字左对齐——NaN 对齐问题、也不会叠字。
+    /// 数字仍然全部从 `Defs` / `SimTuning` 现算，不手抄。
+    /// </summary>
+    public static class RulesPage
+    {
+        private static GameObject _root;
+        private static RectTransform _content;
+        private static ScrollRect _scroll;
+        private const float Width = 1040f;
+
+        public static bool Show(Transform parent)
+        {
+            if (_root == null) Build(parent);
+            if (_root == null)
+            {
+                Debug.LogError("[规则页] 建不出来（父级 " + (parent != null ? parent.name : "<null>") + "）");
+                return false;
+            }
+
+            _root.SetActive(true);
+            _root.transform.SetAsLastSibling();
+            Refresh();
+            Debug.Log("[规则页] 打开（父级 " + parent.name + "）");
+            return true;
+        }
+
+        public static void Hide()
+        {
+            if (_root != null) _root.SetActive(false);
+        }
+
+        /// <summary>自检用。</summary>
+        public static GameObject Root { get { return _root; } }
+
+        private static void Build(Transform parent)
+        {
+            // 不建嵌套 Canvas：直接挂在设置面板的 Canvas 里，靠 SetAsLastSibling 保证在最上面
+            var canvasGo = new GameObject("RulesPage", typeof(RectTransform));
+            canvasGo.transform.SetParent(parent, false);
+
+            var root = canvasGo.GetComponent<RectTransform>();
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
+            root.offsetMin = Vector2.zero;
+            root.offsetMax = Vector2.zero;
+
+            var dim = new GameObject("Dim", typeof(RectTransform), typeof(Image));
+            dim.transform.SetParent(root, false);
+            var drt = dim.GetComponent<RectTransform>();
+            drt.anchorMin = Vector2.zero; drt.anchorMax = Vector2.one;
+            drt.offsetMin = Vector2.zero; drt.offsetMax = Vector2.zero;
+            var dimImg = dim.GetComponent<Image>();
+            dimImg.color = UiTheme.Scrim;
+            dimImg.raycastTarget = true;
+
+            var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
+            panel.transform.SetParent(root, false);
+            var prt = panel.GetComponent<RectTransform>();
+            prt.anchorMin = new Vector2(0.5f, 0.5f);
+            prt.anchorMax = new Vector2(0.5f, 0.5f);
+            prt.pivot = new Vector2(0.5f, 0.5f);
+            prt.sizeDelta = new Vector2(1160f, 820f);
+
+            var pimg = panel.GetComponent<Image>();
+            pimg.sprite = HudUI.RoundedSprite;
+            pimg.type = Image.Type.Sliced;
+            pimg.color = UiTheme.Paper;
+            pimg.raycastTarget = true;
+
+            MakeText(panel.transform, "规则与数据", 30, new Vector2(0f, 370f), new Vector2(600f, 44f), true);
+            MakeText(panel.transform,
+                "数值直接来自代码里的 Defs / SimTuning（参数面板改过的值也会体现在这里）。",
+                15, new Vector2(0f, 336f), new Vector2(Width, 26f), false).color = UiTheme.InkSoft;
+
+            var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D), typeof(Image));
+            viewport.transform.SetParent(panel.transform, false);
+            var vImg = viewport.GetComponent<Image>();
+            vImg.color = new Color(0f, 0f, 0f, 0f);
+            vImg.raycastTarget = true;
+
+            var vrt = viewport.GetComponent<RectTransform>();
+            vrt.anchorMin = new Vector2(0.5f, 0.5f);
+            vrt.anchorMax = new Vector2(0.5f, 0.5f);
+            vrt.pivot = new Vector2(0.5f, 0.5f);
+            vrt.sizeDelta = new Vector2(1080f, 580f);
+            vrt.anchoredPosition = new Vector2(0f, -6f);
+
+            var scroll = viewport.AddComponent<ScrollRect>();
+            scroll.viewport = vrt;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 56f;
+            _scroll = scroll;
+
+            var contentGo = new GameObject("Content", typeof(RectTransform));
+            contentGo.transform.SetParent(viewport.transform, false);
+            _content = contentGo.GetComponent<RectTransform>();
+            _content.anchorMin = new Vector2(0f, 1f);
+            _content.anchorMax = new Vector2(1f, 1f);
+            _content.pivot = new Vector2(0f, 1f);
+            _content.offsetMin = Vector2.zero;
+            _content.offsetMax = Vector2.zero;
+            scroll.content = _content;
+
+            // 玩家 2026-12-15：「在那一页右边加上一个滚轮之类的进度条一样的那种」。
+            // 只在 ScrollRect 上挂内容不够 —— 右边必须有一条看得见的轨道和手柄，
+            // 否则玩家不知道这页有多长、现在滚到了哪里。手柄颜色用强调色，轨道用压深的纸。
+            var barGo = new GameObject("Scrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            barGo.transform.SetParent(panel.transform, false);
+            var barRt = barGo.GetComponent<RectTransform>();
+            barRt.anchorMin = new Vector2(0.5f, 0.5f);
+            barRt.anchorMax = new Vector2(0.5f, 0.5f);
+            barRt.pivot = new Vector2(0.5f, 0.5f);
+            barRt.anchoredPosition = new Vector2(548f, -6f);
+            barRt.sizeDelta = new Vector2(14f, 580f);
+            var track = barGo.GetComponent<Image>();
+            track.sprite = HudUI.RoundedSprite;
+            track.type = Image.Type.Sliced;
+            track.color = UiTheme.A(UiTheme.PaperShade, 0.85f);
+            track.raycastTarget = true;
+
+            var slide = new GameObject("Sliding Area", typeof(RectTransform));
+            slide.transform.SetParent(barGo.transform, false);
+            var slideRt = slide.GetComponent<RectTransform>();
+            slideRt.anchorMin = Vector2.zero;
+            slideRt.anchorMax = Vector2.one;
+            slideRt.offsetMin = new Vector2(2f, 2f);
+            slideRt.offsetMax = new Vector2(-2f, -2f);
+
+            var handle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handle.transform.SetParent(slide.transform, false);
+            var handleRt = handle.GetComponent<RectTransform>();
+            handleRt.anchorMin = new Vector2(0f, 0f);
+            handleRt.anchorMax = new Vector2(1f, 0.25f);
+            handleRt.offsetMin = Vector2.zero;
+            handleRt.offsetMax = Vector2.zero;
+            var handleImg = handle.GetComponent<Image>();
+            handleImg.sprite = HudUI.RoundedSprite;
+            handleImg.type = Image.Type.Sliced;
+            handleImg.color = UiTheme.Accent;
+
+            var bar = barGo.GetComponent<Scrollbar>();
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            bar.handleRect = handleRt;
+            bar.targetGraphic = handleImg;
+            bar.value = 1f;
+            scroll.verticalScrollbar = bar;
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+            scroll.verticalScrollbarSpacing = 8f;
+
+            MakeButton(panel.transform, "关  闭", new Vector2(0f, -372f), new Vector2(200f, 46f), Hide);
+
+            _root = canvasGo;
+            canvasGo.SetActive(false);
+        }
+
+        private static void Refresh()
+        {
+            if (_content == null) return;
+
+            for (int i = _content.childCount - 1; i >= 0; i--)
+                Object.Destroy(_content.GetChild(i).gameObject);
+
+            float y = 0f;
+
+            y = AddProse(y, ProseA());
+            y = AddTable(y, "二、单位",
+                new[] { "名称", "血", "攻", "甲", "射程", "速度", "人口", "价格", "秒" },
+                new[] { 100, 80, 70, 70, 90, 90, 80, 260, 60 },
+                UnitRows());
+            y = AddTable(y, "三、建筑",
+                new[] { "名称", "血", "体积", "木", "石", "秒", "功能" },
+                new[] { 100, 100, 80, 80, 80, 80, 520 },
+                BuildingRows());
+            y = AddProse(y, ProseB());
+            y = AddProse(y, ProseHotkeys());
+
+            _content.sizeDelta = new Vector2(0f, Mathf.Max(580f, y + 24f));
+            if (_scroll != null) _scroll.verticalNormalizedPosition = 1f;
+        }
+
+        // ---------------- 文本段 ----------------
+
+        private static string ProseA()
+        {
+            var sb = new StringBuilder(1024);
+            sb.Append("<b>一、资源与上限</b>\n");
+            sb.Append("  初始（我方）：金 ").Append(SimTuning.StartGold).Append(" / 木 ").Append(SimTuning.StartWood)
+              .Append(" / 食 ").Append(SimTuning.StartFood).Append(" / 石 ").Append(SimTuning.StartStone).Append('\n');
+            sb.Append("  单种资源上限 ").Append(Defs.BaseResourceCap)
+              .Append("（每座仓库 +").Append(Defs.WarehouseCapBonus).Append("）\n");
+            sb.Append("  采集（每秒）：金 ").Append(SimTuning.GatherRate[0].ToString("0.0"))
+              .Append("　木 ").Append(SimTuning.GatherRate[1].ToString("0.0"))
+              .Append("　石 ").Append(SimTuning.GatherRate[2].ToString("0.0"))
+              .Append("；一个矿点最多 ").Append(Defs.NodeGatherSlots).Append(" 个农民全额采集\n");
+            sb.Append("  农场：每座 ").Append(Defs.FarmWorkerSlots).Append(" 个全额工位，每人 ")
+              .Append(SimTuning.FarmFoodRate.ToString("0.0")).Append(" 食/秒；空农场不产粮\n");
+            sb.Append("  仓库光环：").Append(Defs.WarehouseBonusRadius.ToString("0")).Append(" 米内采集 +")
+              .Append((Defs.WarehouseGatherBonus * 100f).ToString("0")).Append("%\n");
+            return sb.ToString();
+        }
+
+        private static string ProseB()
+        {
+            var sb = new StringBuilder(1024);
+            sb.Append("<b>四、兵种克制</b>（伤害倍率，>1 表示克制）\n");
+            for (int a = 1; a < 5; a++)
+            {
+                sb.Append("  ").Append(Defs.Unit((UnitType)a).Name).Append(" 打：");
+                for (int b = 1; b < 5; b++)
+                {
+                    float k = Defs.Counter((UnitType)a, (UnitType)b);
+                    if (Mathf.Abs(k - 1f) < 0.01f) continue;
+                    sb.Append(Defs.Unit((UnitType)b).Name).Append(" ×").Append(k.ToString("0.00")).Append("　");
+                }
+                sb.Append('\n');
+            }
+
+            sb.Append("\n<b>五、升级</b>\n");
+            sb.Append("  单位（按兵种，一次性买断，全场同类型立即生效）：每级 +")
+              .Append((Defs.UnitAttackPerLevel * 100f).ToString("0")).Append("% 攻击、+")
+              .Append((Defs.UnitHpPerLevel * 100f).ToString("0")).Append("% 生命、+")
+              .Append(Defs.UnitArmorPerLevel).Append(" 护甲；最多 Lv").Append(Defs.MaxUnitLevel + 1)
+              .Append("；价格 ").Append(Defs.UnitUpgradeGold(0)).Append(" / ")
+              .Append(Defs.UnitUpgradeGold(1)).Append(" 金\n");
+            sb.Append("  建筑（按类型，同类一起升）：每级 +50% 生命，产能 +40%/级、训练 -15%/级；主城 +10 人口、房屋 +4；最多 Lv")
+              .Append(Defs.MaxBuildingLevel).Append('\n');
+            sb.Append("  建筑升级后，再建同类建筑会直接按已解锁等级建造（不再从 Lv1 重来）\n");
+
+            sb.Append("\n<b>六、对局规则</b>\n");
+            sb.Append("  胜利：拆掉对方全部主城；队伍对战按联盟结算\n");
+            sb.Append("  和平期：").Append(SimTuning.PeaceMinutes.ToString("0.#"))
+              .Append(" 分钟（参数面板可调，期间任何单位都掉不了血）\n");
+            sb.Append("  迷雾：未探索区域不可见；小地图只显示已探索地形\n");
+            sb.Append("  AI 难度（采集到手量倍率）：简单 ×").Append(GameSettings.AiIncomeScale[0].ToString("0.00"))
+              .Append(" / 普通 ×").Append(GameSettings.AiIncomeScale[1].ToString("0.00"))
+              .Append(" / 困难 ×").Append(GameSettings.AiIncomeScale[2].ToString("0.00")).Append('\n');
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 所有可改键位 + 固定鼠标/系统操作都在这里。玩家要求「把所有的快捷键使用方式，
+        /// 都写在规则与数据页里」—— 这里从 KeyBindings 读当前绑定，不手抄默认值；
+        /// 玩家改过键之后，这一页会跟着变。
+        /// </summary>
+        private static string ProseHotkeys()
+        {
+            var sb = new StringBuilder(1400);
+            sb.Append("<b>七、快捷键与鼠标（可在「设置 → 按键」重新绑定）</b>\n");
+            sb.Append("  镜头：平移 ").Append(K(GameAction.PanLeft)).Append('/').Append(K(GameAction.PanRight))
+              .Append('/').Append(K(GameAction.PanUp)).Append('/').Append(K(GameAction.PanDown))
+              .Append("（方向键也可，Shift 加速）；旋转 ").Append(K(GameAction.RotateLeft)).Append('/')
+              .Append(K(GameAction.RotateRight))
+              .Append("；拉近/拉远 ").Append(K(GameAction.ZoomIn)).Append('/').Append(K(GameAction.ZoomOut))
+              .Append("；视角变陡/变平 ").Append(K(GameAction.TiltUp)).Append('/').Append(K(GameAction.TiltDown))
+              .Append("；回正 ").Append(K(GameAction.ResetView)).Append('\n');
+            sb.Append("  鼠标：滚轮缩放到光标；中键拖动平移；左键单击/拖拽框选；Shift+左键加选\n");
+            sb.Append("  选择：").Append(K(GameAction.SelectArmy)).Append(" 选全军；")
+              .Append(K(GameAction.SelectOnScreen)).Append(" 选屏幕内军队；1-9 选编队；")
+              .Append("Ctrl+1-9 记录编队\n");
+            sb.Append("  指挥：右键 = 移动/攻击/采集；").Append(K(GameAction.AllAttack))
+              .Append(" 全军进攻；").Append(K(GameAction.AllRetreat)).Append(" 全军撤退；左键放置建筑\n");
+            sb.Append("  放置/训练：Shift+左键连续放置；右键或 ").Append(K(GameAction.Cancel))
+              .Append(" 取消放置；Shift+点击训练按钮一次排 5 个\n");
+            sb.Append("  面板：").Append(K(GameAction.Pause)).Append(" 暂停/继续；")
+              .Append(K(GameAction.ToggleLabels)).Append(" 血条文字；F3 AI 情报；F4 自定义参数；")
+              .Append("F9 地图编辑器；F12 截图；").Append(K(GameAction.Cancel)).Append(" 关闭面板/取消\n");
+            sb.Append("  回放：1 / 2 / 3 切换 1× / 2× / 4×；").Append(K(GameAction.Cancel)).Append(" 退出回放\n");
+            return sb.ToString();
+        }
+
+        private static string K(GameAction action)
+        {
+            return KeyBindings.NameOf(KeyBindings.Get(action));
+        }
+
+        // ---------------- 表格 ----------------
+
+        private static List<string[]> UnitRows()
+        {
+            var rows = new List<string[]>(5);
+            for (int i = 0; i < 5; i++)
+            {
+                var d = Defs.Unit((UnitType)i);
+                rows.Add(new[]
+                {
+                    d.Name, d.Hp.ToString("0"), d.Attack.ToString("0"), d.Armor.ToString("0"),
+                    d.Range.ToString("0.0"), d.Speed.ToString("0.0"), d.Pop.ToString(),
+                    UnitPrice(d), d.BuildTime.ToString("0"),
+                });
+            }
+            return rows;
+        }
+
+        private static List<string[]> BuildingRows()
+        {
+            var rows = new List<string[]>(7);
+            for (int i = 0; i < 7; i++)
+            {
+                var d = Defs.Building((BuildingType)i);
+                string fn;
+                if (d.FoodRate > 0f) fn = "产粮 " + d.FoodRate.ToString("0.0") + "/秒";
+                else if (d.Attack > 0f) fn = "攻击 " + d.Attack.ToString("0") + " · 射程 " + d.Range.ToString("0.0");
+                else if (d.PopCap > 0) fn = "人口 +" + d.PopCap;
+                else fn = "—";
+                rows.Add(new[]
+                {
+                    d.Name, d.Hp.ToString("0"), d.Size.ToString(), d.CostWood.ToString(),
+                    d.CostStone.ToString(), d.BuildTime.ToString("0"), fn,
+                });
+            }
+            return rows;
+        }
+
+        private static float AddProse(float y, string text)
+        {
+            var t = MakeText(_content, text, 18, Vector2.zero, new Vector2(Width, 10f), false);
+            t.alignment = TextAlignmentOptions.TopLeft;
+            t.enableWordWrapping = true;
+            t.lineSpacing = 8f;
+            var rt = t.rectTransform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -y);
+            float h = t.GetPreferredValues(text, Width, 0f).y;
+            rt.sizeDelta = new Vector2(Width, h);
+            return y + h + 14f;
+        }
+
+        /// <summary>表头 + 数据行：每行一个 RectTransform，列宽固定、文字左对齐。</summary>
+        private static float AddTable(float y, string title, string[] head, int[] widths, List<string[]> rows)
+        {
+            y = AddProse(y, "<b>" + title + "</b>");
+
+            AddRow(y, head, widths, true);
+            y += 30f;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                AddRow(y, rows[i], widths, false);
+                y += 26f;
+            }
+            return y + 16f;
+        }
+
+        private static void AddRow(float y, string[] cells, int[] widths, bool header)
+        {
+            var rowGo = new GameObject("RuleRow", typeof(RectTransform));
+            rowGo.transform.SetParent(_content, false);
+            var rt = rowGo.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -y);
+            rt.sizeDelta = new Vector2(Width, header ? 30f : 26f);
+
+            if (header)
+            {
+                var bg = rowGo.AddComponent<Image>();
+                bg.color = UiTheme.A(UiTheme.Edge, 0.12f);
+                bg.raycastTarget = false;
+            }
+
+            float x = 0f;
+            for (int c = 0; c < cells.Length && c < widths.Length; c++)
+            {
+                var cell = new GameObject("C" + c, typeof(RectTransform), typeof(TextMeshProUGUI));
+                cell.transform.SetParent(rowGo.transform, false);
+                var crt = cell.GetComponent<RectTransform>();
+                crt.anchorMin = new Vector2(0f, 0f);
+                crt.anchorMax = new Vector2(0f, 1f);
+                crt.pivot = new Vector2(0f, 0.5f);
+                crt.anchoredPosition = new Vector2(x, 0f);
+                crt.sizeDelta = new Vector2(widths[c] - 8f, 0f);
+
+                var t = cell.GetComponent<TextMeshProUGUI>();
+                t.font = UiFont.Asset;
+                t.fontSize = 16;
+                t.text = cells[c] ?? "";
+                t.alignment = TextAlignmentOptions.Left;
+                t.color = UiTheme.Ink;
+                t.fontStyle = header ? FontStyles.Bold : FontStyles.Normal;
+                t.raycastTarget = false;
+                t.enableWordWrapping = false;
+                t.overflowMode = TextOverflowModes.Overflow;
+                x += widths[c];
+            }
+        }
+
+        private static string UnitPrice(UnitDef d)
+        {
+            var sb = new StringBuilder(16);
+            if (d.CostGold > 0) sb.Append(d.CostGold).Append("金 ");
+            if (d.CostWood > 0) sb.Append(d.CostWood).Append("木 ");
+            if (d.CostFood > 0) sb.Append(d.CostFood).Append("食");
+            var s = sb.ToString().Trim();
+            return s.Length > 0 ? s : "免费";
+        }
+
+        // ---------------- 小工具 ----------------
+
+        private static TextMeshProUGUI MakeText(Transform parent, string content, int size, Vector2 pos,
+                                                Vector2 sizeDelta, bool bold)
+        {
+            var go = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = sizeDelta;
+
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = content;
+            t.alignment = TextAlignmentOptions.Center;
+            t.color = UiTheme.Ink;
+            t.richText = true;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false;
+            t.overflowMode = TextOverflowModes.Overflow;
+            if (bold) t.fontStyle = FontStyles.Bold;
+            return t;
+        }
+
+        private static void MakeButton(Transform parent, string label, Vector2 pos, Vector2 size, System.Action onClick)
+        {
+            var go = new GameObject("Btn." + label, typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+
+            var img = go.GetComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = UiTheme.PaperDeep;
+            img.raycastTarget = true;
+
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = img;
+            UiTheme.StyleButton(btn);
+            btn.onClick.AddListener(() => onClick());
+
+            var text = MakeText(go.transform, label, 18, Vector2.zero, Vector2.zero, false);
+            var trt = text.rectTransform;
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero;
+            trt.offsetMax = Vector2.zero;
+        }
+    }
+}

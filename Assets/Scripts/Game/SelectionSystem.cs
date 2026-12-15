@@ -368,24 +368,42 @@ namespace IronCrown.Game
             World.Map.WorldToCell(p.x, p.z, out gx, out gy);
 
             int peasantId = -1;
-            for (int i = 0; i < _selected.Count && peasantId < 0; i++)
             {
-                var u = World.GetEntity(_selected[i]) as Unit;
-                if (u != null && u.Alive && u.Type == UnitType.Peasant) peasantId = u.Id;
-            }
-            if (peasantId < 0)
-            {
+                // 2026-12-12 玩家反馈："没有空闲农民的时候，也应该找一个最近的农民吧？"
+                // 老实现是"先看选中列表里的第一个农民，否则拿全场列表里第一个" ——
+                // 后者按 id 顺序，等于随机，经常派一个地图对面的人跑过来。
+                //
+                // 现在的优先级（同档内比到工地的直线距离）：
+                //   0 选中的农民         —— 玩家明确的意图最优先
+                //   1 闲置农民           —— "自动过来修"就该找闲着的人
+                //   2 其他农民           —— 都在干活时，抽离工地最近的那个
+                float best = float.MaxValue;
                 for (int i = 0; i < World.Units.Count; i++)
                 {
                     var u = World.Units[i];
-                    if (u.Alive && u.Team == Team.Player && u.Type == UnitType.Peasant) { peasantId = u.Id; break; }
+                    if (u == null || !u.Alive || u.Team != Team.Player || u.Type != UnitType.Peasant) continue;
+
+                    int tier;
+                    if (_selected.Contains(u.Id)) tier = 0;
+                    else if (u.State == UnitState.Idle) tier = 1;
+                    else tier = 2;
+
+                    float dx = u.X - p.x;
+                    float dz = u.Z - p.z;
+                    float score = tier * 10000f + dx * dx + dz * dz;
+                    if (score >= best) continue;
+                    best = score;
+                    peasantId = u.Id;
                 }
             }
 
             if (peasantId >= 0) World.CommandBuild(peasantId, _placeType, gx, gy);
 
-            // 城墙要保持放置模式：一段一段连着画才顺手；其他建筑放完就退出
-            if (_placeType != BuildingType.Wall) _placing = false;
+            // 2026-12-14 玩家："希望可以连续建造"。
+            // 和 AoE4 一样：按住 Shift 再点地面 = 继续留在放置模式（可以连着排一片）；
+            // 城墙本来就保持连放（一段一段画顺手）；普通点击照旧放完就退出。
+            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            if (_placeType != BuildingType.Wall && !shift) _placing = false;
         }
 
         private bool TryGroundPoint(Vector3 screenPos, out Vector3 world)
