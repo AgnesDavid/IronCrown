@@ -1359,11 +1359,25 @@ namespace IronCrown.Game
 
             // 标题：各兵种数量
             _sb.Length = 0;
-            for (int k = 0; k < _selCounts.Length; k++)
+            // 2026-12-17 玩家截图：选中大军时骑兵 ×210 被 450 宽的标题框截成「×2」。
+            // 五类兵种同时存在时全名 + 分隔符太长；混合编队改用单字简称，单兵种仍用全名。
+            // 1500 人局里 5 种都有、计数三位数时，这行能稳定放进一行。
+            if (types == 1)
             {
-                if (_selCounts[k] <= 0) continue;
-                if (_sb.Length > 0) _sb.Append("  ·  ");
-                _sb.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(_selCounts[k]);
+                for (int k = 0; k < _selCounts.Length; k++)
+                {
+                    if (_selCounts[k] <= 0) continue;
+                    _sb.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(_selCounts[k]);
+                }
+            }
+            else
+            {
+                for (int k = 0; k < _selCounts.Length; k++)
+                {
+                    if (_selCounts[k] <= 0) continue;
+                    if (_sb.Length > 0) _sb.Append("  ");
+                    _sb.Append(ShortUnitName(k)).Append('×').Append(_selCounts[k]);
+                }
             }
             if (types == 1 && lvl > 0) _sb.Append("    Lv").Append(lvl + 1);
             _selTitle.text = _sb.ToString();
@@ -1386,6 +1400,19 @@ namespace IronCrown.Game
                .Append("   状态 ").Append(stateMixed ? "多种" : StateName(state))
                .Append("   选中 ").Append(alive).Append(" 个单位");
             _selNote.text = _sb.ToString();
+        }
+
+        private static string ShortUnitName(int k)
+        {
+            switch ((UnitType)k)
+            {
+                case UnitType.Peasant: return "农";
+                case UnitType.Soldier: return "步";
+                case UnitType.Archer: return "弓";
+                case UnitType.Spearman: return "枪";
+                case UnitType.Cavalry: return "骑";
+                default: return "兵";
+            }
         }
 
         private void ShowBuilding(Building b)

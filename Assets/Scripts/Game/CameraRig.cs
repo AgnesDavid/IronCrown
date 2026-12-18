@@ -79,6 +79,13 @@ namespace IronCrown.Game
             if (_cam == null) return;
             if (!_ready) { SyncTransform(); _ready = true; }
 
+            if (BattleBootstrap.InputLocked)
+            {
+                SmoothRotate();
+                SyncTransform();
+                return;
+            }
+
             bool typing = TypingInField();
 
             if (!typing)

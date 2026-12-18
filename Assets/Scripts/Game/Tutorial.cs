@@ -254,6 +254,7 @@ namespace IronCrown.Game
 
         public void Close()
         {
+            if (IsOpen) ReleaseAi();
             IsOpen = false;
             _world = null;
             if (_canvasGo != null) _canvasGo.SetActive(false);
@@ -297,7 +298,8 @@ namespace IronCrown.Game
         private void ApplyAiGrace()
         {
             if (_world == null) return;
-            bool hold = _step < 9;
+            // “全军进攻”是第 9 步（_step == 8）；到这一步就要松开 AI，别让它多等一拍。
+            bool hold = _step < 8;
             for (int i = 0; i < _world.Ais.Count; i++)
             {
                 var ai = _world.Ais[i];

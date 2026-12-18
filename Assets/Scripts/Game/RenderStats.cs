@@ -19,11 +19,15 @@ namespace IronCrown.Game
         public static int InstancedCalls;
         public static int Instances;
         public static int MeshCalls;
+        public static int ShadowCalls;
+        public static int ShadowInstances;
 
         // 上一帧（HUD 读这个，避免"读到一半"）
         public static int LastInstancedCalls;
         public static int LastInstances;
         public static int LastMeshCalls;
+        public static int LastShadowCalls;
+        public static int LastShadowInstances;
 
         public static int LastTotalCalls { get { return LastInstancedCalls + LastMeshCalls; } }
 
@@ -32,10 +36,14 @@ namespace IronCrown.Game
             LastInstancedCalls = InstancedCalls;
             LastInstances = Instances;
             LastMeshCalls = MeshCalls;
+            LastShadowCalls = ShadowCalls;
+            LastShadowInstances = ShadowInstances;
 
             InstancedCalls = 0;
             Instances = 0;
             MeshCalls = 0;
+            ShadowCalls = 0;
+            ShadowInstances = 0;
         }
 
         /// <summary>一次 `DrawMeshInstanced`，带 <paramref name="count"/> 个实例。</summary>
@@ -55,6 +63,13 @@ namespace IronCrown.Game
         public static void AddMesh(int count)
         {
             MeshCalls += count;
+        }
+
+        /// <summary>一次会投进 shadow map 的批次（普通投影或 ShadowsOnly 代理）。</summary>
+        public static void AddShadow(int count)
+        {
+            ShadowCalls++;
+            ShadowInstances += count;
         }
     }
 }

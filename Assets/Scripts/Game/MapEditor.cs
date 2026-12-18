@@ -28,7 +28,7 @@ namespace IronCrown.Game
         public enum Brush
         {
             Grass = 0, Forest, Mountain, Water, Marsh, Road,
-            Gold, Wood, Stone, Erase, BaseA, BaseB,
+            Gold, Wood, Stone, Erase, BaseA, BaseB, BaseC,
         }
 
         /// <summary>
@@ -47,11 +47,11 @@ namespace IronCrown.Game
         /// <summary>第二行：内容。</summary>
         private static readonly Brush[] ContentBrushes =
         {
-            Brush.Gold, Brush.Wood, Brush.Stone, Brush.Erase, Brush.BaseA, Brush.BaseB,
+            Brush.Gold, Brush.Wood, Brush.Stone, Brush.Erase, Brush.BaseA, Brush.BaseB, Brush.BaseC,
         };
         private static readonly string[] ContentBrushNames =
         {
-            "金矿", "树林", "石矿", "删资源", "我方主城", "敌方主城",
+            "金矿", "树林", "石矿", "删资源", "蓝方主城", "红方主城", "紫方主城",
         };
 
         /// <summary>可选刷子边长。只影响地表和资源绘制/擦除，主城笔刷永远只挪一座城。</summary>
@@ -72,6 +72,7 @@ namespace IronCrown.Game
         private TextMeshProUGUI _slotText;
         private TextMeshProUGUI _sizeText;
         private TextMeshProUGUI _baseText;
+        private GameObject _baseCButtonGo;
         private TMP_InputField _nameField;
         private bool _syncingName;
         private float _toastTimer;
@@ -88,22 +89,49 @@ namespace IronCrown.Game
         /// </summary>
         public int BaseIndex = 1;
 
-        /// <summary>本局每边几个玩家（世界里有几座城就按几算）。</summary>
+        /// <summary>主城位 &lt; &gt; 当前跟着哪个方（0/1/2）。点蓝/红/紫主城刷子时切过去。</summary>
+        public int BaseSide = 0;
+
+        /// <summary>本局单方最多几个玩家。旧测试/README 仍读这个数；按某一方取人用 BaseSideCount。</summary>
         public int PerSide
         {
             get
             {
-                int n = _world != null ? _world.PlayerCount / 2 : 1;
-                return n < 1 ? 1 : n;
+                int n = 1;
+                if (_world != null)
+                {
+                    int sides = _world.SideTotal();
+                    for (int s = 0; s < sides; s++)
+                    {
+                        int c = _world.SideCount(s);
+                        if (c > n) n = c;
+                    }
+                }
+                return n;
             }
+        }
+
+        /// <summary>任意一方（蓝/红/紫）的玩家数；不足 1 按 1 保护。</summary>
+        public int BaseSideCount(int side)
+        {
+            if (_world == null) return 1;
+            int n = _world.SideCount(side);
+            return n < 1 ? 1 : n;
         }
 
         private Action _onTerrainChanged;
 
         private bool _dirty;
+        /// <summary>有未存盘改动（地形/资源/主城/名称）。换槽位/读盘/换尺寸前要确认。</summary>
+        private bool _unsaved;
+        /// <summary>当前世界最近一次保存/读取的槽位；0 = 还没归属槽位。</summary>
+        private int _savedSlot;
+        private string _confirmKey;
+        private float _confirmUntil;
         private float _rebuildTimer;
 
         public bool IsOpen { get; private set; }
+        public bool HasUnsaved { get { return _unsaved; } }
         public Brush Current = Brush.Grass;
 
         // 行为由 BattleBootstrap 注入（见文件头的说明）
@@ -120,6 +148,7 @@ namespace IronCrown.Game
             _onTerrainChanged = onTerrainChanged;
 
             BuildUi();
+            RefreshBrushAvailability();
             _canvasGo.SetActive(false);
         }
 
@@ -127,6 +156,11 @@ namespace IronCrown.Game
         {
             _world = world;
             BaseIndex = 1;
+            BaseSide = 0;
+            _unsaved = false;
+            _savedSlot = 0;
+            _confirmKey = null;
+            RefreshBrushAvailability();
             RefreshSlotText();
         }
 
@@ -187,7 +221,7 @@ namespace IronCrown.Game
         private void Apply(int cx, int cy)
         {
             // 主城笔刷只是挪一座城，不能一次挪 5 座；其余笔刷按边长铺开。
-            if (Current == Brush.BaseA || Current == Brush.BaseB)
+            if (Current == Brush.BaseA || Current == Brush.BaseB || Current == Brush.BaseC)
             {
                 ApplyOne(cx, cy);
                 return;
@@ -222,9 +256,19 @@ namespace IronCrown.Game
                 case Brush.BaseB:
                     MoveBaseSlot(1, cx, cy);
                     break;
+                case Brush.BaseC:
+                    MoveBaseSlot(2, cx, cy);
+                    break;
                 default:
-                    _world.Map.SetTerrain(cx, cy, ToTerrain(Current));
-                    _dirty = true;
+                    {
+                        Terrain t = ToTerrain(Current);
+                        if (_world.Map.GetTerrain(cx, cy) != t)
+                        {
+                            _world.Map.SetTerrain(cx, cy, t);
+                            _dirty = true;
+                            _unsaved = true;
+                        }
+                    }
                     break;
             }
         }
@@ -243,6 +287,7 @@ namespace IronCrown.Game
         {
             if (NodeAt(cx, cy) != null) return;
             _world.SpawnNode(kind, cx, cy, amount);
+            _unsaved = true;
         }
 
         private ResNode NodeAt(int cx, int cy)
@@ -262,24 +307,34 @@ namespace IronCrown.Game
         private void EraseNodeAt(int cx, int cy)
         {
             var n = NodeAt(cx, cy);
-            if (n != null) n.Alive = false;
+            if (n != null)
+            {
+                n.Alive = false;
+                _unsaved = true;
+            }
         }
 
-        /// <summary>挪"第 BaseIndex 座"主城。side：0 = 我方（蓝方），1 = 敌方（红方）。</summary>
+        /// <summary>挪"第 BaseIndex 座"主城。side：0 蓝方、1 红方、2 紫方。</summary>
         public bool MoveBaseSlot(int side, int cx, int cy)
         {
-            int per = PerSide;
+            int per = BaseSideCount(side);
             int index = Mathf.Clamp(BaseIndex, 1, per);
-            var team = (Team)World.SlotOf(side, index - 1, per);
+            var team = _world.TeamAtSide(side, index - 1);
 
             if (_world.MoveCastle(team, cx, cy))
             {
-                SetToast((side == 0 ? "我方" : "敌方") + "第 " + index + " 座主城已移动");
+                SetToast(SideName(side) + "第 " + index + " 座主城已移动");
+                _unsaved = true;
                 return true;
             }
 
             SetToast("这里放不下主城（太靠边、被建筑占用或地形不行）");
             return false;
+        }
+
+        private static string SideName(int side)
+        {
+            return side == 0 ? "蓝方" : (side == 1 ? "红方" : "紫方");
         }
 
         private static Terrain ToTerrain(Brush b)
@@ -330,7 +385,8 @@ namespace IronCrown.Game
 
             // 两行调色板：地表 / 内容。一行塞 12 个在 4:3 屏上会顶到右边按钮
             BuildBrushRow(bar.transform, TerrainBrushNames, TerrainBrushes, -38f);
-            BuildBrushRow(bar.transform, ContentBrushNames, ContentBrushes, -86f);
+            // 内容行 7 个（含三方主城），按钮收窄到 74、间距 76，给右侧"主城位"留空间。
+            BuildBrushRow(bar.transform, ContentBrushNames, ContentBrushes, -86f, 74f, 76f);
 
             // 刷子尺寸：1×1 / 3×3 / 5×5 都只影响地表和资源；主城笔刷仍然只挪一座。
             MakeLabel(bar.transform, "尺寸", 13,
@@ -352,15 +408,15 @@ namespace IronCrown.Game
             // 主城"第几座"：第二行右侧，和内容刷子同排但留足间距；
             // 2v2/3v3 时同一边有好几座城，两个主城笔刷都跟着这个档位走。
             MakeLabel(bar.transform, "主城位", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(532f, -86f), new Vector2(48f, 42f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(570f, -86f), new Vector2(48f, 42f),
                 UiTheme.InkSoft);
 
-            MakeBaseButton(bar.transform, "<", 580f, () => StepBase(-1));
+            MakeBaseButton(bar.transform, "<", 622f, () => StepBase(-1));
             _baseText = MakeLabel(bar.transform, "1/1", 15,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(616f, -86f), new Vector2(64f, 42f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(660f, -86f), new Vector2(64f, 42f),
                 UiTheme.Ink);
             _baseText.alignment = TextAlignmentOptions.Center;
-            MakeBaseButton(bar.transform, ">", 684f, () => StepBase(+1));
+            MakeBaseButton(bar.transform, ">", 728f, () => StepBase(+1));
 
             MakeLabel(bar.transform,
                 "刷子 1/3/5 作用于地表和资源　·　槽位 < > 换图　主城位 < > 选第几座", 12,
@@ -417,6 +473,7 @@ namespace IronCrown.Game
             {
                 if (_syncingName) return;
                 CustomMaps.SetName(Slot, v);
+                _unsaved = true;
                 RefreshSlotText();
             });
 
@@ -454,7 +511,7 @@ namespace IronCrown.Game
 
         private void StepBase(int delta)
         {
-            int per = PerSide;
+            int per = BaseSideCount(BaseSide);
             int v = BaseIndex + delta;
             if (v < 1) v = per;
             if (v > per) v = 1;
@@ -468,6 +525,7 @@ namespace IronCrown.Game
             if (s < 1) s = CustomMaps.Slots;
             if (s > CustomMaps.Slots) s = 1;
             Slot = s;
+            _confirmKey = null;
             RefreshSlotText();
         }
 
@@ -493,28 +551,55 @@ namespace IronCrown.Game
             // 主城位：1v1 时固定 1/1（灰），2v2/3v3 时可以翻（绿）
             if (_baseText != null)
             {
-                int per = PerSide;
+                int per = BaseSideCount(BaseSide);
                 BaseIndex = Mathf.Clamp(BaseIndex, 1, per);
                 _baseText.text = BaseIndex + "/" + per;
                 _baseText.color = per > 1 ? UiTheme.Ok : UiTheme.InkFaint;
             }
         }
 
-        private void BuildBrushRow(Transform bar, string[] names, Brush[] brushes, float y)
+        private void SelectBrush(Brush b)
+        {
+            Current = b;
+            if (b == Brush.BaseA) BaseSide = 0;
+            else if (b == Brush.BaseB) BaseSide = 1;
+            else if (b == Brush.BaseC) BaseSide = 2;
+            if (b == Brush.BaseA || b == Brush.BaseB || b == Brush.BaseC)
+                BaseIndex = Mathf.Clamp(BaseIndex, 1, BaseSideCount(BaseSide));
+            HighlightBrush();
+            RefreshSlotText();
+        }
+
+        /// <summary>
+        /// 蓝/红/紫主城刷子随世界方数显隐。标准两方局不露出"紫方主城"，
+        /// 避免玩家点到一座不存在的城；读盘/换世界后也要重新同步。
+        /// </summary>
+        private void RefreshBrushAvailability()
+        {
+            int sides = _world != null ? _world.SideTotal() : 2;
+            bool showC = sides >= 3;
+            if (_baseCButtonGo != null && _baseCButtonGo.activeSelf != showC)
+                _baseCButtonGo.SetActive(showC);
+            if (BaseSide >= sides) BaseSide = 0;
+            if (!showC && Current == Brush.BaseC) SelectBrush(Brush.Grass);
+        }
+
+        private void BuildBrushRow(Transform bar, string[] names, Brush[] brushes, float y,
+                                   float width = 80f, float step = 84f)
         {
             float x = 24f;
             for (int i = 0; i < names.Length; i++)
             {
                 var b = brushes[i];
-                var t = MakeButton(bar, names[i], new Vector2(x, y), new Vector2(80f, 42f), () =>
+                var t = MakeButton(bar, names[i], new Vector2(x, y), new Vector2(width, 42f), () =>
                 {
-                    Current = b;
-                    HighlightBrush();
+                    SelectBrush(b);
                 }, 16);
                 _brushTexts.Add(t);
                 _brushImages.Add(t.transform.parent.GetComponent<Image>());
                 _brushOrder.Add(b);
-                x += 84f;
+                if (b == Brush.BaseC) _baseCButtonGo = t.transform.parent.gameObject;
+                x += step;
             }
         }
 
@@ -556,21 +641,34 @@ namespace IronCrown.Game
                 return;
             }
 
-            var md = new MapData(size);
-            int b = size / 5;
-            md.AddBase(b, b, 0);
-            md.AddBase(size - 1 - b, size - 1 - b, 1);
+            if (!Confirm("resize:" + size, "换成 " + size + "×" + size
+                        + " 会按比例缩放当前地形/资源/主城；再点一次确认"))
+                return;
+
+            var md = MapData.FromWorld(_world).Scaled(size);
 
             if (OnLoad != null) OnLoad(md);
-            SetToast("新地图 " + size + "×" + size + "（原内容已清空）");
+            _unsaved = false;
+            _savedSlot = 0;
+            SetToast("新地图 " + size + "×" + size + "（地形/资源/主城按比例保留，存盘前不覆盖旧档）");
             Debug.Log("[地图编辑器] 换尺寸 → " + size + "×" + size);
         }
 
         private void SaveMap()
         {
+            if (_world == null) return;
+            // 换到有存档的另一个槽位时不能静默覆盖：同一个按钮 3 秒内再点一次才执行。
+            if (_savedSlot != Slot && CustomMaps.Exists(Slot))
+            {
+                if (!Confirm("save:" + Slot, "槽位 " + Slot + " 已有存档，再点一次覆盖存盘"))
+                    return;
+            }
             if (CustomMaps.Save(Slot, MapData.FromWorld(_world)))
             {
                 if (_nameField != null) CustomMaps.SetName(Slot, _nameField.text);
+                _savedSlot = Slot;
+                _unsaved = false;
+                _confirmKey = null;
                 SetToast("已存到槽位 " + Slot + (CustomMaps.Exists(Slot) ? "（" + CustomMaps.GetName(Slot) + "）" : ""));
                 RefreshSlotText();
                 Debug.Log("[IronCrown] 地图已保存（槽位 " + Slot + "）：" + CustomMaps.PathFor(Slot));
@@ -583,6 +681,11 @@ namespace IronCrown.Game
 
         private void LoadMap()
         {
+            if (_unsaved)
+            {
+                if (!Confirm("load:" + Slot, "有未保存修改，再点一次丢弃并读取槽位 " + Slot))
+                    return;
+            }
             var data = CustomMaps.Load(Slot);
             if (data == null)
             {
@@ -593,9 +696,32 @@ namespace IronCrown.Game
             if (OnLoad != null)
             {
                 OnLoad(data);
+                _savedSlot = Slot;
+                _unsaved = false;
+                _confirmKey = null;
                 SetToast("已读入槽位 " + Slot + "，可以接着改");
                 Debug.Log("[IronCrown] 地图已读入编辑器（槽位 " + Slot + "）：" + CustomMaps.PathFor(Slot));
             }
+        }
+
+        private bool Confirm(string key, string message)
+        {
+            float now = Time.unscaledTime;
+            if (_confirmKey == key && now < _confirmUntil)
+            {
+                _confirmKey = null;
+                _confirmUntil = 0f;
+                return true;
+            }
+            _confirmKey = key;
+            _confirmUntil = now + 3f;
+            SetToast(message + "（3 秒内再点一次）");
+            return false;
+        }
+
+        public void ShowMessage(string message)
+        {
+            SetToast(message);
         }
 
         private void SetToast(string msg)

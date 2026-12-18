@@ -78,6 +78,16 @@ namespace IronCrown.Game
                 DemolishButton = FindButton(root.transform, "SelDemolish"),
                 DemolishText = FindText(root.transform, "SelDemolishText"),
             };
+            if (view.Title != null)
+            {
+                // 混合选中时用单字简称，但极端数量仍可能超宽：自动缩小，绝不截断计数。
+                // Prefab 是旧结构也强制这一套，避免要重生成资源才生效。
+                view.Title.enableWordWrapping = false;
+                view.Title.enableAutoSizing = true;
+                view.Title.fontSizeMin = 10f;
+                view.Title.fontSizeMax = 17f;
+                view.Title.overflowMode = TextOverflowModes.Overflow;
+            }
 
             return view;
         }
@@ -118,9 +128,13 @@ namespace IronCrown.Game
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -10f), new Vector2(450f, 42f));
             title.color = Ink;
             title.fontStyle = FontStyles.Bold;
-            // 五种兵全选中时名字很长，换行比溢出面板好看
-            title.enableWordWrapping = true;
-            title.overflowMode = TextOverflowModes.Truncate;
+            // 2026-12-17：五类兵全选中时旧标题被截断，骑兵 ×210 只显示 ×2。
+            // 现在混合编队只写简称（HudUI），文字框不再换行/截断；太宽就自动缩字号。
+            title.enableWordWrapping = false;
+            title.enableAutoSizing = true;
+            title.fontSizeMin = 10f;
+            title.fontSizeMax = 17f;
+            title.overflowMode = TextOverflowModes.Overflow;
 
             var barBg = MakeNode(root, "SelHpBg");
             var brt = (RectTransform)barBg.transform;

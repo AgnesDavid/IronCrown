@@ -32,6 +32,7 @@ namespace IronCrown.Game
         private World _world;
         private GameObject _root;
         private bool _open;
+        private float _refreshTimer;
 
         private TextMeshProUGUI _stanceText, _phaseText;
         private Image _stancePill, _phasePill;
@@ -61,7 +62,7 @@ namespace IronCrown.Game
         // ---- 多对手（2v2/3v3）：贴一排名次按钮，点谁看谁 ----
         // 以前只显示"找到的第一个敌方 AI"，3v3 里另外两个对手完全看不到（玩家实测）。
         private readonly System.Collections.Generic.List<SimpleAi> _foes =
-            new System.Collections.Generic.List<SimpleAi>(6);
+            new System.Collections.Generic.List<SimpleAi>(18);
         /// <summary>和 _foes 一一对应：这一位是不是我方队友（2v2/3v3 里也会列出来）。</summary>
         private readonly System.Collections.Generic.List<bool> _foeAlly = new System.Collections.Generic.List<bool>(6);
         private int _foeIndex;
@@ -73,6 +74,8 @@ namespace IronCrown.Game
         private Team _viewTeam;
         private readonly Image[] _foeChip = new Image[6];
         private readonly TextMeshProUGUI[] _foeChipText = new TextMeshProUGUI[6];
+        private GameObject _foePager;
+        private TextMeshProUGUI _foePagerText;
         private TextMeshProUGUI _f3Hint;
 
         // 资源色跟顶部资源栏共用一张色板（UiTheme.ResourceHex：金 / 木 / 食 / 石 / 人）
@@ -107,6 +110,7 @@ namespace IronCrown.Game
             // ---- 1. 标题行 ----
             _titleText = MakeLabel(go.transform, font, "敌方 AI", 17, FontStyles.Bold, UiTheme.Accent,
                 Pad, -12f, 80f, 24f);
+            FitLine(_titleText, 11f);
             _stancePill = MakePill(go.transform, out _stanceText, Pad + 80f, -11f, "均衡",
                 UiTheme.A(UiTheme.Ok, 0.95f));
             _phasePill = MakePill(go.transform, out _phaseText, Pad + 152f, -11f, "发展",
@@ -150,6 +154,23 @@ namespace IronCrown.Game
 
                 chipGo.SetActive(false);
             }
+
+            // 超过 6 个 AI（3v3v3 有 8 个、6v6v6 有 17 个）时，名次按钮放不下：
+            // 改成右上角的「< 3/17 >」翻页器，仍然能逐个看全部 AI。
+            var pagerGo = new GameObject("FoePager", typeof(RectTransform));
+            pagerGo.transform.SetParent(go.transform, false);
+            var pagerRt = pagerGo.GetComponent<RectTransform>();
+            pagerRt.anchorMin = new Vector2(1f, 1f);
+            pagerRt.anchorMax = new Vector2(1f, 1f);
+            pagerRt.pivot = new Vector2(1f, 1f);
+            pagerRt.anchoredPosition = new Vector2(-Pad, -9f);
+            pagerRt.sizeDelta = new Vector2(92f, 24f);
+            _foePager = pagerGo;
+            MakeFoePagerButton(pagerGo.transform, "<", 0f, -1);
+            _foePagerText = MakeLabel(pagerGo.transform, font, "1/1", 12, FontStyles.Bold,
+                UiTheme.InkSoft, 27f, -1f, 38f, 22f, TextAnchor.MiddleCenter);
+            MakeFoePagerButton(pagerGo.transform, ">", 68f, +1);
+            pagerGo.SetActive(false);
 
             MakeRule(go.transform, -44f);
 
@@ -195,17 +216,21 @@ namespace IronCrown.Game
             // 12 号字（原来是 11）：玩家反馈"看着费劲"。行距也跟着放宽 2px。
             _buildingText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -178f, PanelW - Pad * 2f, 18f);
+            FitLine(_buildingText, 9f);
 
             _armyCompText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -198f, PanelW - Pad * 2f, 18f);
+            FitLine(_armyCompText, 9f);
 
             _levelsText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -218f, PanelW - Pad * 2f, 18f);
+            FitLine(_levelsText, 9f);
 
             // 性格：一句话人设 + 具体数字。玩家要"看出这三种到底差在哪"，
             // 只显示"激进/均衡/龟缩"三个字是不够的。
             _mottoText = MakeLabel(go.transform, font, "", 13, FontStyles.Bold, UiTheme.Ink,
                 Pad, -240f, PanelW - Pad * 2f, 19f);
+            FitLine(_mottoText, 9f);
 
             // 2026-12-11 玩家说"还是好难懂"：砍掉两块最费解的东西 ——
             //   1. 「防守 0% 经济 8% 生产 0% 军事 92%」的决策占比条（这是 AI 内部计数，不是玩家能用的信息）；
@@ -213,9 +238,11 @@ namespace IronCrown.Game
             // 留下的是"它现在在哪、有几个兵、攒到多少会来、经济怎么样"。字段保留，面板不再画它们。
             _trendText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.Ink,
                 Pad, -266f, PanelW - Pad * 2f, 19f);
+            FitLine(_trendText, 9f);
 
             _scoutText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
                 Pad, -288f, PanelW - Pad * 2f, 18f);
+            FitLine(_scoutText, 9f);
 
             go.SetActive(false);
             _root = go;
@@ -241,7 +268,13 @@ namespace IronCrown.Game
 
         private void Update()
         {
-            if (_open) Refresh();
+            if (!_open) return;
+            // 面板打开时每帧重建整张卡（两次全图扫描 + 十几个字符串）会跟 3v3 几百兵抢帧；
+            // 10 Hz 的重建速度对读数字足够，暂停时也按真实时间刷新。
+            _refreshTimer -= Time.unscaledDeltaTime;
+            if (_refreshTimer > 0f) return;
+            _refreshTimer = 0.1f;
+            Refresh();
         }
 
         // ---------------- 刷新 ----------------
@@ -537,7 +570,8 @@ namespace IronCrown.Game
         /// <summary>AI 等级：难度名 + 这一局真正生效的收入倍率（困难 1.3、简单 0.8）。</summary>
         private string DifficultyLine(SimpleAi ai)
         {
-            int d = Mathf.Clamp(GameSettings.AiDifficulty, 0, DiffNames.Length - 1);
+            int side = _world != null && ai != null ? _world.Alliance[(int)ai.Team] : 0;
+            int d = Mathf.Clamp(GameSettings.SideDifficulties[Mathf.Clamp(side, 0, 2)], 0, DiffNames.Length - 1);
 
             float scale = 1f;
             if (_world != null && ai != null)
@@ -603,15 +637,47 @@ namespace IronCrown.Game
             Refresh();
         }
 
+        private void StepFoe(int delta)
+        {
+            if (_foes.Count <= 1) return;
+            _foeIndex = ((_foeIndex + delta) % _foes.Count + _foes.Count) % _foes.Count;
+            Refresh();
+        }
+
+        private void MakeFoePagerButton(Transform parent, string label, float x, int delta)
+        {
+            var go = new GameObject("Pager" + label, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(x, 0f);
+            rt.sizeDelta = new Vector2(24f, 22f);
+            var img = go.GetComponent<Image>();
+            img.sprite = HudRounded;
+            img.type = Image.Type.Sliced;
+            img.color = UiTheme.A(UiTheme.PaperDeep, 0.95f);
+            img.raycastTarget = true;
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = img;
+            UiTheme.StyleButton(btn);
+            btn.onClick.AddListener(() => StepFoe(delta));
+            MakeLabel(go.transform, _font, label, 12, FontStyles.Bold, UiTheme.InkSoft,
+                0f, 0f, 24f, 22f, TextAnchor.MiddleCenter, true);
+        }
+
         /// <summary>名次按钮：选中态强调色、其余纸色；只有一个对手时全藏起来，把位置还给 F3 提示。</summary>
         private void UpdateFoeChips()
         {
             bool multi = _foes.Count > 1;
+            bool paged = _foes.Count > _foeChip.Length;
             if (_f3Hint != null) _f3Hint.gameObject.SetActive(!multi);
+            if (_foePager != null) _foePager.SetActive(paged);
 
             for (int i = 0; i < _foeChip.Length; i++)
             {
-                bool use = multi && i < _foes.Count;
+                bool use = multi && !paged && i < _foes.Count;
                 if (_foeChip[i] != null && _foeChip[i].gameObject.activeSelf != use)
                     _foeChip[i].gameObject.SetActive(use);
                 if (!use) continue;
@@ -624,6 +690,8 @@ namespace IronCrown.Game
                 if (_foeChipText[i] != null)
                     _foeChipText[i].color = on ? UiTheme.PaperLight : UiTheme.InkSoft;
             }
+            if (paged && _foePagerText != null)
+                _foePagerText.text = (_foeIndex + 1) + "/" + _foes.Count;
         }
 
         /// <summary>把 `#RRGGBB` 形式的色值（UiTheme.ResourceHex 就是这个格式）转成 Color。</summary>
@@ -737,6 +805,20 @@ namespace IronCrown.Game
         }
 
         /// <summary>左对齐的小文本块。font 传 null 时用父级已设置的字体。</summary>
+        /// <summary>
+        /// 这些行会随着兵种/建筑数量变长。固定宽度下以前会被 TMP 直接裁掉（2026-12-17
+        /// 自检里“建筑 主城×1 兵营×2 … 仓库×1”需要 489、框只有 488）。改成自适应缩字号，
+        /// 只压缩到 9 号，避免把整行统计值截断。
+        /// </summary>
+        private static void FitLine(TextMeshProUGUI t, float min)
+        {
+            if (t == null) return;
+            t.enableAutoSizing = true;
+            t.fontSizeMin = min;
+            t.fontSizeMax = t.fontSize;
+            t.enableWordWrapping = false;
+        }
+
         private TextMeshProUGUI MakeLabel(Transform parent, Font font, string text, int size, FontStyles style,
                                Color color, float x, float y, float w, float h,
                                TextAnchor anchor = TextAnchor.MiddleLeft, bool stretch = false)

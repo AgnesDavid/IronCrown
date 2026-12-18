@@ -8,7 +8,11 @@ namespace IronCrown.Game
     /// 高清单位渲染（2026-12-13 第四版：按单位 id 复用实例）。
     ///
     /// 每个兵种一个 Prefab + Animator（Idle/Walk/Run/Attack/Death），由 UnitState 驱动。
-    /// 只渲染 90 米内、最多 160 个；万兵渲染（VAT + LOD）还没做。
+    ///
+    /// **不做数量上限、不做 80 米裁剪**：所有存活且不在迷雾里的单位都创建实例，
+    /// 屏幕外剔除交给引擎相机。人数多时也只从对象池取，不再每帧把单位踢出再塞回来。
+    /// 2026-12-15 实测：旧的上限 192 在 3v3 里会每帧 EvictOldest + Create，
+    /// 反复 SetActive 以约 4 MB/帧泄漏原生内存（326 个可见单位时）；106 个单位时完全不涨。
     ///
     /// **第四版修的两个毛病**（玩家反馈"农民会突然消失一两秒"、"帧率从 200 掉到 60"）：
     ///   1. 旧版按"第几个可见单位"分配槽位，单位一出 90 米或前后顺序变了，槽位的兵种就变，
@@ -19,16 +23,11 @@ namespace IronCrown.Game
     /// </summary>
     public sealed class HdUnits : MonoBehaviour
     {
-        /// <summary>
-        /// 同时存在的蒙皮实例上限。以前是 80 —— 大图上单位超过 80 个时，**排在后面的那些兵
-        /// 永远不会被创建**；相机一转，超出 MaxDistance 的单位换了一批，于是玩家看到
-        /// "这个角度只有农民、那个角度只有士兵"（2026-12-14 反馈）。现在按单位数留足，
-        /// 并且满了以后按"最久没出现"淘汰，不会再有单位被静默丢掉。
-        /// </summary>
-        private const int Capacity = 192;
-        /// <summary>**水平**可视半径（米）。不能用三维距离：正交镜头拉远后相机高度就有几十米，
-        /// 用 (单位 - 相机) 的三维距离会把全场都判成"太远"（2026-12-13 实测高清兵 0 个）。</summary>
-        private const float MaxDistance = 80f;
+        // 2026-12-15：删掉了旧 Capacity=192 硬上限和 MaxDistance=80 距离裁剪。
+        // 2026-12-16：只按"存活 + 迷雾可见"建实例会把镜头外单位也一直更新 Animator /
+        // SkinnedMeshRenderer；3v3 几百兵时 FPS 掉、内存仍增长。现在在对象池之上加一层
+        // 相机视锥裁剪：屏幕内单位全部保留（不按数量/距离裁），视锥外先 SetActive(false)，
+        // 过了 GraceSeconds 回池；重新入镜复用原对象，不 Create。
         /// <summary>所有高清兵统一到这个身高（米）：0 A.D. 是 1.85、KayKit 是 3.4，不统一就会"长枪兵只有半个农民高"。
         /// 2026-12-14 玩家反馈"士兵和农民整体再放大一些"：1.8 → 2.2 m（+22%），
         /// 建筑（3~6 m）旁边的比例更接近 RTS 的常规观感。
@@ -41,7 +40,7 @@ namespace IronCrown.Game
         {
             return type == 4 ? TargetHeightCavalry : TargetHeight;
         }
-        /// <summary>离开视野多久才真正回收：太短会在 60 米边界上闪。</summary>
+        /// <summary>离开视野/迷雾多久才真正回收：太短会在可见边界上来回闪。</summary>
         private const float GraceSeconds = 0.4f;
 
         private static readonly string[] PrefabNames =
@@ -67,6 +66,12 @@ namespace IronCrown.Game
             public int LastTeam = -1;
             public float AttackUntil;
             public float LastSeen;
+            /// <summary>动画参数缓存：数值没变就不写 Animator，避免几百个单位每帧四次 native 调用。</summary>
+            public bool AnimInit;
+            public float AnimSpeed;
+            public float AnimPlayback;
+            public bool AnimGather;
+            public bool AnimAttack;
             /// <summary>正在播"倒下"过渡（从 World.Remains 里取到的刚死单位）。</summary>
             public bool Dead;
             public bool DeathDone;
@@ -100,19 +105,32 @@ namespace IronCrown.Game
         private static readonly Color TintPlayer = new Color(0.60f, 0.76f, 1.00f, 1f);
         private static readonly Color TintAlly = new Color(0.60f, 1.00f, 0.72f, 1f);
         private static readonly Color TintFoe = new Color(1.00f, 0.64f, 0.56f, 1f);
+        private static readonly Color TintFoe2 = new Color(0.80f, 0.64f, 1.00f, 1f);
 
         private static readonly int ColorId = Shader.PropertyToID("_Color");
-        private readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
+        private static readonly int SpeedId = Animator.StringToHash("Speed");
+        private static readonly int GatherId = Animator.StringToHash("Gather");
+        private static readonly int AttackId = Animator.StringToHash("Attack");
+        /// <summary>Init 里才建：MonoBehaviour 字段初始化器里建原生对象在编辑器批处理下会抛
+        /// "CreateImpl is not allowed to be called from a MonoBehaviour constructor"。</summary>
+        private MaterialPropertyBlock _block;
 
         private Color TeamTint(Team team)
         {
             if (team == Team.Player) return TintPlayer;
-            if (_world != null && _world.IsAlly(Team.Player, team)) return TintAlly;
+            if (_world != null)
+            {
+                int side = _world.Alliance[(int)team];
+                if (side == 0) return TintAlly;
+                if (side == 1) return TintFoe;
+                return TintFoe2;
+            }
             return TintFoe;
         }
 
         private World _world;
         private Camera _cam;
+        private readonly Plane[] _frustum = new Plane[6];
         private GameObject _root;
         private readonly GameObject[] _prefab = new GameObject[5];
         /// <summary>每个 Prefab 的归一化缩放（统一身高 = TargetHeight）。</summary>
@@ -126,18 +144,53 @@ namespace IronCrown.Game
         private readonly float[] _walkRef = new float[5];
         private readonly float[] _runRef = new float[5];
         private readonly List<GameObject>[] _free = new List<GameObject>[5];
-        private readonly Dictionary<int, Live> _live = new Dictionary<int, Live>(Capacity);
-        private readonly List<int> _expired = new List<int>(Capacity);
+        private readonly Dictionary<int, Live> _live = new Dictionary<int, Live>(512);
+        private readonly List<int> _expired = new List<int>(512);
+        /// <summary>
+        /// 新开一局时最多保留多少只旧高清对象跨局复用。池子跨局保留会让“总实例”永远只增不减，
+        /// 2026-12-17 日志已经看到池 2008 / 本局新 900；这里在每局开头回收多余对象。
+        /// </summary>
+        public const int PoolRetainAtNewWorld = 600;
+        /// <summary>自检用：Create 被调用了几次（包括从池里取）。稳定场面下这个数不应每帧增长。</summary>
+        private int _createCalls;
+        private int _newInstances;
+
+        /// <summary>
+        /// 本局新建高清实例上限（默认/测试值）。2026-12-17 玩家实机日志：0.9.0.94 把 803 个存活单位
+        /// 直接触发成批次，但当时真正建出来的高清实例只有 320 个，原生内存只有 423MB。
+        /// 说明“总单位数”不是内存成本；实际成本是高清实例数量。
+        /// 以后只在真实新建的高清实例达到这个上限时回退，不再按存活单位总数误杀 6v6v6。
+        /// </summary>
+        public const int BatchFallbackInstanceThreshold = 900;
+        private bool _batchFallback;
 
         public bool Ready { get; private set; }
+        public bool BatchFallback { get { return _batchFallback; } }
+        public int NewInstances { get { return _newInstances; } }
+        public int PoolCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < _free.Length; i++) n += _free[i].Count;
+                return n;
+            }
+        }
+        /// <summary>当前 HD 对象总数（活 + 池）。池会跨局保留，所以它可能大于本局新实例。</summary>
+        public int TotalCount { get { return LiveCount + PoolCount; } }
+        /// <summary>地图编辑器里要看见全图，和批次渲染的 editorView 一样跳过迷雾裁剪。</summary>
+        public bool SuppressFog;
 
         /// <summary>当前真正在画的个数（给 `[渲染统计]` 用：区分"高清兵"和批次兵）。</summary>
         public int LiveCount { get { return _live.Count; } }
+        /// <summary>自检用：看有没有每帧反复从池里取/换单位。</summary>
+        public int CreateCalls { get { return _createCalls; } }
 
         public void Init(World world, Camera cam)
         {
             _world = world;
             _cam = cam;
+            _block = new MaterialPropertyBlock();
 
             for (int i = 0; i < 5; i++)
             {
@@ -224,7 +277,36 @@ namespace IronCrown.Game
         public void SetWorld(World world)
         {
             _world = world;
+            _batchFallback = false;
+            // 每局重新计"本局新建实例"：上一局的大战已经把池子填满，新局应优先复用，
+            // 不能因为上一局的累计数 >= 900 就整局强制批次渲染。池子仍保留（内存有上限）。
+            _newInstances = 0;
             HideAll();
+            if (_free[0] != null) TrimFreePool(PoolRetainAtNewWorld);
+        }
+
+        /// <summary>回收空池：按类型轮流丢弃，保留不超过 keep 只。用于开局/测试控制内存上限。</summary>
+        public int TrimFreePool(int keep)
+        {
+            if (keep < 0) keep = 0;
+            int total = 0;
+            for (int t = 0; t < _free.Length; t++) total += _free[t].Count;
+            int removed = 0;
+            while (total > keep)
+            {
+                int pick = -1, largest = 0;
+                for (int t = 0; t < _free.Length; t++)
+                    if (_free[t].Count > largest) { largest = _free[t].Count; pick = t; }
+                if (pick < 0) break;
+                var go = _free[pick][_free[pick].Count - 1];
+                _free[pick].RemoveAt(_free[pick].Count - 1);
+                Destroy(go);
+                total--;
+                removed++;
+            }
+            if (removed > 0)
+                Debug.Log("[高清] 新局回收费池 " + removed + " 只，保留 " + total + " 只（跨局复用上限）");
+            return removed;
         }
 
         /// <summary>
@@ -364,7 +446,7 @@ namespace IronCrown.Game
 
         private void Update()
         {
-            if (!Ready || _world == null || _cam == null) return;
+            if (!Ready || _world == null) return;
 
             if (GameSettings.RenderStyle != RenderStyle.Hd)
             {
@@ -372,32 +454,47 @@ namespace IronCrown.Game
                 return;
             }
 
+            // 0 = 玩家主动关闭保护。默认 900，宽松 1800（设置里可改）。
+            int hdLimit = GameSettings.HdBudgetLimit;
+            if (!_batchFallback && hdLimit > 0 && _newInstances >= hdLimit)
+            {
+                FallbackToBatch(hdLimit);
+                return;
+            }
+            if (_batchFallback) return;
+
             float now = Time.time;
             // 尸体动画的起点是 World.Time（模拟时钟），这里不能再用实时 Time.time：
             // 2×/4× 倍速下游戏时间比实时快，DeadAt 会跑到 now 前面，尸体就会"站着不倒下"。
             float simNow = _world.Time;
-            var camPos = _cam.transform.position;
-            float maxSq = MaxDistance * MaxDistance;
-            int tooFar = 0, fogged = 0;
+            int fogged = 0;
+            int offscreen = 0;
+            bool cull = _cam != null;
+            if (cull) GeometryUtility.CalculateFrustumPlanes(_cam, _frustum);
 
             for (int i = 0; i < _world.Units.Count; i++)
             {
+                if (hdLimit > 0 && _newInstances >= hdLimit)
+                {
+                    FallbackToBatch(hdLimit);
+                    return;
+                }
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
 
-                // 只比水平距离（见 MaxDistance 的注释）
-                float dx = u.X - camPos.x, dz = u.Z - camPos.z;
-                if (dx * dx + dz * dz > maxSq) { tooFar++; continue; }
-                if (GameSettings.Fog && !_world.IsVisible(u.X, u.Z)) { fogged++; continue; }
+                if (!SuppressFog && GameSettings.Fog && !_world.IsVisible(u.X, u.Z)) { fogged++; continue; }
 
                 var p = new Vector3(u.X, 0f, u.Z);
+                if (cull)
+                {
+                    // 像素级精确裁剪不必；留 4 米余量，保证屏幕边缘、贴地/高单位的包围盒不被误杀。
+                    var bounds = new Bounds(new Vector3(u.X, 1.5f, u.Z), new Vector3(8f, 8f, 8f));
+                    if (!GeometryUtility.TestPlanesAABB(_frustum, bounds)) { offscreen++; continue; }
+                }
 
                 Live live;
                 if (!_live.TryGetValue(u.Id, out live))
                 {
-                    // 满员时**淘汰最久没出现的那一个**（把它的对象还回池子），而不是直接跳过 ——
-                    // 跳过就等于这个兵这一帧凭空消失，而且消失的总是列表后面那几个。
-                    if (_live.Count >= Capacity) EvictOldest(now);
                     live = Create(u.Type);
                     if (live == null) continue;
                     _live[u.Id] = live;
@@ -435,16 +532,30 @@ namespace IronCrown.Game
                             speed = 0f;
                             break;
                     }
-                    for (int a = 0; a < live.Anims.Length; a++)
+                    bool gather = u.State == UnitState.Gathering;
+                    if (u.State == UnitState.Attacking) live.AttackUntil = now + AttackHoldSeconds;
+                    bool attack = now < live.AttackUntil;
+                    bool speedChanged = !live.AnimInit || !Mathf.Approximately(live.AnimSpeed, speed);
+                    bool playbackChanged = !live.AnimInit || !Mathf.Approximately(live.AnimPlayback, playback);
+                    bool gatherChanged = !live.AnimInit || live.AnimGather != gather;
+                    bool attackChanged = !live.AnimInit || live.AnimAttack != attack;
+                    if (speedChanged || playbackChanged || gatherChanged || attackChanged)
                     {
-                        var anim = live.Anims[a];
-                        if (anim == null) continue;
-                        anim.SetFloat("Speed", speed);
-                        // 脚不打滑：逻辑速度 / 这段动画自身的参考速度。攻击/采集回到 1 倍速。
-                        anim.speed = playback;
-                        anim.SetBool("Gather", u.State == UnitState.Gathering);
-                        if (u.State == UnitState.Attacking) live.AttackUntil = now + AttackHoldSeconds;
-                        anim.SetBool("Attack", now < live.AttackUntil);
+                        for (int a = 0; a < live.Anims.Length; a++)
+                        {
+                            var anim = live.Anims[a];
+                            if (anim == null) continue;
+                            if (speedChanged) anim.SetFloat(SpeedId, speed);
+                            // 脚不打滑：逻辑速度 / 这段动画自身的参考速度。攻击/采集回到 1 倍速。
+                            if (playbackChanged) anim.speed = playback;
+                            if (gatherChanged) anim.SetBool(GatherId, gather);
+                            if (attackChanged) anim.SetBool(AttackId, attack);
+                        }
+                        live.AnimInit = true;
+                        live.AnimSpeed = speed;
+                        live.AnimPlayback = playback;
+                        live.AnimGather = gather;
+                        live.AnimAttack = attack;
                     }
                 }
             }
@@ -468,9 +579,9 @@ namespace IronCrown.Game
                     {
                         var da = deadLive.Anims[a];
                         if (da == null) continue;
-                        da.SetFloat("Speed", 0f);
-                        da.SetBool("Attack", false);
-                        da.SetBool("Gather", false);
+                        da.SetFloat(SpeedId, 0f);
+                        da.SetBool(AttackId, false);
+                        da.SetBool(GatherId, false);
                         da.speed = 0f;
                     }
                 }
@@ -510,43 +621,31 @@ namespace IronCrown.Game
                 _free[live.Type].Add(live.Go);
             }
 
-            // 一个都没画出来时打个日志说明原因（别下次又在日志里猜"高清兵 0"）
+            // 一个都没画出来时打个日志说明原因（几乎只会是"全在迷雾里"）。
             if (_live.Count == 0 && !_loggedEmpty && _world.Units.Count > 0)
             {
                 _loggedEmpty = true;
-                Debug.LogWarning("[高清] 一个兵都没画：单位 " + _world.Units.Count + "，太远 " + tooFar
-                                 + "，迷雾 " + fogged + "，相机高度 " + camPos.y.ToString("0.0")
-                                 + "，半径 " + MaxDistance + " 米");
+                Debug.LogWarning("[高清] 一个兵都没画：单位 " + _world.Units.Count + "，迷雾 " + fogged
+                                 + "，镜头外 " + offscreen);
             }
+        }
+
+        private void FallbackToBatch(int limit)
+        {
+            if (_batchFallback) return;
+            _batchFallback = true;
+            int units = _world != null ? _world.Units.Count : 0;
+            HideAll();
+            Debug.LogWarning("[高清] 本局新建高清实例已达保护上限 " + _newInstances + "/" + limit
+                             + "（存活单位 " + units
+                             + "），切换为批次渲染（不再创建高清实例）");
         }
 
         private bool _loggedEmpty;
 
-        /// <summary>满员时淘汰"最久没出现"的实例，把对象还回它自己的类型池。</summary>
-        private void EvictOldest(float now)
-        {
-            int victim = -1;
-            float oldest = float.MaxValue;
-            foreach (var kv in _live)
-            {
-                if (kv.Value.LastSeen < oldest)
-                {
-                    oldest = kv.Value.LastSeen;
-                    victim = kv.Key;
-                }
-            }
-            if (victim < 0) return;
-            var live = _live[victim];
-            _live.Remove(victim);
-            if (live.Go != null)
-            {
-                live.Go.SetActive(false);
-                _free[live.Type].Add(live.Go);
-            }
-        }
-
         private Live Create(UnitType type)
         {
+            _createCalls++;
             int t = Mathf.Clamp((int)type, 0, 4);
             GameObject go = null;
             var pool = _free[t];
@@ -560,16 +659,17 @@ namespace IronCrown.Game
                 var prefab = _prefab[t];
                 if (prefab == null) return null;
                 go = Instantiate(prefab, _root.transform);
+                _newInstances++;
                 go.name = "HD_" + PrefabNames[t];
                 go.transform.localScale = Vector3.one * _prefabScale[t];
 
-                // 不投影、不接收阴影：几十个蒙皮模型各投一遍阴影是这里最贵的一项，
-                // 关掉能明显回帧（2026-12-13 玩家报 40~50 fps）
+                // 高清蒙皮模型不直接投 shadow map（逐只投影太贵）；开阴影时由批次层用
+                // ShadowsOnly 的低模代理投，高清模型仍接收阴影以保持观感。
                 var rs = go.GetComponentsInChildren<Renderer>(true);
                 for (int r = 0; r < rs.Length; r++)
                 {
                     rs[r].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    rs[r].receiveShadows = false;
+                    rs[r].receiveShadows = true;
                 }
 
                 // 蒙皮网格的包围盒默认"离开屏幕就不更新"（updateWhenOffscreen = false），
@@ -733,6 +833,12 @@ namespace IronCrown.Game
                 _free[live.Type].Add(live.Go);   // 回池子，别丢
             }
             _live.Clear();
+        }
+
+        /// <summary>自检用：批处理里没有 Update 循环，手动跑一拍。</summary>
+        public void DebugUpdateOnce()
+        {
+            Update();
         }
     }
 }

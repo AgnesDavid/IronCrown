@@ -264,7 +264,7 @@ namespace IronCrown.Game
             sb.Append("<b>七、快捷键与鼠标（可在「设置 → 按键」重新绑定）</b>\n");
             sb.Append("  镜头：平移 ").Append(K(GameAction.PanLeft)).Append('/').Append(K(GameAction.PanRight))
               .Append('/').Append(K(GameAction.PanUp)).Append('/').Append(K(GameAction.PanDown))
-              .Append("（方向键也可，Shift 加速）；旋转 ").Append(K(GameAction.RotateLeft)).Append('/')
+              .Append("（方向键也可；按住 Shift 加速平移）；旋转 ").Append(K(GameAction.RotateLeft)).Append('/')
               .Append(K(GameAction.RotateRight))
               .Append("；拉近/拉远 ").Append(K(GameAction.ZoomIn)).Append('/').Append(K(GameAction.ZoomOut))
               .Append("；视角变陡/变平 ").Append(K(GameAction.TiltUp)).Append('/').Append(K(GameAction.TiltDown))

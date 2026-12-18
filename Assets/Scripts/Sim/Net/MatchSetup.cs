@@ -20,6 +20,18 @@ namespace IronCrown.Sim
         /// <summary>没有地图数据时程序生成地图用的尺寸。</summary>
         public int MapSize = 96;
 
+        /// <summary>
+        /// 新模式：0 = 旧的两边等人数路径；2/3 = 任意二/三方。
+        /// 为 0 时完全沿用 PerSide/AiScale/AllyScale，老回放和 SimBench 的旧路径不受影响。
+        /// </summary>
+        public int Sides;
+
+        /// <summary>每方人数（1~6），仅 Sides≥2 时使用；槽位按方连续排列。</summary>
+        public readonly int[] SideCounts = new int[Teams.MaxSides];
+
+        /// <summary>每方 AI 的收入倍率，仅 Sides≥2 时使用；0 号槽（人类）永远是 1。</summary>
+        public readonly float[] SideScales = new float[Teams.MaxSides];
+
         /// <summary>起始资源倍率（设置里的 ×0.5 / ×1 / ×2）。</summary>
         public float ResourceScale = 1f;
 
@@ -38,6 +50,8 @@ namespace IronCrown.Sim
         /// </summary>
         public World Build()
         {
+            if (Sides >= 2) return BuildMulti();
+
             World w = Map != null ? World.CreateCustom(Map, PerSide) : null;
 
             if (w == null && PerSide > 1) w = World.CreateTeamMatch(PerSide, MapSize);
@@ -60,6 +74,61 @@ namespace IronCrown.Sim
                 w.Ais.Add(new SimpleAi((Team)i, Persona));
 
             return w;
+        }
+
+        /// <summary>二/三方任意人数：图不够就生成平衡图，预算/难度/联盟都按方写。</summary>
+        private World BuildMulti()
+        {
+            if (SideCounts == null || Sides < 2 || Sides > Teams.MaxSides) return null;
+
+            int total = 0;
+            for (int s = 0; s < Sides; s++)
+            {
+                int count = SideCounts[s];
+                if (count < 1 || count > Teams.MaxPlayersPerSide) return null;
+                total += count;
+            }
+            if (total < 2 || total > Teams.MaxSlots) return null;
+
+            // 玩家选的地图（内置/自定义）只有提供够所有参战方的主城时才沿用。
+            if (!MapCovers(Map, Sides, SideCounts))
+            {
+                Map = MapLibrary.BuildMultiSide(Sides, SideCounts, MapSize);
+                if (Map == null) return null;
+            }
+
+            var w = World.CreateCustom(Map, Sides, SideCounts);
+            if (w == null)
+            {
+                // 自定义图的主城被地形/建筑卡住时退回生成图，不能把一个造不出来的局丢给 Game 层。
+                Map = MapLibrary.BuildMultiSide(Sides, SideCounts, MapSize);
+                if (Map == null) return null;
+                w = World.CreateCustom(Map, Sides, SideCounts);
+            }
+            if (w == null) return null;
+
+            MapSize = Map.Size;
+            w.ApplyStartupEconomy(ResourceScale);
+            for (int i = 0; i < w.PlayerCount; i++)
+            {
+                if (i == 0) { w.IncomeScale[i] = 1f; continue; }
+                int side = w.Alliance[i];
+                float scale = side >= 0 && side < Teams.MaxSides ? SideScales[side] : 1f;
+                w.IncomeScale[i] = scale > 0f ? scale : 1f;
+            }
+
+            w.Ais.Clear();
+            for (int i = 1; i < w.PlayerCount; i++)
+                w.Ais.Add(new SimpleAi((Team)i, Persona));
+            return w;
+        }
+
+        public static bool MapCovers(MapData map, int sides, int[] counts)
+        {
+            if (map == null) return false;
+            for (int s = 0; s < sides; s++)
+                if (counts[s] < 1 || map.CountBases(s) < counts[s]) return false;
+            return true;
         }
     }
 }

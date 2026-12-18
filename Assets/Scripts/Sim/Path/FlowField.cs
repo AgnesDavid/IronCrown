@@ -25,8 +25,8 @@ namespace IronCrown.Sim
         private readonly GridMap _map;
         private readonly int[] _next;      // 下一格（-1 = 不可达）
         private readonly float[] _cost;
-        private readonly int[] _heap;      // 二叉堆（存格子下标）
-        private readonly float[] _heapKey;
+        private int[] _heap;      // 二叉堆（存格子下标）
+        private float[] _heapKey;
         private int _heapCount;
 
         private static readonly int[] Dx = { 1, -1, 0, 0, 1, 1, -1, -1 };
@@ -148,7 +148,15 @@ namespace IronCrown.Sim
 
         private void Push(int cell, float key)
         {
-            if (_heapCount >= _heap.Length) return;
+            if (_heapCount >= _heap.Length)
+            {
+                // 一个格子可能因为更优路径被重复入堆，最多与 8 条入边同量级；
+                // cells*2 的初始容量在复杂山体上会满。以前满堆直接 return 会静默丢掉
+                // 更优项，导致部分格子不可达或流场路线错误；按需扩容，绝不丢。
+                int cap = Math.Max(8, _heap.Length * 2);
+                Array.Resize(ref _heap, cap);
+                Array.Resize(ref _heapKey, cap);
+            }
             int i = _heapCount++;
             _heap[i] = cell;
             _heapKey[i] = key;

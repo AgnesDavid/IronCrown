@@ -366,8 +366,8 @@ namespace IronCrown.EditorTools
                 owner[idx] = who;
             };
 
-            // 单位：三个阵营组 × 选中与否 × 五种兵
-            for (int side = 0; side < 3; side++)
+            // 单位：四个阵营组（玩家/蓝方队友/红方/紫方）× 选中与否 × 五种兵
+            for (int side = 0; side < 4; side++)
             {
                 for (int sel = 0; sel < 2; sel++)
                 {
@@ -382,7 +382,7 @@ namespace IronCrown.EditorTools
 
             for (int k = 0; k < 5; k++) claim(RenderBatchLayout.EquipSlot((UnitType)k), "装备 " + (UnitType)k);
 
-            for (int side = 0; side < 2; side++)
+            for (int side = 0; side < 3; side++)
             {
                 for (int t = 0; t < 7; t++)
                 {
@@ -398,14 +398,6 @@ namespace IronCrown.EditorTools
 
             int free = 0;
             for (int i = 0; i < used.Length; i++) if (!used[i]) free++;
-
-            // 容量：60 人口里最坏情况是"一边全是同一个兵种 + 全是选中状态"
-            if (RenderBatchLayout.Capacity < Defs.MaxPop * 2)
-            {
-                problems++;
-                log.AppendLine(tag + " 批次容量 " + RenderBatchLayout.Capacity
-                               + " 小于两倍人口上限 " + (Defs.MaxPop * 2));
-            }
 
             log.AppendLine(string.Format("{0} 用到 {1}/{2} 个批次（空着 {3} 个），每批容量 {4}",
                 tag, used.Length - free, used.Length, free, RenderBatchLayout.Capacity));

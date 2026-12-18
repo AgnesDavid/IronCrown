@@ -4,15 +4,22 @@ namespace IronCrown.Sim
 {
     /// <summary>
     /// 玩家槽位。名字保留 Player/Enemy，是为了让已有的 90 处 `Team.Player` / `Team.Enemy`
-    /// 在 1v1 下**一个字的语义都不用改**；多人对战时 P2~P5 是额外的玩家槽，
+    /// 在 1v1 下**一个字的语义都不用改**；多人对战时 P2~P17 是额外的玩家槽，
     /// 谁和谁一边由 <see cref="World.Alliance"/> 决定，不再靠枚举值猜。
     /// </summary>
-    public enum Team { Player = 0, Enemy = 1, P2 = 2, P3 = 3, P4 = 4, P5 = 5 }
+    public enum Team
+    {
+        Player = 0, Enemy = 1, P2 = 2, P3 = 3, P4 = 4, P5 = 5,
+        P6 = 6, P7 = 7, P8 = 8, P9 = 9, P10 = 10, P11 = 11,
+        P12 = 12, P13 = 13, P14 = 14, P15 = 15, P16 = 16, P17 = 17,
+    }
 
-    /// <summary>最多几个玩家槽（3v3 = 6）。</summary>
+    /// <summary>最多几个玩家槽（3 方各 6 人 = 18）；最多 3 个联盟。</summary>
     public static class Teams
     {
-        public const int MaxSlots = 6;
+        public const int MaxSlots = 18;
+        public const int MaxSides = 3;
+        public const int MaxPlayersPerSide = 6;
     }
     public enum UnitType { Peasant = 0, Soldier = 1, Archer = 2, Spearman = 3, Cavalry = 4 }
     public enum BuildingType { Castle = 0, Barracks = 1, House = 2, Farm = 3, Tower = 4, Wall = 5, Warehouse = 6 }
@@ -68,7 +75,6 @@ namespace IronCrown.Sim
     /// </summary>
     public static class Defs
     {
-        public const int MaxPop = 60;
 
         /// <summary>
         /// 农民一趟能背多少。现在是可调参数（见 <see cref="SimTuning.CarryCapacity"/>）。
@@ -205,22 +211,24 @@ namespace IronCrown.Sim
             // 目的：让食物成为真正的瓶颈资源，农场（可以派农民去打工）才有存在的意义。
             // 注意：之前试过"农民吃食物"但当时农场是纯被动产出、采集也慢，结果 900 秒僵局；
             // 现在农场能派人干活、采集速度也提了 30~55%，才敢这么改。
-            new UnitDef { Name = "农民",   CostGold = 0,  CostWood = 0,  CostFood = 40, Hp = 40f,  Speed = 3.0f, Radius = 0.35f, Attack = 3f,  Armor = 0f, Range = 0.9f, Cooldown = 1.2f, Pop = 1, BuildTime = 10f, Vision = 7f,  Height = 1.3f },
-            new UnitDef { Name = "步兵",   CostGold = 40, CostWood = 0,  CostFood = 15, Hp = 110f, Speed = 2.8f, Radius = 0.40f, Attack = 12f, Armor = 2f, Range = 1.1f, Cooldown = 1.0f, Pop = 1, BuildTime = 14f, Vision = 7f,  Height = 1.7f },
+            // 2026-12-18：默认移速整体放慢 20%。AoE2:DE 的村民/步兵/弓箭手/斥候约为 0.8/0.9-1.0/0.96/1.55 格/秒，
+            // 本作 2m 格、原来的 2.7~4.2m/s 约 1.35~2.1 格/秒，玩家反馈“跑得太快”。调完仍可用自定义参数覆盖。
+            new UnitDef { Name = "农民",   CostGold = 0,  CostWood = 0,  CostFood = 40, Hp = 40f,  Speed = 2.40f, Radius = 0.35f, Attack = 3f,  Armor = 0f, Range = 0.9f, Cooldown = 1.2f, Pop = 1, BuildTime = 10f, Vision = 7f,  Height = 1.3f },
+            new UnitDef { Name = "步兵",   CostGold = 40, CostWood = 0,  CostFood = 15, Hp = 110f, Speed = 2.25f, Radius = 0.40f, Attack = 12f, Armor = 2f, Range = 1.1f, Cooldown = 1.0f, Pop = 1, BuildTime = 14f, Vision = 7f,  Height = 1.7f },
             // 2026-12-04：试过让弓兵吃 10 金（"金没有出口"这个说法听起来很有道理），
             // **实测不成立，已回退**：`grow` 600 秒军队 40 → 36，`stances` 里均衡性格连塔都造不出来了
             // （AI 为了补金把农民从木头上挪走，木头一紧，箭塔的 100 木就排在永远轮不到的位置）。
             // 数据也打脸：600 秒时 AI 手里的金只有 50，根本不存在"金堆成山"。
             // 结论：食物+木头双瓶颈是**设计意图**（农民和弓兵抢食物、木材是所有人的瓶颈），保持原样。
-            new UnitDef { Name = "弓兵",   CostGold = 0,  CostWood = 25, CostFood = 35, Hp = 70f,  Speed = 2.9f, Radius = 0.38f, Attack = 9f,  Armor = 0f, Range = 6.0f, Cooldown = 1.4f, Pop = 1, BuildTime = 15f, Vision = 9f,  Height = 1.7f },
-            new UnitDef { Name = "长枪兵", CostGold = 35, CostWood = 20, CostFood = 15, Hp = 95f,  Speed = 2.7f, Radius = 0.40f, Attack = 10f, Armor = 1f, Range = 1.3f, Cooldown = 1.1f, Pop = 1, BuildTime = 14f, Vision = 7f,  Height = 1.8f },
+            new UnitDef { Name = "弓兵",   CostGold = 0,  CostWood = 25, CostFood = 35, Hp = 70f,  Speed = 2.30f, Radius = 0.38f, Attack = 9f,  Armor = 0f, Range = 6.0f, Cooldown = 1.4f, Pop = 1, BuildTime = 15f, Vision = 9f,  Height = 1.7f },
+            new UnitDef { Name = "长枪兵", CostGold = 35, CostWood = 20, CostFood = 15, Hp = 95f,  Speed = 2.15f, Radius = 0.40f, Attack = 10f, Armor = 1f, Range = 1.3f, Cooldown = 1.1f, Pop = 1, BuildTime = 14f, Vision = 7f,  Height = 1.8f },
             // 2026-12-04：骑兵 **人口 2 → 1**，价格 60 金 → 70 金、30 食 → 35 食，血量 140 → 155。
             //
             // 原来的账算不过来：2 人口 = 220 血 / 24 攻（两个步兵，只要 110 资源），
             // 而骑兵 140 血 / 14 攻要 90 资源 —— **正面永远亏**，只剩"追弓兵"一个用途，
             // 结果 AI 一整局造 0 个（`grow` 实测），长枪兵的 1.8 倍克制也跟着空转。
             // 人口 1 之后它变成"贵但占一个格子的精锐"，和步兵是取舍而不是替代。
-            new UnitDef { Name = "骑兵",   CostGold = 70, CostWood = 0,  CostFood = 35, Hp = 155f, Speed = 4.2f, Radius = 0.46f, Attack = 14f, Armor = 3f, Range = 1.1f, Cooldown = 1.2f, Pop = 1, BuildTime = 20f, Vision = 8f,  Height = 1.6f },
+            new UnitDef { Name = "骑兵",   CostGold = 70, CostWood = 0,  CostFood = 35, Hp = 155f, Speed = 3.35f, Radius = 0.46f, Attack = 14f, Armor = 3f, Range = 1.1f, Cooldown = 1.2f, Pop = 1, BuildTime = 20f, Vision = 8f,  Height = 1.6f },
         };
 
         public static readonly BuildingDef[] Buildings = new BuildingDef[]
@@ -266,6 +274,14 @@ namespace IronCrown.Sim
             d.Hp = SimTuning.UnitHp[(int)t];
             d.Attack = SimTuning.UnitAttack[(int)t];
             d.Speed = SimTuning.UnitSpeed[(int)t];
+            d.Armor = SimTuning.UnitArmor[(int)t];
+            d.Range = SimTuning.UnitRange[(int)t];
+            d.CostGold = SimTuning.UnitCostGold[(int)t];
+            d.CostWood = SimTuning.UnitCostWood[(int)t];
+            d.CostFood = SimTuning.UnitCostFood[(int)t];
+            d.Pop = SimTuning.UnitPop[(int)t];
+            d.BuildTime = SimTuning.UnitBuildTime[(int)t];
+            d.Cooldown = SimTuning.UnitCooldown[(int)t];
             return d;
         }
         public static BuildingDef Building(BuildingType t) { return Buildings[(int)t]; }

@@ -105,21 +105,22 @@ namespace IronCrown.Game
                     Close();
                 });
 
-            // 一行三个：设置 / 回放 / 地图编辑。总宽 3×132 + 2×12 = 420，和上下两行对齐成一条竖线。
+            // 一行三个：设置 / 回放 / 地图编辑。总宽 3×132 + 2×12 = 420，和上下两行对齐。
+            // 对局设置已经收进「设置」页，主菜单不再重复放一个「对局」按钮（2026-12-17 玩家要求）。
             MakeButton(root, "设  置", new Vector2(-144f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.90f, 0.85f, 0.72f, 0.96f), 22, () =>
+                new Color(0.90f, 0.85f, 0.72f, 0.96f), 18, () =>
                 {
                     if (OnOpenSettings != null) OnOpenSettings();
                 }, new Color(0.22f, 0.15f, 0.08f));
 
             MakeButton(root, "回  放", new Vector2(0f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.90f, 0.85f, 0.72f, 0.96f), 22, () =>
+                new Color(0.90f, 0.85f, 0.72f, 0.96f), 18, () =>
                 {
                     if (OnOpenReplays != null) OnOpenReplays();
                 }, new Color(0.22f, 0.15f, 0.08f));
 
             MakeButton(root, "地图编辑", new Vector2(144f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.90f, 0.85f, 0.72f, 0.96f), 22, () =>
+                new Color(0.90f, 0.85f, 0.72f, 0.96f), 16, () =>
                 {
                     if (OnOpenEditor != null) OnOpenEditor();
                     Close();
@@ -191,18 +192,45 @@ namespace IronCrown.Game
 
             // 地图名可能来自"内置图"或"编辑器存档"，统一由 SettingsPanel 决定
             string map = SettingsPanel.CurrentMapName();
-            string[] diff = { "简单", "普通", "困难" };
-            string mode = GameSettings.ModeName;
             string scale = "×" + GameSettings.ResourceScale.ToString("0.#") + " 起始资源";
+            string[] diff = GameSettings.DifficultyNames;
+            string mode = GameSettings.ModeLabel;
 
-            // 自定义图有自己的尺寸，这一栏就别再显示地图尺寸设置，免得自相矛盾
-            bool custom = GameSettings.MapPreset >= MapLibrary.Count;
-            string size = custom ? "" : "   ·   " + GameSettings.MapSizeValue + "×" + GameSettings.MapSizeValue;
-
-            string text = "本局：" + map + "   ·   " + mode
-                          + "   ·   敌方 AI " + diff[Mathf.Clamp(GameSettings.AiDifficulty, 0, 2)]
-                          + size
-                          + "   ·   " + scale;
+            string text;
+            if (GameSettings.IsStandardMode)
+            {
+                // 自定义图有自己的尺寸，这一栏就别再显示地图尺寸设置，免得自相矛盾
+                bool custom = GameSettings.MapPreset >= MapLibrary.Count;
+                string size = custom ? "" : "   ·   " + GameSettings.MapSizeValue + "×" + GameSettings.MapSizeValue;
+                text = "本局：" + map + "   ·   " + mode
+                       + "   ·   敌方 AI " + diff[Mathf.Clamp(GameSettings.SideDifficulties[1], 0, 2)]
+                       + size
+                       + "   ·   " + scale;
+            }
+            else
+            {
+                // 新模式不沿用旧地图预设：显示真实将使用的自动尺寸，避免摘要与开局不一致。
+                int autoSize = MapLibrary.MultiSideSize(GameSettings.Sides, GameSettings.SideCounts,
+                    GameSettings.MapSizeValue);
+                bool customMap = SettingsPanel.CurrentMultiMapAvailable();
+                var sb = new System.Text.StringBuilder();
+                sb.Append("本局：");
+                if (customMap)
+                    sb.Append(SettingsPanel.CurrentMultiMapName());
+                else
+                    sb.Append("自动平衡图 ").Append(autoSize).Append('×').Append(autoSize);
+                sb.Append("   ·   ").Append(mode).Append("   ·   AI难度 ");
+                string[] shortSide = { "蓝", "红", "紫" };
+                for (int s = 0; s < Mathf.Clamp(GameSettings.Sides, 2, 3); s++)
+                {
+                    if (s > 0) sb.Append(" / ");
+                    sb.Append(shortSide[s]);
+                    if (s == 0 && GameSettings.SideCounts[0] <= 1) sb.Append("（你）");
+                    else sb.Append(diff[Mathf.Clamp(GameSettings.SideDifficulties[s], 0, 2)]);
+                }
+                sb.Append("   ·   ").Append(scale);
+                text = sb.ToString();
+            }
 
             if (_summary.text != text) _summary.text = text;
         }

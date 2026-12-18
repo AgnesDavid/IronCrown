@@ -22,8 +22,12 @@ namespace IronCrown.Game
         private const string KAiDiff = "IronCrown.Settings.AiDifficulty";
         private const string KFog = "IronCrown.Settings.Fog";
         private const string KMapPreset = "IronCrown.Settings.MapPreset";
+        private const string KMultiMapSlot = "IronCrown.Settings.MultiMapSlot";
         private const string KMatchMode = "IronCrown.Settings.MatchMode";
         private const string KAllyDiff = "IronCrown.Settings.AllyDifficulty";
+        private const string KSides = "IronCrown.Settings.Sides";
+        private const string KSideCount = "IronCrown.Settings.SideCount.";
+        private const string KSideDiff = "IronCrown.Settings.SideDifficulty.";
         private const string KAiPersona = "IronCrown.Settings.AiPersona";
         private const string KRecord = "IronCrown.Settings.RecordReplays";
         private const string KHealMode = "IronCrown.Settings.HealMode";
@@ -48,6 +52,7 @@ namespace IronCrown.Game
         private const string KRegenMode = "IronCrown.Settings.RegenMode";
         private const string KRepairMode = "IronCrown.Settings.RepairMode";
     private const string KStyle = "IronCrown.Settings.RenderStyle";
+    private const string KHdBudget = "IronCrown.Settings.HdBudget";
     private const string KBuildStyle = "IronCrown.Settings.BuildStyle";
     private const string KTerrain = "IronCrown.Settings.TerrainLook";
         private const string KMusicMode = "IronCrown.Settings.MusicMode";
@@ -58,7 +63,7 @@ namespace IronCrown.Game
         /// 玩家看到的就是"外观设置没保存"。迁移只允许做一次，做完写这个标记。
         /// </summary>
         private const string KSchema = "IronCrown.Settings.Schema";
-        private const int SchemaVersion = 1;
+        private const int SchemaVersion = 2;
 
         /// <summary>主音量 0~1，按 0.1 一档。</summary>
         public static float Volume = 0.8f;
@@ -104,17 +109,52 @@ namespace IronCrown.Game
         public static int MapSize = 96;
         /// <summary>起始资源档位：0=0.5× 1=1× 2=2×。</summary>
         public static int ResourceIndex = 1;
-        /// <summary>AI 难度：0 简单 1 普通 2 困难（影响 AI 的收入倍率）。</summary>
-        public static int AiDifficulty = 1;
         /// <summary>战争迷雾开关。</summary>
         public static bool Fog = true;
         /// <summary>内置地图下标：0 = 随机，其余见 Sim.MapLibrary.Presets。</summary>
         public static int MapPreset = 0;
+        /// <summary>非标准模式（不等人数/三方）选的自定义地图槽位：0 = 自动平衡图。</summary>
+        public static int MultiMapSlot = 0;
 
-        /// <summary>对局规模：0 = 1v1，1 = 2v2，2 = 3v3。</summary>
-        public static int MatchMode = 0;
-        /// <summary>蓝方队友的 AI 难度（玩家自己在 0 号槽，永远 1.0 倍）。</summary>
-        public static int AllyDifficulty = 1;
+        /// <summary>方数：2 或 3。每方人数在 SideCounts，难度在 SideDifficulties。</summary>
+        public static int Sides = 2;
+        public static readonly int[] SideCounts = { 1, 1, 1 };
+        public static readonly int[] SideDifficulties = { 1, 1, 1 };
+        public static readonly string[] SideNames = { "蓝方", "红方", "紫方" };
+
+        /// <summary>旧界面/旧测试用的标准模式映射；新模式不能只用一个下标表示。</summary>
+        public static bool IsStandardMode
+        {
+            get
+            {
+                return Sides == 2 && SideCounts[0] == SideCounts[1]
+                       && SideCounts[0] >= 1 && SideCounts[0] <= 3;
+            }
+        }
+
+        /// <summary>旧设置页的 1v1/2v2/3v3 三档；新模式界面用 ModeLabel。</summary>
+        public static int MatchMode
+        {
+            get { return IsStandardMode ? SideCounts[0] - 1 : 0; }
+            set
+            {
+                int n = Mathf.Clamp(value, 0, 2) + 1;
+                Sides = 2;
+                SideCounts[0] = n; SideCounts[1] = n; SideCounts[2] = 1;
+            }
+        }
+
+        public static int AiDifficulty
+        {
+            get { return Mathf.Clamp(SideDifficulties[1], 0, 2); }
+            set { SideDifficulties[1] = Mathf.Clamp(value, 0, 2); }
+        }
+
+        public static int AllyDifficulty
+        {
+            get { return Mathf.Clamp(SideDifficulties[0], 0, 2); }
+            set { SideDifficulties[0] = Mathf.Clamp(value, 0, 2); }
+        }
 
         /// <summary>
         /// AI 性格：0 = 随机（按主城坐标抽签），1 = 激进，2 = 均衡，3 = 龟缩。
@@ -175,6 +215,17 @@ namespace IronCrown.Game
         public static int RenderStyle = 1;
 
         /// <summary>
+        /// 高清保护：0 = 本局新建 900，1 = 1800，2 = 关闭。
+        /// 保护计数是**本局新建高清实例**（池里跨局保留的不算），不是场上总兵力；关闭后不要再用超大高清军队长时间打。
+        /// </summary>
+        public static int HdBudgetIndex = 0;
+        public static readonly string[] HdBudgetNames = { "900 新实例", "1800 新实例", "关闭保护" };
+        public static int HdBudgetLimit
+        {
+            get { return HdBudgetIndex <= 0 ? 900 : (HdBudgetIndex == 1 ? 1800 : 0); }
+        }
+
+        /// <summary>
         /// 建筑外观（2026-12-13 精简成三档）：0 = 纯方块，1 = 写实模型+垛口，2 = 高清。
         /// 存的是**菜单下标**，实际风格用 <see cref="BuildingStyle.FromMenu"/> 换算；
         /// 兵的外观由 <see cref="RenderStyle"/> 单独管。
@@ -206,23 +257,49 @@ namespace IronCrown.Game
 
         public static readonly int[] ModePlayersPerSide = { 1, 2, 3 };
         public static readonly string[] ModeNames = { "1v1", "2v2", "3v3" };
+        public static readonly string[] DifficultyNames = { "简单", "普通", "困难" };
 
-        /// <summary>本局每边几个玩家。</summary>
+        /// <summary>旧调用方用：标准局的一边人数；新模式请直接用 SideCounts。</summary>
         public static int PlayersPerSide
         {
-            get { return ModePlayersPerSide[Mathf.Clamp(MatchMode, 0, ModePlayersPerSide.Length - 1)]; }
+            get { return Mathf.Clamp(SideCounts[0], 1, 6); }
         }
 
         public static string ModeName
         {
-            get { return ModeNames[Mathf.Clamp(MatchMode, 0, ModeNames.Length - 1)]; }
+            get { return ModeLabel; }
+        }
+
+        /// <summary>例如 1v1、1v6、3v3v3。</summary>
+        public static string ModeLabel
+        {
+            get
+            {
+                int n = Mathf.Clamp(Sides, 2, 3);
+                string s = Mathf.Clamp(SideCounts[0], 1, 6) + "v" + Mathf.Clamp(SideCounts[1], 1, 6);
+                if (n >= 3) s += "v" + Mathf.Clamp(SideCounts[2], 1, 6);
+                return s;
+            }
+        }
+
+        public static float ScaleForSide(int side)
+        {
+            side = Mathf.Clamp(side, 0, 2);
+            return AiIncomeScale[Mathf.Clamp(SideDifficulties[side], 0, AiIncomeScale.Length - 1)];
+        }
+
+        public static void NormalizeMode()
+        {
+            Sides = Mathf.Clamp(Sides, 2, 3);
+            for (int s = 0; s < 3; s++)
+            {
+                SideCounts[s] = Mathf.Clamp(SideCounts[s], 1, 6);
+                SideDifficulties[s] = Mathf.Clamp(SideDifficulties[s], 0, 2);
+            }
         }
 
         /// <summary>蓝方队友的收入倍率（和红方同一张表，只是单独一档）。</summary>
-        public static float AllyScale
-        {
-            get { return AiIncomeScale[Mathf.Clamp(AllyDifficulty, 0, AiIncomeScale.Length - 1)]; }
-        }
+        public static float AllyScale { get { return ScaleForSide(0); } }
 
         public static readonly int[] MapSizes = { 64, 96, 128, 160, 192, 224, 256 };
         public static readonly float[] ResourceScales = { 0.5f, 1f, 2f };
@@ -252,7 +329,7 @@ namespace IronCrown.Game
                 default: w = 1600; h = 900; return;
             }
         }        public static float ResourceScale { get { return ResourceScales[Mathf.Clamp(ResourceIndex, 0, ResourceScales.Length - 1)]; } }
-        public static float AiScale { get { return AiIncomeScale[Mathf.Clamp(AiDifficulty, 0, AiIncomeScale.Length - 1)]; } }
+        public static float AiScale { get { return ScaleForSide(1); } }
 
         /// <summary>顶栏下拉里的常用档位（点一下就跳到这些值，但仍然可以自己填任意值）。</summary>
         public static readonly float[] SpeedValues = { 0.5f, 1f, 2f, 4f };
@@ -305,11 +382,36 @@ namespace IronCrown.Game
             Fullscreen = PlayerPrefs.GetInt(KFullscreen, 1) == 1;
             MapSize = Mathf.Clamp(PlayerPrefs.GetInt(KMapSize, 1), 0, MapSizes.Length - 1);
             ResourceIndex = Mathf.Clamp(PlayerPrefs.GetInt(KResIndex, 1), 0, 2);
-            AiDifficulty = Mathf.Clamp(PlayerPrefs.GetInt(KAiDiff, 1), 0, 2);
             Fog = PlayerPrefs.GetInt(KFog, 1) == 1;
             MapPreset = PlayerPrefs.GetInt(KMapPreset, 0);
-            MatchMode = Mathf.Clamp(PlayerPrefs.GetInt(KMatchMode, 0), 0, 2);
-            AllyDifficulty = Mathf.Clamp(PlayerPrefs.GetInt(KAllyDiff, 1), 0, 2);
+            MultiMapSlot = Mathf.Clamp(PlayerPrefs.GetInt(KMultiMapSlot, 0), 0, CustomMaps.Slots);
+            if (schema < 2)
+            {
+                int mode = Mathf.Clamp(PlayerPrefs.GetInt(KMatchMode, 0), 0, 2);
+                Sides = 2;
+                SideCounts[0] = SideCounts[1] = mode + 1;
+                SideCounts[2] = 1;
+                SideDifficulties[0] = Mathf.Clamp(PlayerPrefs.GetInt(KAllyDiff, 1), 0, 2);
+                SideDifficulties[1] = Mathf.Clamp(PlayerPrefs.GetInt(KAiDiff, 1), 0, 2);
+                SideDifficulties[2] = 1;
+                // 立刻把新键写回；否则玩家本次没点 Save 就退出，下次 schema=2 却读不到新键。
+                PlayerPrefs.SetInt(KSides, Sides);
+                for (int s = 0; s < 3; s++)
+                {
+                    PlayerPrefs.SetInt(KSideCount + s, SideCounts[s]);
+                    PlayerPrefs.SetInt(KSideDiff + s, SideDifficulties[s]);
+                }
+            }
+            else
+            {
+                Sides = Mathf.Clamp(PlayerPrefs.GetInt(KSides, 2), 2, 3);
+                for (int s = 0; s < 3; s++)
+                {
+                    SideCounts[s] = Mathf.Clamp(PlayerPrefs.GetInt(KSideCount + s, 1), 1, 6);
+                    SideDifficulties[s] = Mathf.Clamp(PlayerPrefs.GetInt(KSideDiff + s, 1), 0, 2);
+                }
+            }
+            NormalizeMode();
             AiPersona = Mathf.Clamp(PlayerPrefs.GetInt(KAiPersona, 0), 0, PersonaNames.Length - 1);
             RecordReplays = PlayerPrefs.GetInt(KRecord, 1) == 1;
             HealMode = Mathf.Clamp(PlayerPrefs.GetInt(KHealMode, 1), 0, 2);
@@ -320,6 +422,7 @@ namespace IronCrown.Game
             int unitStyle = PlayerPrefs.GetInt(KStyle, 1);
             if (schema < SchemaVersion) unitStyle = IronCrown.Game.RenderStyle.MigrateLegacy(unitStyle);
             RenderStyle = IronCrown.Game.RenderStyle.Clamp(unitStyle);
+            HdBudgetIndex = Mathf.Clamp(PlayerPrefs.GetInt(KHdBudget, 0), 0, HdBudgetNames.Length - 1);
             TerrainLook = Mathf.Clamp(PlayerPrefs.GetInt(KTerrain, 0), 0, 1);
             // 建筑外观以前存的是风格下标（0 自动 / 1 纯方块 / … / 5 高清），现在存菜单下标
             int buildStyle = PlayerPrefs.GetInt(KBuildStyle, 0);
@@ -346,11 +449,16 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KFullscreen, Fullscreen ? 1 : 0);
             PlayerPrefs.SetInt(KMapSize, MapSize);
             PlayerPrefs.SetInt(KResIndex, ResourceIndex);
-            PlayerPrefs.SetInt(KAiDiff, AiDifficulty);
             PlayerPrefs.SetInt(KFog, Fog ? 1 : 0);
             PlayerPrefs.SetInt(KMapPreset, MapPreset);
-            PlayerPrefs.SetInt(KMatchMode, MatchMode);
-            PlayerPrefs.SetInt(KAllyDiff, AllyDifficulty);
+            PlayerPrefs.SetInt(KMultiMapSlot, MultiMapSlot);
+            NormalizeMode();
+            PlayerPrefs.SetInt(KSides, Sides);
+            for (int s = 0; s < 3; s++)
+            {
+                PlayerPrefs.SetInt(KSideCount + s, SideCounts[s]);
+                PlayerPrefs.SetInt(KSideDiff + s, SideDifficulties[s]);
+            }
             PlayerPrefs.SetInt(KAiPersona, AiPersona);
             PlayerPrefs.SetInt(KRecord, RecordReplays ? 1 : 0);
             PlayerPrefs.SetInt(KHealMode, HealMode);
@@ -358,6 +466,7 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KRegenMode, RegenMode);
             PlayerPrefs.SetInt(KRepairMode, RepairMode);
             PlayerPrefs.SetInt(KStyle, RenderStyle);
+            PlayerPrefs.SetInt(KHdBudget, HdBudgetIndex);
             PlayerPrefs.SetInt(KTerrain, TerrainLook);
             PlayerPrefs.SetInt(KBuildStyle, BuildStyle);
             PlayerPrefs.SetInt(KMusicMode, MusicMode);
@@ -378,11 +487,12 @@ namespace IronCrown.Game
             Fullscreen = true;
             MapSize = 1;
             ResourceIndex = 1;
-            AiDifficulty = 1;
             Fog = true;
             MapPreset = 0;
-            MatchMode = 0;
-            AllyDifficulty = 1;
+            MultiMapSlot = 0;
+            Sides = 2;
+            SideCounts[0] = 1; SideCounts[1] = 1; SideCounts[2] = 1;
+            SideDifficulties[0] = 1; SideDifficulties[1] = 1; SideDifficulties[2] = 1;
             AiPersona = 0;
             RecordReplays = true;
             HealMode = 1;
@@ -391,6 +501,7 @@ namespace IronCrown.Game
             RegenMode = 2;
             RepairMode = 0;
             RenderStyle = 1;
+            HdBudgetIndex = 0;
             BuildStyle = 0;
             TerrainLook = 0;
             MusicMode = 0;

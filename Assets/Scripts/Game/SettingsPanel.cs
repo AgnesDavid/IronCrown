@@ -48,6 +48,19 @@ namespace IronCrown.Game
 
         private readonly List<Row> _rows = new List<Row>(16);
 
+        // ---- 对局设置：方数 / 每方人数 / 每方 AI 难度 ----
+        private const float ModeLabelW = 100f;
+        private const float ModeButtonW = 118f;
+        private const float ModeGap = 24f;
+        private RectTransform _modeCountBand;
+        private RectTransform _modeDiffBand;
+        private readonly Button[] _modeCountButtons = new Button[3];
+        private readonly Button[] _modeDiffButtons = new Button[3];
+        private readonly TextMeshProUGUI[] _modeCountTexts = new TextMeshProUGUI[3];
+        private readonly TextMeshProUGUI[] _modeDiffTexts = new TextMeshProUGUI[3];
+        private readonly GameObject[] _modeCountV = new GameObject[2];
+        private readonly GameObject[] _modeDiffV = new GameObject[2];
+
         /// <summary>所有展开箭头：一次只允许一个朝上，点开新的一行时要把别的转回去。</summary>
         private readonly List<RectTransform> _chevrons = new List<RectTransform>(24);
         private readonly List<GameObject> _pages = new List<GameObject>(TabCount);
@@ -101,6 +114,64 @@ namespace IronCrown.Game
             for (int i = 0; i < MapLibrary.Count; i++) names[i] = MapLibrary.Presets[i].Name;
             for (int i = 0; i < slots.Count; i++) names[MapLibrary.Count + i] = CustomMaps.Label(slots[i]);
             return names;
+        }
+
+        /// <summary>
+        /// 非标准人数/三方模式的地图选择：自动平衡图 + 编辑器存档。
+        /// 标准模式仍用 MapChoiceNames（内置图 + 存档），两套选择不混用，避免切换模式时下标串味。
+        /// </summary>
+        public static string[] MultiMapChoiceNames()
+        {
+            var slots = MultiMapChoiceSlots();
+            var names = new string[slots.Count + 1];
+            names[0] = "自动平衡图";
+            for (int i = 0; i < slots.Count; i++) names[i + 1] = CustomMaps.Label(slots[i]);
+            return names;
+        }
+
+        /// <summary>
+        /// 非标准模式的可选自定义图：只列出当前方数/每方人数都够主城的图。
+        /// 不这么做的话，玩家选了一张 3v3 的图再改成 6v6，开局会静默退回平衡图，看起来像“地图不生效”。
+        /// </summary>
+        private static List<int> MultiMapChoiceSlots()
+        {
+            var all = CustomMaps.ExistingSlots();
+            var usable = new List<int>(all.Count);
+            for (int i = 0; i < all.Count; i++)
+            {
+                var data = CustomMaps.Load(all[i]);
+                if (data != null && MatchSetup.MapCovers(data, GameSettings.Sides, GameSettings.SideCounts))
+                    usable.Add(all[i]);
+            }
+            return usable;
+        }
+
+        public static bool CurrentMultiMapAvailable()
+        {
+            return GameSettings.MultiMapSlot > 0
+                   && MultiMapChoiceSlots().Contains(GameSettings.MultiMapSlot);
+        }
+
+        public static string CurrentMultiMapName()
+        {
+            return CurrentMultiMapAvailable()
+                ? CustomMaps.Label(GameSettings.MultiMapSlot)
+                : "自动平衡图";
+        }
+
+        private static int MultiMapChoiceIndex()
+        {
+            if (GameSettings.MultiMapSlot <= 0) return 0;
+            var slots = MultiMapChoiceSlots();
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i] == GameSettings.MultiMapSlot) return i + 1;
+            return 0;
+        }
+
+        private static void SetMultiMapChoice(int choice)
+        {
+            var slots = MultiMapChoiceSlots();
+            GameSettings.MultiMapSlot = choice > 0 && choice <= slots.Count ? slots[choice - 1] : 0;
         }
 
         /// <summary>当前选中的地图名字（启动页摘要用）。</summary>
@@ -310,9 +381,10 @@ namespace IronCrown.Game
             const float col = 320f;
             const float w = 580f;
             const float y0 = 120f;
-            const float step = 52f;
+            // 2026-12-17：显示页加了“高清保护”第 7 行，行距 52→48；仍给底部按钮留余量。
+            const float step = 48f;
 
-            // ---- 第 1 页：显示与系统（左右各 6 行）----
+            // ---- 第 1 页：显示与系统（左 6 行 / 右 7 行）----
             SectionHeader(_pages[0].transform, -col, 162f, w, "音频 / 显示");
             SectionHeader(_pages[0].transform, col, 162f, w, "外观 / 系统");
             float ay = y0;
@@ -354,21 +426,20 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "战争迷雾", col, ay, w, () => OnOff,
                 () => GameSettings.Fog ? 0 : 1,
                 i => GameSettings.Fog = i == 0);
+            ay -= step;
+            AddRow(_pages[0].transform, "高清保护", col, ay, w, () => GameSettings.HdBudgetNames,
+                () => Mathf.Clamp(GameSettings.HdBudgetIndex, 0, GameSettings.HdBudgetNames.Length - 1),
+                i => GameSettings.HdBudgetIndex = i);
 
             // ---- 第 2 页：对局与恢复（左右各 6 行）----
             SectionHeader(_pages[1].transform, -col, 162f, w, "开局");
             SectionHeader(_pages[1].transform, col, 162f, w, "地图 / 恢复");
             ay = y0;
-            AddRow(_pages[1].transform, "对局规模", -col, ay, w, () => GameSettings.ModeNames,
-                () => Mathf.Clamp(GameSettings.MatchMode, 0, GameSettings.ModeNames.Length - 1),
-                i => GameSettings.MatchMode = i); ay -= step;
-            AddRow(_pages[1].transform, "队友 AI 难度", -col, ay, w, () => DiffNames,
-                () => Mathf.Clamp(GameSettings.AllyDifficulty, 0, 2),
-                i => GameSettings.AllyDifficulty = i,
-                null, () => GameSettings.MatchMode != 0); ay -= step;
-            AddRow(_pages[1].transform, "敌方 AI 难度", -col, ay, w, () => DiffNames,
-                () => Mathf.Clamp(GameSettings.AiDifficulty, 0, 2),
-                i => GameSettings.AiDifficulty = i); ay -= step;
+            AddRow(_pages[1].transform, "对局方数", -col, ay, w, () => new[] { "2 方对战", "3 方混战" },
+                () => Mathf.Clamp(GameSettings.Sides - 2, 0, 1),
+                i => { GameSettings.Sides = i + 2; GameSettings.NormalizeMode(); }); ay -= step;
+            BuildMatchRows(_pages[1].transform, -col, ay, w, step);
+            ay -= step * 2;
             AddRow(_pages[1].transform, "AI 性格", -col, ay, w, () => GameSettings.PersonaNames,
                 () => Mathf.Clamp(GameSettings.AiPersona, 0, GameSettings.PersonaNames.Length - 1),
                 i => GameSettings.AiPersona = i); ay -= step;
@@ -377,12 +448,16 @@ namespace IronCrown.Game
                 i => GameSettings.ResourceIndex = i); ay -= step;
             AddRow(_pages[1].transform, "地图大小", -col, ay, w, () => MapSizeNames,
                 () => Mathf.Clamp(GameSettings.MapSize, 0, MapSizeNames.Length - 1),
-                i => GameSettings.MapSize = i);
+                i => GameSettings.MapSize = i, null, () => GameSettings.IsStandardMode);
 
             ay = y0;
             AddRow(_pages[1].transform, "对战地图", col, ay, w, MapPresetNames,
                 () => Mathf.Clamp(GameSettings.MapPreset, 0, Mathf.Max(0, MapPresetNames().Length - 1)),
-                i => GameSettings.MapPreset = i); ay -= step;
+                i => GameSettings.MapPreset = i, null, () => GameSettings.IsStandardMode);
+            AddRow(_pages[1].transform, "自定义地图", col, y0, w, MultiMapChoiceNames,
+                () => MultiMapChoiceIndex(), i => SetMultiMapChoice(i),
+                null, () => !GameSettings.IsStandardMode);
+            ay -= step;
             AddRow(_pages[1].transform, "治疗方式", col, ay, w, () => GameSettings.HealModeNames,
                 () => Mathf.Clamp(GameSettings.HealMode, 0, 2),
                 i => GameSettings.HealMode = i); ay -= step;
@@ -398,6 +473,12 @@ namespace IronCrown.Game
             AddRow(_pages[1].transform, "保存回放", col, ay, w, () => OnOff,
                 () => GameSettings.RecordReplays ? 0 : 1,
                 i => GameSettings.RecordReplays = i == 0);
+
+            var modeHint = MakeText(_pages[1].transform,
+                "1v1 / 2v2 / 3v3 用所选内置/自定义地图；其他人数 / 三方可用自动平衡图，或选编辑器存的自定义地图",
+                13, new Vector2(0f, -182f), new Vector2(1160f, 22f));
+            modeHint.alignment = TextAlignmentOptions.Center;
+            modeHint.color = new Color(0.45f, 0.35f, 0.20f, 0.95f);
 
             // ---- 第 3 页：按键重绑定（三列 × 6 行，每格 380 宽）----
             const float keyW = 380f;
@@ -427,6 +508,18 @@ namespace IronCrown.Game
                 btn.transform.parent.gameObject.name = "Key." + a;
                 _keyTexts[a] = btn;
             }
+
+            // 可改键位只是全部操作的一部分：Shift 组合、Ctrl+数字、F 键和鼠标都是固定键。
+            // 以前它们只在「规则与数据」里写，玩家在设置→按键看不到；这里给两行速查，
+            // 底部仍保留「规则与数据」按钮看完整版。
+            var fixedKeys = MakeText(_pages[2].transform,
+                "固定组合：Shift+左键 加选 / 连续放置　·　Shift+按住方向键或 WASD 加速平移　·　"
+                + "Shift+点训练按钮一次排 5 个　·　Ctrl+1-9 存编队\n"
+                + "F3 AI 情报　F4 自定义参数　F9 地图编辑　F12 截图　1/2/3 倍速　鼠标中键拖动　"
+                + "·　完整说明见「规则与数据」",
+                11, new Vector2(0f, -177f), new Vector2(1250f, 26f));
+            fixedKeys.alignment = TextAlignmentOptions.Center;
+            fixedKeys.color = new Color(0.45f, 0.35f, 0.20f, 0.95f);
 
             // ---- 底部：分隔线 + 四个按钮 ----
             var footRule = new GameObject("FootRule", typeof(RectTransform), typeof(Image));
@@ -578,6 +671,159 @@ namespace IronCrown.Game
                 if (_chevrons[i] != null) _chevrons[i].localRotation = Quaternion.identity;
         }
 
+        // ---------------- 对局设置：2/3 方 + 每方人数行 + 每方 AI 难度 ----------------
+
+        private void BuildMatchRows(Transform page, float x, float yCount, float w, float step)
+        {
+            _modeCountBand = MakeModeBand(page, "每方人数", x, yCount, w);
+            _modeDiffBand = MakeModeBand(page, "AI 难度", x, yCount - step, w);
+
+            Color[] sideBg =
+            {
+                UiTheme.Tinted(UiTheme.TeamPlayer, 0.22f),
+                UiTheme.Tinted(UiTheme.TeamFoe, 0.22f),
+                UiTheme.Tinted(UiTheme.TeamFoe2, 0.22f),
+            };
+            for (int i = 0; i < 3; i++)
+            {
+                int side = i;
+                _modeCountButtons[i] = MakeModeButton(_modeCountBand, "Count." + i, sideBg[i],
+                    () => OpenCountPicker(side), out _modeCountTexts[i]);
+                _modeDiffButtons[i] = MakeModeButton(_modeDiffBand, "Difficulty." + i, sideBg[i],
+                    () => OpenDiffPicker(side), out _modeDiffTexts[i]);
+            }
+            for (int g = 0; g < 2; g++)
+            {
+                _modeCountV[g] = MakeModeV(_modeCountBand);
+                _modeDiffV[g] = MakeModeV(_modeDiffBand);
+            }
+            RefreshMatchRows();
+        }
+
+        private RectTransform MakeModeBand(Transform page, string name, float x, float y, float w)
+        {
+            var go = new GameObject("Btn." + name, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(page, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = new Vector2(x, y);
+            rt.sizeDelta = new Vector2(w, 42f);
+            var img = go.GetComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = new Color(0.875f, 0.820f, 0.675f, 0.95f);
+            img.raycastTarget = false;
+
+            var label = MakeText(go.transform, name, 17,
+                new Vector2(-w * 0.5f + 18f + ModeLabelW * 0.5f, 0f), new Vector2(ModeLabelW, 30f));
+            label.alignment = TextAlignmentOptions.MidlineLeft;
+            label.color = new Color(0.20f, 0.14f, 0.07f);
+            return rt;
+        }
+
+        private Button MakeModeButton(Transform band, string name, Color bg, Action onClick,
+                                      out TextMeshProUGUI text)
+        {
+            text = MakeButton(band, name, Vector2.zero, new Vector2(ModeButtonW, 34f), bg, 16, onClick);
+            var btn = text.transform.parent.GetComponent<Button>();
+            text.alignment = TextAlignmentOptions.Center;
+            text.rectTransform.offsetMin = Vector2.zero;
+            text.rectTransform.offsetMax = Vector2.zero;
+            text.color = UiTheme.Ink;
+            return btn;
+        }
+
+        private GameObject MakeModeV(Transform band)
+        {
+            var t = MakeText(band, "V", 16, Vector2.zero, new Vector2(24f, 30f));
+            t.alignment = TextAlignmentOptions.Center;
+            t.color = UiTheme.InkSoft;
+            return t.gameObject;
+        }
+
+        private void RefreshMatchRows()
+        {
+            if (_modeCountBand == null || _modeDiffBand == null) return;
+            int n = Mathf.Clamp(GameSettings.Sides, 2, 3);
+            float bandW = _modeCountBand.sizeDelta.x;
+            float zoneL = -bandW * 0.5f + 18f + ModeLabelW;
+            float zoneR = bandW * 0.5f - 18f;
+            float totalW = n * ModeButtonW + (n - 1) * ModeGap;
+            float startCenter = (zoneL + zoneR) * 0.5f - totalW * 0.5f + ModeButtonW * 0.5f;
+
+            float[] centers = new float[3];
+            for (int i = 0; i < 3; i++)
+            {
+                bool on = i < n;
+                if (_modeCountButtons[i] != null) _modeCountButtons[i].gameObject.SetActive(on);
+                if (_modeDiffButtons[i] != null) _modeDiffButtons[i].gameObject.SetActive(on);
+                if (!on) continue;
+
+                float cx = startCenter + i * (ModeButtonW + ModeGap);
+                centers[i] = cx;
+                ((RectTransform)_modeCountButtons[i].transform).anchoredPosition = new Vector2(cx, 0f);
+                ((RectTransform)_modeDiffButtons[i].transform).anchoredPosition = new Vector2(cx, 0f);
+
+                int count = Mathf.Clamp(GameSettings.SideCounts[i], 1, 6);
+                _modeCountTexts[i].text = GameSettings.SideNames[i] + " " + count;
+                bool hasAi = i != 0 || count > 1;
+                _modeDiffButtons[i].interactable = hasAi;
+                _modeDiffTexts[i].text = hasAi
+                    ? GameSettings.DifficultyNames[Mathf.Clamp(GameSettings.SideDifficulties[i], 0, 2)]
+                    : "无 AI";
+                _modeDiffTexts[i].color = hasAi ? UiTheme.Ink : UiTheme.InkFaint;
+            }
+
+            for (int g = 0; g < 2; g++)
+            {
+                bool on = g < n - 1;
+                if (_modeCountV[g] != null)
+                {
+                    _modeCountV[g].SetActive(on);
+                    if (on)
+                        _modeCountV[g].GetComponent<RectTransform>().anchoredPosition =
+                            new Vector2((centers[g] + centers[g + 1]) * 0.5f, 0f);
+                }
+                if (_modeDiffV[g] != null)
+                {
+                    _modeDiffV[g].SetActive(on);
+                    if (on)
+                        _modeDiffV[g].GetComponent<RectTransform>().anchoredPosition =
+                            new Vector2((centers[g] + centers[g + 1]) * 0.5f, 0f);
+                }
+            }
+        }
+
+        private void OpenCountPicker(int side)
+        {
+            if (side < 0 || side >= 3 || _modeCountButtons[side] == null) return;
+            string[] options = { "1 人", "2 人", "3 人", "4 人", "5 人", "6 人" };
+            int current = Mathf.Clamp(GameSettings.SideCounts[side], 1, 6) - 1;
+            UiDropdown.Show((RectTransform)_modeCountButtons[side].transform, options, current, idx =>
+            {
+                GameSettings.SideCounts[side] = idx + 1;
+                GameSettings.NormalizeMode();
+                ApplyAll();
+                RefreshAll();
+            });
+        }
+
+        private void OpenDiffPicker(int side)
+        {
+            if (side < 0 || side >= 3 || _modeDiffButtons[side] == null) return;
+            if (side == 0 && GameSettings.SideCounts[0] <= 1) return;
+            int current = Mathf.Clamp(GameSettings.SideDifficulties[side], 0, 2);
+            UiDropdown.Show((RectTransform)_modeDiffButtons[side].transform, GameSettings.DifficultyNames,
+                current, idx =>
+                {
+                    GameSettings.SideDifficulties[side] = idx;
+                    ApplyAll();
+                    RefreshAll();
+                });
+        }
+
         /// <summary>分节标题：一条金色短竖条 + 标题 + 一条延伸到整栏的分隔线。</summary>
         private void SectionHeader(Transform panel, float x, float y, float w, string title)
         {
@@ -634,6 +880,7 @@ namespace IronCrown.Game
                 if (row.Value != null) row.Value.text = names[idx] + hint;
             }
 
+            RefreshMatchRows();
             RefreshKeys();
         }
 
@@ -680,12 +927,15 @@ namespace IronCrown.Game
             if (_labels != null) _labels.SetMode((LabelMode)GameSettings.LabelMode);
             if (_onSpeedChanged != null) _onSpeedChanged(GameSettings.Speed);
 
-            // 恢复三项直接写进 Sim 的参数层：改完下一 tick 就生效，不用重开一局
-            SimTuning.HealMode = Mathf.Clamp(GameSettings.HealMode, 0, 2);
-            SimTuning.NodeRegenScale = GameSettings.RegenScale;
-            SimTuning.RepairScale = GameSettings.RepairScale;
-            // AutoFormation 有独立存档值：即使别的加载流程重置过 SimTuning，这里也同步回来。
-            SimTuning.AutoFormation = GameSettings.AutoFormation;
+            // 对局中冻结：这些值写回 GameSettings；下一局 BuildWorld 再统一推给 Sim，
+            // 否则录像头的开局 Tuning 与中途改过的全局 SimTuning 会分叉。
+            if (!Tunables.FreezeSim)
+            {
+                SimTuning.HealMode = Mathf.Clamp(GameSettings.HealMode, 0, 2);
+                SimTuning.NodeRegenScale = GameSettings.RegenScale;
+                SimTuning.RepairScale = GameSettings.RepairScale;
+                SimTuning.AutoFormation = GameSettings.AutoFormation;
+            }
 
             // 画面风格：重建单位/建筑的网格批次（BattleBootstrap 自己判断有没有真的变）
             if (OnRenderStyleChanged != null) OnRenderStyleChanged();

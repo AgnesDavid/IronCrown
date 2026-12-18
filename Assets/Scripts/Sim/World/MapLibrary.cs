@@ -448,6 +448,176 @@ namespace IronCrown.Sim
             return a;
         }
 
+        // ==================== 多阵营平衡图（二/三方，每方 1~6） ====================
+
+        private static readonly int[] MultiSizes = { 64, 96, 128, 160, 192, 224, 256 };
+
+        /// <summary>
+        /// 新模式的地图尺寸：先保证基地能按间距排下，再向上取界面已有的档位。
+        /// 例如 6v6 自动到 128，6v6v6 自动到 256；用户选得更大则尊重用户。
+        /// </summary>
+        public static int MultiSideSize(int sides, int[] sideCounts, int requested)
+        {
+            int maxCount = 1;
+            if (sideCounts != null)
+                for (int s = 0; s < sides && s < sideCounts.Length; s++)
+                    if (sideCounts[s] > maxCount) maxCount = sideCounts[s];
+            maxCount = Math.Max(1, Math.Min(Teams.MaxPlayersPerSide, maxCount));
+            int half = (maxCount - 1) * 18 / 2;
+
+            int minPx;
+            if (sides >= 3)
+            {
+                // 三方底边两侧的基地簇中心在 0.20n / 0.80n；最左一座必须有边距。
+                int leftFit = (int)Math.Ceiling((half + 6) / 0.20);
+                int topFit = 2 * (half + 6);
+                minPx = Math.Max(leftFit, topFit);
+            }
+            else
+            {
+                minPx = 2 * (half + 6);
+            }
+            minPx = Math.Max(96, minPx);
+            if (requested < minPx) requested = minPx;
+            for (int i = 0; i < MultiSizes.Length; i++)
+                if (MultiSizes[i] >= requested) return MultiSizes[i];
+            return MultiSizes[MultiSizes.Length - 1];
+        }
+
+        /// <summary>
+        /// 新组合（不等人数、超过 3 人、或三方）的通用平衡图。旧 1v1/2v2/3v3 预设图不走这里。
+        /// 全部是草地，基地按方分行/三角排，每个玩家有自己的 2 金 1 木 1 石，中央再放争夺金矿。
+        /// 不引入山/水，保证任意两方都能走到；后续要地形风格再单独加。
+        /// </summary>
+        public static MapData BuildMultiSide(int sides, int[] sideCounts, int requestedSize)
+        {
+            if (sides < 2 || sides > Teams.MaxSides || sideCounts == null) return null;
+            for (int s = 0; s < sides; s++)
+                if (sideCounts[s] < 1 || sideCounts[s] > Teams.MaxPlayersPerSide) return null;
+
+            int n = MultiSideSize(sides, sideCounts, requestedSize);
+            var d = new MapData(n);
+
+            if (sides == 2)
+            {
+                int y0 = Math.Max(8, n * 21 / 100);
+                int y1 = n - 1 - y0;
+                AddBaseRow(d, n, 0, sideCounts[0], n / 2, y0);
+                AddBaseRow(d, n, 1, sideCounts[1], n / 2, y1);
+            }
+            else
+            {
+                // 三角：蓝方在上，红方左下，紫方右下。
+                int topY = Math.Max(8, n * 21 / 100);
+                int bottomY = Math.Min(n - 9, n * 76 / 100);
+                AddBaseRow(d, n, 0, sideCounts[0], n / 2, topY);
+                AddBaseRow(d, n, 1, sideCounts[1], n / 5, bottomY);
+                AddBaseRow(d, n, 2, sideCounts[2], n - 1 - n / 5, bottomY);
+            }
+
+            for (int i = 0; i < d.Bases.Count; i++)
+                AddBaseResources(d, sides, d.Bases[i]);
+
+            if (sides == 2)
+            {
+                PlaceNodeNear(d, n / 2, n * 36 / 100, ResType.Gold, 800f);
+                PlaceNodeNear(d, n / 2, n * 64 / 100, ResType.Gold, 800f);
+            }
+            else
+            {
+                PlaceNodeNear(d, n / 2, n * 39 / 100, ResType.Gold, 900f);
+                PlaceNodeNear(d, n * 39 / 100, n * 56 / 100, ResType.Gold, 900f);
+                PlaceNodeNear(d, n * 61 / 100, n * 56 / 100, ResType.Gold, 900f);
+            }
+            return d;
+        }
+
+        private static void AddBaseRow(MapData d, int n, int side, int count, int centerX, int y)
+        {
+            const float spacing = 18f;
+            for (int i = 0; i < count; i++)
+            {
+                int x = centerX + (int)Math.Round((i - (count - 1) * 0.5f) * spacing);
+                x = Math.Max(4, Math.Min(n - 5, x));
+                y = Math.Max(5, Math.Min(n - 6, y));
+                d.AddBase(x, y, side);
+            }
+        }
+
+        private static void AddBaseResources(MapData d, int sides, MapData.MapBase b)
+        {
+            // 局部坐标：t = 沿基地排的方向，o = 背离地图中心/基地的一侧。
+            float tx, tz, ox, oz;
+            if (sides == 2)
+            {
+                tx = 1f; tz = 0f;
+                ox = 0f; oz = b.Side == 0 ? -1f : 1f;
+            }
+            else if (b.Side == 0)
+            {
+                tx = 1f; tz = 0f; ox = 0f; oz = -1f;
+            }
+            else if (b.Side == 1)
+            {
+                tx = 0.7071f; tz = 0.7071f; ox = -0.7071f; oz = 0.7071f;
+            }
+            else
+            {
+                tx = -0.7071f; tz = 0.7071f; ox = 0.7071f; oz = 0.7071f;
+            }
+
+            AddBaseNode(d, b, tx, tz, ox, oz, 4f, 4f, ResType.Gold, 600f);
+            AddBaseNode(d, b, tx, tz, ox, oz, -5f, 3f, ResType.Gold, 450f);
+            AddBaseNode(d, b, tx, tz, ox, oz, -6f, 1f, ResType.Wood, 350f);
+            AddBaseNode(d, b, tx, tz, ox, oz, 5f, 6f, ResType.Stone, 220f);
+        }
+
+        private static void AddBaseNode(MapData d, MapData.MapBase b, float tx, float tz, float ox, float oz,
+            float tAmount, float oAmount, ResType kind, float amount)
+        {
+            int x = b.X + (int)Math.Round(tx * tAmount + ox * oAmount);
+            int y = b.Y + (int)Math.Round(tz * tAmount + oz * oAmount);
+            PlaceNodeNear(d, x, y, kind, amount);
+        }
+
+        private static void PlaceNodeNear(MapData d, int x, int y, ResType kind, float amount)
+        {
+            int n = d.Size;
+            for (int r = 0; r <= 5; r++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        if (r > 0 && Math.Abs(dx) != r && Math.Abs(dy) != r) continue;
+                        int px = x + dx, py = y + dy;
+                        if (px < 2 || py < 2 || px >= n - 2 || py >= n - 2) continue;
+                        if (NearBase(d, px, py)) continue;
+                        if (NodeAt(d, px, py)) continue;
+                        d.AddNode(px, py, kind, amount);
+                        return;
+                    }
+                }
+            }
+        }
+
+        private static bool NearBase(MapData d, int x, int y)
+        {
+            for (int i = 0; i < d.Bases.Count; i++)
+            {
+                var b = d.Bases[i];
+                if (Math.Abs(b.X - x) <= 2 && Math.Abs(b.Y - y) <= 2) return true;
+            }
+            return false;
+        }
+
+        private static bool NodeAt(MapData d, int x, int y)
+        {
+            for (int i = 0; i < d.Nodes.Count; i++)
+                if (d.Nodes[i].X == x && d.Nodes[i].Y == y) return true;
+            return false;
+        }
+
         private static void Clear(MapData d, int cx, int cy, int half)
         {
             for (int y = cy - half; y <= cy + half; y++)

@@ -70,11 +70,14 @@ namespace IronCrown.Game
         private Material _mat;
         private MaterialPropertyBlock _block;
         private Camera _cam;
+        private World _world;
         private bool _ready;
 
         // 敌方用偏橙的红，我方用偏金的白 —— 在绿色草地上都够亮
         private static readonly Color PlayerArrow = new Color(1.00f, 0.95f, 0.74f, 1.00f);
         private static readonly Color EnemyArrow = new Color(1.00f, 0.62f, 0.42f, 1.00f);
+        private static readonly Color AllyArrow = new Color(0.60f, 1.00f, 0.86f, 1.00f);
+        private static readonly Color Enemy2Arrow = new Color(0.82f, 0.64f, 1.00f, 1.00f);
 
         public void Init(Camera cam)
         {
@@ -105,6 +108,7 @@ namespace IronCrown.Game
         public void Consume(World world)
         {
             if (!_ready || world == null) return;
+            _world = world;
 
             for (int i = 0; i < world.Events.Count; i++)
             {
@@ -148,7 +152,13 @@ namespace IronCrown.Game
             int slot = _cursor;
             _cursor = (_cursor + 1) % Capacity;
 
-            var c = team == Team.Player ? PlayerArrow : EnemyArrow;
+            var c = EnemyArrow;
+            if (team == Team.Player) c = PlayerArrow;
+            else if (_world != null && (int)team >= 0 && (int)team < Teams.MaxSlots)
+            {
+                int side = _world.Alliance[(int)team];
+                c = side == 0 ? AllyArrow : (side == 1 ? EnemyArrow : Enemy2Arrow);
+            }
             _arrows[slot] = new Arrow
             {
                 Active = true,

@@ -143,6 +143,14 @@ namespace IronCrown.Sim
         public static readonly float[] UnitHp = new float[5];
         public static readonly float[] UnitAttack = new float[5];
         public static readonly float[] UnitSpeed = new float[5];
+        public static readonly float[] UnitArmor = new float[5];
+        public static readonly float[] UnitRange = new float[5];
+        public static readonly int[] UnitCostGold = new int[5];
+        public static readonly int[] UnitCostWood = new int[5];
+        public static readonly int[] UnitCostFood = new int[5];
+        public static readonly int[] UnitPop = new int[5];
+        public static readonly float[] UnitBuildTime = new float[5];
+        public static readonly float[] UnitCooldown = new float[5];
 
         static SimTuning()
         {
@@ -193,6 +201,14 @@ namespace IronCrown.Sim
                 UnitHp[i] = d.Hp;
                 UnitAttack[i] = d.Attack;
                 UnitSpeed[i] = d.Speed;
+                UnitArmor[i] = d.Armor;
+                UnitRange[i] = d.Range;
+                UnitCostGold[i] = d.CostGold;
+                UnitCostWood[i] = d.CostWood;
+                UnitCostFood[i] = d.CostFood;
+                UnitPop[i] = d.Pop;
+                UnitBuildTime[i] = d.BuildTime;
+                UnitCooldown[i] = d.Cooldown;
             }
         }
 
@@ -222,6 +238,12 @@ namespace IronCrown.Sim
                     sb.Append(f.Name).Append('=')
                       .Append(((float)f.GetValue(null)).ToString("R", CultureInfo.InvariantCulture))
                       .Append(';');
+                }
+                else if (f.FieldType == typeof(bool))
+                {
+                    // AutoFormation 是 bool，以前 Snapshot 直接跳过它：
+                    // 录像是关着自动列阵录的，回放时却按当前设置（默认开）跑，阵位不同就会分叉。
+                    sb.Append(f.Name).Append('=').Append((bool)f.GetValue(null) ? 1 : 0).Append(';');
                 }
                 else if (f.FieldType == typeof(int[]))
                 {
@@ -284,6 +306,12 @@ namespace IronCrown.Sim
                     float v;
                     if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
                         f.SetValue(null, v);
+                }
+                else if (f.FieldType == typeof(bool))
+                {
+                    int v;
+                    if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+                        f.SetValue(null, v != 0);
                 }
                 else if (f.FieldType == typeof(int[]))
                 {

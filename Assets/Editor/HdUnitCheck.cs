@@ -268,13 +268,164 @@ namespace IronCrown.EditorTools
                 Object.DestroyImmediate(go);
             }
 
+            CheckNoCapNoThrash();
+
             Debug.Log(_fail == 0
-                ? "[高清兵自检] PASS（" + _ok + "/5 兵种，目标身高 " + TargetHeight + " m）"
+                ? "[高清兵自检] PASS（" + _ok + "/5 兵种，目标身高 " + TargetHeight
+                  + " m，容量/距离不裁剪，稳定帧不反复取池）"
                 : "[高清兵自检] FAIL " + _fail + " 项");
             EditorApplication.Exit(_fail == 0 ? 0 : 1);
         }
 
         private static int _ok;
+
+        /// <summary>
+        /// 2026-12-15 回归：玩家在 3v3 里看到"同一个视角有的兵能看见、有的看不见，
+        /// 相机一动又换一批"，同时内存涨到 20 GB。根因是 HdUnits 的旧上限 192：
+        /// 可见单位超过 192 时每帧 EvictOldest + Create，反复 SetActive 会让原生内存
+        /// 以约 4 MB/帧泄漏（2026-12-15 的 Editor 探针：326 个可见单位时 12 帧从
+        /// 155.7 MB 涨到 200.4 MB；106 个单位时 12 帧完全不涨）。
+        /// 现在要求：可见单位全部拿到实例，包括离镜头中心 88 米的单位；稳定后
+        /// 连续 5 拍不再调用 Create。
+        /// </summary>
+        private static void CheckNoCapNoThrash()
+        {
+            int oldStyle = GameSettings.RenderStyle;
+            bool oldFog = GameSettings.Fog;
+            GameObject root = null;
+            GameObject camGo = null;
+            GameObject cullRoot = null;
+            GameObject cullCamGo = null;
+            try
+            {
+                GameSettings.RenderStyle = RenderStyle.Hd;
+                GameSettings.Fog = false;
+
+                var world = World.CreateDefault(192);
+                int spawned = 0;
+                for (int i = 0; i < 360; i++)
+                {
+                    float x = -15f + (i % 36) * 0.85f;
+                    float z = -6f + (i / 36) * 0.75f;
+                    if (world.SpawnUnit(UnitType.Peasant, Team.Player, x, z) != null) spawned++;
+                }
+                // 超过旧的 MaxDistance=80：以前这些兵永远拿不到实例。
+                for (int k = 0; k < 5; k++)
+                {
+                    if (world.SpawnUnit(UnitType.Peasant, Team.Player, 88f + k * 0.2f, k * 1.5f) != null) spawned++;
+                }
+
+                int expected = 0;
+                for (int i = 0; i < world.Units.Count; i++)
+                    if (world.Units[i].Alive) expected++;
+
+                root = new GameObject("HdUnitsCheck");
+                var hd = root.AddComponent<HdUnits>();
+                // 模拟最远缩放下的 192 图：正交半高 81.6、16:9，横向可见约 ±145 m。
+                // 旧 MaxDistance=80 会漏掉 x=88 的兵；视锥裁剪必须把它们留下，同时剔除真正的屏幕外单位。
+                camGo = new GameObject("HdUnitsCheckCam");
+                var cam = camGo.AddComponent<Camera>();
+                cam.orthographic = true;
+                cam.orthographicSize = 81.6f;
+                cam.aspect = 16f / 9f;
+                cam.nearClipPlane = 0.1f;
+                cam.farClipPlane = 1000f;
+                camGo.transform.position = new Vector3(0f, 100f, 0f);
+                camGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+                hd.Init(world, cam);
+                hd.SetWorld(world);
+                for (int f = 0; f < 6; f++) hd.DebugUpdateOnce();
+
+                int calls = hd.CreateCalls;
+                int live = hd.LiveCount;
+                for (int f = 0; f < 5; f++) hd.DebugUpdateOnce();
+                int calls2 = hd.CreateCalls;
+                int live2 = hd.LiveCount;
+
+                string line = "容量/距离：新增 " + spawned + "，单位 " + expected + "，第 1 稳定帧 live="
+                    + live + "，第 6 稳定帧 live=" + live2 + "，Create " + calls + "→" + calls2;
+                if (expected <= 192)
+                    Fail("[高清兵自检] 容量测试的场面没超过旧上限 192（expected=" + expected + "）");
+                else if (live != expected || live2 != expected)
+                    Fail(line + "  ← 不是所有可见单位都画了");
+                else if (calls2 != calls)
+                    Fail(line + "  ← 稳定帧还在反复取池（SetActive 抖动会泄漏原生内存）");
+                else
+                    Debug.Log("[高清兵自检] OK   " + line);
+
+                // 反向回归：镜头搬到地图外，所有单位都不该再建实例。如果 TestPlanesAABB
+                // 永远返回 true，视锥裁剪就是假的，3v3 的大量屏幕外 SkinnedMesh 还会继续烧帧。
+                cullRoot = new GameObject("HdUnitsCullCheck");
+                var hdCull = cullRoot.AddComponent<HdUnits>();
+                cullCamGo = new GameObject("HdUnitsCullCheckCam");
+                var cullCam = cullCamGo.AddComponent<Camera>();
+                cullCam.orthographic = true;
+                cullCam.orthographicSize = 20f;
+                cullCam.aspect = 16f / 9f;
+                cullCam.nearClipPlane = 0.1f;
+                cullCam.farClipPlane = 1000f;
+                cullCamGo.transform.position = new Vector3(1000f, 100f, 1000f);
+                cullCamGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+                hdCull.Init(world, cullCam);
+                hdCull.SetWorld(world);
+                hdCull.DebugUpdateOnce();
+                if (hdCull.LiveCount != 0)
+                    Fail("[高清兵自检] 画面外单位仍建了 " + hdCull.LiveCount + " 个实例（视锥裁剪没生效）");
+                else
+                    Debug.Log("[高清兵自检] OK   画面外 0 个高清实例（视锥裁剪生效）");
+
+                // 2026-12-17：玩家 3v3 到 1500 单位时内存 7.2 GB、后来 15 GB。
+                // 超过 800 单位必须整体切批次渲染，不能再继续建高清实例。
+                var bigWorld = World.CreateDefault(192);
+                for (int i = 0; i < 1000; i++)
+                {
+                    float x = -20f + (i % 50) * 0.8f;
+                    float z = -8f + (i / 50) * 0.8f;
+                    bigWorld.SpawnUnit(UnitType.Peasant, Team.Player, x, z);
+                }
+                var fallbackRoot = new GameObject("HdUnitsFallbackCheck");
+                var hdFallback = fallbackRoot.AddComponent<HdUnits>();
+                hdFallback.Init(bigWorld, cam);
+                hdFallback.SetWorld(bigWorld);
+                hdFallback.DebugUpdateOnce();
+                hdFallback.DebugUpdateOnce();
+                if (hdFallback.NewInstances < HdUnits.BatchFallbackInstanceThreshold)
+                    Fail("[高清兵自检] 降级测试的高清实例没到阈值（" + hdFallback.NewInstances
+                         + "/" + HdUnits.BatchFallbackInstanceThreshold + "）");
+                else if (!hdFallback.BatchFallback || hdFallback.LiveCount != 0)
+                    Fail("[高清兵自检] 高清实例 " + hdFallback.NewInstances + " 超过 "
+                         + HdUnits.BatchFallbackInstanceThreshold + " 仍未切批次（fallback="
+                         + hdFallback.BatchFallback + "，live=" + hdFallback.LiveCount + "）");
+                else
+                    Debug.Log("[高清兵自检] OK   实例上限降级：单位 " + bigWorld.Units.Count
+                              + "、高清实例 " + hdFallback.NewInstances + "（≤" + HdUnits.BatchFallbackInstanceThreshold
+                              + "）→ BatchFallback，高清 live=0");
+                int beforeTrim = hdFallback.TotalCount;
+                hdFallback.SetWorld(bigWorld);
+                int afterTrim = hdFallback.TotalCount;
+                if (afterTrim > HdUnits.PoolRetainAtNewWorld
+                    || (beforeTrim > HdUnits.PoolRetainAtNewWorld && afterTrim >= beforeTrim))
+                    Fail("[高清兵自检] 新局没有回收多余池：before=" + beforeTrim + " after=" + afterTrim
+                         + " keep=" + HdUnits.PoolRetainAtNewWorld);
+                else
+                    Debug.Log("[高清兵自检] OK   新局回收池：" + beforeTrim + " → " + afterTrim
+                              + "（保留上限 " + HdUnits.PoolRetainAtNewWorld + "）");
+                Object.DestroyImmediate(fallbackRoot);
+            }
+            catch (System.Exception e)
+            {
+                Fail("[高清兵自检] 容量/距离自检崩了：" + e.Message);
+            }
+            finally
+            {
+                GameSettings.RenderStyle = oldStyle;
+                GameSettings.Fog = oldFog;
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+                if (camGo != null) UnityEngine.Object.DestroyImmediate(camGo);
+                if (cullRoot != null) UnityEngine.Object.DestroyImmediate(cullRoot);
+                if (cullCamGo != null) UnityEngine.Object.DestroyImmediate(cullCamGo);
+            }
+        }
 
         private static void Fail(string s)
         {

@@ -66,6 +66,36 @@ namespace IronCrown.Sim
             return i >= 0 && i < PlayerCount;
         }
 
+        /// <summary>某一方有几个玩家（蓝/红/紫）。地图编辑器按方摆城用。</summary>
+        public int SideCount(int side)
+        {
+            int n = 0;
+            for (int i = 0; i < PlayerCount; i++) if (Alliance[i] == side) n++;
+            return n;
+        }
+
+        /// <summary>本局实际用了几方（0..2）。旧的世界没有显式 Sides 字段，从联盟表推出来。</summary>
+        public int SideTotal()
+        {
+            int max = 0;
+            for (int i = 0; i < PlayerCount; i++)
+                if (Alliance[i] > max) max = Alliance[i];
+            return max + 1;
+        }
+
+        /// <summary>某一方的第 index 个玩家槽位（0 起）。</summary>
+        public Team TeamAtSide(int side, int index)
+        {
+            int k = 0;
+            for (int i = 0; i < PlayerCount; i++)
+            {
+                if (Alliance[i] != side) continue;
+                if (k == index) return (Team)i;
+                k++;
+            }
+            return Team.Player;
+        }
+
         /// <summary>同一个联盟就是盟友（包含自己）。</summary>
         public bool IsAlly(Team a, Team b)
         {
@@ -141,7 +171,7 @@ namespace IronCrown.Sim
         /// 而不是偷偷改数值表 —— 这样玩家看得懂自己在跟什么打。
         /// 多人对战时每方可以分别设（2v2 里红方两个 AI 可以一个普通一个困难）。
         /// </summary>
-        public readonly float[] IncomeScale = { 1f, 1f, 1f, 1f, 1f, 1f };
+        public readonly float[] IncomeScale = new float[Teams.MaxSlots];
 
         private void UpdateIncome(float dt)
         {
@@ -345,9 +375,13 @@ namespace IronCrown.Sim
         /// </summary>
         private const float StuckRepathDelay = 0.35f;
 
-        // 战争迷雾：玩家侧可见/已探索（AI 目前是全知的，见 README）
+        // 战争迷雾：0 号联盟 = 玩家侧（渲染/小地图用）；每个联盟各有一份可见/已探索，
+        // AI 决策用 IsVisibleTo/IsExploredTo，不再全知。
         public readonly bool[] VisibleCells;
         public readonly bool[] ExploredCells;
+        private readonly bool[][] _sideVisible = new bool[Teams.MaxSides][];
+        private readonly bool[][] _sideExplored = new bool[Teams.MaxSides][];
+        private readonly bool[] _sideVisibilityNeeded = new bool[Teams.MaxSides];
         private float _fogTimer;
 
         public SimpleAi Ai;
@@ -361,6 +395,14 @@ namespace IronCrown.Sim
             Paths = new PathService(map);
             VisibleCells = new bool[map.CellCount];
             ExploredCells = new bool[map.CellCount];
+            _sideVisible[0] = VisibleCells;
+            _sideExplored[0] = ExploredCells;
+            for (int i = 0; i < IncomeScale.Length; i++) IncomeScale[i] = 1f;
+            for (int s = 1; s < Teams.MaxSides; s++)
+            {
+                _sideVisible[s] = new bool[map.CellCount];
+                _sideExplored[s] = new bool[map.CellCount];
+            }
             // 6 个槽位全部初始化：索引就是 (int)Team，未参战的槽位也要有合法状态，
             // 免得任何一处忘记判 IsActive 就读到 null。
             for (int i = 0; i < Teams.MaxSlots; i++)
@@ -729,6 +771,67 @@ namespace IronCrown.Sim
             }
 
             // 联盟/槽位刚定下来（2v2 里 1 号槽是蓝方），开局资源要按新的归属重算一遍
+            world.ApplyStartupEconomy();
+            world.SpawnStartingPeasants();
+            return world;
+        }
+
+        /// <summary>
+        /// 任意 2/3 方、每方 1~6 人：地图数据必须为每个参战方提供足够的主城点。
+        /// 槽位按方连续编号（0..c0-1 蓝、接着红、最后紫），新模式的生成图走这条路。
+        /// 旧的两边等人数模式继续走上面的 CreateCustom(data, perSide)，不改既有随机/自动补基地行为。
+        /// </summary>
+        public static World CreateCustom(MapData data, int sides, int[] sideCounts)
+        {
+            if (data == null || data.Size <= 4 || sideCounts == null) return null;
+            if (sides < 2 || sides > Teams.MaxSides) return null;
+
+            int total = 0;
+            int[] slotStart = new int[Teams.MaxSides];
+            for (int s = 0; s < sides; s++)
+            {
+                int count = sideCounts[s];
+                if (count < 1 || count > Teams.MaxPlayersPerSide) return null;
+                if (data.CountBases(s) < count) return null;
+                slotStart[s] = total;
+                total += count;
+            }
+            if (total < 2 || total > Teams.MaxSlots) return null;
+
+            var map = new GridMap(data.Size);
+            for (int y = 0; y < data.Size; y++)
+                for (int x = 0; x < data.Size; x++)
+                    map.SetTerrain(x, y, data.Get(x, y));
+
+            // 3×3 主城脚下和农民站位必须是空的；自定义图也可能把主城摆在山里。
+            for (int i = 0; i < data.Bases.Count; i++)
+            {
+                var b = data.Bases[i];
+                if (b.X >= 0 && b.Y >= 0) ClearArea(map, b.X, b.Y, 2);
+            }
+
+            var world = new World(map);
+            world.PlayerCount = total;
+            for (int s = 0; s < sides; s++)
+                for (int i = 0; i < sideCounts[s]; i++)
+                    world.Alliance[slotStart[s] + i] = s;
+
+            for (int s = 0; s < sides; s++)
+            {
+                for (int i = 0; i < sideCounts[s]; i++)
+                {
+                    var basePt = data.BaseAt(s, i);
+                    var castle = PlaceCastleNear(world, (Team)(slotStart[s] + i), basePt.X, basePt.Y);
+                    if (castle == null) return null;
+                }
+            }
+
+            for (int i = 0; i < data.Nodes.Count; i++)
+            {
+                var node = data.Nodes[i];
+                world.SpawnNode(node.Kind, node.X, node.Y, node.Amount);
+            }
+
             world.ApplyStartupEconomy();
             world.SpawnStartingPeasants();
             return world;
@@ -1107,6 +1210,22 @@ namespace IronCrown.Sim
             return best;
         }
 
+        /// <summary>本联盟任意玩家的主城。自己的城没了但盟友还在时，AI 继续在盟友家运作。</summary>
+        public Building NearestAlliedCastle(Team team, float x, float z)
+        {
+            Building best = null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || b.Type != BuildingType.Castle || !b.Complete) continue;
+                if (!IsAlly(team, b.Team)) continue;
+                float d = b.DistTo(x, z);
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            return best;
+        }
+
         /// <summary>
         /// 最近的可交货点：主城或仓库（都必须已建成）。
         /// 农民采满一趟就往这里跑，所以仓库盖在矿区旁边能实打实省掉路上时间。
@@ -1204,6 +1323,8 @@ namespace IronCrown.Sim
                             if (wi < 0 || wi >= Units.Count) continue;
                             var u = Units[wi];
                             if (!u.Alive || !IsFoe(team, u.Team)) continue;
+                            if (!IsVisibleTo(team, u.X, u.Z)) continue;
+                            if (!HasAttackSight(u, x, z)) continue;
                             float d = u.DistTo(x, z);
                             if (d < bestD - 1e-5f || (Math.Abs(d - bestD) <= 1e-5f && u.Id < bestId))
                             {
@@ -1219,6 +1340,8 @@ namespace IronCrown.Sim
                 {
                     var u = Units[i];
                     if (!u.Alive || !IsFoe(team, u.Team)) continue;
+                    if (!IsVisibleTo(team, u.X, u.Z)) continue;
+                    if (!HasAttackSight(u, x, z)) continue;
                     float d = u.DistTo(x, z);
                     if (d < bestD - 1e-5f || (Math.Abs(d - bestD) <= 1e-5f && u.Id < bestId))
                     {
@@ -1232,10 +1355,37 @@ namespace IronCrown.Sim
             {
                 var b = Buildings[i];
                 if (!b.Alive || !IsFoe(team, b.Team)) continue;
+                if (!IsVisibleTo(team, b.X, b.Z)) continue;
+                if (!HasAttackSight(b, x, z)) continue;
                 float d = b.DistTo(x, z);
                 if (d < bestD) { bestD = d; best = b; }
             }
             return best;
+        }
+
+        /// <summary>
+        /// 自动索敌的可达性：目标在对岸/墙后时，直线被地形挡住，近战会一直往水里挤。
+        /// 检查到目标边缘的直线（建筑中心格本身是 blocked，不能拿中心格查）。
+        /// 玩家明确点的攻击仍走寻路，不受这条自动索敌限制。
+        /// </summary>
+        private bool HasAttackSight(Entity target, float fromX, float fromZ)
+        {
+            if (target == null) return false;
+            float dx = target.X - fromX;
+            float dz = target.Z - fromZ;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            float tx = target.X, tz = target.Z;
+            // 建筑占地是方形，角落比 Radius 远；往目标退到外接圆以外再查直线，
+            // 否则斜着打主城会被自己的占地格判成"看不见"。
+            float stop = target.IsBuilding ? target.Radius * 1.75f + 0.6f : target.Radius + 0.6f;
+            if (len <= stop) return true;
+            if (len > stop && len > 0.001f)
+            {
+                float s = stop / len;
+                tx -= dx * s;
+                tz -= dz * s;
+            }
+            return Map.LineClear(fromX, fromZ, tx, tz);
         }
 
         public bool CanAfford(Team team, UnitType type)
@@ -1588,6 +1738,10 @@ namespace IronCrown.Sim
 
             BuildSlots(n, x, z, fx, fz, px, pz);
             MatchSlotsToUnits(n, cx, cz, px, pz);
+            int targetGx, targetGy;
+            bool targetOnLand = Map.NearestPassable(x, z, out targetGx, out targetGy);
+            float landX = x, landZ = z;
+            if (targetOnLand) Map.CellToWorld(targetGx, targetGy, out landX, out landZ);
 
             // 2026-12-13 玩家选项：关掉"自动列阵"就所有人冲向目标点，
             // 靠分离自然散开（省掉阵位分配，观感更像"一窝蜂"而不是排队）。
@@ -1639,6 +1793,18 @@ namespace IronCrown.Sim
                 else if (Map.NearestPassable(sx, sz, out gx, out gy))
                     Map.CellToWorld(gx, gy, out sx, out sz);
 
+                // 阵位隔着水时（典型：70 人跨河，后排阵位落到对岸或水里），
+                // 这个兵会被命令走到原地的对岸阵位，整排卡在河岸，把它改分配到
+                // 目标这一侧的最近空位。只对水生效：岩丘/城墙的遮挡仍保持原来的
+                // 阵型展开，否则几万人会被全部吸到一个点（bigmove 到达率掉到 78%）。
+                if (targetOnLand && Map.LineCrossesWater(sx, sz, landX, landZ))
+                {
+                    if (ClaimSlotCell(landX, landZ, targetGx, targetGy, out gx, out gy))
+                        Map.CellToWorld(gx, gy, out sx, out sz);
+                    else if (Map.NearestPassable(landX, landZ, out gx, out gy))
+                        Map.CellToWorld(gx, gy, out sx, out sz);
+                }
+
                 u.GoalX = sx;
                 u.GoalZ = sz;
                 u.AttackMove = attackMove;
@@ -1661,26 +1827,40 @@ namespace IronCrown.Sim
 
                 if (flow != null)
                 {
-                    // 流场烘焙：从单位所在格顺着场走到目标，再把"自己的阵位"接在最后。
-                    int ugx, ugy;
-                    Map.WorldToCell(u.X, u.Z, out ugx, out ugy);
-                    int baked = flow.Bake(ugx, ugy, u.PathX, u.PathZ, PathService.MaxWaypoints - 1);
-                    if (baked > 0)
+                    // 开阔地直接走向自己的阵位；直线上有墙/障碍的兵才走共享流场。
+                    // 否则大集团会先绕到集结点再折回阵位（bigmove 10000/120s 实测 90% → 79%）。
+                    if (Map.LineClear(u.X, u.Z, sx, sz))
                     {
-                        if (baked < PathService.MaxWaypoints)
-                        {
-                            u.PathX[baked] = sx;
-                            u.PathZ[baked] = sz;
-                            baked++;
-                        }
-                        u.PathLen = baked;
+                        u.PathLen = 0;
                         u.PathIdx = 0;
-                        u.DirectOk = false;   // 有航点就按航点走
+                        u.DirectOk = true;
                     }
                     else
                     {
-                        u.PathLen = 0;
-                        u.DirectOk = true;    // 场里没有这条路（自己那格不可达）：直走兜底
+                        // 流场烘焙：从单位所在格顺着场走到目标，再把"自己的阵位"接在最后。
+                        int ugx, ugy;
+                        Map.WorldToCell(u.X, u.Z, out ugx, out ugy);
+                        int baked = flow.Bake(ugx, ugy, u.PathX, u.PathZ, PathService.MaxWaypoints - 1);
+                        if (baked > 0)
+                        {
+                            if (baked < PathService.MaxWaypoints)
+                            {
+                                u.PathX[baked] = sx;
+                                u.PathZ[baked] = sz;
+                                baked++;
+                            }
+                            u.PathLen = baked;
+                            u.PathIdx = 0;
+                            // 必须带上地图版本，否则 StepTowards 第一拍会因 PathVersion=0 != Map.Version
+                            // 把刚烘好的流场航点整批丢掉，退回每单位 A*（大集团于是走走停停）。
+                            u.PathVersion = Map.Version;
+                            u.DirectOk = false;   // 有航点就按航点走
+                        }
+                        else
+                        {
+                            u.PathLen = 0;
+                            u.DirectOk = true;    // 场里没有这条路（自己那格不可达）：直走兜底
+                        }
                     }
                 }
                 else if (corridorLen > 0)
@@ -2476,25 +2656,63 @@ namespace IronCrown.Sim
             if (_fogTimer > 0f) return;
             _fogTimer = 0.2f;
 
-            for (int i = 0; i < VisibleCells.Length; i++) VisibleCells[i] = false;
-
+            // 0 号联盟永远要算（渲染/小地图/玩家指令）；有 AI 的联盟，以及任何
+            // 还有单位/建筑的联盟也要算——否则那些兵自动索敌时会看不到任何敌人。
+            for (int s = 0; s < Teams.MaxSides; s++) _sideVisibilityNeeded[s] = s == 0;
+            for (int i = 0; i < Ais.Count; i++)
+            {
+                var ai = Ais[i];
+                if (ai == null || !IsActive(ai.Team)) continue;
+                int side = Alliance[(int)ai.Team];
+                if (side >= 0 && side < Teams.MaxSides) _sideVisibilityNeeded[side] = true;
+            }
             for (int i = 0; i < Units.Count; i++)
             {
                 var u = Units[i];
-                // 视野共享给盟友：2v2 里队友看见的你也该看见（否则地图一半是黑的）
-                if (!u.Alive || !IsAlly(Team.Player, u.Team)) continue;
-                Reveal(u.X, u.Z, u.Def.Vision);
+                if (u.Alive && IsActive(u.Team))
+                {
+                    int side = Alliance[(int)u.Team];
+                    if (side >= 0 && side < Teams.MaxSides) _sideVisibilityNeeded[side] = true;
+                }
             }
             for (int i = 0; i < Buildings.Count; i++)
             {
                 var b = Buildings[i];
-                if (!b.Alive || !IsAlly(Team.Player, b.Team) || !b.Complete) continue;
-                Reveal(b.X, b.Z, b.Def.Vision);
+                if (b.Alive && IsActive(b.Team))
+                {
+                    int side = Alliance[(int)b.Team];
+                    if (side >= 0 && side < Teams.MaxSides) _sideVisibilityNeeded[side] = true;
+                }
+            }
+            for (int s = 0; s < Teams.MaxSides; s++)
+            {
+                if (!_sideVisibilityNeeded[s]) continue;
+                var vis = _sideVisible[s];
+                for (int i = 0; i < vis.Length; i++) vis[i] = false;
+            }
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || !IsActive(u.Team)) continue;
+                int side = Alliance[(int)u.Team];
+                if (side < 0 || side >= Teams.MaxSides || !_sideVisibilityNeeded[side]) continue;
+                Reveal(side, u.X, u.Z, u.Def.Vision);
+            }
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (!b.Alive || !b.Complete || !IsActive(b.Team)) continue;
+                int side = Alliance[(int)b.Team];
+                if (side < 0 || side >= Teams.MaxSides || !_sideVisibilityNeeded[side]) continue;
+                Reveal(side, b.X, b.Z, b.Def.Vision);
             }
         }
 
-        private void Reveal(float wx, float wz, float radius)
+        private void Reveal(int side, float wx, float wz, float radius)
         {
+            var visible = _sideVisible[side];
+            var explored = _sideExplored[side];
             int size = Map.Size;
             Map.WorldToCell(wx, wz, out int cx, out int cy);
             int r = (int)Math.Ceiling(radius);
@@ -2509,8 +2727,8 @@ namespace IronCrown.Sim
                     if (dx * dx + dy * dy > rr) continue;
                     int x = cx + dx;
                     if (x < 0 || x >= size) continue;
-                    VisibleCells[rowBase + x] = true;
-                    ExploredCells[rowBase + x] = true;
+                    visible[rowBase + x] = true;
+                    explored[rowBase + x] = true;
                 }
             }
         }
@@ -2529,6 +2747,29 @@ namespace IronCrown.Sim
             Map.WorldToCell(wx, wz, out x, out y);
             if (!Map.InBounds(x, y)) return false;
             return ExploredCells[y * Map.Size + x];
+        }
+
+        /// <summary>某个玩家槽位的联盟此刻能不能看见该点（AI 决策用，按联盟共享视野）。</summary>
+        public bool IsVisibleTo(Team viewer, float wx, float wz)
+        {
+            if (!IsActive(viewer)) return false;
+            int side = Alliance[(int)viewer];
+            if (side < 0 || side >= Teams.MaxSides) return false;
+            int x, y;
+            Map.WorldToCell(wx, wz, out x, out y);
+            if (!Map.InBounds(x, y)) return false;
+            return _sideVisible[side][y * Map.Size + x];
+        }
+
+        public bool IsExploredTo(Team viewer, float wx, float wz)
+        {
+            if (!IsActive(viewer)) return false;
+            int side = Alliance[(int)viewer];
+            if (side < 0 || side >= Teams.MaxSides) return false;
+            int x, y;
+            Map.WorldToCell(wx, wz, out x, out y);
+            if (!Map.InBounds(x, y)) return false;
+            return _sideExplored[side][y * Map.Size + x];
         }
 
         private void UpdateBuildings(float dt)
@@ -2648,6 +2889,76 @@ namespace IronCrown.Sim
             }
 
             Separate(dt);
+            UpdateTrafficStuck(dt);
+        }
+
+        /// <summary>
+        /// 交通堵塞检测：正常移动一 tick 走 0.13~0.21 m；连续 0.8 秒净位移 &lt; 0.03 m，
+        /// 说明不是地图挡路，而是人堆互相推。给一个短“幽灵”窗口，Separate 忽略它；
+        /// 地形卡住仍由 StepTowards 的 StuckTries/侧移处理。
+        /// </summary>
+        private void UpdateTrafficStuck(float dt)
+        {
+            float now = Time;
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.State != UnitState.Moving)
+                {
+                    u.NoProgressTime = 0f;
+                    u.NoProgressTries = 0;
+                    continue;
+                }
+
+                float dx = u.X - u.PrevX;
+                float dz = u.Z - u.PrevZ;
+                if (dx * dx + dz * dz < 0.03f * 0.03f)
+                {
+                    u.NoProgressTime += dt;
+                    if (u.NoProgressTime > 0.8f && now >= u.GhostUntil)
+                        u.GhostUntil = now + 0.8f;
+
+                    // 幽灵推挤只解决“人挤人”。如果连续 1.4 秒还是不动，说明可能在
+                    // 山凹/拐角里被滑动规则卡住；主动侧移一格并重算路径，最多 4 次。
+                    if (u.NoProgressTime > 1.4f && u.NoProgressTries < 4 && TryTrafficSideStep(u))
+                    {
+                        u.NoProgressTries++;
+                        u.NoProgressTime = 0f;
+                    }
+                }
+                else
+                {
+                    u.NoProgressTime = 0f;
+                    u.NoProgressTries = 0;
+                }
+            }
+        }
+
+        /// <summary>把一动不动超过 1.4 秒的单位挪到相邻可走格，清掉旧航点。</summary>
+        private bool TryTrafficSideStep(Unit u)
+        {
+            int ccx, ccy;
+            Map.WorldToCell(u.X, u.Z, out ccx, out ccy);
+            for (int k = 0; k < 8; k++)
+            {
+                int ang = ((u.Id + u.NoProgressTries + k) % 8) * 45;
+                double rad = ang * Math.PI / 180.0;
+                float sx = u.X + (float)Math.Cos(rad) * 0.7f;
+                float sz = u.Z + (float)Math.Sin(rad) * 0.7f;
+                int ncx, ncy;
+                if (!Map.NearestPassable(sx, sz, out ncx, out ncy)) continue;
+                if (ncx == ccx && ncy == ccy) continue;
+                Map.CellToWorld(ncx, ncy, out sx, out sz);
+                u.X = sx;
+                u.Z = sz;
+                u.PathLen = 0;
+                u.PathIdx = 0;
+                u.DirectOk = false;
+                u.StuckTime = 0f;
+                u.GhostUntil = Time + 0.4f;
+                return true;
+            }
+            return false;
         }
 
         private void UpdateIdle(Unit u, float dt)
@@ -2914,9 +3225,19 @@ namespace IronCrown.Sim
             b.SetProgress(b.Progress + dt / Math.Max(1f, b.Def.BuildTime));
             if (before < 1f && b.Progress >= 1f)
             {
+                // 科技等级在施工期间也可能被别的同类建筑解锁（升级同类是"按类型"的）。
+                // 这座城/兵营放下时是 Lv1，施工期间科技升到 Lv3，完工时必须跟上，
+                // 否则玩家看到的就是"一座 Lv3、其它刚建好的还是 Lv1"（2026-12-17 玩家实测）。
+                var owner = Players[(int)b.Team];
+                int unlocked = Math.Max(1, owner.BuildingLevel[(int)b.Type]);
+                if (b.Level < unlocked)
+                {
+                    b.Level = unlocked;
+                    b.MaxHp = b.Def.Hp * (1f + 0.5f * (b.Level - 1));
+                }
                 b.SetProgress(1f);
                 int extra = ((b.Type == BuildingType.Castle) ? 10 : 4) * (b.Level - 1);
-                Players[(int)b.Team].PopCap += b.Def.PopCap + extra;
+                owner.PopCap += b.Def.PopCap + extra;
                 Emit(GameEventType.BuildingDone, b.X, b.Z, b.Team);
                 u.State = UnitState.Idle;
             }
@@ -3179,6 +3500,7 @@ namespace IronCrown.Sim
                             if (j <= i) continue;      // 每对只处理一次（与旧实现一致）
                             var b = Units[j];
                             if (!b.Alive) continue;
+                            if (a.GhostUntil > Time || b.GhostUntil > Time) continue;
 
                             float dx = b.X - a.X;
                             float dz = b.Z - a.Z;
@@ -3199,10 +3521,11 @@ namespace IronCrown.Sim
                             float push = (min - d) * 0.5f;
 
                             // 2026-12-12 拐角/窄口拥堵：同队且在行军的两个人，推挤只算 35%。
+                            // 2026-12-16：3v3 的盟友是不同 Team，但共用同一个出口，推挤也按 15% 处理。
                             // 流场/走廊会让全队挤成一条"蚂蚁队列"，全额推挤会把队首顶回去、
                             // 队尾挤成一团（jdxdev 的流场实测也是这个现象）。军令优先，
                             // 允许轻微重叠，换队伍能通过窄口。敌人/站桩单位仍然全额推。
-                            if (a.Team == b.Team && a.State == UnitState.Moving && b.State == UnitState.Moving)
+                            if (IsAlly(a.Team, b.Team) && a.State == UnitState.Moving && b.State == UnitState.Moving)
                                 push *= 0.15f;
 
                             float ux = dx / d;
@@ -3354,6 +3677,14 @@ namespace IronCrown.Sim
             var b = target as Building;
             if (b != null)
             {
+                // 被拆掉的建筑要把人口上限还回去；以前只有主动拆除（CommandDemolishBuilding）
+                // 会减，战斗摧毁不减 → 房子/主城被拆了，玩家还带着幽灵人口继续出兵。
+                if (b.Complete && b.Def.PopCap > 0)
+                {
+                    int gain = b.Def.PopCap + ((b.Type == BuildingType.Castle) ? 10 : 4) * (b.Level - 1);
+                    var owner = Players[(int)b.Team];
+                    owner.PopCap = Math.Max(0, owner.PopCap - gain);
+                }
                 if (attacker != null) BuildingsRazed[(int)attacker.Team]++;
                 int half = b.Def.Size / 2;
                 for (int y = b.CellZ - half; y <= b.CellZ + half; y++)
@@ -3387,18 +3718,33 @@ namespace IronCrown.Sim
         {
             if (GameOver) return;
 
-            bool[] hasCastle = new bool[2];
+            int[] castles = new int[Teams.MaxSides];
             for (int i = 0; i < Buildings.Count; i++)
             {
                 var b = Buildings[i];
                 if (!b.Alive || b.Type != BuildingType.Castle) continue;
                 if (!IsActive(b.Team)) continue;
-                hasCastle[Alliance[(int)b.Team]] = true;
+                int side = Alliance[(int)b.Team];
+                if (side >= 0 && side < Teams.MaxSides) castles[side]++;
             }
 
-            if (!hasCastle[0] && !hasCastle[1]) { GameOver = true; Winner = Team.Player; return; }  // 同归于尽算平
-            if (!hasCastle[0]) { GameOver = true; Winner = FirstOf(1); }
-            else if (!hasCastle[1]) { GameOver = true; Winner = FirstOf(0); }
+            int aliveSides = 0, onlySide = -1;
+            for (int s = 0; s < Teams.MaxSides; s++)
+                if (castles[s] > 0) { aliveSides++; onlySide = s; }
+
+            if (aliveSides == 0) { GameOver = true; Winner = Team.Player; return; }  // 同归于尽算平
+            if (aliveSides == 1) { GameOver = true; Winner = FirstOf(onlySide); return; }
+
+            // 玩家的 0 号方出局就结束本局（三方里另外两家谁赢，按剩余主城数结算）。
+            // 这是为单机玩家设计的胜负节奏；AI-vs-AI 多模式探针也按同样规则。
+            if (castles[0] == 0)
+            {
+                int winSide = 1;
+                for (int s = 2; s < Teams.MaxSides; s++)
+                    if (castles[s] > castles[winSide]) winSide = s;
+                GameOver = true;
+                Winner = FirstOf(winSide);
+            }
         }
 
         /// <summary>某个联盟里第一个参战的玩家（用来填 Winner 字段）。</summary>

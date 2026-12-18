@@ -66,7 +66,56 @@ namespace IronCrown.Game
         /// <summary>和平期（分钟）：0 = 关闭，和平期内不掉血、AI 也不出击。</summary>
         public const int IdPeace = 35;
 
-        public const int Count = 36;
+        // ---- 2026-12-17：补齐缺的两个兵种攻击，以及主城治疗的三项数值 ----
+        public const int IdAtkPeasant = 36;
+        public const int IdAtkSpear = 37;
+        public const int IdHealCostScale = 38;
+        public const int IdCastleHealRate = 39;
+        public const int IdCastleHealRadius = 40;
+        public const int IdArmorPeasant = 41;
+        public const int IdArmorSoldier = 42;
+        public const int IdArmorArcher = 43;
+        public const int IdArmorSpear = 44;
+        public const int IdArmorCavalry = 45;
+        public const int IdRangePeasant = 46;
+        public const int IdRangeSoldier = 47;
+        public const int IdRangeArcher = 48;
+        public const int IdRangeSpear = 49;
+        public const int IdRangeCavalry = 50;
+
+        // ---- 2026-12-17：自定义参数第二页。兵种造价、训练时间、人口占用、攻击间隔 ----
+        public const int IdCostGoldPeasant = 51;
+        public const int IdCostGoldSoldier = 52;
+        public const int IdCostGoldArcher = 53;
+        public const int IdCostGoldSpear = 54;
+        public const int IdCostGoldCavalry = 55;
+        public const int IdCostWoodPeasant = 56;
+        public const int IdCostWoodSoldier = 57;
+        public const int IdCostWoodArcher = 58;
+        public const int IdCostWoodSpear = 59;
+        public const int IdCostWoodCavalry = 60;
+        public const int IdCostFoodPeasant = 61;
+        public const int IdCostFoodSoldier = 62;
+        public const int IdCostFoodArcher = 63;
+        public const int IdCostFoodSpear = 64;
+        public const int IdCostFoodCavalry = 65;
+        public const int IdBuildTimePeasant = 66;
+        public const int IdBuildTimeSoldier = 67;
+        public const int IdBuildTimeArcher = 68;
+        public const int IdBuildTimeSpear = 69;
+        public const int IdBuildTimeCavalry = 70;
+        public const int IdPopPeasant = 71;
+        public const int IdPopSoldier = 72;
+        public const int IdPopArcher = 73;
+        public const int IdPopSpear = 74;
+        public const int IdPopCavalry = 75;
+        public const int IdCooldownPeasant = 76;
+        public const int IdCooldownSoldier = 77;
+        public const int IdCooldownArcher = 78;
+        public const int IdCooldownSpear = 79;
+        public const int IdCooldownCavalry = 80;
+
+        public const int Count = 81;
 
         public static readonly string[] Labels =
         {
@@ -79,6 +128,15 @@ namespace IronCrown.Game
             "AI 进攻兵力", "AI 优势倍数", "AI 农民上限", "AI 箭塔数", "AI 侦察间隔",
             "农民移速", "步兵移速", "弓兵移速", "长枪兵移速",
             "和平期(分)",
+            "农民攻击", "长枪兵攻击", "治疗倍数", "主城回血/秒", "治疗半径",
+            "农民护甲", "步兵护甲", "弓兵护甲", "长枪兵护甲", "骑兵护甲",
+            "农民射程", "步兵射程", "弓兵射程", "长枪兵射程", "骑兵射程",
+            "农民金价", "步兵金价", "弓兵金价", "长枪兵金价", "骑兵金价",
+            "农民木价", "步兵木价", "弓兵木价", "长枪兵木价", "骑兵木价",
+            "农民食价", "步兵食价", "弓兵食价", "长枪兵食价", "骑兵食价",
+            "农民训练", "步兵训练", "弓兵训练", "长枪兵训练", "骑兵训练",
+            "农民人口", "步兵人口", "弓兵人口", "长枪兵人口", "骑兵人口",
+            "农民攻速", "步兵攻速", "弓兵攻速", "长枪兵攻速", "骑兵攻速",
         };
 
         public static readonly float[] Min =
@@ -92,6 +150,15 @@ namespace IronCrown.Game
             1, 0.5f, 4, 0, 20,
             1f, 1f, 1f, 1f,
             0,
+            1, 1, 0, 0, 0,
+            0, 0, 0, 0, 0,
+            0.1f, 0.1f, 0.1f, 0.1f, 0.1f,
+            0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0,
+            0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
+            1, 1, 1, 1, 1,
+            0.05f, 0.05f, 0.05f, 0.05f, 0.05f,
         };
 
         public static readonly float[] Max =
@@ -108,6 +175,15 @@ namespace IronCrown.Game
             200, 10f, 200, 50, 600,
             50f, 50f, 50f, 50f,
             60,
+            10000, 10000, 10f, 100f, 50f,
+            1000, 1000, 1000, 1000, 1000,
+            100f, 100f, 100f, 100f, 100f,
+            100000, 100000, 100000, 100000, 100000,
+            100000, 100000, 100000, 100000, 100000,
+            100000, 100000, 100000, 100000, 100000,
+            1000, 1000, 1000, 1000, 1000,
+            100, 100, 100, 100, 100,
+            100f, 100f, 100f, 100f, 100f,
         };
 
         public static readonly float[] Step =
@@ -121,6 +197,15 @@ namespace IronCrown.Game
             1, 0.05f, 1, 1, 5,
             0.2f, 0.2f, 0.2f, 0.2f,
             1,
+            1, 1, 0.05f, 0.25f, 0.5f,
+            1, 1, 1, 1, 1,
+            0.1f, 0.1f, 0.1f, 0.1f, 0.1f,
+            10, 10, 10, 10, 10,
+            10, 10, 10, 10, 10,
+            10, 10, 10, 10, 10,
+            0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
+            1, 1, 1, 1, 1,
+            0.05f, 0.05f, 0.05f, 0.05f, 0.05f,
         };
 
         public static readonly bool[] IsInt =
@@ -129,11 +214,20 @@ namespace IronCrown.Game
             false, false, false, false,
             false, false, true,
             false, false, false, false, false,
+            false, false, false, false, false,
+            false, false, false, false, false,
             false, false, false, false,
             true, true, true, true, true, true,
             true, false, true, true, true,
             false, false, false, false,
             true,
+            false, false, false, false, false,
+            true, true, true, true, true,
+            true, true, true, true, true,
+            true, true, true, true, true,
+            false, false, false, false, false,
+            true, true, true, true, true,
+            false, false, false, false, false,
         };
 
         public static readonly float[] Value = new float[Count];
@@ -141,6 +235,9 @@ namespace IronCrown.Game
 
         /// <summary>PlayerPrefs 的键前缀。自检工具要在跑完后把玩家的值原样写回去，所以是 public。</summary>
         public const string Prefix = "IronCrown.Tune.";
+        /// <summary>比赛进行中为 true：Apply/Reset 只暂存参数，不再改本局 SimTuning。
+        /// 下一局 BuildWorld 前由 BattleBootstrap 临时解冻统一应用，保证回放与本局一致。</summary>
+        public static bool FreezeSim;
 
         private static readonly Func<float>[] Getters =
         {
@@ -180,6 +277,51 @@ namespace IronCrown.Game
             () => SimTuning.UnitSpeed[2],
             () => SimTuning.UnitSpeed[3],
             () => SimTuning.PeaceMinutes,
+            () => SimTuning.UnitAttack[0],
+            () => SimTuning.UnitAttack[3],
+            () => SimTuning.HealCostScale,
+            () => SimTuning.CastleHealRate,
+            () => SimTuning.CastleHealRadius,
+            () => SimTuning.UnitArmor[0],
+            () => SimTuning.UnitArmor[1],
+            () => SimTuning.UnitArmor[2],
+            () => SimTuning.UnitArmor[3],
+            () => SimTuning.UnitArmor[4],
+            () => SimTuning.UnitRange[0],
+            () => SimTuning.UnitRange[1],
+            () => SimTuning.UnitRange[2],
+            () => SimTuning.UnitRange[3],
+            () => SimTuning.UnitRange[4],
+            () => SimTuning.UnitCostGold[0],
+            () => SimTuning.UnitCostGold[1],
+            () => SimTuning.UnitCostGold[2],
+            () => SimTuning.UnitCostGold[3],
+            () => SimTuning.UnitCostGold[4],
+            () => SimTuning.UnitCostWood[0],
+            () => SimTuning.UnitCostWood[1],
+            () => SimTuning.UnitCostWood[2],
+            () => SimTuning.UnitCostWood[3],
+            () => SimTuning.UnitCostWood[4],
+            () => SimTuning.UnitCostFood[0],
+            () => SimTuning.UnitCostFood[1],
+            () => SimTuning.UnitCostFood[2],
+            () => SimTuning.UnitCostFood[3],
+            () => SimTuning.UnitCostFood[4],
+            () => SimTuning.UnitBuildTime[0],
+            () => SimTuning.UnitBuildTime[1],
+            () => SimTuning.UnitBuildTime[2],
+            () => SimTuning.UnitBuildTime[3],
+            () => SimTuning.UnitBuildTime[4],
+            () => SimTuning.UnitPop[0],
+            () => SimTuning.UnitPop[1],
+            () => SimTuning.UnitPop[2],
+            () => SimTuning.UnitPop[3],
+            () => SimTuning.UnitPop[4],
+            () => SimTuning.UnitCooldown[0],
+            () => SimTuning.UnitCooldown[1],
+            () => SimTuning.UnitCooldown[2],
+            () => SimTuning.UnitCooldown[3],
+            () => SimTuning.UnitCooldown[4],
         };
 
         private static readonly Action<float>[] Setters =
@@ -220,6 +362,51 @@ namespace IronCrown.Game
             v => SimTuning.UnitSpeed[2] = v,
             v => SimTuning.UnitSpeed[3] = v,
             v => SimTuning.PeaceMinutes = v,
+            v => SimTuning.UnitAttack[0] = v,
+            v => SimTuning.UnitAttack[3] = v,
+            v => SimTuning.HealCostScale = v,
+            v => SimTuning.CastleHealRate = v,
+            v => SimTuning.CastleHealRadius = v,
+            v => SimTuning.UnitArmor[0] = v,
+            v => SimTuning.UnitArmor[1] = v,
+            v => SimTuning.UnitArmor[2] = v,
+            v => SimTuning.UnitArmor[3] = v,
+            v => SimTuning.UnitArmor[4] = v,
+            v => SimTuning.UnitRange[0] = v,
+            v => SimTuning.UnitRange[1] = v,
+            v => SimTuning.UnitRange[2] = v,
+            v => SimTuning.UnitRange[3] = v,
+            v => SimTuning.UnitRange[4] = v,
+            v => SimTuning.UnitCostGold[0] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostGold[1] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostGold[2] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostGold[3] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostGold[4] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostWood[0] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostWood[1] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostWood[2] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostWood[3] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostWood[4] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostFood[0] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostFood[1] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostFood[2] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostFood[3] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCostFood[4] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitBuildTime[0] = v,
+            v => SimTuning.UnitBuildTime[1] = v,
+            v => SimTuning.UnitBuildTime[2] = v,
+            v => SimTuning.UnitBuildTime[3] = v,
+            v => SimTuning.UnitBuildTime[4] = v,
+            v => SimTuning.UnitPop[0] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitPop[1] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitPop[2] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitPop[3] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitPop[4] = Mathf.RoundToInt(v),
+            v => SimTuning.UnitCooldown[0] = v,
+            v => SimTuning.UnitCooldown[1] = v,
+            v => SimTuning.UnitCooldown[2] = v,
+            v => SimTuning.UnitCooldown[3] = v,
+            v => SimTuning.UnitCooldown[4] = v,
         };
 
         public static void Load()
@@ -243,15 +430,15 @@ namespace IronCrown.Game
             for (int i = 0; i < Count; i++)
             {
                 Value[i] = Mathf.Clamp(Value[i], Min[i], Max[i]);
-                Setters[i](Value[i]);
+                if (!FreezeSim) Setters[i](Value[i]);
             }
         }
 
         /// <summary>恢复出厂值（从 Sim 的数值表来，不另写一套数字）。</summary>
         public static void ResetToDefaults()
         {
-            ResetSimDefaultsKeepingSettings();
-            for (int i = 0; i < Count; i++) Value[i] = Getters[i]();
+            if (!FreezeSim) ResetSimDefaultsKeepingSettings();
+            for (int i = 0; i < Count; i++) Value[i] = Default[i];
             Save();
             Apply();
         }

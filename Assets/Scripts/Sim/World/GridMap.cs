@@ -223,6 +223,67 @@ namespace IronCrown.Sim
             return true;
         }
 
+        /// <summary>
+        /// 这条直线有没有经过水格。阵位修正只对"隔河"生效：
+        /// 中央岩丘/城墙造成的直线遮挡不该把后排全部吸到同一点（bigmove 会掉到达率）。
+        /// </summary>
+        public bool LineCrossesWater(float x0, float z0, float x1, float z1)
+        {
+            float half = Size * CellSize * 0.5f;
+            float ax = (x0 + half) / CellSize;
+            float az = (z0 + half) / CellSize;
+            float bx = (x1 + half) / CellSize;
+            float bz = (z1 + half) / CellSize;
+
+            int cx = (int)Math.Floor(ax);
+            int cz = (int)Math.Floor(az);
+            int ex = (int)Math.Floor(bx);
+            int ez = (int)Math.Floor(bz);
+            if (InBounds(cx, cz) && GetTerrain(cx, cz) == Terrain.Water) return true;
+
+            float dx = bx - ax;
+            float dz = bz - az;
+            if (dx == 0f && dz == 0f) return false;
+
+            int stepX = dx > 0f ? 1 : (dx < 0f ? -1 : 0);
+            int stepZ = dz > 0f ? 1 : (dz < 0f ? -1 : 0);
+            float tDeltaX = stepX == 0 ? float.PositiveInfinity : Math.Abs(1f / dx);
+            float tDeltaZ = stepZ == 0 ? float.PositiveInfinity : Math.Abs(1f / dz);
+            float tMaxX = stepX == 0 ? float.PositiveInfinity
+                : (stepX > 0 ? (cx + 1 - ax) : (ax - cx)) * tDeltaX;
+            float tMaxZ = stepZ == 0 ? float.PositiveInfinity
+                : (stepZ > 0 ? (cz + 1 - az) : (az - cz)) * tDeltaZ;
+
+            int cellBudget = Size * 3;
+            while (cx != ex || cz != ez)
+            {
+                if (--cellBudget < 0) return false;
+
+                if (tMaxX < tMaxZ)
+                {
+                    cx += stepX;
+                    tMaxX += tDeltaX;
+                }
+                else if (tMaxZ < tMaxX)
+                {
+                    cz += stepZ;
+                    tMaxZ += tDeltaZ;
+                }
+                else
+                {
+                    if (InBounds(cx + stepX, cz) && GetTerrain(cx + stepX, cz) == Terrain.Water) return true;
+                    if (InBounds(cx, cz + stepZ) && GetTerrain(cx, cz + stepZ) == Terrain.Water) return true;
+                    cx += stepX;
+                    cz += stepZ;
+                    tMaxX += tDeltaX;
+                    tMaxZ += tDeltaZ;
+                }
+
+                if (InBounds(cx, cz) && GetTerrain(cx, cz) == Terrain.Water) return true;
+            }
+            return false;
+        }
+
         private bool CellOpen(int x, int y)
         {
             return x >= 0 && y >= 0 && x < Size && y < Size && IsPassable(x, y);

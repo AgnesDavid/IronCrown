@@ -266,5 +266,53 @@ namespace IronCrown.Sim
             }
             return data;
         }
+
+        /// <summary>
+        /// 按比例缩放到新边长：地形最近邻采样、主城和资源点按比例搬过去，阵营保留。
+        /// 地图编辑器换尺寸以前直接新建空白两城图，会丢玩家/队友基地；现在用它保住整张图。
+        /// </summary>
+        public MapData Scaled(int newSize)
+        {
+            int old = Size;
+            if (newSize == old) return this;
+            newSize = Math.Max(16, newSize);
+            var d = new MapData(newSize);
+            for (int y = 0; y < newSize; y++)
+            {
+                int sy = (int)((long)y * old / newSize);
+                if (sy >= old) sy = old - 1;
+                for (int x = 0; x < newSize; x++)
+                {
+                    int sx = (int)((long)x * old / newSize);
+                    if (sx >= old) sx = old - 1;
+                    d.Cells[y * newSize + x] = Cells[sy * old + sx];
+                }
+            }
+
+            for (int i = 0; i < Bases.Count; i++)
+            {
+                var b = Bases[i];
+                int bx = ClampScaled(b.X, old, newSize);
+                int by = ClampScaled(b.Y, old, newSize);
+                d.AddBase(bx, by, b.Side);
+            }
+
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                int nx = ClampScaled(n.X, old, newSize);
+                int ny = ClampScaled(n.Y, old, newSize);
+                d.AddNode(nx, ny, n.Kind, n.Amount);
+            }
+            return d;
+        }
+
+        private static int ClampScaled(int value, int oldSize, int newSize)
+        {
+            int v = (int)Math.Round((value + 0.5) * newSize / oldSize - 0.5);
+            if (v < 2) v = 2;
+            if (v > newSize - 3) v = newSize - 3;
+            return v;
+        }
     }
 }

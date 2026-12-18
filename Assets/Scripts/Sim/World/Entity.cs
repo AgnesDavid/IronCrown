@@ -101,6 +101,13 @@ namespace IronCrown.Sim
         public float RetargetTimer;
         public float RepathTimer;
         public float StuckTime;
+        /// <summary>连续多少秒“状态是 Moving，但实际位置没前进”。地形卡住由 StuckTime 负责；
+        /// 这里专门抓单位互相挤住的交通堵塞（拐角/山凹口常见）。</summary>
+        public float NoProgressTime;
+        /// <summary>临时忽略单位间推挤到这个世界时间，让堵死的单位能从人堆里穿出去。</summary>
+        public float GhostUntil;
+        /// <summary>本轮连续不动时已经做过几次侧移，防止在死角里无限瞬移。</summary>
+        public int NoProgressTries;
         /// <summary>
         /// 朝向（单位向量，X/Z）。由模拟层写入，渲染层只读。
         /// 以前渲染层拿 Prev→Now 的位置差算朝向，于是"站着打架"时朝向冻结在最后移动方向，

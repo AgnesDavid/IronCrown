@@ -25,7 +25,9 @@ namespace IronCrown.Bench
                                     args.Length > 2 ? int.Parse(args[2]) : 30, false);
             if (args.Length > 0 && args[0] == "bigmove")
                 return BigArmyProbe(args.Length > 1 ? int.Parse(args[1]) : 10000,
-                                    args.Length > 2 ? int.Parse(args[2]) : 30, true);
+                                    // 验收基线是 bigmove 10000 120（README / 交接文档）；
+                                    // 30 秒时后排还在走，到达率只有 79%，裸跑会误报失败。
+                                    args.Length > 2 ? int.Parse(args[2]) : 120, true);
             if (args.Length > 0 && args[0] == "stress") return Stress();
             if (args.Length > 0 && args[0] == "raid") return Raid();
             if (args.Length > 0 && args[0] == "alert") return AlertCheck();
@@ -40,6 +42,10 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "maps") return MapPresetCheck();
             if (args.Length > 0 && args[0] == "mapteam") return MapTeamCheck();
             if (args.Length > 0 && args[0] == "teams") return TeamMatchCheck();
+            if (args.Length > 0 && args[0] == "multimode") return MultiModeCheck();
+            if (args.Length > 0 && args[0] == "multimatch")
+                return MultiMatchCheck(args.Length > 1 ? int.Parse(args[1]) : 900);
+            if (args.Length > 0 && args[0] == "river") return RiverCheck();
             if (args.Length > 0 && args[0] == "custteam") return CustomTeamCheck();
             if (args.Length > 0 && args[0] == "basemap") return BaseMapCheck();
             if (args.Length > 0 && args[0] == "economy") return StartEconomyCheck();
@@ -86,12 +92,15 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "crowd") return CrowdCheck();
             if (args.Length > 0 && args[0] == "replayai")
                 return ReplayAiCheck(args.Length > 1 ? args[1] : null);
+            if (args.Length > 0 && args[0] == "replaystuck")
+                return ReplayStuckCheck(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "upgrade") return UpgradeCheck();
             if (args.Length > 0 && args[0] == "peace")
                 return PeaceProbe(args.Length > 1 ? int.Parse(args[1]) : 20,
                                   args.Length > 2 ? int.Parse(args[2]) : 1800);
             if (args.Length > 0 && args[0] == "map") return MapTest();
             if (args.Length > 0 && args[0] == "grow") return GrowCheck(args.Length > 1 ? int.Parse(args[1]) : 0);
+            if (args.Length > 0 && args[0] == "growrich") return GrowRichCheck();
             if (args.Length > 0 && args[0] == "nodes") return NodeProbe(900, args.Length > 1 && args[1] == "shrink");
             if (args.Length > 0 && args[0] == "stances") return StanceCheck();
             if (args.Length > 0 && args[0] == "rate") return RateProbe(args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 1f);
@@ -2900,6 +2909,17 @@ namespace IronCrown.Bench
                     continue;
                 }
 
+                // 地图编辑器换尺寸：从当前世界导出再缩放，队友/所有方的主城一个都不能丢。
+                var resized = MapData.FromWorld(world).Scaled(160);
+                int rb = resized.CountBases(0), rr = resized.CountBases(1);
+                if (resized.Size != 160 || rb != 3 || rr != 3 || resized.Nodes.Count != data.Nodes.Count)
+                {
+                    Console.WriteLine($"  {name,-6} FAIL：缩放后主城 蓝 {rb} / 红 {rr}、资源 "
+                                      + $"{resized.Nodes.Count}/{data.Nodes.Count}（期望 3/3、资源数不变）");
+                    bad++;
+                    continue;
+                }
+
                 // 每一座蓝城都能走到最近的红城 —— 有一对不通就是"那一家被封死"
                 var castles = new List<Building>();
                 for (int i = 0; i < world.Buildings.Count; i++)
@@ -2925,6 +2945,465 @@ namespace IronCrown.Bench
             }
 
             Console.WriteLine(bad == 0 ? "PASS：3v3 出生点都能打" : $"FAIL：{bad} 张图有问题");
+            return bad == 0 ? 0 : 1;
+        }
+
+        // ==================== 多阵营 / 任意人数（2/3 方，每方 1~6） ====================
+
+        private static int MultiModeCheck()
+        {
+            Console.WriteLine("=== 多阵营 / 任意人数（2/3 方，每方 1~6） ===");
+            int bad = 0;
+
+            int[][] counts =
+            {
+                new[] { 1, 2 }, new[] { 1, 6 }, new[] { 6, 1 }, new[] { 2, 5 }, new[] { 6, 6 },
+                new[] { 1, 1, 1 }, new[] { 2, 2, 2 }, new[] { 3, 3, 3 }, new[] { 6, 6, 6 }, new[] { 2, 3, 4 },
+            };
+            int[] sides = { 2, 2, 2, 2, 2, 3, 3, 3, 3, 3 };
+            float[] scales = { 0.8f, 1.3f, 0.9f };
+
+            for (int m = 0; m < counts.Length; m++)
+            {
+                int sc = sides[m];
+                int total = 0;
+                for (int s = 0; s < sc; s++) total += counts[m][s];
+
+                var setup = new MatchSetup
+                {
+                    Sides = sc,
+                    MapSize = 96,
+                    ResourceScale = 1f,
+                    Persona = 2,
+                };
+                for (int s = 0; s < sc; s++)
+                {
+                    setup.SideCounts[s] = counts[m][s];
+                    setup.SideScales[s] = scales[s];
+                }
+                World w;
+                try { w = setup.Build(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"  {ModeName(counts[m])} FAIL：Build 抛异常 {ex.GetType().Name}: {ex.Message}");
+                    Console.WriteLine(ex.ToString());
+                    bad++;
+                    continue;
+                }
+
+                if (w == null || setup.Map == null)
+                {
+                    Console.WriteLine($"  {ModeName(counts[m])} FAIL：造不出世界");
+                    bad++;
+                    continue;
+                }
+
+                bool ok = true;
+                string why = "";
+
+                if (w.PlayerCount != total)
+                {
+                    ok = false; why += $" 玩家数 {w.PlayerCount}/{total}";
+                }
+
+                // 槽位按方连续：0..c0-1 蓝、c0.. 红、再紫。
+                int slot = 0;
+                for (int s = 0; s < sc; s++)
+                {
+                    if (setup.Map.CountBases(s) != counts[m][s])
+                    {
+                        ok = false; why += $" 方{s} 基地 {setup.Map.CountBases(s)}/{counts[m][s]}";
+                    }
+                    for (int i = 0; i < counts[m][s]; i++, slot++)
+                    {
+                        if (w.Alliance[slot] != s)
+                        {
+                            ok = false; why += $" 槽{slot} 联盟{w.Alliance[slot]}/{s}";
+                        }
+                        if (slot != 0 && w.IncomeScale[slot] != scales[s])
+                        {
+                            ok = false; why += $" 槽{slot} 倍率{w.IncomeScale[slot]}/{scales[s]}";
+                        }
+                    }
+                }
+                if (w.IncomeScale[0] != 1f)
+                {
+                    ok = false; why += " 0号槽倍率不为1";
+                }
+                if (w.Ais.Count != total - 1)
+                {
+                    ok = false; why += $" AI数 {w.Ais.Count}/{total - 1}";
+                }
+                else
+                {
+                    for (int i = 0; i < w.Ais.Count; i++)
+                        if ((int)w.Ais[i].Team != i + 1)
+                        {
+                            ok = false; why += $" AI顺序{i}={(int)w.Ais[i].Team}"; break;
+                        }
+                }
+
+                int expectedSize = MapLibrary.MultiSideSize(sc, counts[m], 96);
+                if (setup.Map.Size != expectedSize)
+                {
+                    ok = false; why += $" 图尺寸{setup.Map.Size}/{expectedSize}";
+                }
+
+                // 每方每槽一个主城；地图上的基点不能重叠。
+                var seenBase = new HashSet<long>();
+                int castles = 0;
+                for (int i = 0; i < w.Buildings.Count; i++)
+                {
+                    var b = w.Buildings[i];
+                    if (!b.Alive || !b.Complete || b.Type != BuildingType.Castle) continue;
+                    castles++;
+                    if (!w.IsActive(b.Team)) { ok = false; why += " 非活跃槽有主城"; }
+                }
+                if (castles != total)
+                {
+                    ok = false; why += $" 主城 {castles}/{total}";
+                }
+                for (int i = 0; i < setup.Map.Bases.Count; i++)
+                {
+                    var b = setup.Map.Bases[i];
+                    long key = ((long)b.X << 32) ^ (uint)b.Y;
+                    if (!seenBase.Add(key))
+                    {
+                        ok = false; why += $" 基点重叠({b.X},{b.Y})";
+                        break;
+                    }
+                }
+
+                // 跑 2 秒，确认 18 个 AI 同时开局不会抛异常或立刻结束。
+                try
+                {
+                    for (int t = 0; t < 40 && !w.GameOver; t++) w.Tick(Dt);
+                }
+                catch (Exception ex)
+                {
+                    ok = false; why += $" Tick抛异常{ex.GetType().Name}: {ex.Message}";
+                }
+
+                if (ok)
+                    Console.WriteLine($"  {ModeName(counts[m]),-8} OK    {total} 人，图 {setup.Map.Size}，AI {w.Ais.Count}");
+                else
+                {
+                    Console.WriteLine($"  {ModeName(counts[m]),-8} FAIL：{why}");
+                    bad++;
+                }
+            }
+
+            // 三方胜负：先拆掉红方，蓝/紫还在 → 继续；再拆紫方 → 蓝胜。
+            var setup3 = new MatchSetup { Sides = 3, MapSize = 96, Persona = 2 };
+            setup3.SideCounts[0] = 1; setup3.SideCounts[1] = 1; setup3.SideCounts[2] = 1;
+            setup3.SideScales[0] = 1f; setup3.SideScales[1] = 1f; setup3.SideScales[2] = 1f;
+            var wv = setup3.Build();
+            if (wv == null)
+            {
+                Console.WriteLine("  FAIL：三方胜负测试造不出世界"); bad++;
+            }
+            else
+            {
+                wv.Ais.Clear();   // 只验 CheckVictory，不让 AI 乱拆
+                KillSideCastles(wv, 1);
+                wv.Tick(Dt);
+                bool continueOk = !wv.GameOver;
+                KillSideCastles(wv, 2);
+                wv.Tick(Dt);
+                bool winOk = wv.GameOver && wv.IsAlly(Team.Player, wv.Winner);
+                if (!continueOk || !winOk)
+                {
+                    Console.WriteLine($"  三方胜负 FAIL：拆红后继续={continueOk} 拆紫后蓝胜={winOk}");
+                    bad++;
+                }
+                else Console.WriteLine("  三方胜负 OK：拆掉一方继续，最后一方才结束");
+
+                var wl = setup3.Build();
+                if (wl != null)
+                {
+                    wl.Ais.Clear();
+                    KillSideCastles(wl, 0);
+                    wl.Tick(Dt);
+                    bool lossOk = wl.GameOver && !wl.IsAlly(Team.Player, wl.Winner);
+                    if (!lossOk)
+                    {
+                        Console.WriteLine("  三方玩家出局 FAIL：早应结束并判敌方胜");
+                        bad++;
+                    }
+                    else Console.WriteLine("  三方玩家出局 OK：立即结束（设计默认）");
+                }
+            }
+
+            // 三方录像：新字段必须随地图一起往返，回放器应当逐 tick 复现。
+            var rs = new MatchSetup { Sides = 3, MapSize = 96, Persona = 2 };
+            rs.SideCounts[0] = 3; rs.SideCounts[1] = 3; rs.SideCounts[2] = 3;
+            rs.SideScales[0] = 0.9f; rs.SideScales[1] = 1.3f; rs.SideScales[2] = 0.8f;
+            var rw = rs.Build();
+            if (rw == null)
+            {
+                Console.WriteLine("  三方录像 FAIL：造不出世界"); bad++;
+            }
+            else
+            {
+                var startMap = MapData.FromWorld(rw);
+                int recordedTicks = 0;
+                for (; recordedTicks < 120 && !rw.GameOver; recordedTicks++) rw.Tick(Dt);
+
+                var rp = new Replay();
+                rp.Header.Map = startMap;
+                rp.Header.Sides = 3;
+                for (int s = 0; s < 3; s++)
+                {
+                    rp.Header.SideCounts[s] = rs.SideCounts[s];
+                    rp.Header.SideScales[s] = rs.SideScales[s];
+                }
+                rp.Header.MapSize = startMap.Size;
+                rp.Header.ResourceScale = 1f;
+                rp.Header.Persona = 2;
+                rp.Header.Tuning = SimTuning.Snapshot();
+                rp.Header.Duration = rw.Time;
+                rp.Header.Winner = rw.Winner;
+                rp.Header.GameOver = rw.GameOver;
+
+                var parsed = Replay.Parse(rp.Serialize());
+                bool hdrOk = parsed != null && parsed.Header != null
+                    && parsed.Header.Sides == 3
+                    && parsed.Header.SideCounts[0] == 3 && parsed.Header.SideCounts[1] == 3
+                    && parsed.Header.SideCounts[2] == 3
+                    && parsed.Header.SideScales[0] == 0.9f && parsed.Header.SideScales[1] == 1.3f
+                    && parsed.Header.SideScales[2] == 0.8f;
+                var rr = hdrOk ? ReplayRunner.Create(parsed) : null;
+                bool replayOk = rr != null && rr.World.PlayerCount == 9 && rr.World.Ais.Count == 8;
+                if (replayOk)
+                {
+                    rr.RunTo(recordedTicks);
+                    replayOk = rr.World.Checksum() == rw.Checksum()
+                               && rr.Tick == recordedTicks;
+                }
+                if (!replayOk)
+                {
+                    Console.WriteLine("  三方录像 FAIL：头部/回放不一致");
+                    bad++;
+                }
+                else Console.WriteLine($"  三方录像 OK：{recordedTicks} tick、9 槽、8 AI 复现");
+            }
+
+            // 非标准模式自定义图：覆盖当前各方人数时沿用；缺主城时退回平衡图。
+            var customMap = MapLibrary.BuildMultiSide(3, new[] { 2, 1, 2 }, 96);
+            var csetup = new MatchSetup { Sides = 3, Map = customMap, MapSize = 96, Persona = 2 };
+            csetup.SideCounts[0] = 2; csetup.SideCounts[1] = 1; csetup.SideCounts[2] = 2;
+            csetup.SideScales[0] = 1f; csetup.SideScales[1] = 1.3f; csetup.SideScales[2] = 0.9f;
+            var cw = csetup.Build();
+            bool customOk = cw != null && cw.PlayerCount == 5
+                            && csetup.Map != null && csetup.Map.CountBases(2) == 2;
+            var broken = MapLibrary.BuildMultiSide(3, new[] { 2, 1, 2 }, 96);
+            var removedBase = broken.BaseAt(2, 1);
+            broken.Bases.RemoveAll(b => b.Side == 2 && b.X == removedBase.X && b.Y == removedBase.Y);
+            var bsetup = new MatchSetup { Sides = 3, Map = broken, MapSize = 96, Persona = 2 };
+            bsetup.SideCounts[0] = 2; bsetup.SideCounts[1] = 1; bsetup.SideCounts[2] = 2;
+            var bw = bsetup.Build();
+            bool fallbackOk = bw != null && bw.PlayerCount == 5 && bsetup.Map != null
+                              && bsetup.Map.CountBases(2) >= 2;
+            if (!customOk || !fallbackOk)
+            {
+                Console.WriteLine($"  自定义三方图 FAIL：覆盖={customOk} 缺主城回退={fallbackOk}");
+                bad++;
+            }
+            else
+            {
+                Console.WriteLine("  自定义三方图 OK：覆盖当前人数时沿用；缺主城时自动退回平衡图");
+            }
+
+            Console.WriteLine(bad == 0 ? "PASS：多阵营/任意人数世界与胜负" : $"FAIL：{bad} 项");
+            return bad == 0 ? 0 : 1;
+        }
+
+        private static string ModeName(int[] counts)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < counts.Length; i++)
+            {
+                if (i > 0) sb.Append('v');
+                sb.Append(counts[i]);
+            }
+            return sb.ToString();
+        }
+
+        private static void KillSideCastles(World w, int side)
+        {
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Alive && b.Type == BuildingType.Castle && w.Alliance[(int)b.Team] == side)
+                    b.Alive = false;
+            }
+        }
+
+        /// <summary>
+        /// 三方整局：1v1v1 和 3v3v3 各跑一局全 AI（0 号槽也补一个 AI，否则玩家槽什么也不做）。
+        /// 只验"能打到结束、三方都在生产/交战、没有异常"，具体强弱另看日志。
+        /// </summary>
+        private static int MultiMatchCheck(int seconds)
+        {
+            Console.WriteLine($"=== 三方全 AI 整局（上限 {seconds}s） ===");
+            int bad = 0;
+            int[][] modes = { new[] { 1, 1, 1 }, new[] { 3, 3, 3 } };
+            for (int m = 0; m < modes.Length; m++)
+            {
+                var counts = modes[m];
+                var setup = new MatchSetup { Sides = 3, MapSize = 96, Persona = 2 };
+                for (int s = 0; s < 3; s++)
+                {
+                    setup.SideCounts[s] = counts[s];
+                    setup.SideScales[s] = s == 0 ? 1.0f : (s == 1 ? 1.2f : 0.95f);
+                }
+
+                World w;
+                try { w = setup.Build(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"  {ModeName(counts)} FAIL：Build 异常 {ex}");
+                    bad++;
+                    continue;
+                }
+                if (w == null) { Console.WriteLine($"  {ModeName(counts)} FAIL：造不出世界"); bad++; continue; }
+
+                // 玩家槽 0 平时由人控制；这里用来验证 AI 在 3 方局里不会崩。
+                w.Ais.Add(new SimpleAi(Team.Player, 2));
+
+                int limit = seconds * 20;
+                int tick = 0;
+                bool earlyAllProduced = false;
+                bool earlyChecked = false;
+                DateTime sw = DateTime.UtcNow;
+                try
+                {
+                    for (; tick < limit && !w.GameOver; tick++)
+                    {
+                        w.Tick(Dt);
+                        if (!earlyChecked && w.Time >= 240f)
+                        {
+                            earlyChecked = true;
+                            bool[] produced = new bool[3];
+                            for (int i = 0; i < w.Units.Count; i++)
+                            {
+                                var u = w.Units[i];
+                                if (!u.Alive || u.Type == UnitType.Peasant) continue;
+                                int side = w.Alliance[(int)u.Team];
+                                if (side >= 0 && side < 3) produced[side] = true;
+                            }
+                            // 240 秒时三方都应该已经出过兵；被灭掉的一方末期可能一个兵都不剩，
+                            // 所以不能拿终局存活数当"会不会产兵"的判据。
+                            earlyAllProduced = produced[0] && produced[1] && produced[2];
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"  {ModeName(counts)} FAIL：Tick 异常 {ex}");
+                    bad++;
+                    continue;
+                }
+
+                int[] army = new int[3];
+                int[] peas = new int[3];
+                int[] castles = new int[3];
+                for (int s = 0; s < 3; s++)
+                {
+                    for (int i = 0; i < w.Units.Count; i++)
+                    {
+                        var u = w.Units[i];
+                        if (!u.Alive || w.Alliance[(int)u.Team] != s) continue;
+                        if (u.Type == UnitType.Peasant) peas[s]++;
+                        else army[s]++;
+                    }
+                    for (int i = 0; i < w.Buildings.Count; i++)
+                    {
+                        var b = w.Buildings[i];
+                        if (b.Alive && b.Type == BuildingType.Castle && w.Alliance[(int)b.Team] == s) castles[s]++;
+                    }
+                }
+                bool done = w.GameOver;
+                bool ok = done && earlyAllProduced;
+                if (!ok) bad++;
+                string winner = done ? "槽" + w.Winner + "（联盟 " + w.Alliance[(int)w.Winner] + "）" : "未结束";
+                Console.WriteLine($"  {ModeName(counts),-8} {(ok ? "OK  " : "FAIL")} t={w.Time:F0}s 胜者={winner} "
+                                  + $"主城 {castles[0]}/{castles[1]}/{castles[2]} "
+                                  + $"军队 {army[0]}/{army[1]}/{army[2]} "
+                                  + $"农民 {peas[0]}/{peas[1]}/{peas[2]} "
+                                  + $"用时 {(DateTime.UtcNow - sw).TotalSeconds:F1}s");
+            }
+            Console.WriteLine(bad == 0 ? "PASS：三方 AI 整局能结束且各方都产兵" : $"FAIL：{bad} 局");
+            return bad == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 双河渡口（预设 2）：一边是自动索敌跨河（不能让近战隔着河互相锁死），
+        /// 另一边是 70 人集团跨河（必须绕渡口，不能整排卡在河岸）。
+        /// </summary>
+        private static int RiverCheck()
+        {
+            Console.WriteLine("=== 双河渡口：跨河自动索敌 / 集团过河 ===");
+            int bad = 0;
+
+            var data = MapLibrary.Build(2, 96);
+            var w = World.CreateCustom(data, 1);
+            if (w == null) { Console.WriteLine("FAIL：双河渡口造不出世界"); return 1; }
+            int bx = 48;
+            for (int x = 34; x <= 62; x++)
+            {
+                if (w.Map.IsPassable(x, 28) && w.Map.IsPassable(x, 36))
+                {
+                    bx = x;
+                    break;
+                }
+            }
+            w.Map.CellToWorld(bx, 28, out float px, out float pz);
+            w.Map.CellToWorld(bx, 36, out float ex, out float ez);
+
+            var friends = new List<Unit>();
+            var foes = new List<Unit>();
+            for (int i = 0; i < 5; i++)
+            {
+                var a = w.SpawnUnit(UnitType.Soldier, Team.Player, px, pz);
+                if (a != null) { a.X = px + (i - 2) * 0.35f; a.Z = pz + 0.3f; friends.Add(a); }
+                var b = w.SpawnUnit(UnitType.Soldier, Team.Enemy, ex, ez);
+                if (b != null) { b.X = ex + (i - 2) * 0.35f; b.Z = ez - 0.3f; foes.Add(b); }
+            }
+            for (int t = 0; t < 100; t++) w.Tick(Dt);
+            int attacking = 0;
+            for (int i = 0; i < friends.Count; i++) if (friends[i].State == UnitState.Attacking) attacking++;
+            for (int i = 0; i < foes.Count; i++) if (foes[i].State == UnitState.Attacking) attacking++;
+            Console.WriteLine($"  自动索敌：对岸距离约 {(ez - 0.3f) - (pz + 0.3f):0.0} m，进入攻击态 {attacking} 人（期望 0）");
+            if (attacking != 0) bad++;
+
+            // 70 人（>= 流场阈值）从北岸移到同 x 的南岸，直线跨河；必须绕渡口。
+            var w2 = World.CreateCustom(data, 1);
+            if (w2 == null) { Console.WriteLine("FAIL：第二个世界造不出"); return 1; }
+            w2.Map.CellToWorld(bx, 28, out float gx, out float gz);
+            w2.Map.CellToWorld(bx, 37, out float tx, out float tz);
+            var ids = new List<int>();
+            for (int i = 0; i < 70; i++)
+            {
+                var u = w2.SpawnUnit(UnitType.Soldier, Team.Player, gx, gz);
+                if (u != null) ids.Add(u.Id);
+            }
+            w2.CommandMove(ids, tx, tz);
+            for (int t = 0; t < 200 * 20; t++) w2.Tick(Dt);
+            int crossed = 0, alive = 0;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                var u = w2.GetEntity(ids[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+                alive++;
+                w2.Map.WorldToCell(u.X, u.Z, out int cx, out int cy);
+                if (cy >= 36) crossed++;
+            }
+            int ratio = alive > 0 ? crossed * 100 / alive : 0;
+            Console.WriteLine($"  集团过河：70 人，存活 {alive}，到南岸 {crossed}（{ratio}%，期望 >=90%）");
+            if (ratio < 90) bad++;
+
+            Console.WriteLine(bad == 0 ? "PASS：双河渡口不隔河对挤，集团能绕渡口过河" : $"FAIL：{bad} 项");
             return bad == 0 ? 0 : 1;
         }
 
@@ -4071,9 +4550,31 @@ namespace IronCrown.Bench
         /// 判定线故意写死在代码里（军队 ≥22、≥3 个兵种、≥2 座兵营、人口上限 ≥40、农民 ≥13），
         /// 这样以后谁把 AI 又改回"后期不造兵"，这个测试会红。
         /// </summary>
-        private static int GrowCheck(int barracksCap = 0)
+        /// <summary>
+        /// 玩家反馈“自定义资源很多时 AI 仍不产兵”的回归：给 AI 超量起始资源，
+        /// 看它能不能突破旧 60 兵/5 房上限，而不是把资源堆在库房里。
+        /// </summary>
+        private static int GrowRichCheck()
+        {
+            SimTuning.ResetDefaults();
+            SimTuning.AiStartGold = 50000;
+            SimTuning.AiStartWood = 50000;
+            SimTuning.AiStartFood = 50000;
+            SimTuning.AiStartStone = 50000;
+            try
+            {
+                return GrowCheck(0, true);
+            }
+            finally
+            {
+                SimTuning.ResetDefaults();
+            }
+        }
+
+        private static int GrowCheck(int barracksCap = 0, bool rich = false)
         {
             Console.WriteLine("=== 后期规模测试：资源能不能变成军队 ===");
+            if (rich) Console.WriteLine("[变体] AI 起始金木石食各 50000");
             if (barracksCap > 0) Console.WriteLine($"[变体] 兵营上限强制为 {barracksCap}");
 
             var world = World.CreateDefault(96);
@@ -4145,8 +4646,17 @@ namespace IronCrown.Bench
 
             // 军队门槛 26 → 24（2026-12-03）：AI 现在会把 100 金一次地投进升级，
             // 两个 Lv2 大约等于 5 个兵的金子，换成的是全队 +20% 攻击 —— 兵力少一点是设计内的。
-            bool ok = army >= 24 && types >= 3 && barracks >= 2 && e.PopCap >= 40 && peasants >= 14;
-            Console.WriteLine(ok ? "PASS：AI 把资源变成了军队" : "FAIL：后期规模没上来");
+            bool ok;
+            if (rich)
+            {
+                ok = army > 60 && types >= 3 && barracks >= 3 && e.PopCap >= 150 && peasants >= 14;
+                Console.WriteLine(ok ? "PASS：资源过剩时 AI 突破 60 兵" : "FAIL：资源过剩仍缩在旧上限");
+            }
+            else
+            {
+                ok = army >= 24 && types >= 3 && barracks >= 2 && e.PopCap >= 40 && peasants >= 14;
+                Console.WriteLine(ok ? "PASS：AI 把资源变成了军队" : "FAIL：后期规模没上来");
+            }
             return ok ? 0 : 1;
         }
 
@@ -4265,6 +4775,186 @@ namespace IronCrown.Bench
             Console.WriteLine(ok ? "PASS：没有槽位出现「粮食见底 + 农场无人」"
                                  : "FAIL：存在「粮食见底 + 农场无人」的槽位");
             return ok ? 0 : 1;
+        }
+
+        private sealed class StuckProbeState
+        {
+            public float RefX, RefZ;
+            public int LastProgressTick;
+            public int LastPollTick;
+            public bool Opening;
+            public float OpenX, OpenZ, GoalX, GoalZ;
+            public int MaxTries;
+            public int Team;
+            public UnitType Type;
+            public int PathLen;
+            public bool DirectOk;
+        }
+
+        private sealed class StuckProbeEpisode
+        {
+            public int StartTick, EndTick;
+            public int Team;
+            public UnitType Type;
+            public float X, Z, GoalX, GoalZ;
+            public int MaxTries;
+            public int PathLen;
+            public bool DirectOk;
+            public Terrain Ground;
+            public int Duration { get { return EndTick - StartTick; } }
+        }
+
+        /// <summary>
+        /// 回放里的卡住诊断：连续 2 秒没有前进 1.5 米、仍处于 Moving 的单位，
+        /// 按连续时长排序。用来把“感觉卡了半天”变成具体时间、坐标、地形。
+        /// 这是诊断，不是验收；固定测试用 `crowd`。
+        /// </summary>
+        private static int ReplayStuckCheck(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "DefaultCompany", "IronCrown", "replays");
+                if (!System.IO.Directory.Exists(dir))
+                {
+                    Console.WriteLine("FAIL：找不到录像目录 " + dir);
+                    return 1;
+                }
+                var files = System.IO.Directory.GetFiles(dir, "*.icr");
+                if (files.Length == 0) { Console.WriteLine("FAIL：目录里没有 .icr"); return 1; }
+                Array.Sort(files, (a, b) =>
+                    System.IO.File.GetLastWriteTime(b).CompareTo(System.IO.File.GetLastWriteTime(a)));
+                path = files[0];
+            }
+
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null)
+            {
+                Console.WriteLine("FAIL：录像解析失败");
+                return 1;
+            }
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+            var w = runner.World;
+
+            const int StallTicks = 40;      // 2 秒
+            const float MoveTicksMeters = 1.5f;
+            var states = new Dictionary<int, StuckProbeState>();
+            var episodes = new List<StuckProbeEpisode>();
+            int ticks = 0;
+
+            while (runner.Tick < replay.TickCount && !w.GameOver)
+            {
+                runner.Step();
+                ticks++;
+                int now = runner.Tick;
+
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    StuckProbeState st;
+                    if (!states.TryGetValue(u.Id, out st))
+                    {
+                        st = new StuckProbeState { RefX = u.X, RefZ = u.Z, LastProgressTick = now };
+                        states[u.Id] = st;
+                    }
+                    st.LastPollTick = now;
+                    st.Team = (int)u.Team;
+                    st.Type = u.Type;
+                    st.PathLen = u.PathLen;
+                    st.DirectOk = u.DirectOk;
+                    if (u.StuckTries > st.MaxTries) st.MaxTries = u.StuckTries;
+
+                    if (!u.Alive || u.State != UnitState.Moving)
+                    {
+                        if (st.Opening)
+                        {
+                            CloseStuckEpisode(episodes, st, now, w);
+                            st.Opening = false;
+                            st.MaxTries = 0;
+                        }
+                        st.RefX = u.X;
+                        st.RefZ = u.Z;
+                        st.LastProgressTick = now;
+                        continue;
+                    }
+
+                    float dx = u.X - st.RefX;
+                    float dz = u.Z - st.RefZ;
+                    if (dx * dx + dz * dz > MoveTicksMeters * MoveTicksMeters)
+                    {
+                        if (st.Opening)
+                        {
+                            CloseStuckEpisode(episodes, st, now, w);
+                            st.Opening = false;
+                            st.MaxTries = 0;
+                        }
+                        st.RefX = u.X;
+                        st.RefZ = u.Z;
+                        st.LastProgressTick = now;
+                    }
+                    else if (!st.Opening && now - st.LastProgressTick >= StallTicks)
+                    {
+                        st.Opening = true;
+                        st.OpenX = st.RefX;
+                        st.OpenZ = st.RefZ;
+                        st.GoalX = u.GoalX;
+                        st.GoalZ = u.GoalZ;
+                    }
+                }
+            }
+
+            foreach (var kv in states)
+            {
+                var st = kv.Value;
+                if (st.Opening)
+                {
+                    CloseStuckEpisode(episodes, st, st.LastPollTick, w);
+                    st.Opening = false;
+                }
+                st.Opening = false;
+            }
+
+            episodes.Sort((a, b) => b.Duration.CompareTo(a.Duration));
+            Console.WriteLine($"=== 卡住诊断：{System.IO.Path.GetFileName(path)}  {w.Players.Length} 槽  "
+                              + $"录像 {ticks / 20f:0} 秒；>=2 秒无前进的 episode {episodes.Count} 个 ===");
+            int shown = Math.Min(15, episodes.Count);
+            for (int i = 0; i < shown; i++)
+            {
+                var e = episodes[i];
+                Console.WriteLine($"  {e.Duration / 20f,5:0.0}s  t={e.StartTick / 20f,6:0}s  槽{e.Team} {Defs.Unit(e.Type).Name}"
+                                  + $"  ({e.X:0.0},{e.Z:0.0})→goal({e.GoalX:0.0},{e.GoalZ:0.0})"
+                                  + $"  地形={e.Ground}  tries={e.MaxTries} pathLen={e.PathLen} direct={e.DirectOk}");
+            }
+            var perTeam = new int[6];
+            for (int i = 0; i < episodes.Count; i++)
+                if (episodes[i].Team >= 0 && episodes[i].Team < perTeam.Length) perTeam[episodes[i].Team]++;
+            Console.WriteLine("  每槽 episode 数：" + string.Join(" / ", perTeam));
+            return 0;
+        }
+
+        private static void CloseStuckEpisode(List<StuckProbeEpisode> list, StuckProbeState st, int now, World w)
+        {
+            if (now <= st.LastProgressTick) return;
+            int gx, gy;
+            w.Map.WorldToCell(st.OpenX, st.OpenZ, out gx, out gy);
+            Terrain ground = w.Map.InBounds(gx, gy) ? w.Map.GetTerrain(gx, gy) : Terrain.Grass;
+            list.Add(new StuckProbeEpisode
+            {
+                StartTick = st.LastProgressTick,
+                EndTick = now,
+                Team = st.Team,
+                Type = st.Type,
+                X = st.OpenX,
+                Z = st.OpenZ,
+                GoalX = st.GoalX,
+                GoalZ = st.GoalZ,
+                MaxTries = st.MaxTries,
+                PathLen = st.PathLen,
+                DirectOk = st.DirectOk,
+                Ground = ground,
+            });
         }
 
         /// <summary>
@@ -4507,6 +5197,48 @@ namespace IronCrown.Bench
             Console.WriteLine($"[重叠] 同格第二座房屋被拒={overlapHouse2 == null}，主城拖到房屋上被拒={castleOntoHouse}，"
                               + $"主城挪到空地={castleToFree}");
             if (!overlapOk) fails++;
+
+            // 战斗摧毁建筑也必须退还人口上限（以前只有主动拆除会退）。
+            AddCastleForProbe(w, Team.Enemy, 59, 59);
+
+            // 施工期间科技升到 Lv3 的旧工地，完工时必须跟上，不能停在 Lv1。
+            // 必须等两边都有主城后再 tick，否则 CheckVictory 会把整个世界判成结束。
+            var worker = w.SpawnUnit(UnitType.Peasant, Team.Player, site.X + 2f, site.Z + 1f);
+            bool started = worker != null
+                           && w.CommandResumeBuild(new List<int> { worker.Id }, site.Id);
+            if (started)
+                for (int t = 0; t < 45 * 20 && !site.Complete; t++) w.Tick(Dt);
+            bool siteSync = site.Complete && site.Level == 3
+                            && Math.Abs(site.MaxHp - Defs.Building(BuildingType.Tower).Hp * 2f) < 0.01f;
+            Console.WriteLine($"[完工继承] 工人={worker != null} 下单={started} 进度={site.Progress:0.00} 完工={site.Complete} "
+                              + $"Lv{site.Level}、满血基线={site.MaxHp:0}，同步={siteSync}");
+            if (!siteSync) fails++;
+
+            var victim = w.PlaceBuilding(Team.Player, BuildingType.House, 50, 50, true);
+            if (victim != null)
+            {
+                victim.SetProgress(1f);
+                int houseCap = Defs.Building(BuildingType.House).PopCap;
+                p.PopCap += houseCap;
+                int capBeforeSiege = p.PopCap;
+                var attackers = new List<int>();
+                w.Map.CellToWorld(46, 50, out float ax0, out float az0);
+                for (int i = 0; i < 12; i++)
+                {
+                    var a = w.SpawnUnit(UnitType.Soldier, Team.Enemy, ax0 + (i % 4) * 0.7f, az0 + (i / 4) * 0.7f);
+                    if (a != null) attackers.Add(a.Id);
+                }
+                w.CommandAttack(attackers, victim.Id);
+                for (int t = 0; t < 200 && victim.Alive; t++) w.Tick(Dt);
+                bool siegeOk = !victim.Alive && p.PopCap == capBeforeSiege - houseCap;
+                Console.WriteLine($"[摧毁] 房屋存活={victim.Alive}，人口上限 {capBeforeSiege}→{p.PopCap}，退还={capBeforeSiege - p.PopCap}");
+                if (!siegeOk) fails++;
+            }
+            else
+            {
+                Console.WriteLine("[摧毁] 找不到放测试房屋的空地");
+                fails++;
+            }
 
             Console.WriteLine(fails == 0 ? "PASS：建筑命令" : "FAIL：" + fails + " 项");
             return fails == 0 ? 0 : 1;

@@ -18,18 +18,20 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Push.ps1 -Message "what changed"
 #   ... -DryRun     # list what would change, touch nothing
 #   ... -Prune      # also delete files that exist remotely but no longer exist locally
+#   ... -ScanOnly   # local ignore/scan test only; no token, no network
 param(
     [string]$Token = $env:GITHUB_TOKEN,
     [string]$Message = "IronCrown update",
     [switch]$DryRun,
     [switch]$Prune,
+    [switch]$ScanOnly,
     [string]$Repo = "AgnesDavid/IronCrown",
     [string]$Root = ""
 )
 
 $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrEmpty($Root)) { $Root = Split-Path -Parent $PSScriptRoot }
-if ([string]::IsNullOrEmpty($Token)) { throw "no token: pass -Token or set GITHUB_TOKEN" }
+if ([string]::IsNullOrEmpty($Token) -and -not $ScanOnly) { throw "no token: pass -Token or set GITHUB_TOKEN" }
 
 $api = "https://api.github.com/repos/$Repo"
 $headers = @{
@@ -48,6 +50,81 @@ function Test-Skip([string]$rel) {
     if ($rel -match 'csproj\.user$') { return $true }
     if ($rel -eq 'SHA256SUMS.txt') { return $true }
     return $false
+}
+
+# Honour the repo .gitignore for simple globs (the project has no git installed).
+# This is deliberately fail-closed for the commercial STKAITI.ttf: even a future
+# negation rule must not put that font into the public tree.
+function Test-HardDeny([string]$rel) {
+    if ($rel -ieq 'Assets/Art/Fonts/STKAITI.ttf') { return $true }
+    return $false
+}
+
+function ConvertTo-GitGlobRegex([string]$glob) {
+    $sb = New-Object Text.StringBuilder
+    for ($i = 0; $i -lt $glob.Length; $i++) {
+        $c = $glob[$i]
+        if ($c -eq '*') {
+            if ($i + 1 -lt $glob.Length -and $glob[$i + 1] -eq '*') {
+                [void]$sb.Append('.*'); $i++
+            } else {
+                [void]$sb.Append('[^/]*')
+            }
+        } elseif ($c -eq '?') {
+            [void]$sb.Append('[^/]')
+        } elseif ($c -eq '[') {
+            $j = $glob.IndexOf(']', $i + 1)
+            if ($j -lt 0) { [void]$sb.Append('\[') }
+            else { [void]$sb.Append($glob.Substring($i, $j - $i + 1)); $i = $j }
+        } else {
+            [void]$sb.Append([regex]::Escape([string]$c))
+        }
+    }
+    return $sb.ToString()
+}
+
+$ignoreRules = New-Object System.Collections.ArrayList
+$gitignorePath = Join-Path $Root '.gitignore'
+if (Test-Path $gitignorePath) {
+    foreach ($raw in [IO.File]::ReadAllLines($gitignorePath)) {
+        $line = $raw.Trim()
+        if ($line.Length -eq 0 -or $line.StartsWith('#')) { continue }
+        $negated = $false
+        if ($line.StartsWith('!')) { $negated = $true; $line = $line.Substring(1) }
+        $dirOnly = $line.EndsWith('/')
+        if ($dirOnly) { $line = $line.TrimEnd('/') }
+        $anchored = $line.StartsWith('/')
+        if ($anchored) { $line = $line.Substring(1) }
+        $hasSlash = $line.Contains('/')
+        $glob = ConvertTo-GitGlobRegex $line
+        $perSegment = -not ($hasSlash -or $anchored)
+        if ($perSegment) { $pattern = '^' + $glob + '$' }
+        else {
+            $suffix = if ($dirOnly) { '(/.*)?$' } else { '$' }
+            $pattern = '^' + $glob + $suffix
+        }
+        $rx = New-Object System.Text.RegularExpressions.Regex($pattern,
+            [System.Text.RegularExpressions.RegexOptions]::Compiled)
+        [void]$ignoreRules.Add([pscustomobject]@{
+            Negated = $negated; PerSegment = $perSegment; DirOnly = $dirOnly; Regex = $rx
+        })
+    }
+}
+
+function Test-GitIgnored([string]$rel) {
+    $ignored = $false
+    foreach ($rule in $ignoreRules) {
+        $matched = $false
+        if ($rule.PerSegment) {
+            foreach ($seg in ($rel -split '/')) {
+                if ($rule.Regex.IsMatch($seg)) { $matched = $true; break }
+            }
+        } else {
+            $matched = $rule.Regex.IsMatch($rel)
+        }
+        if ($matched) { $ignored = -not $rule.Negated }
+    }
+    return $ignored
 }
 
 function Get-GitBlobSha([byte[]]$bytes) {
@@ -72,10 +149,15 @@ Write-Output "[1/5] scan local files..."
 $local = @{}
 Get-ChildItem -Path $Root -Recurse -File -Force | ForEach-Object {
     $rel = $_.FullName.Substring($Root.Length + 1) -replace '\\', '/'
-    if (Test-Skip $rel) { return }
+    if ((Test-HardDeny $rel) -or (Test-GitIgnored $rel) -or (Test-Skip $rel)) { return }
     $local[$rel] = $_.FullName
 }
 Write-Output ("      local files: " + $local.Count)
+if ($ScanOnly) {
+    foreach ($rel in ($local.Keys | Sort-Object)) { Write-Output ("      " + $rel) }
+    Write-Output "scan only: nothing was pushed"
+    exit 0
+}
 
 Write-Output "[2/5] fetch remote HEAD..."
 $head = Invoke-RestMethod -Uri "$api/git/ref/heads/main" -Headers $headers

@@ -28,7 +28,7 @@ Write-Output "[1/3] building..."
 $sw = [Diagnostics.Stopwatch]::StartNew()
 # -PassThru + WaitForExit: never -Wait (it waits the whole process tree and the
 # licensing client keeps running, turning a 15 s build into 5 minutes).
-$p = Start-Process $Unity -WindowStyle Hidden -ArgumentList '-batchmode','-nographics','-quit',
+$p = Start-Process $Unity -WindowStyle Hidden -ArgumentList '-batchmode','-nographics',
     '-projectPath',$Project,
     '-executeMethod','IronCrown.EditorTools.BuildPlayer.BuildWindowsBatch',
     # Log goes into Build\ (which is ignored by the repo and cleaned by Clean.ps1).

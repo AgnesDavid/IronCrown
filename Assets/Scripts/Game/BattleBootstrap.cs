@@ -9,8 +9,11 @@ namespace IronCrown.Game
     /// 把 Sim.World 接进 Unity：搭地图、跑 20 Hz 逻辑、实例化渲染、画 HUD。
     /// 打开任意场景按 Play 就自动出现（RuntimeInitializeOnLoadMethod）。
     /// </summary>
+    [DefaultExecutionOrder(-100)]
     public sealed class BattleBootstrap : MonoBehaviour
     {
+        /// <summary>设置/参数/倍速输入/启动页占住 UI 时，其它 MonoBehaviour 的输入要停。</summary>
+        public static bool InputLocked { get; private set; }
         [Header("规则")]
         public int mapSize = 96;
         public float tickHz = 20f;
@@ -58,6 +61,8 @@ namespace IronCrown.Game
 
         /// <summary>这一局已经存过录像了（结算面板只弹一次，这里也只要存一次）。</summary>
         private bool _replaySaved;
+        private float _editorExitConfirmUntil;
+        private float _memLogTimer = 30f;
 
         /// <summary>玩家自己按的暂停。面板打开造成的暂停不算在这里，否则关面板会把手动暂停一起吃掉。</summary>
         private bool _pauseManual;
@@ -71,6 +76,7 @@ namespace IronCrown.Game
             {
                 return (_settings != null && _settings.IsOpen)
                     || (_tuning != null && _tuning.IsOpen)
+                    || (_hud != null && _hud.SpeedEditorOpen)
                     || (_editor != null && _editor.IsOpen);
             }
         }
@@ -125,8 +131,9 @@ namespace IronCrown.Game
         /// </summary>
         private int SideGroup(Team team)
         {
-            if (SideOf(team) == 0) return (int)team == 0 ? 0 : 1;
-            return 2;
+            int side = SideOf(team);
+            if (side == 0) return (int)team == 0 ? 0 : 1;
+            return side == 1 ? 2 : 3;
         }
 
         private static int UnitSlot(int side, bool selected, UnitType type)
@@ -270,6 +277,23 @@ namespace IronCrown.Game
         {
             Tunables.Load();
             GameSettings.Load();
+        }
+
+        /// <summary>
+        /// 离开回放时把 Sim 参数换回玩家自己的设置。
+        ///
+        /// ReplayRunner.Create 会按录像头还原 SimTuning（否则回放的经济/战斗参数不对），
+        /// 但全局 SimTuning 是共用的；以前退出回放不恢复，下一局会沿用录像那套参数。
+        /// 这里从 PlayerPrefs 重新读 36 项，再从 GameSettings 同步不在参数面板里的
+        /// AutoFormation，保证"看录像"不会改掉玩家的下一局设置。
+        /// </summary>
+        public static void RestorePlayerTuning()
+        {
+            bool frozen = Tunables.FreezeSim;
+            Tunables.FreezeSim = false;
+            Tunables.Load();
+            SimTuning.AutoFormation = GameSettings.AutoFormation;
+            Tunables.FreezeSim = frozen;
         }
 
         /// <summary>启动期间 Update 一律不跑：世界建了一半时渲染/推进都会读到空批次。</summary>
@@ -486,7 +510,7 @@ namespace IronCrown.Game
             RenderSettings.fogDensity = 0.0035f;
 
             QualitySettings.antiAliasing = 4;
-            QualitySettings.shadows = ShadowQuality.All;
+            QualitySettings.shadows = GameSettings.Shadows ? ShadowQuality.All : ShadowQuality.Disable;
             Application.targetFrameRate = 120;
         }
 
@@ -783,16 +807,18 @@ namespace IronCrown.Game
             Color teamBlue = new Color(0.34f, 0.58f, 0.98f);
             Color teamAlly = new Color(0.30f, 0.86f, 0.80f);   // 队友：青色，一眼看出"这不是我的兵"
             Color teamRed = new Color(0.90f, 0.34f, 0.30f);
+            Color teamPurple = new Color(0.62f, 0.42f, 0.86f);
 
             Color selBlue = new Color(0.72f, 0.95f, 1.00f);
             Color selAlly = new Color(0.62f, 1.00f, 0.94f);
             Color selRed = new Color(1.00f, 0.74f, 0.42f);
+            Color selPurple = new Color(0.86f, 0.70f, 1.00f);
 
-            Color[] teamColors = { teamBlue, teamAlly, teamRed };
-            Color[] selColors = { selBlue, selAlly, selRed };
+            Color[] teamColors = { teamBlue, teamAlly, teamRed, teamPurple };
+            Color[] selColors = { selBlue, selAlly, selRed, selPurple };
 
             // ---- 单位：身体 + 部件（部件共用身体的材质，所以只多几个 draw call，不多材质） ----
-            for (int side = 0; side < 3; side++)
+            for (int side = 0; side < 4; side++)
             {
                 for (int sel = 0; sel < 2; sel++)
                 {
@@ -829,10 +855,15 @@ namespace IronCrown.Game
             // ---- 建筑：按种类分开（原来所有建筑共用一个方块，主城和房屋只差大小）----
             var buildP = new Color(0.38f, 0.48f, 0.78f);
             var buildE = new Color(0.62f, 0.32f, 0.32f);
-            Color[] buildColors = { buildP, buildE };
+            Color buildP2 = new Color(0.47f, 0.34f, 0.64f);
+            Color[] buildColors = { buildP, buildE, buildP2 };
             // 模型档的队伍色：调色板本身已经有木头/石头的颜色，tint 太重会压成塑料蓝/塑料红
-            Color[] modelTints = { new Color(0.82f, 0.90f, 1.05f), new Color(1.05f, 0.86f, 0.80f) };
-            for (int side = 0; side < 2; side++)
+            Color[] modelTints =
+            {
+                new Color(0.82f, 0.90f, 1.05f), new Color(1.05f, 0.86f, 0.80f),
+                new Color(0.92f, 0.82f, 1.08f),
+            };
+            for (int side = 0; side < 3; side++)
             {
                 for (int t = 0; t < 7; t++)
                 {
@@ -1061,6 +1092,7 @@ namespace IronCrown.Game
 
         private void Update()
         {
+            InputLocked = false;
             if (_world == null) return;
             // 启动分帧还没跑完：读世界/批次会读到 null（见 StartupRoutine）
             if (!_startupDone) return;
@@ -1069,8 +1101,42 @@ namespace IronCrown.Game
 
             float dt = 1f / Mathf.Max(1f, tickHz);
 
+            _memLogTimer -= Time.unscaledDeltaTime;
+            if (_memLogTimer <= 0f)
+            {
+                _memLogTimer = 30f;
+                Debug.Log(string.Format(
+                    "[内存] t={0:0}s 工作集={1:0}MB 原生={2:0}MB 保留={3:0}MB 托管={4:0}MB 单位={5} 高清活实例={6} 高清池={7} 本局新实例={8} 高清总实例={9} 累计取池={10} 高清回退={11}",
+                    _world.Time, System.Environment.WorkingSet / 1048576.0,
+                    UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / 1048576.0,
+                    UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / 1048576.0,
+                    System.GC.GetTotalMemory(false) / 1048576.0,
+                    _world.Units.Count, _hdUnits != null ? _hdUnits.LiveCount : 0,
+                    _hdUnits != null ? _hdUnits.PoolCount : 0,
+                    _hdUnits != null ? _hdUnits.NewInstances : 0,
+                    _hdUnits != null ? _hdUnits.TotalCount : 0,
+                    _hdUnits != null ? _hdUnits.CreateCalls : 0,
+                    _hdUnits != null && _hdUnits.BatchFallback ? 1 : 0));
+            }
+
+            // 高清池超过预算切批次时说一声，别让玩家以为高清模型忽然丢了。
+            if (_hdUnits != null)
+            {
+                if (_hdUnits.BatchFallback && !_hdFallbackNotified)
+                {
+                    _hdFallbackNotified = true;
+                    if (_hud != null)
+                        _hud.FlashMessage("本局新建高清实例达到保护上限 " + GameSettings.HdBudgetLimit
+                                          + "：本局改用轻量渲染（设置→显示→高清保护可调）");
+                }
+                else if (!_hdUnits.BatchFallback) _hdFallbackNotified = false;
+            }
+
             // 设置面板 / 参数面板打开时，游戏快捷键一律不响应（否则改键时会误触发动作）
-            bool modal = (_settings != null && _settings.IsOpen) || (_tuning != null && _tuning.IsOpen);
+            bool tuningOpen = _tuning != null && _tuning.IsOpen;
+            bool modal = (_settings != null && _settings.IsOpen) || tuningOpen
+                         || (_hud != null && _hud.SpeedEditorOpen);
+            InputLocked = modal || _waitingForStart;
 
             // 暂停有两个来源：玩家自己按的（_pauseManual）和"面板开着"（ModalOpen）。
             // 以前只有一个 _paused 布尔，打开设置再关掉会把玩家手动暂停的状态一起吃掉，
@@ -1084,6 +1150,9 @@ namespace IronCrown.Game
             // 每帧按设置刷新迷雾可见性 —— 但**地图编辑器打开时必须关掉**，
             // 否则这一行会把编辑器里刚关掉的迷雾又打开（表现就是"编辑器一片黑"）。
             if (_fog != null) _fog.SetVisible(!(_editor != null && _editor.IsOpen) && GameSettings.Fog);
+            bool editorViewNow = _editor != null && _editor.IsOpen;
+            if (_hdUnits != null) _hdUnits.SuppressFog = editorViewNow;
+            if (_hdBuildings != null) _hdBuildings.SuppressFog = editorViewNow;
 
             // 地图编辑器：F9（原来用 E，2026-12-11 把 Q/E 让给"镜头左右转"了；
 // 编辑器还有启动页和设置面板两个入口，不靠这个快捷键也能进）
@@ -1105,6 +1174,13 @@ namespace IronCrown.Game
                 }
             }
 
+            // F4 必须能在参数面板打开时把面板关上；否则 modal 把自己锁死。
+            // 设置面板/倍速输入框占着时不允许 F4 再叠一层（tuningOpen 为假时 modal 生效）。
+            if (!_waitingForStart && Input.GetKeyDown(KeyCode.F4) && (tuningOpen || !modal))
+            {
+                ToggleTuning();
+            }
+
             if (!modal && !_waitingForStart)
             {
                 if (Input.GetKeyDown(KeyBindings.Get(GameAction.Pause))) TogglePause();
@@ -1114,7 +1190,6 @@ namespace IronCrown.Game
                 if (Input.GetKeyDown(KeyBindings.Get(GameAction.AllAttack))) AllArmyAttack();
                 if (Input.GetKeyDown(KeyBindings.Get(GameAction.AllRetreat))) AllArmyRetreat();
                 if (Input.GetKeyDown(KeyCode.F3) && _hud != null) _hud.ToggleAiPanel();
-                if (Input.GetKeyDown(KeyCode.F4)) ToggleTuning();
             }
 
             // 截图：F12 存到 persistentDataPath\Screenshots\（不进项目目录）。
@@ -1242,7 +1317,7 @@ namespace IronCrown.Game
             float otherAvg = Mathf.Max(0f, totalMs - simAvg - renAvg);
 
             Debug.Log(string.Format(
-                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  峰值 {3:0.0} ms  模拟 {4:0.00}  渲染 {5:0.00}  其余 {6:0.00}  渲染器 {7}（材质槽 {8}，投影 {9}）  批次 {10}（实例 {11}）  单次 {12}  单位 {13}  建筑 {14}  高清兵 {15}  高清楼 {16}  风格 {17}/{18}",
+                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  峰值 {3:0.0} ms  模拟 {4:0.00}  渲染 {5:0.00}  其余 {6:0.00}  渲染器 {7}（材质槽 {8}，投影对象 {9}）  批次 {10}（实例 {11}）  单次 {12}  单位 {13}  建筑 {14}  高清兵 {15}  高清楼 {16}  风格 {17}/{18}  投影批次 {19}（{20}）",
                 _world.Time,
                 1f / Mathf.Max(0.0001f, Time.smoothDeltaTime),
                 totalMs,
@@ -1255,7 +1330,8 @@ namespace IronCrown.Game
                 _hdBuildings != null ? _hdBuildings.LiveCount : 0,
                 RenderStyle.Names[RenderStyle.Clamp(GameSettings.RenderStyle)],
                 GameSettings.BuildStyleNames[Mathf.Clamp(GameSettings.BuildStyle, 0,
-                    GameSettings.BuildStyleNames.Length - 1)]));
+                    GameSettings.BuildStyleNames.Length - 1)],
+                RenderStats.LastShadowCalls, RenderStats.LastShadowInstances));
             _statPeakMs = 0f;
             _statSimMs = 0f;
             _statRenderMs = 0f;
@@ -1272,21 +1348,28 @@ namespace IronCrown.Game
             // 开局时只覆盖自家基地周围，所以下面几处按迷雾裁剪的判断在编辑器里要全部跳过 ——
             // 否则表现就是"资源点没有、对方主城没有，只有自己家门口那一圈"（用户实测）。
             bool editorView = _editor != null && _editor.IsOpen;
+            // 高清兵超过预算时 HdUnits 会切到批次渲染；这时批次层不能再跳过单位，否则整支军队消失。
+            bool hdUnitView = _hdUnits != null && _hdUnits.Ready && !_hdUnits.BatchFallback
+                              && _shapes != null && _shapes.Style == RenderStyle.Hd;
+            bool hdBuildView = _hdBuildings != null && _hdBuildings.Ready
+                               && _shapes != null && _shapes.BuildStyle == BuildingStyle.Hd;
+            // 高清模型不直接进 shadow map（SkinnedMeshRenderer 逐只投影很贵）；
+            // 开阴影时继续把它们塞进批次，只以 ShadowsOnly 画低模代理阴影。
+            bool shadowProxy = GameSettings.Shadows && useInstancing && SystemInfo.supportsInstancing;
 
             for (int i = 0; i < _world.Units.Count; i++)
             {
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
 
-                // 高清档：单位交给 HdUnits（SkinnedMeshRenderer）画，这里不再走批次。
-                // 只有高清 Prefab 真的加载成功才跳过，否则至少还能看到旧模型。
-                if (_hdUnits != null && _hdUnits.Ready && _shapes != null && _shapes.Style == RenderStyle.Hd)
-                    continue;
+                // 高清档：主画面交给 HdUnits（SkinnedMeshRenderer）画；只有不投代理阴影时才不用批次。
+                if (hdUnitView && !shadowProxy) continue;
 
                 // 战争迷雾：看不见的敌人不渲染（迷雾**关掉**时要全都能看见）
                 if (!editorView && !FogOff && u.Team != Team.Player && !_world.IsVisible(u.X, u.Z)) continue;
                 int k = (int)u.Type;
                 bool selected = _selection != null && _selection.IsSelected(u.Id);
+                if (hdUnitView) selected = false;   // 代理阴影不需要按选中态拆批次
                 int slot = UnitSlot(SideGroup(u.Team), selected, u.Type);
 
                 float x = Mathf.Lerp(u.PrevX, u.X, alpha);
@@ -1323,7 +1406,7 @@ namespace IronCrown.Game
             }
 
             // 非高清档：倒下的兵也要有个"倒地"过渡（高清档由 HdUnits 播）。
-            if (!(_hdUnits != null && _hdUnits.Ready && _shapes != null && _shapes.Style == RenderStyle.Hd))
+            if (!hdUnitView)
             {
                 for (int i = 0; i < _world.Remains.Count; i++)
                 {
@@ -1351,13 +1434,11 @@ namespace IronCrown.Game
                 var b = _world.Buildings[i];
                 if (!b.Alive) continue;
 
-                // 高清建筑档：交给 HdBuildings（0 A.D. 的 Prefab）画，这里跳过批次
-                if (_hdBuildings != null && _hdBuildings.Ready
-                    && _shapes != null && _shapes.BuildStyle == BuildingStyle.Hd)
-                    continue;
+                // 高清建筑档：主画面交给 HdBuildings；开阴影时仍进批次做 ShadowsOnly 阴影代理。
+                if (hdBuildView && !shadowProxy) continue;
                 if (!editorView && !FogOff && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
 
-                int side = SideOf(b.Team) == 0 ? 0 : 1;
+                int side = Mathf.Clamp(SideOf(b.Team), 0, 2);
                 float size = b.Def.Size;
                 float full = BuildingVisualHeight(b.Type);
                 float h = Mathf.Lerp(0.35f, full, Mathf.Clamp01(b.Progress));
@@ -1379,8 +1460,7 @@ namespace IronCrown.Game
             }
 
             // 非高清档：被打掉/拆掉的建筑压扁下沉（高清档由 HdBuildings 播）。
-            if (!(_hdBuildings != null && _hdBuildings.Ready
-                  && _shapes != null && _shapes.BuildStyle == BuildingStyle.Hd))
+            if (!hdBuildView)
             {
                 for (int i = 0; i < _world.Remains.Count; i++)
                 {
@@ -1481,10 +1561,21 @@ namespace IronCrown.Game
             {
                 int count = _batchCount[i];
                 if (count == 0) continue;
+                bool casts = GameSettings.Shadows && i != BatchGrass;
+                if (casts) RenderStats.AddShadow(count);
                 if (useInstancing && SystemInfo.supportsInstancing)
                 {
+                    bool shadowsOnly = shadowProxy
+                                       && ((hdUnitView && i < RenderBatchLayout.BuildingBase)
+                                           || (hdBuildView && i >= RenderBatchLayout.BuildingBase
+                                                            && i < RenderBatchLayout.Gold));
+                    var castMode = !casts ? UnityEngine.Rendering.ShadowCastingMode.Off
+                        : (shadowsOnly ? UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
+                            : UnityEngine.Rendering.ShadowCastingMode.On);
+                    bool receive = GameSettings.Shadows && !shadowsOnly;
                     RenderStats.AddInstanced(count);
-                    Graphics.DrawMeshInstanced(_batchMeshes[i], 0, _materials[i], _batches[i], count);
+                    Graphics.DrawMeshInstanced(_batchMeshes[i], 0, _materials[i], _batches[i], count,
+                        null, castMode, receive, 0, null);
                 }
                 else
                 {
@@ -1828,6 +1919,9 @@ namespace IronCrown.Game
             var mr = go.GetComponent<MeshRenderer>();
             if (mr == null) mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterials = materials;
+            // 地面不自己投影（超大网格进 shadow map 很贵），但负责接收单位和建筑的影子。
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = true;
         }
 
         /// <summary>
@@ -2100,6 +2194,11 @@ namespace IronCrown.Game
         private void ToggleMapEditor()
         {
             if (_editor == null) return;
+            if (_replay != null)
+            {
+                if (_hud != null) _hud.FlashMessage("回放中不能打开地图编辑器");
+                return;
+            }
             if (_editor.IsOpen) ExitMapEditor();
             else EnterMapEditor();
         }
@@ -2121,9 +2220,15 @@ namespace IronCrown.Game
         private void EnterMapEditor()
         {
             if (_editor == null || _editor.IsOpen) return;
+            if (_replay != null)
+            {
+                if (_hud != null) _hud.FlashMessage("回放中不能打开地图编辑器");
+                return;
+            }
 
             // 编辑器里左键是画笔：必须停掉框选，否则每拖一下都会拉出一个选择框
             if (_selection != null) _selection.enabled = false;
+            _editorExitConfirmUntil = 0f;
 
             _editor.SetOpen(true);              // 打开后 ModalOpen = true → 模拟冻结
 
@@ -2144,6 +2249,20 @@ namespace IronCrown.Game
         private void ExitMapEditor()
         {
             if (_editor == null || !_editor.IsOpen) return;
+
+            if (_editor.HasUnsaved)
+            {
+                if (Time.unscaledTime < _editorExitConfirmUntil)
+                {
+                    _editorExitConfirmUntil = 0f;
+                }
+                else
+                {
+                    _editorExitConfirmUntil = Time.unscaledTime + 3f;
+                    _editor.ShowMessage("还有未保存修改：先点「存盘」，或再按一次退出/F9 丢弃");
+                    return;
+                }
+            }
 
             _editor.SetOpen(false);
             if (_selection != null) _selection.enabled = true;
@@ -2169,7 +2288,7 @@ namespace IronCrown.Game
             if (data == null) return;
 
             // 用设置里的对局规模：编辑器里摆了几座城就摆几座，数据里不够的才自动补
-            var world = BuildWorld(data, GameSettings.PlayersPerSide);
+            var world = BuildWorld(data, GameSettings.SideCounts[0]);
             if (world == null)
             {
                 Debug.LogWarning("[IronCrown] 自定义地图构造失败（尺寸/主城位置不合法），保持当前局面");
@@ -2201,10 +2320,16 @@ namespace IronCrown.Game
         {
             if (data == null) return;
 
-            var world = World.CreateCustom(data);
+            // 读盘按**当前对局模式**重建：标准两方继续走旧路径；三方/不等人数按新路径，
+            // 这样第三方主城和每方人数不会被 MapEditor 读盘时丢掉。
+            World world = GameSettings.IsStandardMode
+                ? World.CreateCustom(data, GameSettings.SideCounts[0])
+                : World.CreateCustom(data, GameSettings.Sides, GameSettings.SideCounts);
             if (world == null)
             {
-                Debug.LogWarning("[IronCrown] 读盘失败：地图数据构造不出世界（尺寸/主城位置不合法）");
+                string msg = "读盘失败：地图缺少当前模式需要的主城，或主城位置不合法";
+                Debug.LogWarning("[IronCrown] " + msg);
+                if (_editor != null && _editor.IsOpen) _editor.ShowMessage(msg);
                 return;
             }
 
@@ -2530,26 +2655,60 @@ namespace IronCrown.Game
         {
             ExitReplay();   // 从回放里"重开" = 开一局新的，别让旧的 runner 继续推
             if (_tutorial != null) _tutorial.Close();
-            // 自定义对局参数在这里生效：对局规模（1v1 / 2v2 / 3v3）、地图、地图大小、起始资源、AI 难度
-            int perSide = GameSettings.PlayersPerSide;
+            // 自定义对局参数在这里生效：标准 1v1/2v2/3v3 沿用所选地图；
+            // 其他人数/三方用多阵营平衡图（新模式的图在选择器里没有意义，不能悄悄用旧图）。
+            int perSide = GameSettings.SideCounts[0];
+            bool standard = GameSettings.IsStandardMode;
 
-            // 选的是编辑器里存过的图？（下拉列表排在内置图之后）
-            int customSlot = GameSettings.MapPreset >= MapLibrary.Count
-                ? CustomMaps.SlotAt(GameSettings.MapPreset - MapLibrary.Count)
-                : 0;
-            MapData data = customSlot > 0 ? CustomMaps.Load(customSlot) : null;
-
-            if (data != null)
+            // 标准 1v1/2v2/3v3：内置图 + 编辑器存档；其他人数/三方：自动平衡图或自定义地图槽位。
+            int customSlot = 0;
+            MapData data = null;
+            if (standard)
             {
-                Debug.Log("[IronCrown] 对局使用自定义地图：槽位 " + customSlot
-                          + "（" + (data.CountBases(0) + data.CountBases(1)) + " 个主城、"
-                          + perSide + "v" + perSide + "）");
+                // 选的是编辑器里存过的图？（标准下拉列表排在内置图之后）
+                customSlot = GameSettings.MapPreset >= MapLibrary.Count
+                    ? CustomMaps.SlotAt(GameSettings.MapPreset - MapLibrary.Count)
+                    : 0;
+                data = customSlot > 0 ? CustomMaps.Load(customSlot) : null;
+                if (data == null)
+                {
+                    if (customSlot > 0)
+                        Debug.LogWarning("[IronCrown] 自定义地图不可用（槽位 " + customSlot + "），退回程序生成");
+                    data = MapLibrary.Build(GameSettings.MapPreset, GameSettings.MapSizeValue, perSide);
+                }
+                else
+                {
+                    Debug.Log("[IronCrown] 对局使用自定义地图：槽位 " + customSlot
+                              + "（" + (data.CountBases(0) + data.CountBases(1)) + " 个主城、"
+                              + GameSettings.ModeLabel + "）");
+                }
             }
             else
             {
+                customSlot = GameSettings.MultiMapSlot;
                 if (customSlot > 0)
-                    Debug.LogWarning("[IronCrown] 自定义地图不可用（槽位 " + customSlot + "），退回程序生成");
-                data = MapLibrary.Build(GameSettings.MapPreset, GameSettings.MapSizeValue, perSide);
+                {
+                    data = CustomMaps.Load(customSlot);
+                    if (data == null)
+                    {
+                        Debug.LogWarning("[IronCrown] 新模式自定义地图不可用（槽位 " + customSlot + "），使用平衡图");
+                    }
+                    else
+                    {
+                        if (!MatchSetup.MapCovers(data, Mathf.Clamp(GameSettings.Sides, 2, Teams.MaxSides),
+                                                  GameSettings.SideCounts))
+                        {
+                            Debug.LogWarning("[IronCrown] 新模式自定义地图（槽位 " + customSlot
+                                             + "）缺少当前方数需要的主城，使用平衡图");
+                            data = null;
+                        }
+                        else
+                        {
+                            Debug.Log("[IronCrown] 新模式对局使用自定义地图：槽位 " + customSlot
+                                      + "（" + GameSettings.ModeLabel + "）");
+                        }
+                    }
+                }
             }
 
             var w = BuildWorld(data, perSide);
@@ -2592,6 +2751,7 @@ namespace IronCrown.Game
             var runner = ReplayRunner.Create(replay);
             if (runner == null)
             {
+                RestorePlayerTuning();
                 Debug.LogWarning("[IronCrown] 录像造世界失败（地图数据不全？）：" + path);
                 return;
             }
@@ -2623,6 +2783,7 @@ namespace IronCrown.Game
         /// <summary>离开回放（回主菜单 / 重开一局）时把状态复位。</summary>
         private void ExitReplay()
         {
+            if (_replay != null) RestorePlayerTuning();
             _replay = null;
             if (_selection != null) _selection.Locked = false;
             if (_minimap != null) _minimap.Locked = false;
@@ -2684,6 +2845,13 @@ namespace IronCrown.Game
         /// </summary>
         private World BuildWorld(MapData data, int perSide)
         {
+            // 新一局：先解冻并把上一局期间暂存的参数推给 Sim，再抓录像头。
+            // 对局中 Tunables.Apply() 只存 Value；本局回放时自然与开局快照一致。
+            Tunables.FreezeSim = false;
+            Tunables.Apply();
+
+            bool standard = GameSettings.IsStandardMode;
+
             // 开局参数全部塞进 MatchSetup：回放器（Sim 里的 ReplayRunner）用的是同一个类，
             // 所以"实战"和"重看"造出来的世界是同一份代码造的，不会各差一项。
             var setup = new MatchSetup
@@ -2696,11 +2864,21 @@ namespace IronCrown.Game
                 AllyScale = GameSettings.AllyScale,
                 Persona = GameSettings.AiPersona,
             };
+            if (!standard)
+            {
+                setup.Sides = GameSettings.Sides;
+                for (int s = 0; s < Teams.MaxSides; s++)
+                {
+                    setup.SideCounts[s] = GameSettings.SideCounts[s];
+                    setup.SideScales[s] = GameSettings.ScaleForSide(s);
+                }
+            }
 
             // 恢复三项：跟着设置走（参数面板「恢复默认」会把 Sim 的默认值写回来，这里再对齐一次）
             SimTuning.HealMode = Mathf.Clamp(GameSettings.HealMode, 0, 2);
             SimTuning.NodeRegenScale = GameSettings.RegenScale;
             SimTuning.RepairScale = GameSettings.RepairScale;
+            SimTuning.AutoFormation = GameSettings.AutoFormation;
 
             var w = setup.Build();
             if (w == null) return null;
@@ -2710,7 +2888,7 @@ namespace IronCrown.Game
             {
                 Map = MapData.FromWorld(w),
                 PerSide = perSide,
-                MapSize = GameSettings.MapSizeValue,
+                MapSize = w.Map.Size,
                 ResourceScale = GameSettings.ResourceScale,
                 AiScale = GameSettings.AiScale,
                 AllyScale = GameSettings.AllyScale,
@@ -2718,6 +2896,15 @@ namespace IronCrown.Game
                 Tuning = SimTuning.Snapshot(),
                 Version = VersionInfo.Text,
             };
+            if (!standard)
+            {
+                _matchHeader.Sides = setup.Sides;
+                for (int s = 0; s < setup.Sides; s++)
+                {
+                    _matchHeader.SideCounts[s] = setup.SideCounts[s];
+                    _matchHeader.SideScales[s] = setup.SideScales[s];
+                }
+            }
             _replaySaved = false;
             return w;
         }
@@ -2730,6 +2917,14 @@ namespace IronCrown.Game
         private void LoadWorld(World world, bool record = true)
         {
             if (world == null) return;
+
+            // 教程绑定旧 World：载入录像/编辑器试玩/换局后不关掉，提示环和 AI 宽限
+            // 还会继续操作旧世界。BeginTutorial 会在 LoadWorld 之后重新 Begin。
+            if (_tutorial != null) _tutorial.Close();
+
+            // 非回放的新世界若还挂着旧回放 runner，旧世界会偷偷继续推进。
+            // 回放自己的 LoadWorld(record:false) 不走这里，避免把新 runner 清掉。
+            if (_replay != null && record) ExitReplay();
 
             _world = world;
 
@@ -2761,6 +2956,9 @@ namespace IronCrown.Game
 
             EnsureHdUnits();
             EnsureHdBuildings();
+
+            // 从这一刻起本局的所有 Sim 参数冻结；要改请等下一局。
+            Tunables.FreezeSim = true;
         }
 
         private HdBuildings _hdBuildings;
@@ -2781,6 +2979,7 @@ namespace IronCrown.Game
         }
 
         private HdUnits _hdUnits;
+        private bool _hdFallbackNotified;
 
         /// <summary>高清单位渲染器（只在 RenderStyle.Hd 档真正工作）。</summary>
         private void EnsureHdUnits()
@@ -2790,7 +2989,7 @@ namespace IronCrown.Game
                 var go = new GameObject("HdUnitsRoot");
                 go.transform.SetParent(transform, false);
                 _hdUnits = go.AddComponent<HdUnits>();
-                _hdUnits.Init(_world, _cam);
+            _hdUnits.Init(_world, _cam);
             }
             else
             {

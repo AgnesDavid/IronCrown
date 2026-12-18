@@ -58,6 +58,13 @@ namespace IronCrown.Game
             World = world;
             _selected.Clear();
             _selSet.Clear();
+            // 换世界（重开/读录像/编辑器试玩）后旧单位 id 会从 1 重新开始；
+            // 不清空编队的话，数字键会把新世界里同 id 的另一批兵当成旧编队，
+            // 兵种/骑兵数量自然对不上。建筑 id 和放置状态也会串局。
+            for (int i = 0; i < _groups.Length; i++)
+                if (_groups[i] != null) _groups[i].Clear();
+            SelectedBuildingId = -1;
+            _placing = false;
             if (_white == null)
             {
                 _white = new Texture2D(1, 1);
@@ -116,6 +123,11 @@ namespace IronCrown.Game
         private void Update()
         {
             if (Cam == null || World == null) return;
+            if (BattleBootstrap.InputLocked)
+            {
+                _dragging = false;
+                return;
+            }
 
             if (Input.GetKeyDown(KeyBindings.Get(GameAction.Cancel))) { _placing = false; }
 

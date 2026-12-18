@@ -13,6 +13,10 @@ namespace IronCrown.Sim
     {
         public MapData Map;
         public int PerSide = 1;
+        /// <summary>0 = 旧录像的两边等人数；2/3 = 新录像的方数，配合 SideCounts/SideScales。</summary>
+        public int Sides;
+        public readonly int[] SideCounts = new int[Teams.MaxSides];
+        public readonly float[] SideScales = new float[Teams.MaxSides];
         public int MapSize = 96;
         public float ResourceScale = 1f;
         public float AiScale = 1f;
@@ -79,6 +83,16 @@ namespace IronCrown.Sim
             var sb = new StringBuilder(8192);
             sb.Append(Magic).Append('\n');
             sb.Append("perSide ").Append(h.PerSide).Append('\n');
+            if (h.Sides >= 2)
+            {
+                sb.Append("sides ").Append(h.Sides).Append('\n');
+                sb.Append("sideCounts");
+                for (int i = 0; i < h.Sides; i++) sb.Append(' ').Append(h.SideCounts[i]);
+                sb.Append('\n');
+                sb.Append("sideScales");
+                for (int i = 0; i < h.Sides; i++) sb.Append(' ').Append(F(h.SideScales[i]));
+                sb.Append('\n');
+            }
             sb.Append("mapSize ").Append(h.MapSize).Append('\n');
             sb.Append("resScale ").Append(F(h.ResourceScale)).Append('\n');
             sb.Append("aiScale ").Append(F(h.AiScale)).Append('\n');
@@ -169,6 +183,15 @@ namespace IronCrown.Sim
                 {
                     case "map-begin": inMap = true; break;
                     case "perSide": h.PerSide = I(p, 1); break;
+                    case "sides": h.Sides = I(p, 1); break;
+                    case "sideCounts":
+                        for (int s = 0; s < h.Sides && s < Teams.MaxSides && s + 1 < p.Length; s++)
+                            h.SideCounts[s] = I(p, s + 1);
+                        break;
+                    case "sideScales":
+                        for (int s = 0; s < h.Sides && s < Teams.MaxSides && s + 1 < p.Length; s++)
+                            h.SideScales[s] = Fl(p, s + 1, 1f);
+                        break;
                     case "mapSize": h.MapSize = I(p, 1); break;
                     case "resScale": h.ResourceScale = Fl(p, 1, 1f); break;
                     case "aiScale": h.AiScale = Fl(p, 1, 1f); break;
@@ -310,6 +333,15 @@ namespace IronCrown.Sim
                 AllyScale = h.AllyScale,
                 Persona = h.Persona,
             };
+            if (h.Sides >= 2)
+            {
+                setup.Sides = h.Sides;
+                for (int s = 0; s < h.Sides && s < Teams.MaxSides; s++)
+                {
+                    setup.SideCounts[s] = h.SideCounts[s];
+                    setup.SideScales[s] = h.SideScales[s];
+                }
+            }
 
             var w = setup.Build();
             if (w == null) return null;

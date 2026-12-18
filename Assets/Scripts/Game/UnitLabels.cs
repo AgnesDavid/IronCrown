@@ -33,6 +33,7 @@ namespace IronCrown.Game
 
         private static readonly Color NamePlayer = new Color(0.78f, 0.90f, 1.00f, 0.95f);
         private static readonly Color NameEnemy = new Color(1.00f, 0.74f, 0.70f, 0.95f);
+        private static readonly Color NameEnemy2 = new Color(0.86f, 0.76f, 1.00f, 0.95f);
         private static readonly Color BarBack = new Color(0.04f, 0.05f, 0.07f, 0.80f);
         private static readonly Color HpInk = new Color(1f, 1f, 1f, 0.95f);
 
@@ -191,13 +192,22 @@ namespace IronCrown.Game
                 if (!TryPlace(n.X, 1.6f, n.Z, used, out var label)) continue;
 
                 Color color = NodeColor(n.Kind);
-                label.Name.text = NodeName(n.Kind);
+                string nodeName = NodeName(n.Kind);
+                label.Name.text = nodeName;
                 label.Name.color = color;
+                // 这两个缓存必须同步更新：DrawNodes 以前直接写 TMP、不走 Fill，
+                // 标签池复用给箭塔时 Fill 看到 LastName 还是"箭塔"就跳过赋值，
+                // 屏幕上留下上一帧的"金矿"（玩家 2026-12-16 实测）。
+                label.LastName = nodeName;
+                label.LastColor = color;
+                label.HasColor = true;
 
                 float ratio = n.MaxAmount > 0.01f ? Mathf.Clamp01(n.Amount / n.MaxAmount) : 0f;
                 label.BarFill.fillAmount = ratio;
                 label.BarFill.color = color;
-                label.Hp.text = Mathf.CeilToInt(n.Amount).ToString();
+                string amountText = Mathf.CeilToInt(n.Amount).ToString();
+                label.Hp.text = amountText;
+                label.LastHp = amountText;
                 used++;
             }
             return used;
@@ -272,7 +282,10 @@ namespace IronCrown.Game
 
         private void Fill(Label label, string name, float hp, float maxHp, Team team, float alpha)
         {
-            var color = Friendly(team) ? NamePlayer : NameEnemy;
+            Color color = NameEnemy;
+            if (Friendly(team)) color = NamePlayer;
+            else if (_world != null && (int)team >= 0 && (int)team < Teams.MaxSlots
+                     && _world.Alliance[(int)team] == 2) color = NameEnemy2;
             color.a *= alpha;
             if (label.LastName != name)
             {

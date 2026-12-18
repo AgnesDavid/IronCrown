@@ -23,8 +23,8 @@ namespace IronCrown.Game
     ///     Window                  不透明窗体（ContentSizeFitter 算高度）
     ///       Header                色条 + 标题 + ×
     ///       Subtitle / Divider
-    ///       Body                  两栏
-    ///         Col.左/右 → Sec.xxx → Row.xxx（Label / Value / Minus / Plus）
+    ///       Page.Base / Page.More  两页（Header 的 Tab.Base / Tab.More 切换）
+    ///         Col.左/中/右 → Sec.xxx → Row.xxx（Label / Value / Minus / Plus）
     ///       Footer                Hint + 恢复默认 / 应用并重开 / 关闭
     ///
     /// 上一版的教训：行用「左上锚点」，坐标却按「窗体中心」算，整列被推到屏幕外。
@@ -93,23 +93,59 @@ namespace IronCrown.Game
                     Tunables.IdAiTowerTarget, Tunables.IdAiScoutInterval },
             new[] { Tunables.IdQueueCap, Tunables.IdHpPeasant, Tunables.IdHpSoldier, Tunables.IdHpArcher,
                     Tunables.IdHpSpear, Tunables.IdHpCavalry },
-            new[] { Tunables.IdAtkSoldier, Tunables.IdAtkArcher, Tunables.IdAtkCavalry },
+            new[] { Tunables.IdAtkPeasant, Tunables.IdAtkSoldier, Tunables.IdAtkArcher,
+                    Tunables.IdAtkSpear, Tunables.IdAtkCavalry },
             new[] { Tunables.IdSpeedPeasant, Tunables.IdSpeedSoldier, Tunables.IdSpeedArcher,
                     Tunables.IdSpeedSpear, Tunables.IdSpeedCavalry },
             new[] { Tunables.IdPeace },
+            new[] { Tunables.IdHealCostScale, Tunables.IdCastleHealRate, Tunables.IdCastleHealRadius },
+            new[] { Tunables.IdArmorPeasant, Tunables.IdArmorSoldier, Tunables.IdArmorArcher,
+                    Tunables.IdArmorSpear, Tunables.IdArmorCavalry },
+            new[] { Tunables.IdRangePeasant, Tunables.IdRangeSoldier, Tunables.IdRangeArcher,
+                    Tunables.IdRangeSpear, Tunables.IdRangeCavalry },
         };
 
         private static readonly string[] GroupNames =
         {
-            "我方开局", "开局农民", "采集与产出", "AI 开局", "AI 策略", "单位体质", "战斗数值", "单位速度", "规则",
+            "我方开局", "开局农民", "采集与产出", "AI 开局", "AI 策略", "单位体质", "战斗数值", "单位速度",
+            "规则", "治疗", "单位护甲", "单位射程",
         };
 
-        /// <summary>每栏放哪几组（三栏）。加"规则"之后：左 12+3、中 13+4、右 10+2。</summary>
+        /// <summary>每栏放哪几组（三栏）。2026-12-17 加到 51 项后按“行数 + 组标题数”配平。</summary>
         private static readonly int[][] ColumnGroups =
         {
-            new[] { 0, 2, 1 },
-            new[] { 3, 4, 6, 8 },
-            new[] { 5, 7 },
+            new[] { 2, 4, 3, 1 },
+            new[] { 5, 10, 7, 8 },
+            new[] { 0, 6, 9, 11 },
+        };
+
+        /// <summary>第二页：兵种造价、训练时间、人口占用、攻击间隔（2026-12-17）。</summary>
+        private static readonly int[][] MoreGroups =
+        {
+            new[] { Tunables.IdCostGoldPeasant, Tunables.IdCostGoldSoldier, Tunables.IdCostGoldArcher,
+                    Tunables.IdCostGoldSpear, Tunables.IdCostGoldCavalry },
+            new[] { Tunables.IdCostWoodPeasant, Tunables.IdCostWoodSoldier, Tunables.IdCostWoodArcher,
+                    Tunables.IdCostWoodSpear, Tunables.IdCostWoodCavalry },
+            new[] { Tunables.IdCostFoodPeasant, Tunables.IdCostFoodSoldier, Tunables.IdCostFoodArcher,
+                    Tunables.IdCostFoodSpear, Tunables.IdCostFoodCavalry },
+            new[] { Tunables.IdBuildTimePeasant, Tunables.IdBuildTimeSoldier, Tunables.IdBuildTimeArcher,
+                    Tunables.IdBuildTimeSpear, Tunables.IdBuildTimeCavalry },
+            new[] { Tunables.IdPopPeasant, Tunables.IdPopSoldier, Tunables.IdPopArcher,
+                    Tunables.IdPopSpear, Tunables.IdPopCavalry },
+            new[] { Tunables.IdCooldownPeasant, Tunables.IdCooldownSoldier, Tunables.IdCooldownArcher,
+                    Tunables.IdCooldownSpear, Tunables.IdCooldownCavalry },
+        };
+
+        private static readonly string[] MoreGroupNames =
+        {
+            "单位金价", "单位木价", "单位食价", "训练时间", "人口占用", "攻击间隔",
+        };
+
+        private static readonly int[][] MoreColumnGroups =
+        {
+            new[] { 0, 3 },
+            new[] { 1, 4 },
+            new[] { 2, 5 },
         };
 
         private Font _font;
@@ -123,6 +159,10 @@ namespace IronCrown.Game
         private TextMeshProUGUI _speedText;
         private TMP_InputField _speedInput;
         private Image _speedBox;
+        private GameObject _pageBase;
+        private GameObject _pageMore;
+        private Image _pageBaseTab;
+        private Image _pageMoreTab;
 
         /// <summary>点「应用并重开」时回调，由 BattleBootstrap 注入。</summary>
         public Action OnApplyRestart;
@@ -247,6 +287,9 @@ namespace IronCrown.Game
             tle.flexibleWidth = 1f;
             tle.minWidth = 120f;
 
+            Size(MakeButton(header.transform, "Tab.Base", "基础", StepBg, Ink, 14, font), 70f, 28f);
+            Size(MakeButton(header.transform, "Tab.More", "更多", StepBg, Ink, 14, font), 70f, 28f);
+
             var close = MakeButton(header.transform, "Close", "×", CloseBg, Muted, 20, font);
             Size(close, 30f, 30f);
             LiftLabel(close.transform, 2.5f);   // × 同样偏下（字形基线问题）
@@ -274,19 +317,10 @@ namespace IronCrown.Game
             BuildSpeedBlock(win.transform, font);
             MakeGap(win.transform, "GapSpeed", 10f);
 
-            // ---- 正文：两栏 ----
-            var body = MakeNode(win.transform, "Body");
-            var bh = body.AddComponent<HorizontalLayoutGroup>();
-            bh.spacing = ColumnGap;
-            bh.childAlignment = TextAnchor.UpperLeft;
-            bh.childControlWidth = true;
-            bh.childControlHeight = true;
-            bh.childForceExpandWidth = false;
-            bh.childForceExpandHeight = false;
-
-            BuildColumn(body.transform, "Col.左", 0, font);
-            BuildColumn(body.transform, "Col.中", 1, font);
-            BuildColumn(body.transform, "Col.右", 2, font);
+            // ---- 正文：两页（基础 / 更多），同一时间只显示一页 ----
+            BuildPage(win.transform, "Page.Base", ColumnGroups, Groups, GroupNames, font);
+            var morePage = BuildPage(win.transform, "Page.More", MoreColumnGroups, MoreGroups, MoreGroupNames, font);
+            morePage.SetActive(false);
 
             MakeGap(win.transform, "Gap18", 18f);
 
@@ -314,8 +348,27 @@ namespace IronCrown.Game
             Size(MakeButton(footer.transform, "CloseAll", "关  闭", CloseBg, Ink, 15, font), 120f, 34f);
         }
 
-        /// <summary>一栏 = 若干组（见 ColumnGroups），每组 = 小标题 + 若干行。</summary>
-        private static void BuildColumn(Transform parent, string name, int col, Font font)
+        /// <summary>一页 = 三栏；一栏 = 若干组；每组 = 小标题 + 若干行。</summary>
+        private static GameObject BuildPage(Transform parent, string name, int[][] columnGroups,
+                                             int[][] groups, string[] groupNames, Font font)
+        {
+            var page = MakeNode(parent, name);
+            var h = page.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = ColumnGap;
+            h.childAlignment = TextAnchor.UpperLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+
+            BuildColumn(page.transform, "Col.左", 0, font, columnGroups, groups, groupNames);
+            BuildColumn(page.transform, "Col.中", 1, font, columnGroups, groups, groupNames);
+            BuildColumn(page.transform, "Col.右", 2, font, columnGroups, groups, groupNames);
+            return page;
+        }
+
+        private static void BuildColumn(Transform parent, string name, int col, Font font,
+                                        int[][] columnGroups, int[][] groups, string[] groupNames)
         {
             var go = MakeNode(parent, name);
 
@@ -331,14 +384,14 @@ namespace IronCrown.Game
             le.preferredWidth = ColumnW;
             le.minWidth = ColumnW;
 
-            if (col < 0 || col >= ColumnGroups.Length) return;
+            if (col < 0 || col >= columnGroups.Length) return;
 
-            var cols = ColumnGroups[col];
+            var cols = columnGroups[col];
             for (int c = 0; c < cols.Length; c++)
             {
                 int g = cols[c];
-                if (g < 0 || g >= Groups.Length) continue;
-                BuildSection(go.transform, GroupNames[g], Groups[g], font);
+                if (g < 0 || g >= groups.Length || g >= groupNames.Length) continue;
+                BuildSection(go.transform, groupNames[g], groups[g], font);
             }
         }
 
@@ -596,6 +649,16 @@ namespace IronCrown.Game
             WireButton(Find(_root.transform, "Dim"), () => SetOpen(false));
             WireButton(Find(_root.transform, WindowName, "Header", "Close"), () => SetOpen(false));
             WireButton(Find(_root.transform, WindowName, "Footer", "CloseAll"), () => SetOpen(false));
+            var pageBase = FindDeep(_root.transform, "Page.Base");
+            var pageMore = FindDeep(_root.transform, "Page.More");
+            _pageBase = pageBase != null ? pageBase.gameObject : null;
+            _pageMore = pageMore != null ? pageMore.gameObject : null;
+            var baseTab = FindDeep(_root.transform, "Tab.Base");
+            var moreTab = FindDeep(_root.transform, "Tab.More");
+            _pageBaseTab = baseTab != null ? baseTab.GetComponent<Image>() : null;
+            _pageMoreTab = moreTab != null ? moreTab.GetComponent<Image>() : null;
+            WireButton(baseTab, () => ShowPage(0));
+            WireButton(moreTab, () => ShowPage(1));
 
             WireButton(Find(_root.transform, WindowName, "Footer", "Reset"), () =>
             {
@@ -666,6 +729,23 @@ namespace IronCrown.Game
                 WireButton(Find(speedRow, "Minus"), () => StepSpeed(-1));
                 WireButton(Find(speedRow, "Plus"), () => StepSpeed(+1));
                 RefreshSpeed();
+            }
+
+            ShowPage(0);
+        }
+
+        /// <summary>参数分页（基础 / 更多）。同一时间只激活一页；窗体高度由当前页决定。</summary>
+        public void ShowPage(int page)
+        {
+            page = Mathf.Clamp(page, 0, 1);
+            if (_pageBase != null) _pageBase.SetActive(page == 0);
+            if (_pageMore != null) _pageMore.SetActive(page == 1);
+            if (_pageBaseTab != null) _pageBaseTab.color = page == 0 ? ValueFocusBg : StepBg;
+            if (_pageMoreTab != null) _pageMoreTab.color = page == 1 ? ValueFocusBg : StepBg;
+            if (_root != null)
+            {
+                LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)_root.transform);
+                Canvas.ForceUpdateCanvases();
             }
         }
 
@@ -746,6 +826,7 @@ namespace IronCrown.Game
             {
                 _root.transform.SetAsLastSibling();   // 压在所有 HUD 之上（小地图、警报是后来建的）
                 RefreshAll();
+                ShowPage(0);                          // 每次打开从“基础”页开始，避免上次停在“更多”
             }
 
             if (_root.activeSelf != open) _root.SetActive(open);

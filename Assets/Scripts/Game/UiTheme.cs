@@ -80,6 +80,8 @@ namespace IronCrown.Game
         public static readonly Color TeamPlayer = new Color(0.184f, 0.361f, 0.561f, 1f);
         public static readonly Color TeamAlly = new Color(0.180f, 0.435f, 0.400f, 1f);
         public static readonly Color TeamFoe = new Color(0.592f, 0.216f, 0.161f, 1f);
+        /// <summary>第三方（紫方）。用于设置面板和后续的渲染/小地图配色。</summary>
+        public static readonly Color TeamFoe2 = new Color(0.430f, 0.285f, 0.620f, 1f);
 
         /// <summary>模态遮罩：整个界面唯一允许的纯黑（不透明度 0.55）。</summary>
         public static readonly Color Scrim = new Color(0f, 0f, 0f, 0.55f);

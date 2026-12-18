@@ -60,15 +60,20 @@ namespace IronCrown.Game
         private static readonly Color UnitPlayer = Color.Lerp(UiTheme.TeamPlayer, Color.white, 0.35f);
         private static readonly Color UnitAlly = Color.Lerp(UiTheme.TeamAlly, Color.white, 0.40f);
         private static readonly Color UnitEnemy = Color.Lerp(UiTheme.TeamFoe, Color.white, 0.30f);
+        private static readonly Color UnitEnemy2 = Color.Lerp(UiTheme.TeamFoe2, Color.white, 0.30f);
         private static readonly Color BuildingPlayer = UiTheme.TeamPlayer;
         private static readonly Color BuildingAlly = UiTheme.TeamAlly;
         private static readonly Color BuildingEnemy = UiTheme.TeamFoe;
+        private static readonly Color BuildingEnemy2 = UiTheme.TeamFoe2;
 
         /// <summary>小地图颜色：自己 / 队友（2v2、3v3）/ 敌人，三档要能一眼分开。</summary>
         private Color SideColor(Team t, bool building)
         {
             if ((int)t == 0) return building ? BuildingPlayer : UnitPlayer;
             if (Friendly(t)) return building ? BuildingAlly : UnitAlly;
+            if (_world != null && (int)t >= 0 && (int)t < Teams.MaxSlots
+                && _world.Alliance[(int)t] == 2)
+                return building ? BuildingEnemy2 : UnitEnemy2;
             return building ? BuildingEnemy : UnitEnemy;
         }
 

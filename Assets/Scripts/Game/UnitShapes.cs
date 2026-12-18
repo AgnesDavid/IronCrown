@@ -13,7 +13,7 @@ namespace IronCrown.Game
     ///   · <see cref="Detailed"/> 精细：每个兵种换用不同基础体 + 一个标志物部件
     ///     （农民圆草帽、步兵盾牌、弓兵箭袋、长枪兵圆枪杆、骑兵马背上的骑手），
     ///     建筑也从"一种方块"变成"每种一个轮廓"；
-    ///   · <see cref="Hd"/> 高清：KayKit 的 Prefab + Animator，最多 160 个（见 HdUnits）。
+    ///   · <see cref="Hd"/> 高清：每个兵一个 Prefab + Animator，不在数量和距离上裁剪（见 HdUnits）。
     ///
     /// **「模型」档（Kenney 的 72 面方块人）已删除**：它比极简档还丑（一整块紫红色方块），
     /// 又比精细档多一层贴图开销，玩家反馈"这个都很丑"。当初的代码和资源一并删了。
@@ -33,7 +33,7 @@ namespace IronCrown.Game
         {
             "（一个兵一个几何体，最省）",
             "（多部件剪影，兵种一眼分得清）",
-            "（KayKit 模型 + 动画；最多 160 个）",
+            "（写实模型 + 动画；全部可见单位）",
         };
 
         public static int Clamp(int style)
@@ -304,32 +304,37 @@ namespace IronCrown.Game
     /// 放在这里（而不是藏在 BattleBootstrap 里）是为了让编辑器自检能直接验算：
     /// 网格和材质是不是都填上了、有没有两个兵种撞到同一个批次、下标有没有越界。
     ///
-    ///    0..29   单位身体    = (side*2 + 选中) * 5 + 兵种      side: 0 我方 1 队友 2 敌方
-    ///   30..59   单位部件    = 30 + 同一个格子（盾/箭袋/骑手；极简档永远为空）
-    ///   60..64   手里的东西  = 60 + 兵种（草帽/剑/弓/枪）
-    ///   65..78   建筑主体    = 65 + side*7 + 建筑种类
-    ///   79..92   建筑附加件  = 79 + side*7 + 建筑种类
-    ///   93..95   资源点：金 / 木 / 石
+    ///    0..39   单位身体    = (side*2 + 选中) * 5 + 兵种
+    ///                       side: 0 玩家 1 蓝方队友 2 红方 3 紫方
+    ///   40..79   单位部件    = 40 + 同一个格子（盾/箭袋/骑手；极简档永远为空）
+    ///   80..84   手里的东西  = 80 + 兵种（草帽/剑/弓/枪）
+    ///   85..105  建筑主体    = 85 + side*7 + 建筑种类      side: 0 蓝 1 红 2 紫
+    ///  106..126  建筑附加件  = 106 + side*7 + 建筑种类
+    ///  127..129  资源点：金 / 木 / 石
+    ///  130       青草
     /// </summary>
     public static class RenderBatchLayout
     {
-        public const int Count = 97;
+        public const int Count = 131;
 
-        /// <summary>每个批次最多塞多少个实例（同屏同类单位的上限；60 人口，256 足够）。</summary>
-        public const int Capacity = 256;
+        /// <summary>
+        /// 每个批次最多塞多少个实例。2026-12-17：高清兵超过预算会回退到批次渲染，
+        /// 这时同屏可能有 1500+ 单位；256 会截掉一部分，扩到 1024（矩阵内存约 8 MB）。
+        /// </summary>
+        public const int Capacity = 1024;
 
         /// <summary>青草要按格子撒，比单位多两个数量级（128×128 的图约 2000 丛）。</summary>
         public const int GrassCapacity = 4096;
 
         public const int UnitBodyBase = 0;
-        public const int UnitPartBase = 30;
-        public const int EquipBase = 60;
-        public const int BuildingBase = 65;
-        public const int BuildingPartBase = 79;
-        public const int Gold = 93;
-        public const int Wood = 94;
-        public const int Stone = 95;
-        public const int Grass = 96;
+        public const int UnitPartBase = 40;
+        public const int EquipBase = 80;
+        public const int BuildingBase = 85;
+        public const int BuildingPartBase = 106;
+        public const int Gold = 127;
+        public const int Wood = 128;
+        public const int Stone = 129;
+        public const int Grass = 130;
 
         public static int UnitSlot(int side, bool selected, UnitType type)
         {

@@ -38,9 +38,10 @@ namespace IronCrown.EditorTools
             CheckSettingsRoundTrip();
             CheckTunablesRoundTrip();
             CheckKeyBindingsRoundTrip();
+            CheckReplayTuning();
 
             Debug.Log(_fail == 0
-                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位都正常"
+                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位 / 回放参数都正常"
                 : "[启动自检] FAIL：共 " + _fail + " 项");
             EditorApplication.Exit(_fail == 0 ? 0 : 1);
         }
@@ -112,11 +113,16 @@ namespace IronCrown.EditorTools
                 GameSettings.Fullscreen = false;
                 GameSettings.MapSize = 3;
                 GameSettings.ResourceIndex = 2;
-                GameSettings.AiDifficulty = 2;
                 GameSettings.Fog = false;
                 GameSettings.MapPreset = 1;
-                GameSettings.MatchMode = 2;
-                GameSettings.AllyDifficulty = 2;
+                GameSettings.MultiMapSlot = 3;
+                GameSettings.Sides = 3;
+                GameSettings.SideCounts[0] = 2;
+                GameSettings.SideCounts[1] = 5;
+                GameSettings.SideCounts[2] = 3;
+                GameSettings.SideDifficulties[0] = 0;
+                GameSettings.SideDifficulties[1] = 2;
+                GameSettings.SideDifficulties[2] = 1;
                 GameSettings.AiPersona = 3;
                 GameSettings.RecordReplays = false;
                 GameSettings.HealMode = 2;
@@ -124,6 +130,7 @@ namespace IronCrown.EditorTools
                 GameSettings.RegenMode = 3;
                 GameSettings.RepairMode = 3;
                 GameSettings.RenderStyle = 2;
+                GameSettings.HdBudgetIndex = 2;
                 GameSettings.BuildStyle = 2;
                 GameSettings.TerrainLook = 1;
                 GameSettings.MusicMode = 4;
@@ -142,11 +149,16 @@ namespace IronCrown.EditorTools
                 SameBool(bad, "全屏", GameSettings.Fullscreen, false);
                 SameInt(bad, "地图大小", GameSettings.MapSize, 3);
                 SameInt(bad, "起始资源", GameSettings.ResourceIndex, 2);
-                SameInt(bad, "敌方 AI 难度", GameSettings.AiDifficulty, 2);
                 SameBool(bad, "战争迷雾", GameSettings.Fog, false);
                 SameInt(bad, "对战地图", GameSettings.MapPreset, 1);
-                SameInt(bad, "对局规模", GameSettings.MatchMode, 2);
-                SameInt(bad, "队友 AI 难度", GameSettings.AllyDifficulty, 2);
+                SameInt(bad, "新模式自定义地图", GameSettings.MultiMapSlot, 3);
+                SameInt(bad, "对局方数", GameSettings.Sides, 3);
+                SameInt(bad, "蓝方人数", GameSettings.SideCounts[0], 2);
+                SameInt(bad, "红方人数", GameSettings.SideCounts[1], 5);
+                SameInt(bad, "紫方人数", GameSettings.SideCounts[2], 3);
+                SameInt(bad, "蓝方难度", GameSettings.SideDifficulties[0], 0);
+                SameInt(bad, "红方难度", GameSettings.SideDifficulties[1], 2);
+                SameInt(bad, "紫方难度", GameSettings.SideDifficulties[2], 1);
                 SameInt(bad, "AI 性格", GameSettings.AiPersona, 3);
                 SameBool(bad, "保存回放", GameSettings.RecordReplays, false);
                 SameInt(bad, "治疗方式", GameSettings.HealMode, 2);
@@ -154,11 +166,27 @@ namespace IronCrown.EditorTools
                 SameInt(bad, "资源再生", GameSettings.RegenMode, 3);
                 SameInt(bad, "建筑自修", GameSettings.RepairMode, 3);
                 SameInt(bad, "小兵外观", GameSettings.RenderStyle, 2);
+                SameInt(bad, "高清保护", GameSettings.HdBudgetIndex, 2);
                 SameInt(bad, "建筑外观", GameSettings.BuildStyle, 2);
                 SameInt(bad, "地形外观", GameSettings.TerrainLook, 1);
                 SameInt(bad, "音乐模式", GameSettings.MusicMode, 4);
                 SameInt(bad, "窗口大小", GameSettings.WindowSizeIndex, 3);
                 SameInt(bad, "界面大小", GameSettings.UiScaleIndex, 4);
+
+                // 旧存档迁移：MatchMode=2/AiDifficulty=2/AllyDifficulty=0 → 2 方 3v3，
+                // 蓝方难度 0、红方难度 2。
+                PlayerPrefs.SetInt("IronCrown.Settings.MatchMode", 2);
+                PlayerPrefs.SetInt("IronCrown.Settings.AiDifficulty", 2);
+                PlayerPrefs.SetInt("IronCrown.Settings.AllyDifficulty", 0);
+                PlayerPrefs.DeleteKey(schemaKey);
+                PlayerPrefs.Save();
+                BattleBootstrap.LoadSettingsForStartup();
+                if (GameSettings.Sides != 2 || GameSettings.SideCounts[0] != 3
+                    || GameSettings.SideCounts[1] != 3 || GameSettings.SideCounts[2] != 1
+                    || GameSettings.SideDifficulties[0] != 0 || GameSettings.SideDifficulties[1] != 2)
+                    bad.Add("旧对局设置迁移不对：方数 " + GameSettings.Sides
+                            + "，人数 " + GameSettings.SideCounts[0] + "/" + GameSettings.SideCounts[1]
+                            + "，难度 " + GameSettings.SideDifficulties[0] + "/" + GameSettings.SideDifficulties[1]);
 
                 // 三档兵外观 × 三档建筑外观全部试一遍。只测高清档不够：
                 // 以前 MigrateMenu(1) 也会把"写实模型+垛口"迁成"纯方块"。
@@ -221,7 +249,7 @@ namespace IronCrown.EditorTools
             }
 
             if (!crashed && bad.Count == 0)
-                Debug.Log("[启动自检] OK   设置持久化：26 个字段往返一致，外观 3×3、无 Schema 当前档、旧档迁移均保留");
+            Debug.Log("[启动自检] OK   设置持久化：32 个字段往返一致，外观 3×3、无 Schema 当前档、旧对局/外观迁移均保留");
             else if (!crashed)
             {
                 _fail++;
@@ -333,6 +361,55 @@ namespace IronCrown.EditorTools
             }
         }
 
+        /// <summary>
+        /// 2026-12-16 回归：回放参数快照漏了 bool 的 AutoFormation。
+        /// 它决定 IssueGroupMove 是否自动列阵；录像是关着它录的，回放时如果按当前设置跑，
+        /// 阵位/移动轨迹就会分叉。同时验证离开回放能把玩家自己的参数同步回来。
+        /// </summary>
+        private static void CheckReplayTuning()
+        {
+            string before = SimTuning.Snapshot();
+            bool oldAuto = GameSettings.AutoFormation;
+            bool crashed = false;
+            bool included = false, roundTrip = false, synced = false;
+            try
+            {
+                SimTuning.AutoFormation = !oldAuto;
+                string snap = SimTuning.Snapshot();
+                included = snap.IndexOf("AutoFormation=") >= 0;
+                SimTuning.AutoFormation = oldAuto;
+                SimTuning.Restore(snap);
+                roundTrip = SimTuning.AutoFormation == !oldAuto;
+
+                // 模拟退出回放：Sim 里是录像的参数，玩家设置仍是 oldAuto。
+                GameSettings.AutoFormation = oldAuto;
+                SimTuning.AutoFormation = !oldAuto;
+                BattleBootstrap.RestorePlayerTuning();
+                synced = SimTuning.AutoFormation == oldAuto;
+            }
+            catch (Exception e)
+            {
+                _fail++;
+                crashed = true;
+                Debug.LogError("[启动自检] 回放参数检查崩了：" + e);
+            }
+            finally
+            {
+                GameSettings.AutoFormation = oldAuto;
+                SimTuning.Restore(before);
+            }
+
+            if (crashed) return;
+            if (included && roundTrip && synced)
+                Debug.Log("[启动自检] OK   回放参数：AutoFormation 入快照、往返、离开回放同步都正常");
+            else
+            {
+                _fail++;
+                Debug.LogError("[启动自检] FAIL 回放参数：入快照=" + included
+                               + " 往返=" + roundTrip + " 离开回放同步=" + synced);
+            }
+        }
+
         private static void SameInt(List<string> bad, string name, int got, int want)
         {
             if (got != want) bad.Add(name + " 期望 " + want + " 实得 " + got);
@@ -353,9 +430,14 @@ namespace IronCrown.EditorTools
         {
             public float Volume;
             public bool Shadows, Minimap, Fullscreen, Fog, RecordReplays, AutoFormation;
-            public int LabelMode, SpeedIndex, MapSize, ResourceIndex, AiDifficulty, MapPreset;
-            public int MatchMode, AllyDifficulty, AiPersona, HealMode, RegenMode, RepairMode;
+            public int LabelMode, SpeedIndex, MapSize, ResourceIndex, MapPreset;
+            public int MultiMapSlot;
+            public int Sides;
+            public int[] SideCounts = new int[3];
+            public int[] SideDifficulties = new int[3];
+            public int AiPersona, HealMode, RegenMode, RepairMode;
             public int RenderStyle, BuildStyle, TerrainLook, MusicMode, WindowSizeIndex, UiScaleIndex;
+            public int HdBudgetIndex;
             public float SpeedValue;
 
             public static SettingsSnapshot Capture()
@@ -371,11 +453,12 @@ namespace IronCrown.EditorTools
                     Fullscreen = GameSettings.Fullscreen,
                     MapSize = GameSettings.MapSize,
                     ResourceIndex = GameSettings.ResourceIndex,
-                    AiDifficulty = GameSettings.AiDifficulty,
                     Fog = GameSettings.Fog,
                     MapPreset = GameSettings.MapPreset,
-                    MatchMode = GameSettings.MatchMode,
-                    AllyDifficulty = GameSettings.AllyDifficulty,
+                    MultiMapSlot = GameSettings.MultiMapSlot,
+                    Sides = GameSettings.Sides,
+                    SideCounts = (int[])GameSettings.SideCounts.Clone(),
+                    SideDifficulties = (int[])GameSettings.SideDifficulties.Clone(),
                     AiPersona = GameSettings.AiPersona,
                     RecordReplays = GameSettings.RecordReplays,
                     HealMode = GameSettings.HealMode,
@@ -383,6 +466,7 @@ namespace IronCrown.EditorTools
                     RegenMode = GameSettings.RegenMode,
                     RepairMode = GameSettings.RepairMode,
                     RenderStyle = GameSettings.RenderStyle,
+                    HdBudgetIndex = GameSettings.HdBudgetIndex,
                     BuildStyle = GameSettings.BuildStyle,
                     TerrainLook = GameSettings.TerrainLook,
                     MusicMode = GameSettings.MusicMode,
@@ -402,11 +486,15 @@ namespace IronCrown.EditorTools
                 GameSettings.Fullscreen = Fullscreen;
                 GameSettings.MapSize = MapSize;
                 GameSettings.ResourceIndex = ResourceIndex;
-                GameSettings.AiDifficulty = AiDifficulty;
                 GameSettings.Fog = Fog;
                 GameSettings.MapPreset = MapPreset;
-                GameSettings.MatchMode = MatchMode;
-                GameSettings.AllyDifficulty = AllyDifficulty;
+                GameSettings.MultiMapSlot = MultiMapSlot;
+                GameSettings.Sides = Sides;
+                for (int s = 0; s < 3; s++)
+                {
+                    GameSettings.SideCounts[s] = SideCounts[s];
+                    GameSettings.SideDifficulties[s] = SideDifficulties[s];
+                }
                 GameSettings.AiPersona = AiPersona;
                 GameSettings.RecordReplays = RecordReplays;
                 GameSettings.HealMode = HealMode;
@@ -414,6 +502,7 @@ namespace IronCrown.EditorTools
                 GameSettings.RegenMode = RegenMode;
                 GameSettings.RepairMode = RepairMode;
                 GameSettings.RenderStyle = RenderStyle;
+                GameSettings.HdBudgetIndex = HdBudgetIndex;
                 GameSettings.BuildStyle = BuildStyle;
                 GameSettings.TerrainLook = TerrainLook;
                 GameSettings.MusicMode = MusicMode;

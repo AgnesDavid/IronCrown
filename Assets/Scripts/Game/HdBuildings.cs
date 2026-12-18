@@ -53,6 +53,7 @@ namespace IronCrown.Game
         private static readonly Color TeamBlue = new Color(0.34f, 0.47f, 0.72f);
         private static readonly Color TeamAlly = new Color(0.28f, 0.58f, 0.52f);
         private static readonly Color TeamRed = new Color(0.60f, 0.25f, 0.21f);
+        private static readonly Color TeamPurple = new Color(0.44f, 0.29f, 0.60f);
 
         private sealed class PoolItem
         {
@@ -63,6 +64,8 @@ namespace IronCrown.Game
         }
 
         public bool Ready { get; private set; }
+        /// <summary>地图编辑器里要看见全图，和批次渲染的 editorView 一样跳过迷雾裁剪。</summary>
+        public bool SuppressFog;
 
         /// <summary>这一帧真正画出来的栋数（给 `[渲染统计]` 用）。</summary>
         public int LiveCount { get; private set; }
@@ -140,7 +143,7 @@ namespace IronCrown.Game
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive) continue;
-                if (GameSettings.Fog && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
+                if (!SuppressFog && GameSettings.Fog && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
 
                 int t = (int)b.Type;
                 if (t < 0 || t >= Types) continue;
@@ -208,7 +211,7 @@ namespace IronCrown.Game
             {
                 var b = _world.Remains[i] as Building;
                 if (b == null) continue;
-                if (GameSettings.Fog && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
+                if (!SuppressFog && GameSettings.Fog && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
                 bool already = false;
                 for (int g = 0; g < _ghosts.Count; g++)
                     if (_ghosts[g].Item != null && _ghosts[g].Item.Go != null
@@ -260,7 +263,10 @@ namespace IronCrown.Game
         private int TeamIndex(Team team)
         {
             if (team == Team.Player) return 0;
-            return _world != null && _world.IsAlly(Team.Player, team) ? 1 : 2;
+            if (_world == null) return 2;
+            int side = _world.Alliance[(int)team];
+            if (side == 0) return 1;
+            return side == 1 ? 2 : 3;
         }
 
         private PoolItem Take(int type, int level, int team, int frame)
@@ -274,11 +280,14 @@ namespace IronCrown.Game
             {
                 var go = Instantiate(_prefab[type, level], _root.transform);
                 pick = new PoolItem { Go = go, Team = -1 };
-                // 高清楼每栋 7 个材质：进阴影 pass 就是 7 次 draw，几十栋直接翻倍。
-                // 关掉投影（2026-12-14 帧率排查），观感靠地面接触阴影补。
+                // 高清楼不直接投 shadow map（每栋 7 个材质，几十栋会翻倍）；开阴影时
+                // 由批次层低模以 ShadowsOnly 投，高清楼负责接收阴影。
                 var rs = go.GetComponentsInChildren<Renderer>(true);
                 for (int i = 0; i < rs.Length; i++)
+                {
                     rs[i].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    rs[i].receiveShadows = true;
+                }
                 list.Add(pick);
             }
 
@@ -316,14 +325,14 @@ namespace IronCrown.Game
             Material[] arr;
             if (!_teamCache.TryGetValue(src, out arr))
             {
-                arr = new Material[3];
+                arr = new Material[4];
                 _teamCache[src] = arr;
             }
             if (arr[team] == null)
             {
                 var m = new Material(src);
                 m.name = src.name + "_team" + team;
-                m.color = team == 0 ? TeamBlue : team == 1 ? TeamAlly : TeamRed;
+                m.color = team == 0 ? TeamBlue : team == 1 ? TeamAlly : team == 2 ? TeamRed : TeamPurple;
                 arr[team] = m;
             }
             return arr[team];

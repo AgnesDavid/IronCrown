@@ -83,6 +83,11 @@ namespace IronCrown.EditorTools
         {
             int problems = 0;
 
+            // 这个自检会点设置面板，SettingsPanel.ApplyAll 会把全部设置写回 PlayerPrefs。
+            // 批处理不会走 BattleBootstrap 启动流程，静态字段原本是 C# 默认值；不先 Load
+            // 就会把音量/外观/地图等 26 项全部覆盖成默认（2026-12-16 复查发现）。
+            GameSettings.Load();
+
             // 每个 pass 的增量单独打出来：只报"共 N 个问题"时，日志里找不到是哪一段
             // （2026-12-11 就卡在这上面：明明每段都打印了成功行，却报 2 个问题）。
             problems += Step(log, "主界面", MainPass(log));
@@ -95,6 +100,7 @@ namespace IronCrown.EditorTools
             problems += Step(log, "设置面板", SettingsPass(log));
             problems += Step(log, "下拉菜单", DropdownPass(log));
             problems += Step(log, "结算面板", EndPass(log));
+            problems += Step(log, "多阵营UI", MultiSideUiPass(log));
             problems += Step(log, "地图编辑器", EditorPass(log));
             return problems;
         }
@@ -479,7 +485,7 @@ namespace IronCrown.EditorTools
         // ---------------- 10.5 启动页 ----------------
 
         /// <summary>
-        /// 启动页：背景图 + 标题 + 5 个按钮 + 一行"本局配置"。
+        /// 启动页：背景图 + 标题 + 6 个按钮 + 一行"本局配置"。
         ///
         /// 这里挡三类真发生过的问题：按钮被挤出画布（4:3 屏）、按钮互相压住（改版时挪错坐标）、
         /// 文字超出自己的框（"本局：……"那行最长的能到 40 多个字）。
@@ -504,7 +510,8 @@ namespace IronCrown.EditorTools
                     return problems;
                 }
 
-                string[] names = { "开 始 游 戏", "设  置", "回  放", "地图编辑", "退  出", "第一次玩？点这里走一遍教程（约 1 分钟）" };
+                string[] names = { "开 始 游 戏", "设  置", "回  放", "地图编辑", "退  出",
+                                   "第一次玩？点这里走一遍教程（约 1 分钟）" };
 
                 Vector2[] sizes = { new Vector2(1920f, 1080f), new Vector2(1350f, 1080f) };
                 for (int s = 0; s < sizes.Length; s++)
@@ -593,8 +600,8 @@ namespace IronCrown.EditorTools
                     {
                         var play = boxes[0].Value;      // 开始：420 宽
                         var settings = boxes[1].Value;  // 左
-                        var replay = boxes[2].Value;    // 中
-                        var editor = boxes[3].Value;    // 右
+                        var replay = boxes[2].Value;    // 回放
+                        var editor = boxes[3].Value;    // 地图编辑
                         var quit = boxes[4].Value;      // 退出：420 宽
 
                         // 三行对齐：上下两行同宽；中间三个等宽，左右边缘正好贴住上下两行
@@ -675,7 +682,7 @@ namespace IronCrown.EditorTools
                     log.AppendLine(tag + " 窗体超出画布");
                 }
 
-                // 分页布局：每一页都真的点开量一遍。行名覆盖所有 24 项，
+                // 分页布局：每一页都真的点开量一遍。行名覆盖所有设置行，
                 // 漏一行=玩家再也看不到那个设置；键位页还单独量 18 个键位的宽度。
                 string[][] pages =
                 {
@@ -683,11 +690,12 @@ namespace IronCrown.EditorTools
                     {
                         "音量", "音乐", "阴影", "小地图", "血条文字", "界面大小",
                         "小兵外观", "建筑外观", "地形外观", "全屏", "窗口大小", "战争迷雾",
+                        "高清保护",
                     },
                     new[]
                     {
-                        "对局规模", "队友 AI 难度", "敌方 AI 难度", "AI 性格", "起始资源", "地图大小",
-                        "对战地图", "治疗方式", "资源再生", "自动列阵", "建筑自修", "保存回放",
+                        "对局方数", "每方人数", "AI 难度", "AI 性格", "起始资源", "地图大小",
+                        "对战地图", "自定义地图", "治疗方式", "资源再生", "自动列阵", "建筑自修", "保存回放",
                     },
                     new string[0],
                 };
@@ -719,6 +727,8 @@ namespace IronCrown.EditorTools
                 }
 
                 int totalRows = 0;
+                int expectedRows = 0;
+                for (int p = 0; p < pages.Length; p++) expectedRows += pages[p].Length;
                 for (int p = 0; p < SettingsPanel.TabCount; p++)
                 {
                     if (tabBtns[p] != null) tabBtns[p].onClick.Invoke();
@@ -756,7 +766,7 @@ namespace IronCrown.EditorTools
                             continue;
                         }
                         totalRows++;
-                        if (!row.gameObject.activeInHierarchy) continue;   // 1v1 时的「队友 AI 难度」隐藏
+                        if (!row.gameObject.activeInHierarchy) continue;   // 条件行/当前页隐藏
 
                         var rb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, row);
                         var rr = new Rect(rb.min.x, rb.min.y, rb.size.x, rb.size.y);
@@ -790,10 +800,10 @@ namespace IronCrown.EditorTools
                     problems += CheckTextWidth(go, log, tag + "-" + SettingsPanel.TabTitles[p]);
                 }
 
-                if (totalRows != 24)
+                if (totalRows != expectedRows)
                 {
                     problems++;
-                    log.AppendLine(tag + " 行数不对：应为 24，实测 " + totalRows);
+                    log.AppendLine(tag + " 行数不对：应为 " + expectedRows + "，实测 " + totalRows);
                 }
 
                 // 按键页：18 个动作都要有按钮，而且长键名/长动作名不许挤出按钮。
@@ -892,7 +902,36 @@ namespace IronCrown.EditorTools
                     log.AppendLine(tag + " 规则与数据页崩了：" + e.Message);
                 }
 
-                log.AppendLine(tag + " " + SettingsPanel.TabCount + " 页 / 24 行 / " + keyFound + " 键位 / "
+                // 非标准模式：内置/自定义地图两行同一位置，只能显示一行。
+                int oldSides = GameSettings.Sides;
+                int oldC0 = GameSettings.SideCounts[0], oldC1 = GameSettings.SideCounts[1],
+                    oldC2 = GameSettings.SideCounts[2];
+                int oldTab = panel.CurrentTab;
+                GameSettings.Sides = 3;
+                GameSettings.NormalizeMode();
+                panel.SetOpen(true);
+                panel.ShowTab(1);
+                Canvas.ForceUpdateCanvases();
+                var rowStandardMap = Find(win, "Btn.对战地图");
+                var rowMultiMap = Find(win, "Btn.自定义地图");
+                bool mapRowsSwitched = rowStandardMap != null && !rowStandardMap.gameObject.activeInHierarchy
+                                        && rowMultiMap != null && rowMultiMap.gameObject.activeInHierarchy;
+                if (!mapRowsSwitched)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 三方模式下没有切到“自定义地图”行（原对战地图行应隐藏）");
+                }
+                else log.AppendLine(tag + " 三方模式：对战地图行隐藏、自定义地图行显示");
+                GameSettings.Sides = oldSides;
+                GameSettings.SideCounts[0] = oldC0;
+                GameSettings.SideCounts[1] = oldC1;
+                GameSettings.SideCounts[2] = oldC2;
+                GameSettings.NormalizeMode();
+                panel.SetOpen(true);
+                panel.ShowTab(oldTab);
+                Canvas.ForceUpdateCanvases();
+
+                log.AppendLine(tag + " " + SettingsPanel.TabCount + " 页 / " + expectedRows + " 行 / " + keyFound + " 键位 / "
                                + footerRts.Count + " 底部按钮，逐页检查完毕");
             }
             catch (Exception e)
@@ -1059,7 +1098,7 @@ namespace IronCrown.EditorTools
                     { "沼泽", MapEditor.Brush.Marsh }, { "道路", MapEditor.Brush.Road },
                     { "金矿", MapEditor.Brush.Gold }, { "树林", MapEditor.Brush.Wood },
                     { "石矿", MapEditor.Brush.Stone }, { "删资源", MapEditor.Brush.Erase },
-                    { "我方主城", MapEditor.Brush.BaseA }, { "敌方主城", MapEditor.Brush.BaseB },
+                    { "蓝方主城", MapEditor.Brush.BaseA }, { "红方主城", MapEditor.Brush.BaseB },
                 };
 
                 int brushesChecked = 0;
@@ -1350,6 +1389,97 @@ namespace IronCrown.EditorTools
 
                     Click(exitBtn);
                     if (exits != 1) { problems++; log.AppendLine(tag + " 点「退出」没有回调"); }
+
+                    // 2026-12-17：三方/不等人数地图编辑器——紫方主城笔刷必须出现，主城位按方人数。
+                    var threeMap = MapLibrary.BuildMultiSide(3, new[] { 2, 1, 2 }, 96);
+                    var world3 = World.CreateCustom(threeMap, 3, new[] { 2, 1, 2 });
+                    if (world3 == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 三方编辑器世界造不出来");
+                    }
+                    else
+                    {
+                        editor.Bind(world3);
+                        Canvas.ForceUpdateCanvases();
+                        var baseC = FindButton(canvas, "Bar", "B.紫方主城");
+                        if (baseC == null || !baseC.gameObject.activeInHierarchy)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 三方模式没有显示「紫方主城」笔刷");
+                        }
+                        else
+                        {
+                            Click(baseC);
+                            bool picked = editor.Current == MapEditor.Brush.BaseC && editor.BaseSide == 2;
+                            var next3 = FindButton(canvas, "Bar", "B.位>");
+                            if (next3 != null) Click(next3);
+                            bool sideCountOk = editor.BaseIndex == 2;   // 紫方 2 人：1/2 → 2/2
+                            var md3 = MapData.FromWorld(world3);
+                            bool basesOk = md3.CountBases(0) == 2 && md3.CountBases(1) == 1
+                                           && md3.CountBases(2) == 2;
+                            if (!picked || !sideCountOk || !basesOk)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 三方主城笔刷/主城位不对：picked=" + picked
+                                               + " BaseSide=" + editor.BaseSide + " BaseIndex=" + editor.BaseIndex
+                                               + " 主城=" + md3.CountBases(0) + "/" + md3.CountBases(1)
+                                               + "/" + md3.CountBases(2));
+                            }
+                            else
+                            {
+                                log.AppendLine(tag + " 三方编辑器：紫方主城笔刷可选，主城位 1→2/2，"
+                                               + "MapData 保留 2/1/2 座主城");
+                            }
+                        }
+                    }
+
+                    // 非标准模式地图选择：自动平衡图 + 编辑器存档；选中的槽位要能回显名字。
+                    int oldMultiSlot = GameSettings.MultiMapSlot;
+                    int oldSidesForMap = GameSettings.Sides;
+                    int oldC0ForMap = GameSettings.SideCounts[0], oldC1ForMap = GameSettings.SideCounts[1],
+                        oldC2ForMap = GameSettings.SideCounts[2];
+                    try
+                    {
+                        // 这张存档是 2v2 的；把“当前模式”设成它能覆盖的 2v2，避免选择器按人数过滤后为空
+                        GameSettings.Sides = 2;
+                        GameSettings.SideCounts[0] = 2;
+                        GameSettings.SideCounts[1] = 2;
+                        GameSettings.SideCounts[2] = 1;
+                        GameSettings.NormalizeMode();
+                        GameSettings.MultiMapSlot = editor.Slot;
+                        var choices = SettingsPanel.MultiMapChoiceNames();
+                        bool pickOk = choices.Length >= 2 && choices[0] == "自动平衡图"
+                                      && SettingsPanel.CurrentMultiMapName() != "自动平衡图";
+                        if (!pickOk)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 新模式地图选择不对：choices=" + choices.Length
+                                           + "，当前=" + SettingsPanel.CurrentMultiMapName());
+                        }
+                        else log.AppendLine(tag + " 新模式地图选择：自动平衡图 + "
+                                            + (choices.Length - 1) + " 张编辑器存档，回显正常");
+                        // 这张图只有 2 座主城/方；把每方改成 3 人后必须从可选列表消失，不能选了一开局又静默退回。
+                        GameSettings.SideCounts[0] = 3;
+                        GameSettings.NormalizeMode();
+                        bool filtered = SettingsPanel.MultiMapChoiceNames().Length == 1
+                                        && SettingsPanel.CurrentMultiMapName() == "自动平衡图";
+                        if (!filtered)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 人数超过存档主城数后，自定义图没有被过滤掉");
+                        }
+                        else log.AppendLine(tag + " 人数超过存档主城数后，自定义图已从列表隐藏");
+                    }
+                    finally
+                    {
+                        GameSettings.MultiMapSlot = oldMultiSlot;
+                        GameSettings.Sides = oldSidesForMap;
+                        GameSettings.SideCounts[0] = oldC0ForMap;
+                        GameSettings.SideCounts[1] = oldC1ForMap;
+                        GameSettings.SideCounts[2] = oldC2ForMap;
+                        GameSettings.NormalizeMode();
+                    }
                 }
             }
             catch (Exception e)
@@ -1465,6 +1595,117 @@ namespace IronCrown.EditorTools
                 }
 
                 log.AppendLine(tag + " 能打开、" + texts + " 个文字、「再来一局」可用");
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine(tag + " 自检本身崩了：" + e);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+
+            return problems;
+        }
+
+        /// <summary>
+        /// 3v3v3：F3 情报面板必须进入分页（8 个 AI → 1/8），不能把 6 个芯片挤坏；
+        /// 结算面板必须三列都在（蓝/红/紫），不能还是两列。
+        /// </summary>
+        private static int MultiSideUiPass(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[多阵营UI]";
+            World world = null;
+            var go = new GameObject("UiCheckMultiSide");
+            try
+            {
+                var data = MapLibrary.BuildMultiSide(3, new[] { 3, 3, 3 }, 96);
+                world = World.CreateCustom(data, 3, new[] { 3, 3, 3 });
+                if (world == null)
+                {
+                    log.AppendLine(tag + " 3v3v3 世界造不出来");
+                    return 1;
+                }
+                for (int i = 1; i < world.PlayerCount; i++) world.Ais.Add(new SimpleAi((Team)i));
+
+                var hud = go.AddComponent<HudUI>();
+                hud.Init(world, null,
+                    t => _clicks++, b => _clicks++, () => _clicks++, t => _clicks++, () => _clicks++);
+                var root = (RectTransform)hud.CanvasRoot;
+                ForceCanvasSize(root, 1920f, 1080f);
+                hud.SetAiPanel(true);
+                Canvas.ForceUpdateCanvases();
+
+                var pager = Find(root, "FoePager");
+                TMP_Text pagerLabel = null;
+                if (pager != null)
+                {
+                    var labels = pager.GetComponentsInChildren<TMP_Text>(true);
+                    for (int i = 0; i < labels.Length; i++)
+                        if (labels[i].text.Contains("/")) { pagerLabel = labels[i]; break; }
+                }
+                var next = FindButton(root, "FoePager", "Pager>");
+                var prev = FindButton(root, "FoePager", "Pager<");
+                if (!hud.AiPanelOpen)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 3v3v3 的 F3 面板没打开");
+                }
+                else if (pager == null || !pager.gameObject.activeSelf || pagerLabel == null
+                         || next == null || prev == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 8 个 AI 时 F3 分页控件缺失（pager="
+                                   + (pager != null ? pager.gameObject.activeSelf.ToString() : "null")
+                                   + "，label=" + (pagerLabel != null ? pagerLabel.text : "null") + "）");
+                }
+                else
+                {
+                    string before = pagerLabel.text;
+                    Click(next);
+                    Canvas.ForceUpdateCanvases();
+                    string afterNext = pagerLabel.text;
+                    Click(prev);
+                    Canvas.ForceUpdateCanvases();
+                    string afterPrev = pagerLabel.text;
+                    log.AppendLine(tag + " F3 分页：8 个 AI，页码 " + before + " → " + afterNext
+                                   + " → " + afterPrev);
+                    if (before != "1/8" || afterNext != "2/8" || afterPrev != "1/8")
+                    {
+                        problems++;
+                        log.AppendLine(tag + " F3 分页页码不对（期望 1/8 → 2/8 → 1/8）");
+                    }
+                }
+
+                // 结算面板：同一个小队规模，但用 3 方数据。
+                var end = go.AddComponent<EndPanel>();
+                end.Init(hud.Font);
+                world.GameOver = true;
+                world.Winner = Team.Player;
+                end.Show(world);
+                Canvas.ForceUpdateCanvases();
+
+                int sideNames = 0;
+                for (int j = 0; j < 3; j++)
+                {
+                    var t = Find(go.transform, "SideName" + j);
+                    var tx = t != null ? t.GetComponent<TMP_Text>() : null;
+                    bool active = tx != null && tx.gameObject.activeInHierarchy && !string.IsNullOrEmpty(tx.text);
+                    if (active) sideNames++;
+                    log.AppendLine(tag + " 结算方列" + j + "：" + (tx != null ? tx.text : "<缺>")
+                                   + (active ? "" : "（未显示）"));
+                }
+                if (sideNames != 3)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 结算面板只显示了 " + sideNames + " 个方列，期望 3");
+                }
+                else
+                {
+                    log.AppendLine(tag + " 结算面板 3 个方列都显示了（蓝/红/紫）");
+                }
             }
             catch (Exception e)
             {
@@ -1700,10 +1941,17 @@ namespace IronCrown.EditorTools
             var world = World.CreateDefault(96);
             var castle = world.NearestCastle(Team.Player, 0f, 0f);
 
-            for (int i = 0; i < 3; i++)
+            // 玩家 0.9.0.93 反馈：大军选中时骑兵计数只显示 ×1/×2，实际有 78/210。
+            // 根本原因是选中面板标题 450 宽装不下五种兵全名 + 大数字，TMP 截断了最后一项。
+            // 这里用跟玩家接近的数量真的全选一遍，要求最后一项「骑×78」完整出现。
+            for (int i = 0; i < 120; i++)
                 world.SpawnUnit(UnitType.Soldier, Team.Player, castle.X + 3f, castle.Z + i * 1.2f);
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 130; i++)
                 world.SpawnUnit(UnitType.Archer, Team.Player, castle.X + 4.5f, castle.Z + i * 1.2f);
+            for (int i = 0; i < 140; i++)
+                world.SpawnUnit(UnitType.Spearman, Team.Player, castle.X + 6f, castle.Z + i * 1.2f);
+            for (int i = 0; i < 78; i++)
+                world.SpawnUnit(UnitType.Cavalry, Team.Player, castle.X + 7.5f, castle.Z + i * 1.2f);
 
             var camGo = new GameObject("SelCam");
             var cam = camGo.AddComponent<Camera>();
@@ -1753,6 +2001,23 @@ namespace IronCrown.EditorTools
             }
 
             var texts = panelT.GetComponentsInChildren<TMP_Text>(true);
+            var selTitleT = Find(root, "SelTitle");
+            var selTitleText = selTitleT != null ? selTitleT.GetComponent<TMP_Text>() : null;
+            if (selTitleText == null)
+            {
+                log.AppendLine("[选中面板] 找不到 SelTitle");
+                problems++;
+            }
+            else
+            {
+                log.AppendLine("[选中面板] 标题实际文本：" + selTitleText.text);
+                bool hasAll = selTitleText.text.Contains("步×120")
+                              && selTitleText.text.Contains("弓×130")
+                              && selTitleText.text.Contains("枪×140")
+                              && selTitleText.text.Contains("骑×78");
+                log.AppendLine("[选中面板] 五兵种大数字完整显示（最后一项 骑×78）：" + hasAll);
+                if (!hasAll) problems++;
+            }
             log.AppendLine("[选中面板] 文字排版：");
             for (int i = 0; i < texts.Length; i++)
             {
@@ -2001,10 +2266,12 @@ namespace IronCrown.EditorTools
                     problems++;
                     log.AppendLine(tag + " 宽度应在 1000~1300 之间，实际 " + wb.size.x.ToString("0"));
                 }
-                if (wb.size.y < 420f || wb.size.y > 900f)
+                // 2026-12-17：参数扩到 51 项，三栏后窗体 1206×961；仍在 1080 画布内
+                // （上下各留约 60 px）。上限从 900 放到 1000，再高就该改分页/滚动，而不是继续压行高。
+                if (wb.size.y < 420f || wb.size.y > 1000f)
                 {
                     problems++;
-                    log.AppendLine(tag + " 高度异常 " + wb.size.y.ToString("0") + "（应在 420..900 之间）");
+                    log.AppendLine(tag + " 高度异常 " + wb.size.y.ToString("0") + "（应在 420..1000 之间）");
                 }
                 float cx = (wb.min.x + wb.max.x) * 0.5f;
                 if (Mathf.Abs(cx - root.rect.center.x) > 2f)
@@ -2044,103 +2311,143 @@ namespace IronCrown.EditorTools
                     }
                 }
 
-                // ---- 2. 逐行量 ----
+                // ---- 2. 逐行量（两页：基础 / 更多；只量当前页真正激活的行）----
                 var rows = new List<Rect>();
                 var rowNames = new List<string>();
                 var valueTexts = new TMP_Text[Tunables.Count];
-
-                for (int i = 0; i < Tunables.Count; i++)
-                {
-                    string name = TuningPanel.RowPrefix + Tunables.Labels[i];
-                    var row = Find(root, name);
-                    if (row == null)
-                    {
-                        problems++;
-                        log.AppendLine(tag + " 缺行 " + name);
-                        continue;
-                    }
-
-                    var rb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, row);
-                    var rr = new Rect(rb.min.x, rb.min.y, rb.size.x, rb.size.y);
-
-                    if (rr.xMin < wb.min.x - 0.5f || rr.xMax > wb.max.x + 0.5f ||
-                        rr.yMin < wb.min.y - 0.5f || rr.yMax > wb.max.y + 0.5f)
-                    {
-                        problems++;
-                        log.AppendLine(string.Format(
-                            "{0} {1} 跑出窗体：x {2:0}..{3:0} y {4:0}..{5:0}（窗体 x {6:0}..{7:0} y {8:0}..{9:0}）",
-                            tag, name, rr.xMin, rr.xMax, rr.yMin, rr.yMax,
-                            wb.min.x, wb.max.x, wb.min.y, wb.max.y));
-                    }
-
-                    for (int j = 0; j < rows.Count; j++)
-                    {
-                        if (!rows[j].Overlaps(rr)) continue;
-                        problems++;
-                        log.AppendLine(tag + " 两行叠在一起：" + rowNames[j] + " / " + name);
-                    }
-
-                    rows.Add(rr);
-                    rowNames.Add(name);
-
-                    // 行内三块：名称 / 数值 / 两个按钮
-                    var value = Find(row, "Value") as RectTransform;
-                    if (value == null)
-                    {
-                        problems++;
-                        log.AppendLine(tag + " " + name + " 里没有 Value");
-                    }
-                    else
-                    {
-                        var vt = value.GetComponent<TMP_Text>();
-                        valueTexts[i] = vt;
-
-                        var vb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, value);
-                        if (vb.min.x < rb.min.x - 0.5f || vb.max.x > rb.max.x + 0.5f)
-                        {
-                            problems++;
-                            log.AppendLine(tag + " " + name + " 的数值跑到行外");
-                        }
-                        if (vt == null || string.IsNullOrEmpty(vt.text))
-                        {
-                            problems++;
-                            log.AppendLine(tag + " " + name + " 的数值是空的");
-                        }
-                        else if (vt.preferredWidth > value.rect.width + 2f)
-                        {
-                            problems++;
-                            log.AppendLine(string.Format("{0} {1} 数值「{2}」需要 {3:0}，只有 {4:0}",
-                                tag, name, vt.text, vt.preferredWidth, value.rect.width));
-                        }
-                    }
-
-                    var label = Find(row, "Label") as RectTransform;
-                    var lt = label != null ? label.GetComponent<TMP_Text>() : null;
-                    if (lt == null || string.IsNullOrEmpty(lt.text))
-                    {
-                        problems++;
-                        log.AppendLine(tag + " " + name + " 里没有名称文字");
-                    }
-                    else if (lt.preferredWidth > label.rect.width + 2f)
-                    {
-                        problems++;
-                        log.AppendLine(string.Format("{0} {1} 名称「{2}」需要 {3:0}，只有 {4:0}",
-                            tag, name, lt.text, lt.preferredWidth, label.rect.width));
-                    }
-
-                    CheckRowButton(root, row, "Minus", rr, tag, ref problems, log);
-                    CheckRowButton(root, row, "Plus", rr, tag, ref problems, log);
-                }
-
-                if (rows.Count != Tunables.Count)
+                var pageBaseTab = FindButton(root, "Header", "Tab.Base");
+                var pageMoreTab = FindButton(root, "Header", "Tab.More");
+                if (pageBaseTab == null || pageMoreTab == null)
                 {
                     problems++;
-                    log.AppendLine(tag + " 行数不对：应有 " + Tunables.Count + " 行，实际 " + rows.Count);
+                    log.AppendLine(tag + " 找不到分页按钮 Tab.Base / Tab.More");
+                }
+                int totalRows = 0;
+                float sampleH = 0f, sampleW = 0f;
+                var pageTabs = new[] { pageBaseTab, pageMoreTab };
+                for (int page = 0; page < pageTabs.Length; page++)
+                {
+                    if (pageTabs[page] != null) Click(pageTabs[page]);
+                    Canvas.ForceUpdateCanvases();
+                    rows.Clear();
+                    rowNames.Clear();
+                    int pageRows = 0;
+
+                    for (int i = 0; i < Tunables.Count; i++)
+                    {
+                        string name = TuningPanel.RowPrefix + Tunables.Labels[i];
+                        var row = Find(root, name);
+                        if (row == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 缺行 " + name);
+                            continue;
+                        }
+                        if (!row.gameObject.activeInHierarchy) continue;   // 另一页的行
+
+                        var rb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, row);
+                        var rr = new Rect(rb.min.x, rb.min.y, rb.size.x, rb.size.y);
+                        if (sampleH <= 0f)
+                        {
+                            sampleH = rr.height;
+                            sampleW = rr.width;
+                        }
+
+                        if (rr.xMin < wb.min.x - 0.5f || rr.xMax > wb.max.x + 0.5f ||
+                            rr.yMin < wb.min.y - 0.5f || rr.yMax > wb.max.y + 0.5f)
+                        {
+                            problems++;
+                            log.AppendLine(string.Format(
+                                "{0} {1} 跑出窗体：x {2:0}..{3:0} y {4:0}..{5:0}（窗体 x {6:0}..{7:0} y {8:0}..{9:0}）",
+                                tag, name, rr.xMin, rr.xMax, rr.yMin, rr.yMax,
+                                wb.min.x, wb.max.x, wb.min.y, wb.max.y));
+                        }
+
+                        for (int j = 0; j < rows.Count; j++)
+                        {
+                            if (!rows[j].Overlaps(rr)) continue;
+                            problems++;
+                            log.AppendLine(tag + " 两行叠在一起：" + rowNames[j] + " / " + name);
+                        }
+
+                        rows.Add(rr);
+                        rowNames.Add(name);
+                        totalRows++;
+                        pageRows++;
+
+                        // 行内三块：名称 / 数值 / 两个按钮
+                        var value = Find(row, "Value") as RectTransform;
+                        if (value == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " " + name + " 里没有 Value");
+                        }
+                        else
+                        {
+                            var vt = value.GetComponent<TMP_Text>();
+                            valueTexts[i] = vt;
+
+                            var vb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, value);
+                            if (vb.min.x < rb.min.x - 0.5f || vb.max.x > rb.max.x + 0.5f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " " + name + " 的数值跑到行外");
+                            }
+                            if (vt == null || string.IsNullOrEmpty(vt.text))
+                            {
+                                problems++;
+                                log.AppendLine(tag + " " + name + " 的数值是空的");
+                            }
+                            else if (vt.preferredWidth > value.rect.width + 2f)
+                            {
+                                problems++;
+                                log.AppendLine(string.Format("{0} {1} 数值「{2}」需要 {3:0}，只有 {4:0}",
+                                    tag, name, vt.text, vt.preferredWidth, value.rect.width));
+                            }
+                        }
+
+                        var label = Find(row, "Label") as RectTransform;
+                        var lt = label != null ? label.GetComponent<TMP_Text>() : null;
+                        if (lt == null || string.IsNullOrEmpty(lt.text))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " " + name + " 里没有名称文字");
+                        }
+                        else if (lt.preferredWidth > label.rect.width + 2f)
+                        {
+                            problems++;
+                            log.AppendLine(string.Format("{0} {1} 名称「{2}」需要 {3:0}，只有 {4:0}",
+                                tag, name, lt.text, lt.preferredWidth, label.rect.width));
+                        }
+
+                        CheckRowButton(root, row, "Minus", rr, tag, ref problems, log);
+                        CheckRowButton(root, row, "Plus", rr, tag, ref problems, log);
+                    }
+
+                    if (pageRows == 0)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 第 " + (page + 1) + " 页没有参数行");
+                    }
+                    else log.AppendLine(tag + " 第 " + (page + 1) + " 页：" + pageRows + " 行");
+                }
+
+                if (totalRows != Tunables.Count)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 行数不对：应有 " + Tunables.Count + " 行，实际 " + totalRows);
                 }
                 else
                 {
-                    log.AppendLine(tag + " 共 " + rows.Count + " 行，行高 " + rows[0].height.ToString("0")
-                                   + "，行宽 " + rows[0].width.ToString("0") + "，无重叠、全部在窗体内");
+                    log.AppendLine(tag + " 共 " + totalRows + " 行（两页），行高 " + sampleH.ToString("0")
+                                   + "，行宽 " + sampleW.ToString("0") + "，无重叠、全部在窗体内");
+                }
+
+                // 后面的步进/输入/恢复默认检查都在基础页
+                if (pageBaseTab != null)
+                {
+                    Click(pageBaseTab);
+                    Canvas.ForceUpdateCanvases();
                 }
 
                 // 游戏速度那一行：2026-12-11 从设置面板挪到这里，而且面板是**从 Prefab 加载**的，

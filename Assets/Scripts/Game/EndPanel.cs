@@ -21,9 +21,8 @@ namespace IronCrown.Game
         private Font _font;
 
         private TextMeshProUGUI _title, _subtitle, _resultHint;
-        private readonly TextMeshProUGUI[] _leftValues = new TextMeshProUGUI[8];
-        private readonly TextMeshProUGUI[] _rightValues = new TextMeshProUGUI[8];
-        private TextMeshProUGUI _leftName, _rightName;
+        private readonly TextMeshProUGUI[][] _values = new TextMeshProUGUI[3][];
+        private readonly TextMeshProUGUI[] _sideNames = new TextMeshProUGUI[3];
         private GameObject _watchBtn;
 
         /// <summary>上一次 Show 传进来的录像路径（「再看一遍」按钮用）。</summary>
@@ -63,30 +62,71 @@ namespace IronCrown.Game
         {
             if (world == null || _canvasGo == null) return;
 
-            var mine = AllianceOf(world, Team.Player);
-            var foe = AllianceOf(world, FirstFoe(world));
+            // 最多三方：按联盟列出当前参战方（不是按"我方/敌方"两列硬分）。
+            int[] sides = new int[3];
+            int sideCount = 0;
+            for (int s = 0; s < Teams.MaxSides; s++)
+            {
+                bool active = false;
+                for (int i = 0; i < world.PlayerCount; i++)
+                    if (world.Alliance[i] == s) { active = true; break; }
+                if (active) sides[sideCount++] = s;
+            }
 
-            // 胜负按"谁的主城还在"判，和 World.CheckVictory 的口径一致（同归于尽 = 平局）
-            bool mineAlive = HasAnyCastle(world, mine);
-            bool foeAlive = HasAnyCastle(world, foe);
-            bool draw = !mineAlive && !foeAlive;
-            bool win = mineAlive && !foeAlive;
+            // 胜负与 World.CheckVictory 同口径；同归于尽 = 平局。
+            bool mineAlive = HasAnyCastle(world, 0);
+            bool anyCastle = false;
+            for (int s = 0; s < Teams.MaxSides; s++)
+                if (HasAnyCastle(world, s)) { anyCastle = true; break; }
+            bool draw = !anyCastle;
+            bool win = !draw && mineAlive && world.GameOver && world.IsAlly(Team.Player, world.Winner);
+            if (!world.GameOver)
+                win = !draw && mineAlive;
 
             _title.text = draw ? "平  局" : (win ? "胜  利" : "失  败");
             _title.color = draw ? UiTheme.InkSoft : (win ? UiTheme.Ok : UiTheme.Bad);
 
             int total = (int)world.Time;
+            int lostAll = 0;
+            for (int j = 0; j < sideCount; j++) lostAll += Sum(world, world.UnitsLost, sides[j]);
             _subtitle.text = string.Format("用时 {0}:{1:00}   ·   共 {2} 个单位阵亡", total / 60, total % 60,
-                Sum(world, world.UnitsLost, mine) + Sum(world, world.UnitsLost, foe));
+                lostAll);
 
-            _leftName.text = "我方（含队友）";
-            _rightName.text = "敌方";
+            // 两方沿用"我方/敌方"；三方显示蓝/红/紫。数字列在窗体右侧动态排布。
+            float center = 100f;
+            float spacing = sideCount >= 3 ? 220f : 280f;
+            float firstX = center - (sideCount - 1) * spacing * 0.5f;
+            for (int j = 0; j < 3; j++)
+            {
+                bool on = j < sideCount;
+                if (_sideNames[j] != null) _sideNames[j].gameObject.SetActive(on);
+                for (int r = 0; r < RowNames.Length; r++)
+                    if (_values[j] != null && _values[j][r] != null)
+                        _values[j][r].gameObject.SetActive(on);
+                if (!on) continue;
+
+                int side = sides[j];
+                string name;
+                if (sideCount == 2)
+                    name = j == 0 ? "我方（含队友）" : "敌方";
+                else
+                    name = GameSettings.SideNames[Mathf.Clamp(side, 0, 2)] + (j == 0 ? "（含队友）" : "");
+                _sideNames[j].text = name;
+                _sideNames[j].color = side == 0 ? UiTheme.TeamPlayer
+                    : side == 1 ? UiTheme.TeamFoe : UiTheme.TeamFoe2;
+
+                float x = firstX + j * spacing;
+                ((RectTransform)_sideNames[j].transform).anchoredPosition = new Vector2(x, 156f);
+                for (int r = 0; r < RowNames.Length; r++)
+                    ((RectTransform)_values[j][r].transform).anchoredPosition =
+                        new Vector2(x, 116f - r * 40f);
+            }
 
             float minutes = Mathf.Max(0.5f, world.Time / 60f);
-            Fill(_leftValues, world, mine, minutes);
-            Fill(_rightValues, world, foe, minutes);
+            for (int j = 0; j < sideCount; j++)
+                Fill(_values[j], world, sides[j], minutes);
 
-            _resultHint.text = win ? "打得好。要不要换个地图再来一局？" : "再试一次，这回先补农民。";
+            _resultHint.text = draw ? "同归于尽。" : (win ? "打得好。要不要换个地图再来一局？" : "再试一次，这回先补农民。");
 
             if (_watchBtn != null) _watchBtn.SetActive(!string.IsNullOrEmpty(replayPath));
             _lastReplayPath = replayPath;
@@ -201,7 +241,7 @@ namespace IronCrown.Game
             prt.anchorMin = new Vector2(0.5f, 0.5f);
             prt.anchorMax = new Vector2(0.5f, 0.5f);
             prt.pivot = new Vector2(0.5f, 0.5f);
-            prt.sizeDelta = new Vector2(820f, 640f);
+            prt.sizeDelta = new Vector2(1120f, 640f);
 
             var pimg = panel.GetComponent<Image>();
             UiTheme.Card(pimg, 0.99f);   // 纸卡片：圆角 + 纸色 + 深褐描边（模态窗体近乎不透明）
@@ -213,26 +253,31 @@ namespace IronCrown.Game
             _subtitle = MakeText(panel.transform, "", 17, new Vector2(0f, 200f), new Vector2(700f, 26f));
             _subtitle.color = UiTheme.InkSoft;
 
-            _leftName = MakeText(panel.transform, "我方", 18, new Vector2(-220f, 156f), new Vector2(200f, 26f));
-            _leftName.color = UiTheme.TeamPlayer;
-            _rightName = MakeText(panel.transform, "敌方", 18, new Vector2(220f, 156f), new Vector2(200f, 26f));
-            _rightName.color = UiTheme.TeamFoe;
+            float[] colX = { -120f, 100f, 320f };
+            for (int j = 0; j < 3; j++)
+            {
+                _values[j] = new TextMeshProUGUI[RowNames.Length];
+                _sideNames[j] = MakeText(panel.transform, "", 18,
+                    new Vector2(colX[j], 156f), new Vector2(200f, 26f));
+                _sideNames[j].gameObject.name = "SideName" + j;
+            }
 
             // 8 行 × 步长 40：116 → -164；提示在 -208，按钮在 -262，窗体半高 320 —— 余量 32
             for (int i = 0; i < RowNames.Length; i++)
             {
                 float y = 116f - i * 40f;
 
-                var name = MakeText(panel.transform, RowNames[i], 16, new Vector2(0f, y), new Vector2(200f, 26f));
+                var name = MakeText(panel.transform, RowNames[i], 16, new Vector2(-440f, y), new Vector2(220f, 26f));
+                name.alignment = TextAlignmentOptions.MidlineLeft;
                 name.color = UiTheme.InkSoft;
 
-                _leftValues[i] = MakeText(panel.transform, "0", 22, new Vector2(-220f, y), new Vector2(200f, 28f));
-                _leftValues[i].fontStyle = FontStyles.Bold;
-                _leftValues[i].color = UiTheme.Ink;
-
-                _rightValues[i] = MakeText(panel.transform, "0", 22, new Vector2(220f, y), new Vector2(200f, 28f));
-                _rightValues[i].fontStyle = FontStyles.Bold;
-                _rightValues[i].color = UiTheme.Ink;
+                for (int j = 0; j < 3; j++)
+                {
+                    _values[j][i] = MakeText(panel.transform, "0", 22,
+                        new Vector2(colX[j], y), new Vector2(180f, 28f));
+                    _values[j][i].fontStyle = FontStyles.Bold;
+                    _values[j][i].color = UiTheme.Ink;
+                }
 
                 var rule = new GameObject("Rule" + i, typeof(RectTransform), typeof(Image));
                 rule.transform.SetParent(panel.transform, false);
@@ -241,7 +286,7 @@ namespace IronCrown.Game
                 rrt.anchorMax = new Vector2(0.5f, 0.5f);
                 rrt.pivot = new Vector2(0.5f, 0.5f);
                 rrt.anchoredPosition = new Vector2(0f, y - 20f);
-                rrt.sizeDelta = new Vector2(620f, 1f);
+                rrt.sizeDelta = new Vector2(1040f, 1f);
                 var rimg = rule.GetComponent<Image>();
                 rimg.color = UiTheme.EdgeSoft;   // 行分隔线：半透明深褐
                 rimg.raycastTarget = false;

@@ -80,7 +80,24 @@ namespace IronCrown.Sim
             int gate = 6 + (int)(w.Time / 15f);           // 每 15 秒放开 1 个：2 分钟 14、5 分钟 26、8 分钟 38
             int target = Math.Min(room, gate);
 
+            // 自定义开局给了大量资源时，资源堆在库里花不出去（玩家 2026-12-16：
+            // 3v3 的 AI 各带 9k 金木食，600 秒仍只有 43 个兵、7k 库存）。
+            // 金木食都超过 4000 时视为“资源过剩”：不再按时间闸门/60 兵上限卡，
+            // 把人口装满；人口不够就由 HouseTargetFor 继续要房。标准局资源通常
+            // 低于这个阈值，因此不会改变普通 1v1 的节奏。阈值以下仍保持原上限。
+            if (IsSurplusRich(w))
+            {
+                target = room;
+                return Math.Max(4, target);
+            }
             return Math.Clamp(target, 4, MaxArmyTarget);
+        }
+
+        /// <summary>自定义/长局资源过剩判定：金木食同时 ≥4000。只在制定生产目标时读取，不改收入。</summary>
+        private bool IsSurplusRich(World w)
+        {
+            var p = w.Players[(int)Team];
+            return p.Gold >= 4000f && p.Wood >= 4000f && p.Food >= 4000f;
         }
 
         /// <summary>
@@ -144,7 +161,7 @@ namespace IronCrown.Sim
 
             int need = wantPop - castlePop;
             if (need <= 0) return 0;
-            return Math.Min(MaxHouses, (need + 9) / 10);
+            return Math.Min(MaxHousesFor(w), (need + 9) / 10);
         }
 
         private int s_Houses(World w)
@@ -173,6 +190,13 @@ namespace IronCrown.Sim
 
         /// <summary>房屋上限：一座 +10 人口，主城 15，全场 60。</summary>
         private const int MaxHouses = 5;
+        /// <summary>资源过剩时允许把人口/兵营扩到自定义大图能承受的规模；标准局不会走到这里。</summary>
+        private const int RichMaxHouses = 20;
+
+        private int MaxHousesFor(World w)
+        {
+            return IsSurplusRich(w) ? RichMaxHouses : MaxHouses;
+        }
 
         /// <summary>兵营上限。</summary>
         public const int MaxBarracks = 3;
@@ -642,7 +666,9 @@ namespace IronCrown.Sim
                     for (int i = 0; i < w.Units.Count; i++)
                     {
                         var u = w.Units[i];
-                        if (!u.Alive || !w.IsAlly(Team, u.Team) || !u.IsMilitary) continue;
+                        // 面板上的"军队 N/M"只数这一位 AI 自己的兵，前线/在家也要同口径；
+                        // 用 IsAlly 会把玩家的部队写成这个 AI 的前线（玩家 2026-12-16 截图中的 368 兵）。
+                        if (!u.Alive || u.Team != Team || !u.IsMilitary) continue;
                         if (u.DistTo(mine.X, mine.Z) > 24f) s.Attackers++;
                         else s.AtHome++;
                     }
@@ -1782,6 +1808,7 @@ namespace IronCrown.Sim
                 var u = w.Units[i];
                 if (!u.Alive || !u.IsMilitary) continue;
                 if (!w.IsFoe(Team, u.Team)) continue;
+                if (!w.IsVisibleTo(Team, u.X, u.Z)) continue;
                 if (u.DistTo(foeCastle) < 25f) return;     // 有人守家，不去
             }
 
@@ -1970,6 +1997,7 @@ namespace IronCrown.Sim
                 var b = w.Buildings[i];
                 if (!b.Alive || b.Complete == false) continue;
                 if (!w.IsFoe(Team, b.Team)) continue;
+                if (!w.IsExploredTo(Team, b.X, b.Z)) continue;
 
                 float value;
                 switch (b.Type)
@@ -2005,6 +2033,7 @@ namespace IronCrown.Sim
             {
                 var b = w.Buildings[i];
                 if (!b.Alive || !b.Complete || b.Team != team || b.Type != BuildingType.Tower) continue;
+                if (!w.IsExploredTo(Team, b.X, b.Z)) continue;
                 if (b.DistTo(x, z) <= r) return true;
             }
             return false;
@@ -2071,6 +2100,7 @@ namespace IronCrown.Sim
             {
                 var u = w.Units[i];
                 if (!u.Alive || !w.IsFoe(Team, u.Team)) continue;
+                if (!w.IsVisibleTo(Team, u.X, u.Z)) continue;
 
                 float dx = u.X - cx, dz = u.Z - cz;
                 float d2 = dx * dx + dz * dz;
@@ -2214,7 +2244,7 @@ namespace IronCrown.Sim
         {
             var p = w.Players[(int)Team];
 
-            if (p.Pop >= p.PopCap - 1 && s.Houses < MaxHouses && p.Wood >= 50)
+            if (p.Pop >= p.PopCap - 1 && s.Houses < MaxHousesFor(w) && p.Wood >= 50)
             {
                 if (TryBuild(w, BuildingType.House)) return true;
             }
@@ -2853,6 +2883,13 @@ namespace IronCrown.Sim
             int want = 1;
             if (armyTarget >= BarracksTwoAtArmy || military >= 8) want = 2;
             if (armyTarget >= 30 || military >= 20) want = Math.Min(want + 1, BarracksCap);
+            // 资源过剩时目标军队可能被抬到 200+；4 座兵营的产出根本吃不完库存。
+            // 允许按目标规模建到 10 座；标准局资源低于过剩阈值，仍按原 BarracksCap。
+            if (IsSurplusRich(w))
+            {
+                int richWant = Math.Min(10, 2 + armyTarget / 30);
+                if (richWant > want) want = richWant;
+            }
             return want;
         }
 
@@ -3231,9 +3268,13 @@ namespace IronCrown.Sim
             {
                 var s = new Situation();
                 s.Castle = w.NearestCastle(team, 0f, 0f);
+                if (s.Castle == null) s.Castle = w.NearestAlliedCastle(team, 0f, 0f);
                 if (s.Castle == null) return s;
 
                 float defR2 = defenseRadius * defenseRadius;
+                // 三方里"两个敌人的兵合起来"不等于任何一个对手的兵。进攻判定要找一个
+                // 可以打的对手（取可见敌军最少的一方），否则 1v1v1/3v3v3 谁都觉得自己打不过。
+                float[] enemySideArmy = new float[Teams.MaxSides];
 
                 for (int i = 0; i < w.Buildings.Count; i++)
                 {
@@ -3273,16 +3314,26 @@ namespace IronCrown.Sim
                     if (w.IsAlly(team, u.Team))
                     {
                         s.MyStrength += u.Hp;
-                        if (u.Type == UnitType.Peasant) { s.Peasants++; continue; }
-
-                        s.TotalMilitary++;
-                        s.AliveMilitary++;
-                        switch (u.Type)
+                        if (u.Type == UnitType.Peasant)
                         {
-                            case UnitType.Archer: s.Archers++; break;
-                            case UnitType.Spearman: s.Spears++; break;
-                            case UnitType.Cavalry: s.Cavalry++; break;
-                            default: s.Soldiers++; break;
+                            // 联盟战力可以算盟友，但"我有多少农民/兵"只能数本队：
+                            // 以前把玩家的 100 个农民、461 个兵算进盟友 AI 的家底，
+                            // 3v3 里每个 AI 都以为自己兵多粮足，于是停工/不补农民。
+                            if (u.Team == team) s.Peasants++;
+                            continue;
+                        }
+
+                        if (u.Team == team)
+                        {
+                            s.TotalMilitary++;
+                            s.AliveMilitary++;
+                            switch (u.Type)
+                            {
+                                case UnitType.Archer: s.Archers++; break;
+                                case UnitType.Spearman: s.Spears++; break;
+                                case UnitType.Cavalry: s.Cavalry++; break;
+                                default: s.Soldiers++; break;
+                            }
                         }
 
                         float dx = u.X - s.Castle.X;
@@ -3291,8 +3342,10 @@ namespace IronCrown.Sim
                     }
                     else if (w.IsFoe(team, u.Team))
                     {
+                        if (!w.IsVisibleTo(team, u.X, u.Z)) continue;
                         s.EnemyStrength += u.Hp;
-                        s.EnemyArmyStrength += u.Hp;
+                        int uside = w.Alliance[(int)u.Team];
+                        if (uside >= 0 && uside < Teams.MaxSides) enemySideArmy[uside] += u.Hp;
 
                         float dx = u.X - s.Castle.X;
                         float dz = u.Z - s.Castle.Z;
@@ -3309,6 +3362,19 @@ namespace IronCrown.Sim
                     }
                 }
 
+                float weakestFoe = float.MaxValue;
+                int ownSide = w.Alliance[(int)team];
+                for (int s2 = 0; s2 < Teams.MaxSides; s2++)
+                {
+                    if (s2 == ownSide) continue;
+                    bool activeSide = false;
+                    for (int p = 0; p < w.PlayerCount; p++)
+                        if (w.Alliance[p] == s2) { activeSide = true; break; }
+                    if (!activeSide) continue;
+                    if (enemySideArmy[s2] < weakestFoe) weakestFoe = enemySideArmy[s2];
+                }
+                if (weakestFoe != float.MaxValue) s.EnemyArmyStrength = weakestFoe;
+
                 // 塔不计入防守战力。试过计入（每座 110），结果是 AI 觉得自己守得住、
                 // 更懒得进攻，整局打成僵局 —— 撤回，防守只按部队血量算。
                 // s.HomeStrength += s.Towers * Situation.TowerStrength;
@@ -3318,6 +3384,7 @@ namespace IronCrown.Sim
                 {
                     var b = w.Buildings[i];
                     if (!b.Alive || !w.IsFoe(team, b.Team)) continue;
+                    if (!w.IsExploredTo(team, b.X, b.Z)) continue;
                     if (b.Type == BuildingType.Tower) s.EnemyTowers++;
                     s.EnemyStrength += b.Hp * 0.25f;
                 }
