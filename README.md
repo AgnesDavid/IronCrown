@@ -4369,3 +4369,9 @@ headless 几何/逻辑检查，没有真人实时鼠标/画面验证；拐角探
 玩家实机建议重点看：阴影是否覆盖到近处人物/楼/资源、开/关设置是否一致、
 分辨率与 FPS 是否可接受；阴影代理是高模/低模的视觉折中，若需要影子轮廓完全贴合高清模型，
 下一步应做蒙皮实例化/受控 shadow LOD，而不是重新把全部高模塞进 shadow map。
+
+**GitHub**：`main` 已推送；功能提交 `16d03334`，发布树随后用 `6e0353de` 移除了遗留的
+`Assets/Art/Fonts/STKAITI.ttf`。Release **v0.9.0.99** 的
+`IronCrown-0.9.0.99-win64.zip`（76,261,621 bytes，SHA256
+`21F01CBE01DFDA004783DAD776F240DCFADD0C535D9BC0E20413BBF7F8A822F6`）：
+<https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.99>。
