@@ -21,8 +21,21 @@ namespace IronCrown.Game
         private Font _font;
 
         private TextMeshProUGUI _title, _subtitle, _resultHint;
+        private Image _accentBar;
+        private TextMeshProUGUI _mvpName, _mvpScore, _mvpDetail;
+        private Image _mvpCard, _mvpBar;
+        private readonly TextMeshProUGUI[] _kpiValues = new TextMeshProUGUI[4];
+        private Image _emblemDisc;
+        private TextMeshProUGUI _emblemText;
+        private RawImage _curveImage;
+        private Texture2D _curveTexture;
+        private Color32[] _curvePixels;
+        private TextMeshProUGUI _curveLegend;
+        private const int CurveW = 512;
+        private const int CurveH = 54;
         private readonly TextMeshProUGUI[][] _values = new TextMeshProUGUI[3][];
         private readonly TextMeshProUGUI[] _sideNames = new TextMeshProUGUI[3];
+        private readonly TextMeshProUGUI[] _rowNames = new TextMeshProUGUI[RowNames.Length];
         private GameObject _watchBtn;
 
         /// <summary>上一次 Show 传进来的录像路径（「再看一遍」按钮用）。</summary>
@@ -43,6 +56,17 @@ namespace IronCrown.Game
         {
             "击杀", "损失", "出兵", "拆建筑", "采回资源", "产出粮食", "采集 / 分", "剩余单位",
         };
+
+        // 结算页专用的“战报”深色视觉：与游戏内羊皮纸 HUD 拉开层级，像一局结束后的仪式感页面。
+        private static readonly Color DarkBg = new Color(0.055f, 0.066f, 0.085f, 0.985f);
+        private static readonly Color DarkCard = new Color(0.105f, 0.125f, 0.160f, 0.98f);
+        private static readonly Color DarkLine = new Color(1f, 1f, 1f, 0.10f);
+        private static readonly Color LightText = new Color(0.95f, 0.93f, 0.86f, 1f);
+        private static readonly Color MutedText = new Color(0.65f, 0.69f, 0.75f, 1f);
+        private static readonly Color GoldText = new Color(0.95f, 0.77f, 0.38f, 1f);
+        private static readonly Color WinColor = new Color(0.96f, 0.79f, 0.40f, 1f);
+        private static readonly Color LoseColor = new Color(0.84f, 0.37f, 0.31f, 1f);
+        private static readonly Color DrawColor = new Color(0.66f, 0.69f, 0.73f, 1f);
 
         public void Init(Font font)
         {
@@ -84,18 +108,76 @@ namespace IronCrown.Game
                 win = !draw && mineAlive;
 
             _title.text = draw ? "平  局" : (win ? "胜  利" : "失  败");
-            _title.color = draw ? UiTheme.InkSoft : (win ? UiTheme.Ok : UiTheme.Bad);
+            _title.color = draw ? DrawColor : (win ? WinColor : LoseColor);
+            if (_accentBar != null)
+                _accentBar.color = draw ? DrawColor : (win ? WinColor : LoseColor);
+            if (_emblemText != null)
+            {
+                _emblemText.text = draw ? "和" : (win ? "胜" : "败");
+                _emblemText.color = draw ? DrawColor : (win ? WinColor : LoseColor);
+            }
+            if (_emblemDisc != null)
+                _emblemDisc.color = draw ? DrawColor : (win ? WinColor : LoseColor);
 
             int total = (int)world.Time;
             int lostAll = 0;
             for (int j = 0; j < sideCount; j++) lostAll += Sum(world, world.UnitsLost, sides[j]);
-            _subtitle.text = string.Format("用时 {0}:{1:00}   ·   共 {2} 个单位阵亡", total / 60, total % 60,
-                lostAll);
+            string winnerText;
+            if (draw) winnerText = "双方都没有主城";
+            else if (win) winnerText = "我方获胜";
+            else if (world.GameOver && world.IsActive(world.Winner))
+                winnerText = GameSettings.SideNames[Mathf.Clamp(world.Alliance[(int)world.Winner], 0, 2)] + "获胜";
+            else winnerText = "敌方获胜";
+            _subtitle.text = string.Format("{0}   ·   用时 {1}:{2:00}   ·   共 {3} 个单位阵亡",
+                winnerText, total / 60, total % 60, lostAll);
+
+            // 我方摘要：把一局最重要的四个数拉出来，不用在表里找。
+            int playerSide = world.Alliance[0];
+            _kpiValues[0].text = Sum(world, world.UnitsKilled, playerSide).ToString();
+            _kpiValues[1].text = Sum(world, world.UnitsLost, playerSide).ToString();
+            _kpiValues[2].text = Sum(world, world.BuildingsRazed, playerSide).ToString();
+            _kpiValues[3].text = Mathf.RoundToInt(SumF(world, world.Gathered, playerSide)).ToString();
+
+            // 本局最佳阵营：击杀、拆建筑、采集、出兵、存活都算分；损失扣分。
+            int mvpIndex = 0;
+            float mvpBest = float.MinValue;
+            for (int j = 0; j < sideCount; j++)
+            {
+                float sc = SideScore(world, sides[j]);
+                if (sc > mvpBest) { mvpBest = sc; mvpIndex = j; }
+            }
+            int mvpSide = sides[mvpIndex];
+            _mvpName.text = SideDisplayName(mvpSide, sideCount, mvpIndex);
+            _mvpName.color = Color.Lerp(SideColor(mvpSide), Color.white, 0.35f);
+            _mvpScore.text = "综合评分 " + Mathf.RoundToInt(mvpBest);
+            _mvpDetail.text = "击杀 " + Sum(world, world.UnitsKilled, mvpSide)
+                              + "   ·   拆建筑 " + Sum(world, world.BuildingsRazed, mvpSide)
+                              + "   ·   采集 " + Mathf.RoundToInt(SumF(world, world.Gathered, mvpSide));
+            if (_mvpBar != null) _mvpBar.color = Color.Lerp(SideColor(mvpSide), Color.white, 0.25f);
+            if (_mvpCard != null)
+                _mvpCard.color = Color.Lerp(DarkCard, SideColor(mvpSide), 0.24f);
 
             // 两方沿用"我方/敌方"；三方显示蓝/红/紫。数字列在窗体右侧动态排布。
-            float center = 100f;
-            float spacing = sideCount >= 3 ? 220f : 280f;
+            float center = 60f;
+            float spacing = sideCount >= 3 ? 240f : 320f;
+            const float labelX = -520f;
             float firstX = center - (sideCount - 1) * spacing * 0.5f;
+            // 行标签 + 可见的数值列作为一个整体居中。
+            float tableMin = labelX - 110f;
+            float tableMax = labelX + 110f;
+            for (int j = 0; j < sideCount; j++)
+            {
+                float tx = firstX + j * spacing;
+                tableMin = Mathf.Min(tableMin, tx - 90f);
+                tableMax = Mathf.Max(tableMax, tx + 90f);
+            }
+            float shift = -(tableMin + tableMax) * 0.5f;
+            for (int r = 0; r < RowNames.Length; r++)
+                if (_rowNames[r] != null)
+                {
+                    var rt = (RectTransform)_rowNames[r].transform;
+                    rt.anchoredPosition = new Vector2(labelX + shift, 32f - r * 34f);
+                }
             for (int j = 0; j < 3; j++)
             {
                 bool on = j < sideCount;
@@ -106,27 +188,25 @@ namespace IronCrown.Game
                 if (!on) continue;
 
                 int side = sides[j];
-                string name;
-                if (sideCount == 2)
-                    name = j == 0 ? "我方（含队友）" : "敌方";
-                else
-                    name = GameSettings.SideNames[Mathf.Clamp(side, 0, 2)] + (j == 0 ? "（含队友）" : "");
+                string name = SideDisplayName(side, sideCount, j);
                 _sideNames[j].text = name;
-                _sideNames[j].color = side == 0 ? UiTheme.TeamPlayer
-                    : side == 1 ? UiTheme.TeamFoe : UiTheme.TeamFoe2;
+                _sideNames[j].color = Color.Lerp(SideColor(side), Color.white, 0.40f);
 
-                float x = firstX + j * spacing;
-                ((RectTransform)_sideNames[j].transform).anchoredPosition = new Vector2(x, 156f);
+                float x = firstX + j * spacing + shift;
+                ((RectTransform)_sideNames[j].transform).anchoredPosition = new Vector2(x, 64f);
                 for (int r = 0; r < RowNames.Length; r++)
                     ((RectTransform)_values[j][r].transform).anchoredPosition =
-                        new Vector2(x, 116f - r * 40f);
+                        new Vector2(x, 32f - r * 34f);
             }
 
             float minutes = Mathf.Max(0.5f, world.Time / 60f);
             for (int j = 0; j < sideCount; j++)
                 Fill(_values[j], world, sides[j], minutes);
+            HighlightBest(sideCount);
+            DrawKillCurves(world, sides, sideCount);
 
-            _resultHint.text = draw ? "同归于尽。" : (win ? "打得好。要不要换个地图再来一局？" : "再试一次，这回先补农民。");
+            _resultHint.text = draw ? "同归于尽。再来一局换换手气？"
+                : (win ? "打得好。要不要换个地图再来一局？" : "差一点。换个打法再来一局？");
 
             if (_watchBtn != null) _watchBtn.SetActive(!string.IsNullOrEmpty(replayPath));
             _lastReplayPath = replayPath;
@@ -148,6 +228,145 @@ namespace IronCrown.Game
             target[5].text = Mathf.RoundToInt(SumF(world, world.FoodProduced, alliance)).ToString();
             target[6].text = Mathf.RoundToInt(SumF(world, world.Gathered, alliance) / minutes).ToString();
             target[7].text = AliveUnits(world, alliance).ToString();
+        }
+
+        /// <summary>每行最优值上色；只有“损失”越低越好，其余都是越高越好。</summary>
+        private void HighlightBest(int sideCount)
+        {
+            for (int r = 0; r < RowNames.Length; r++)
+            {
+                bool lowerBetter = r == 1;
+                int best = lowerBetter ? int.MaxValue : int.MinValue;
+                for (int j = 0; j < sideCount; j++)
+                {
+                    int v;
+                    if (!int.TryParse(_values[j][r].text, out v)) continue;
+                    if (lowerBetter ? v < best : v > best) best = v;
+                }
+                for (int j = 0; j < sideCount; j++)
+                {
+                    int v;
+                    bool isBest = int.TryParse(_values[j][r].text, out v)
+                                  && v == best && sideCount > 1;
+                    _values[j][r].color = isBest ? GoldText : LightText;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 曲线不是装饰：数据来自 World 每 2 秒采样的累计击杀；两采样点之间用
+        /// smoothstep 收紧，曲线单调、不穿越数据点。
+        /// </summary>
+        private void DrawKillCurves(World world, int[] sides, int sideCount)
+        {
+            if (_curveTexture == null || _curvePixels == null) return;
+            Array.Clear(_curvePixels, 0, _curvePixels.Length);
+            // 极淡网格线，帮助读高度但不抢曲线。
+            for (int g = 0; g <= 3; g++)
+            {
+                int gy = 2 + (CurveH - 5) * g / 3;
+                for (int x = 2; x < CurveW - 2; x++)
+                    _curvePixels[gy * CurveW + x] = new Color32(255, 255, 255, 18);
+            }
+
+            float totalTime = Mathf.Max(1f, world.Time);
+            var finalKills = new int[3];
+            for (int j = 0; j < sideCount; j++)
+                finalKills[j] = Sum(world, world.UnitsKilled, sides[j]);
+            int maxKills = 1;
+            for (int j = 0; j < 3; j++) if (finalKills[j] > maxKills) maxKills = finalKills[j];
+
+            var sb = new System.Text.StringBuilder();
+            for (int j = 0; j < sideCount; j++)
+            {
+                int side = sides[j];
+                var times = new System.Collections.Generic.List<float>(world.MatchHistory.Count + 2);
+                var vals = new System.Collections.Generic.List<int>(world.MatchHistory.Count + 2);
+                times.Add(0f);
+                vals.Add(0);
+                for (int i = 0; i < world.MatchHistory.Count; i++)
+                {
+                    var h = world.MatchHistory[i];
+                    float ht = Mathf.Min(h.Time, totalTime);
+                    int hv = side == 0 ? h.Kills0 : (side == 1 ? h.Kills1 : h.Kills2);
+                    if (ht <= times[times.Count - 1]) continue;
+                    times.Add(ht);
+                    vals.Add(hv);
+                }
+                if (totalTime > times[times.Count - 1])
+                {
+                    times.Add(totalTime);
+                    vals.Add(finalKills[j]);
+                }
+
+                Color32 c = Color.Lerp(SideColor(side), Color.white, 0.35f);
+                c.a = 255;
+                int prevY = -1;
+                for (int x = 0; x < CurveW; x++)
+                {
+                    float t = totalTime * x / (CurveW - 1f);
+                    int seg = 0;
+                    while (seg < times.Count - 2 && t > times[seg + 1]) seg++;
+                    float u = times[seg + 1] > times[seg]
+                        ? Mathf.Clamp01((t - times[seg]) / (times[seg + 1] - times[seg])) : 0f;
+                    u = u * u * (3f - 2f * u);
+                    float k = Mathf.Lerp(vals[seg], vals[seg + 1], u);
+                    int y = 2 + Mathf.RoundToInt((CurveH - 5) * (k / maxKills));
+                    if (prevY >= 0) ChartSegment(x - 1, prevY, x, y, c);
+                    prevY = y;
+                }
+
+                if (j > 0) sb.Append("   ");
+                string name = sideCount == 2 ? (j == 0 ? "我方" : "敌方")
+                    : GameSettings.SideNames[Mathf.Clamp(side, 0, 2)];
+                sb.Append("<color=#").Append(UiTheme.Hex(Color.Lerp(SideColor(side), Color.white, 0.35f)))
+                  .Append(">").Append(name).Append(" ").Append(finalKills[j]).Append("</color>");
+            }
+            if (_curveLegend != null) _curveLegend.text = sb.ToString();
+            _curveTexture.SetPixels32(_curvePixels);
+            _curveTexture.Apply(false, false);
+        }
+
+        private void ChartSegment(int x0, int y0, int x1, int y1, Color32 c)
+        {
+            int dx = Math.Abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+            int dy = -Math.Abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+            int err = dx + dy;
+            while (true)
+            {
+                for (int oy = -1; oy <= 1; oy++)
+                {
+                    int yy = y0 + oy;
+                    if (yy < 0 || yy >= CurveH) continue;
+                    if (x0 >= 0 && x0 < CurveW) _curvePixels[yy * CurveW + x0] = c;
+                }
+                if (x0 == x1 && y0 == y1) break;
+                int e2 = 2 * err;
+                if (e2 >= dy) { err += dy; x0 += sx; }
+                if (e2 <= dx) { err += dx; y0 += sy; }
+            }
+        }
+
+        private static string SideDisplayName(int side, int sideCount, int index)
+        {
+            if (sideCount == 2) return index == 0 ? "我方（含队友）" : "敌方";
+            return GameSettings.SideNames[Mathf.Clamp(side, 0, 2)] + (index == 0 ? "（含队友）" : "");
+        }
+
+        private static Color SideColor(int side)
+        {
+            return side == 0 ? UiTheme.TeamPlayer
+                : side == 1 ? UiTheme.TeamFoe : UiTheme.TeamFoe2;
+        }
+
+        private static float SideScore(World world, int alliance)
+        {
+            return Sum(world, world.UnitsKilled, alliance) * 10f
+                   + Sum(world, world.BuildingsRazed, alliance) * 80f
+                   + SumF(world, world.Gathered, alliance) * 0.05f
+                   + Sum(world, world.UnitsTrained, alliance) * 2f
+                   - Sum(world, world.UnitsLost, alliance) * 6f
+                   + AliveUnits(world, alliance) * 3f;
         }
 
         private static int AllianceOf(World world, Team team)
@@ -241,85 +460,285 @@ namespace IronCrown.Game
             prt.anchorMin = new Vector2(0.5f, 0.5f);
             prt.anchorMax = new Vector2(0.5f, 0.5f);
             prt.pivot = new Vector2(0.5f, 0.5f);
-            prt.sizeDelta = new Vector2(1120f, 640f);
+            prt.sizeDelta = new Vector2(1320f, 800f);
 
             var pimg = panel.GetComponent<Image>();
             UiTheme.Card(pimg, 0.99f);   // 纸卡片：圆角 + 纸色 + 深褐描边（模态窗体近乎不透明）
+            pimg.color = DarkBg;
+            var pOutline = pimg.GetComponent<Outline>();
+            if (pOutline != null) pOutline.effectColor = new Color(0.95f, 0.77f, 0.38f, 0.35f);
             pimg.raycastTarget = true;
 
-            _title = MakeText(panel.transform, "胜  利", 52, new Vector2(0f, 250f), new Vector2(600f, 64f));
+            // 顶部色条：胜/负/平一眼定位；比整块变色克制。
+            var accent = new GameObject("AccentBar", typeof(RectTransform), typeof(Image));
+            accent.transform.SetParent(panel.transform, false);
+            var art = (RectTransform)accent.transform;
+            art.anchorMin = new Vector2(0.5f, 0.5f);
+            art.anchorMax = new Vector2(0.5f, 0.5f);
+            art.pivot = new Vector2(0.5f, 0.5f);
+            art.anchoredPosition = new Vector2(0f, 390f);
+            art.sizeDelta = new Vector2(1260f, 6f);
+            _accentBar = accent.GetComponent<Image>();
+            _accentBar.color = GoldText;
+            _accentBar.raycastTarget = false;
+
+            // 结果徽章：圆形光晕 + 内圆 + 胜/败/和字，给结算页一个明确的视觉中心。
+            var discGo = new GameObject("ResultDisc", typeof(RectTransform), typeof(Image));
+            discGo.transform.SetParent(panel.transform, false);
+            var drt = (RectTransform)discGo.transform;
+            drt.anchorMin = new Vector2(0.5f, 0.5f);
+            drt.anchorMax = new Vector2(0.5f, 0.5f);
+            drt.pivot = new Vector2(0.5f, 0.5f);
+            drt.anchoredPosition = new Vector2(-575f, 326f);
+            drt.sizeDelta = new Vector2(112f, 112f);
+            _emblemDisc = discGo.GetComponent<Image>();
+            _emblemDisc.sprite = UiIcons.Disc;
+            _emblemDisc.color = GoldText;
+            _emblemDisc.raycastTarget = false;
+
+            var innerGo = new GameObject("ResultDiscInner", typeof(RectTransform), typeof(Image));
+            innerGo.transform.SetParent(panel.transform, false);
+            var irt = (RectTransform)innerGo.transform;
+            irt.anchorMin = new Vector2(0.5f, 0.5f);
+            irt.anchorMax = new Vector2(0.5f, 0.5f);
+            irt.pivot = new Vector2(0.5f, 0.5f);
+            irt.anchoredPosition = new Vector2(-575f, 326f);
+            irt.sizeDelta = new Vector2(94f, 94f);
+            var inner = innerGo.GetComponent<Image>();
+            inner.sprite = UiIcons.Disc;
+            inner.color = DarkBg;
+            inner.raycastTarget = false;
+
+            _emblemText = MakeText(panel.transform, "胜", 46, new Vector2(-575f, 326f),
+                new Vector2(100f, 64f));
+            _emblemText.fontStyle = FontStyles.Bold;
+
+            _title = MakeText(panel.transform, "胜  利", 58, new Vector2(-305f, 332f), new Vector2(430f, 70f));
             _title.fontStyle = FontStyles.Bold;
+            _title.alignment = TextAlignmentOptions.MidlineLeft;
 
-            _subtitle = MakeText(panel.transform, "", 17, new Vector2(0f, 200f), new Vector2(700f, 26f));
-            _subtitle.color = UiTheme.InkSoft;
+            _subtitle = MakeText(panel.transform, "", 17, new Vector2(-305f, 270f), new Vector2(430f, 26f));
+            _subtitle.color = MutedText;
+            _subtitle.alignment = TextAlignmentOptions.MidlineLeft;
 
-            float[] colX = { -120f, 100f, 320f };
+            // 右上角：本局最佳阵营卡。结果之外给一个视觉焦点。
+            var mvpGo = new GameObject("MvpCard", typeof(RectTransform), typeof(Image));
+            mvpGo.transform.SetParent(panel.transform, false);
+            var mrt = (RectTransform)mvpGo.transform;
+            mrt.anchorMin = new Vector2(0.5f, 0.5f);
+            mrt.anchorMax = new Vector2(0.5f, 0.5f);
+            mrt.pivot = new Vector2(0.5f, 0.5f);
+            mrt.anchoredPosition = new Vector2(380f, 322f);
+            mrt.sizeDelta = new Vector2(500f, 128f);
+            _mvpCard = mvpGo.GetComponent<Image>();
+            _mvpCard.sprite = HudUI.RoundedSprite;
+            _mvpCard.type = Image.Type.Sliced;
+            _mvpCard.color = DarkCard;
+            _mvpCard.raycastTarget = false;
+
+            var mvpBarGo = new GameObject("MvpBar", typeof(RectTransform), typeof(Image));
+            mvpBarGo.transform.SetParent(mvpGo.transform, false);
+            var mbrt = (RectTransform)mvpBarGo.transform;
+            mbrt.anchorMin = new Vector2(0f, 0.5f);
+            mbrt.anchorMax = new Vector2(0f, 0.5f);
+            mbrt.pivot = new Vector2(0f, 0.5f);
+            mbrt.anchoredPosition = new Vector2(14f, 0f);
+            mbrt.sizeDelta = new Vector2(7f, 92f);
+            _mvpBar = mvpBarGo.GetComponent<Image>();
+            _mvpBar.color = GoldText;
+            _mvpBar.raycastTarget = false;
+
+            var mvpLabel = MakeText(panel.transform, "本局最佳", 14, new Vector2(380f, 366f),
+                new Vector2(460f, 22f));
+            mvpLabel.color = MutedText;
+            _mvpName = MakeText(panel.transform, "—", 28, new Vector2(380f, 340f),
+                new Vector2(460f, 38f));
+            _mvpName.fontStyle = FontStyles.Bold;
+            _mvpScore = MakeText(panel.transform, "", 16, new Vector2(380f, 310f),
+                new Vector2(460f, 24f));
+            _mvpScore.color = MutedText;
+            _mvpDetail = MakeText(panel.transform, "", 14, new Vector2(380f, 282f),
+                new Vector2(460f, 22f));
+            _mvpDetail.color = MutedText;
+
+            var headerRule = new GameObject("HeaderRule", typeof(RectTransform), typeof(Image));
+            headerRule.transform.SetParent(panel.transform, false);
+            var hrr = (RectTransform)headerRule.transform;
+            hrr.anchorMin = new Vector2(0.5f, 0.5f);
+            hrr.anchorMax = new Vector2(0.5f, 0.5f);
+            hrr.pivot = new Vector2(0.5f, 0.5f);
+            hrr.anchoredPosition = new Vector2(0f, 236f);
+            hrr.sizeDelta = new Vector2(1240f, 1f);
+            headerRule.GetComponent<Image>().color = DarkLine;
+            headerRule.GetComponent<Image>().raycastTarget = false;
+
+            // 我方四项摘要 KPI
+            var kpiTitle = MakeText(panel.transform, "我方数据", 15, new Vector2(-545f, 214f),
+                new Vector2(200f, 22f));
+            kpiTitle.alignment = TextAlignmentOptions.MidlineLeft;
+            kpiTitle.color = MutedText;
+            string[] kpiNames = { "击杀", "损失", "拆建筑", "采回资源" };
+            for (int i = 0; i < 4; i++)
+            {
+                float x = -554f + i * 148f;
+                var cardGo = new GameObject("Kpi" + i, typeof(RectTransform), typeof(Image));
+                cardGo.transform.SetParent(panel.transform, false);
+                var crt = (RectTransform)cardGo.transform;
+                crt.anchorMin = new Vector2(0.5f, 0.5f);
+                crt.anchorMax = new Vector2(0.5f, 0.5f);
+                crt.pivot = new Vector2(0.5f, 0.5f);
+                crt.anchoredPosition = new Vector2(x, 160f);
+                crt.sizeDelta = new Vector2(132f, 82f);
+                var cimg = cardGo.GetComponent<Image>();
+                cimg.sprite = HudUI.RoundedSprite;
+                cimg.type = Image.Type.Sliced;
+                cimg.color = DarkCard;
+                cimg.raycastTarget = false;
+
+                var name = MakeText(panel.transform, kpiNames[i], 14, new Vector2(x, 182f),
+                    new Vector2(120f, 22f));
+                name.color = MutedText;
+                _kpiValues[i] = MakeText(panel.transform, "0", 26, new Vector2(x, 152f),
+                    new Vector2(120f, 38f));
+                _kpiValues[i].fontStyle = FontStyles.Bold;
+                _kpiValues[i].color = LightText;
+            }
+
+            // 战局曲线：用真实历史采样画累计击杀，结算页不再只有表格。
+            var chartCard = new GameObject("KillCurveCard", typeof(RectTransform), typeof(Image));
+            chartCard.transform.SetParent(panel.transform, false);
+            var chartRt = (RectTransform)chartCard.transform;
+            chartRt.anchorMin = new Vector2(0.5f, 0.5f);
+            chartRt.anchorMax = new Vector2(0.5f, 0.5f);
+            chartRt.pivot = new Vector2(0.5f, 0.5f);
+            chartRt.anchoredPosition = new Vector2(320f, 160f);
+            chartRt.sizeDelta = new Vector2(560f, 82f);
+            var chartImg = chartCard.GetComponent<Image>();
+            chartImg.sprite = HudUI.RoundedSprite;
+            chartImg.type = Image.Type.Sliced;
+            chartImg.color = DarkCard;
+            chartImg.raycastTarget = false;
+
+            var chartTitle = MakeText(panel.transform, "累计击杀曲线", 12, new Vector2(160f, 190f),
+                new Vector2(200f, 20f));
+            chartTitle.alignment = TextAlignmentOptions.MidlineLeft;
+            chartTitle.color = MutedText;
+            _curveLegend = MakeText(panel.transform, "", 11, new Vector2(445f, 190f),
+                new Vector2(270f, 20f));
+            _curveLegend.alignment = TextAlignmentOptions.MidlineRight;
+            _curveLegend.color = MutedText;
+
+            var curveGo = new GameObject("KillCurve", typeof(RectTransform), typeof(RawImage));
+            curveGo.transform.SetParent(panel.transform, false);
+            var curveRt = (RectTransform)curveGo.transform;
+            curveRt.anchorMin = new Vector2(0.5f, 0.5f);
+            curveRt.anchorMax = new Vector2(0.5f, 0.5f);
+            curveRt.pivot = new Vector2(0.5f, 0.5f);
+            curveRt.anchoredPosition = new Vector2(320f, 148f);
+            curveRt.sizeDelta = new Vector2(536f, 54f);
+            _curveImage = curveGo.GetComponent<RawImage>();
+            _curveImage.raycastTarget = false;
+            _curveImage.color = Color.white;
+            _curveTexture = new Texture2D(CurveW, CurveH, TextureFormat.RGBA32, false, true)
+            {
+                name = "EndPanelKillCurve",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            _curvePixels = new Color32[CurveW * CurveH];
+            _curveTexture.SetPixels32(_curvePixels);
+            _curveTexture.Apply(false, false);
+            _curveImage.texture = _curveTexture;
+
+            // 详细对比表：表头底、行底、行名和数值。列位置在 Show 里按 2/3 方动态居中。
+            var tableTitle = MakeText(panel.transform, "详细对比", 15, new Vector2(-545f, 92f),
+                new Vector2(200f, 22f));
+            tableTitle.alignment = TextAlignmentOptions.MidlineLeft;
+            tableTitle.color = MutedText;
+
+            var headBand = new GameObject("TableHeadBand", typeof(RectTransform), typeof(Image));
+            headBand.transform.SetParent(panel.transform, false);
+            var hbrt = (RectTransform)headBand.transform;
+            hbrt.anchorMin = new Vector2(0.5f, 0.5f);
+            hbrt.anchorMax = new Vector2(0.5f, 0.5f);
+            hbrt.pivot = new Vector2(0.5f, 0.5f);
+            hbrt.anchoredPosition = new Vector2(0f, 64f);
+            hbrt.sizeDelta = new Vector2(1240f, 32f);
+            headBand.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.06f);
+            headBand.GetComponent<Image>().raycastTarget = false;
+
+            for (int i = 0; i < RowNames.Length; i++)
+            {
+                var band = new GameObject("RowBand" + i, typeof(RectTransform), typeof(Image));
+                band.transform.SetParent(panel.transform, false);
+                var brt = (RectTransform)band.transform;
+                brt.anchorMin = new Vector2(0.5f, 0.5f);
+                brt.anchorMax = new Vector2(0.5f, 0.5f);
+                brt.pivot = new Vector2(0.5f, 0.5f);
+                brt.anchoredPosition = new Vector2(0f, 32f - i * 34f);
+                brt.sizeDelta = new Vector2(1240f, 30f);
+                var bimg = band.GetComponent<Image>();
+                bimg.color = i % 2 == 0
+                    ? new Color(1f, 1f, 1f, 0.055f)
+                    : new Color(1f, 1f, 1f, 0.018f);
+                bimg.raycastTarget = false;
+            }
+
+            float[] colX = { -100f, 220f, 0f };
             for (int j = 0; j < 3; j++)
             {
                 _values[j] = new TextMeshProUGUI[RowNames.Length];
-                _sideNames[j] = MakeText(panel.transform, "", 18,
-                    new Vector2(colX[j], 156f), new Vector2(200f, 26f));
+                _sideNames[j] = MakeText(panel.transform, "", 19,
+                    new Vector2(colX[j], 64f), new Vector2(200f, 28f));
                 _sideNames[j].gameObject.name = "SideName" + j;
             }
 
-            // 8 行 × 步长 40：116 → -164；提示在 -208，按钮在 -262，窗体半高 320 —— 余量 32
             for (int i = 0; i < RowNames.Length; i++)
             {
-                float y = 116f - i * 40f;
-
-                var name = MakeText(panel.transform, RowNames[i], 16, new Vector2(-440f, y), new Vector2(220f, 26f));
+                float y = 32f - i * 34f;
+                var name = MakeText(panel.transform, RowNames[i], 15, new Vector2(-520f, y),
+                    new Vector2(220f, 24f));
+                _rowNames[i] = name;
                 name.alignment = TextAlignmentOptions.MidlineLeft;
-                name.color = UiTheme.InkSoft;
+                name.color = MutedText;
 
                 for (int j = 0; j < 3; j++)
                 {
                     _values[j][i] = MakeText(panel.transform, "0", 22,
-                        new Vector2(colX[j], y), new Vector2(180f, 28f));
+                        new Vector2(colX[j], y), new Vector2(160f, 28f));
                     _values[j][i].fontStyle = FontStyles.Bold;
-                    _values[j][i].color = UiTheme.Ink;
+                    _values[j][i].color = LightText;
                 }
-
-                var rule = new GameObject("Rule" + i, typeof(RectTransform), typeof(Image));
-                rule.transform.SetParent(panel.transform, false);
-                var rrt = (RectTransform)rule.transform;
-                rrt.anchorMin = new Vector2(0.5f, 0.5f);
-                rrt.anchorMax = new Vector2(0.5f, 0.5f);
-                rrt.pivot = new Vector2(0.5f, 0.5f);
-                rrt.anchoredPosition = new Vector2(0f, y - 20f);
-                rrt.sizeDelta = new Vector2(1040f, 1f);
-                var rimg = rule.GetComponent<Image>();
-                rimg.color = UiTheme.EdgeSoft;   // 行分隔线：半透明深褐
-                rimg.raycastTarget = false;
             }
 
-            _resultHint = MakeText(panel.transform, "", 15, new Vector2(0f, -208f), new Vector2(680f, 24f));
-            _resultHint.color = UiTheme.InkSoft;
+            _resultHint = MakeText(panel.transform, "", 16, new Vector2(0f, -252f), new Vector2(780f, 24f));
+            _resultHint.color = MutedText;
 
-            // 四个按钮等宽 150、间距 20：-255 / -85 / 85 / 255，总跨 660，窗体 820 装得下
+            // 四个按钮等宽 180、间距 20；主操作最亮，返回菜单/退出更沉
             // 底色只用纸色深浅分主次（主操作最亮、破坏性操作最沉），字统一深墨
-            _watchBtn = MakeButton(panel.transform, "再看一遍", new Vector2(-255f, -262f), new Vector2(150f, 52f),
-                UiTheme.PaperDeep, 19, () =>
+            _watchBtn = MakeButton(panel.transform, "再看一遍", new Vector2(-285f, -320f), new Vector2(180f, 52f),
+                DarkCard, 19, () =>
                 {
                     Hide();
                     if (OnWatchReplay != null && _lastReplayPath != null) OnWatchReplay(_lastReplayPath);
                 });
 
-            MakeButton(panel.transform, "再来一局", new Vector2(-85f, -262f), new Vector2(150f, 52f),
-                UiTheme.PaperLight, 19, () =>
+            MakeButton(panel.transform, "再来一局", new Vector2(-95f, -320f), new Vector2(180f, 52f),
+                GoldText, 19, () =>
                 {
                     Hide();
                     if (OnRestart != null) OnRestart();
                 });
 
-            MakeButton(panel.transform, "返回主菜单", new Vector2(85f, -262f), new Vector2(150f, 52f),
-                UiTheme.PaperShade, 18, () =>
+            MakeButton(panel.transform, "返回主菜单", new Vector2(95f, -320f), new Vector2(180f, 52f),
+                DarkCard, 18, () =>
                 {
                     Hide();
                     if (OnMainMenu != null) OnMainMenu();
                 });
 
-            MakeButton(panel.transform, "退出", new Vector2(255f, -262f), new Vector2(150f, 52f),
-                UiTheme.PaperDeep, 19, () =>
+            MakeButton(panel.transform, "退出", new Vector2(285f, -320f), new Vector2(180f, 52f),
+                new Color(0.23f, 0.11f, 0.13f, 1f), 19, () =>
                 {
                     if (OnQuit != null) OnQuit();
                 });
@@ -354,7 +773,7 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var sh = go.GetComponent<Shadow>();
-            sh.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);   // 暖色淡影：纸上不要纯黑硬影
+            sh.effectColor = new Color(0f, 0f, 0f, 0.55f);   // 深色战报上给一点干净的黑影
             sh.effectDistance = new Vector2(1f, -1f);
             return t;
         }
@@ -396,7 +815,8 @@ namespace IronCrown.Game
             t.fontSize = fontSize;
             t.text = label;
             t.alignment = TextAlignmentOptions.Center;
-            t.color = UiTheme.Ink;
+            float lum = color.r * 0.2126f + color.g * 0.7152f + color.b * 0.0722f;
+            t.color = lum > 0.55f ? new Color(0.07f, 0.075f, 0.09f, 1f) : LightText;
             t.raycastTarget = false;
 
             return go;

@@ -31,6 +31,12 @@ namespace IronCrown.Sim
         /// <summary>所有主城。每个玩家一条，顺序 = 槽位顺序（蓝方在前、红方在后）。</summary>
         public readonly List<MapBase> Bases = new List<MapBase>();
 
+        /// <summary>场景预置对象；默认开局自动刷的农民/临时造的兵不算地图内容。</summary>
+        public readonly List<MapPlacedUnit> PlacedUnits = new List<MapPlacedUnit>();
+        public readonly List<MapPlacedBuilding> PlacedBuildings = new List<MapPlacedBuilding>();
+        /// <summary>编辑器已经把开局农民固化成场景单位时，读图不再自动补农民。</summary>
+        public bool SuppressStartingPeasants;
+
         public struct MapNode
         {
             public int X, Y;
@@ -43,6 +49,19 @@ namespace IronCrown.Sim
         {
             public int X, Y;
             public int Side;
+        }
+
+        /// <summary>Side = 蓝/红/紫；Slot = 该方第几个玩家（0 起）。</summary>
+        public struct MapPlacedUnit
+        {
+            public int X, Y, Side, Slot;
+            public UnitType Type;
+        }
+
+        public struct MapPlacedBuilding
+        {
+            public int X, Y, Side, Slot;
+            public BuildingType Type;
         }
 
         public MapData(int size)
@@ -76,6 +95,16 @@ namespace IronCrown.Sim
         public void AddBase(int x, int y, int side)
         {
             Bases.Add(new MapBase { X = x, Y = y, Side = side });
+        }
+
+        public void AddPlacedUnit(int x, int y, int side, int slot, UnitType type)
+        {
+            PlacedUnits.Add(new MapPlacedUnit { X = x, Y = y, Side = side, Slot = slot, Type = type });
+        }
+
+        public void AddPlacedBuilding(int x, int y, int side, int slot, BuildingType type)
+        {
+            PlacedBuildings.Add(new MapPlacedBuilding { X = x, Y = y, Side = side, Slot = slot, Type = type });
         }
 
         /// <summary>某一侧有几个主城。</summary>
@@ -131,6 +160,7 @@ namespace IronCrown.Sim
                 sb.Append("base ").Append(b.X).Append(' ').Append(b.Y).Append(' ')
                   .Append(b.Side).Append('\n');
             }
+            if (SuppressStartingPeasants) sb.Append("noauto 1\n");
 
             sb.Append("rle");
             int run = 1;
@@ -151,6 +181,21 @@ namespace IronCrown.Sim
                   // 于是"存盘→读盘"的资源储量和原来差一截（录像回放就是靠这个抓出来的）。
                   .Append(n.Amount.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
                   .Append('\n');
+            }
+
+            for (int i = 0; i < PlacedBuildings.Count; i++)
+            {
+                var b = PlacedBuildings[i];
+                sb.Append("building ").Append(b.X).Append(' ').Append(b.Y).Append(' ')
+                  .Append(b.Side).Append(' ').Append(b.Slot).Append(' ')
+                  .Append((int)b.Type).Append('\n');
+            }
+            for (int i = 0; i < PlacedUnits.Count; i++)
+            {
+                var u = PlacedUnits[i];
+                sb.Append("unit ").Append(u.X).Append(' ').Append(u.Y).Append(' ')
+                  .Append(u.Side).Append(' ').Append(u.Slot).Append(' ')
+                  .Append((int)u.Type).Append('\n');
             }
             return sb.ToString();
         }
@@ -213,6 +258,24 @@ namespace IronCrown.Sim
                             (ResType)int.Parse(parts[3]),
                             float.Parse(parts[4], System.Globalization.CultureInfo.InvariantCulture));
                         break;
+                    case "building":
+                        if (data == null || parts.Length < 6) return null;
+                        data.AddPlacedBuilding(
+                            int.Parse(parts[1]), int.Parse(parts[2]),
+                            int.Parse(parts[3]), int.Parse(parts[4]),
+                            (BuildingType)int.Parse(parts[5]));
+                        break;
+                    case "unit":
+                        if (data == null || parts.Length < 6) return null;
+                        data.AddPlacedUnit(
+                            int.Parse(parts[1]), int.Parse(parts[2]),
+                            int.Parse(parts[3]), int.Parse(parts[4]),
+                            (UnitType)int.Parse(parts[5]));
+                        break;
+                    case "noauto":
+                        if (data == null || parts.Length < 2) return null;
+                        data.SuppressStartingPeasants = int.Parse(parts[1]) != 0;
+                        break;
                 }
             }
 
@@ -257,6 +320,26 @@ namespace IronCrown.Sim
                 data.AddNode(cx, cy, n.Kind, n.Amount);
             }
 
+            // 只导场景预置对象，不导开局自动刷的农民或临时造的兵。
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (!b.Alive || b.Type == BuildingType.Castle) continue;
+                if (!w.ScenarioBuildingIds.Contains(b.Id)) continue;
+                if (!TrySideSlot(w, b.Team, out int side, out int slot)) continue;
+                data.AddPlacedBuilding(b.CellX, b.CellZ, side, slot, b.Type);
+            }
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || !w.ScenarioUnitIds.Contains(u.Id)) continue;
+                if (!TrySideSlot(w, u.Team, out int side, out int slot)) continue;
+                int ux, uy;
+                map.WorldToCell(u.X, u.Z, out ux, out uy);
+                data.AddPlacedUnit(ux, uy, side, slot, u.Type);
+            }
+            data.SuppressStartingPeasants = w.SuppressStartingPeasants;
+
             // 最后兜底：一座主城都没有的世界（编辑器里把城删光了）也别说"没有基点"
             if (data.Bases.Count == 0)
             {
@@ -277,6 +360,7 @@ namespace IronCrown.Sim
             if (newSize == old) return this;
             newSize = Math.Max(16, newSize);
             var d = new MapData(newSize);
+            d.SuppressStartingPeasants = SuppressStartingPeasants;
             for (int y = 0; y < newSize; y++)
             {
                 int sy = (int)((long)y * old / newSize);
@@ -304,6 +388,18 @@ namespace IronCrown.Sim
                 int ny = ClampScaled(n.Y, old, newSize);
                 d.AddNode(nx, ny, n.Kind, n.Amount);
             }
+            for (int i = 0; i < PlacedBuildings.Count; i++)
+            {
+                var b = PlacedBuildings[i];
+                d.AddPlacedBuilding(ClampScaled(b.X, old, newSize), ClampScaled(b.Y, old, newSize),
+                    b.Side, b.Slot, b.Type);
+            }
+            for (int i = 0; i < PlacedUnits.Count; i++)
+            {
+                var u = PlacedUnits[i];
+                d.AddPlacedUnit(ClampScaled(u.X, old, newSize), ClampScaled(u.Y, old, newSize),
+                    u.Side, u.Slot, u.Type);
+            }
             return d;
         }
 
@@ -313,6 +409,21 @@ namespace IronCrown.Sim
             if (v < 2) v = 2;
             if (v > newSize - 3) v = newSize - 3;
             return v;
+        }
+
+        private static bool TrySideSlot(World w, Team team, out int side, out int slot)
+        {
+            side = 0;
+            slot = -1;
+            if (w == null || (int)team < 0 || (int)team >= Teams.MaxSlots) return false;
+            side = w.Alliance[(int)team];
+            for (int i = 0; i < w.PlayerCount; i++)
+            {
+                if (w.Alliance[i] != side) continue;
+                slot++;
+                if ((int)team == i) return true;
+            }
+            return false;
         }
     }
 }

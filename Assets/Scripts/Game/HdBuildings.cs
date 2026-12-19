@@ -180,22 +180,20 @@ namespace IronCrown.Game
         {
             int t = Mathf.Clamp((int)b.Type, 0, Types - 1);
             int lv = Mathf.Clamp(b.Level, 1, MaxLevel) - 1;
-            float footprint;
+            float footprint = b.Def.Footprint;
             float full;
             if (b.Type == BuildingType.Tower)
             {
-                // 箭塔三档按目标高度等差递增，占地跟着模型比例倒推（保持模型不变形）
+                // 箭塔三档按目标高度等差递增；占地固定走统一 footprint（2×2），
+                // 避免视觉比阻挡大一截，单位看起来会站进塔里。
                 full = TowerTargetHeight[Mathf.Clamp(lv, 0, TowerTargetHeight.Length - 1)];
-                footprint = full / Mathf.Max(0.05f, _h0[t, lv]);
             }
             else
             {
-                // 玩家要求：箭塔 3 倍，其余 2 倍（枚举顺序 Castle..Warehouse）；
-                // 城墙例外：一格 1 m，放大 2 倍会和邻格压 1 m，所以按原尺寸铺。
+                // 高度保持玩家之前认可的 2 倍观感（箭塔特殊），但底面必须等于
+                // 逻辑占地 footprint；否则视觉建筑会比碰撞格大，出现重叠和单位没入。
                 float[] grow = { 2.0f, 2.0f, 2.0f, 2.0f, 3.0f, 1.0f, 2.0f };
-                footprint = b.Def.Size * grow[t];
-                // 高度按模型自身比例走（natural = 实测高 × 底面），不再硬套旧高度表
-                full = _h0[t, lv] * footprint;
+                full = _h0[t, lv] * b.Def.Size * grow[t];
             }
             float h = Mathf.Lerp(0.35f, full, Mathf.Clamp01(b.Progress));
             var tr = item.Go.transform;

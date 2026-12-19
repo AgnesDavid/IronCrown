@@ -29,6 +29,7 @@ namespace IronCrown.Game
         {
             Grass = 0, Forest, Mountain, Water, Marsh, Road,
             Gold, Wood, Stone, Erase, BaseA, BaseB, BaseC,
+            UnitPlace, BuildingPlace, RemoveObject, MoveObject,
         }
 
         /// <summary>
@@ -54,8 +55,21 @@ namespace IronCrown.Game
             "金矿", "树林", "石矿", "删资源", "蓝方主城", "红方主城", "紫方主城",
         };
 
-        /// <summary>可选刷子边长。只影响地表和资源绘制/擦除，主城笔刷永远只挪一座城。</summary>
-        private static readonly int[] BrushSizes = { 1, 3, 5 };
+        /// <summary>第三行：场景对象（预置单位/建筑）；试玩/存盘时随地图导出。</summary>
+        private static readonly Brush[] ObjectBrushes =
+        {
+            Brush.UnitPlace, Brush.BuildingPlace, Brush.RemoveObject, Brush.MoveObject,
+        };
+        private static readonly string[] ObjectBrushNames =
+        {
+            "放单位", "放建筑", "删对象", "移对象",
+        };
+
+        /// <summary>刷子边长范围（任意整数，含偶数）。只影响地表和资源绘制/擦除，
+        /// 主城笔刷永远只挪一座城。</summary>
+        public const int MinBrushSize = 1;
+        public const int MaxBrushSize = 9;
+        public const int DefaultBrushSize = 1;
         public int BrushSize = 1;
 
         private World _world;
@@ -66,16 +80,33 @@ namespace IronCrown.Game
         private readonly List<TextMeshProUGUI> _brushTexts = new List<TextMeshProUGUI>(12);
         private readonly List<Image> _brushImages = new List<Image>(12);
         private readonly List<Brush> _brushOrder = new List<Brush>(12);
-        private readonly List<TextMeshProUGUI> _brushSizeTexts = new List<TextMeshProUGUI>(3);
-        private readonly List<Image> _brushSizeImages = new List<Image>(3);
+        private TextMeshProUGUI _brushSizeValue;
         private TextMeshProUGUI _toast;
         private TextMeshProUGUI _slotText;
         private TextMeshProUGUI _sizeText;
         private TextMeshProUGUI _baseText;
+        private TextMeshProUGUI _placeTypeText;
+        private readonly List<GameObject> _placeControls = new List<GameObject>(10);
+        private GameObject _placeCountGo;
+        private TMP_InputField _placeCountField;
+        private bool _syncingPlaceCount;
+        public int PlaceCount = 1;
+        private RectTransform _rootRt;
+        private GameObject _moveMarkerGo;
+        private RectTransform _moveMarkerRt;
+        private bool _dragActive;
+        private int _dragLastX, _dragLastY;
+        private bool _movePressActive, _movePressWasPick;
+        private int _movePressX, _movePressY;
+        public int UnitPlaceIndex;
+        /// <summary>0 是主城（由主城位负责），建筑笔刷只循环 1..6。</summary>
+        public int BuildingPlaceIndex = 1;
         private GameObject _baseCButtonGo;
         private TMP_InputField _nameField;
         private bool _syncingName;
         private float _toastTimer;
+        private int _moveId = -1;
+        private bool _moveIsBuilding;
 
         /// <summary>当前编辑的槽位（1..CustomMaps.Slots）。存盘/读盘都作用在这个槽位上。</summary>
         public int Slot = 1;
@@ -160,6 +191,7 @@ namespace IronCrown.Game
             _unsaved = false;
             _savedSlot = 0;
             _confirmKey = null;
+            _moveId = -1;
             RefreshBrushAvailability();
             RefreshSlotText();
         }
@@ -197,7 +229,94 @@ namespace IronCrown.Game
                 }
             }
 
-            if (Input.GetMouseButton(0)) Paint(Input.mousePosition);
+            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (Current == Brush.MoveObject)
+            {
+                if (Input.GetMouseButtonDown(1))
+                {
+                    _moveId = -1;
+                    _movePressActive = false;
+                    SetToast("已取消移动");
+                }
+                if (Input.GetMouseButtonDown(0))
+                {
+                    int px, py;
+                    if (!overUi && TryScreenCell(Input.mousePosition, out px, out py))
+                    {
+                        _movePressActive = true;
+                        _movePressWasPick = _moveId < 0;
+                        _movePressX = px;
+                        _movePressY = py;
+                        if (_movePressWasPick) MoveObjectAt(px, py);
+                    }
+                    else _movePressActive = false;
+                }
+                if (Input.GetMouseButtonUp(0) && _movePressActive)
+                {
+                    _movePressActive = false;
+                    int ux, uy;
+                    if (!overUi && TryScreenCell(Input.mousePosition, out ux, out uy) && _moveId >= 0)
+                    {
+                        var e = _world.GetEntity(_moveId);
+                        if (e != null && e.Alive)
+                        {
+                            int sx, sy;
+                            _world.Map.WorldToCell(e.X, e.Z, out sx, out sy);
+                            bool targetChanged = ux != sx || uy != sy;
+                            bool dragged = ux != _movePressX || uy != _movePressY;
+                            if (targetChanged || dragged) MoveObjectAt(ux, uy);
+                        }
+                    }
+                }
+            }
+            else if (Current == Brush.UnitPlace || Current == Brush.BuildingPlace || Current == Brush.RemoveObject)
+            {
+                // 放单位/建筑和删对象都支持按住拖动：每进入一个新格子触发一次，
+                // 同一格长按不会狂刷（之前长按放单位会冒出一堆）。
+                if (Input.GetMouseButtonDown(0))
+                {
+                    int px, py;
+                    if (!overUi && TryScreenCell(Input.mousePosition, out px, out py))
+                    {
+                        Apply(px, py);
+                        _dragActive = true;
+                        _dragLastX = px;
+                        _dragLastY = py;
+                    }
+                    else _dragActive = false;
+                }
+                else if (Input.GetMouseButton(0) && _dragActive)
+                {
+                    int px, py;
+                    if (!overUi && TryScreenCell(Input.mousePosition, out px, out py))
+                    {
+                        if (px != _dragLastX || py != _dragLastY)
+                        {
+                            Apply(px, py);
+                            _dragLastX = px;
+                            _dragLastY = py;
+                        }
+                    }
+                    else _dragActive = false;
+                }
+                if (Input.GetMouseButtonUp(0)) _dragActive = false;
+            }
+            else if (Input.GetMouseButton(0)) Paint(Input.mousePosition);
+            UpdateMoveMarker();
+        }
+
+        private bool TryScreenCell(Vector2 screen, out int cx, out int cy)
+        {
+            cx = 0;
+            cy = 0;
+            if (_cam == null || _world == null) return false;
+            Ray ray = _cam.ScreenPointToRay(screen);
+            var plane = new Plane(Vector3.up, Vector3.zero);
+            float enter;
+            if (!plane.Raycast(ray, out enter)) return false;
+            Vector3 p = ray.GetPoint(enter);
+            _world.Map.WorldToCell(p.x, p.z, out cx, out cy);
+            return _world.Map.InBounds(cx, cy);
         }
 
         private void Paint(Vector2 screen)
@@ -205,32 +324,59 @@ namespace IronCrown.Game
             // 点在调色板上不算画
             if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
 
-            Ray ray = _cam.ScreenPointToRay(screen);
-            var plane = new Plane(Vector3.up, Vector3.zero);
-            float enter;
-            if (!plane.Raycast(ray, out enter)) return;
-
-            Vector3 p = ray.GetPoint(enter);
             int cx, cy;
-            _world.Map.WorldToCell(p.x, p.z, out cx, out cy);
-            if (!_world.Map.InBounds(cx, cy)) return;
-
+            if (!TryScreenCell(screen, out cx, out cy)) return;
             Apply(cx, cy);
+        }
+
+        private void UpdateMoveMarker()
+        {
+            if (_moveMarkerGo == null) return;
+            if (!IsOpen || Current != Brush.MoveObject || _moveId < 0 || _cam == null || _rootRt == null)
+            {
+                if (_moveMarkerGo.activeSelf) _moveMarkerGo.SetActive(false);
+                return;
+            }
+            var e = _world.GetEntity(_moveId);
+            if (e == null || !e.Alive)
+            {
+                if (_moveMarkerGo.activeSelf) _moveMarkerGo.SetActive(false);
+                return;
+            }
+            float h = e is Building ? 1.6f : 1.1f;
+            Vector3 sp = _cam.WorldToScreenPoint(new Vector3(e.X, h, e.Z));
+            if (sp.z <= 0f)
+            {
+                if (_moveMarkerGo.activeSelf) _moveMarkerGo.SetActive(false);
+                return;
+            }
+            Vector2 local;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_rootRt, sp, null, out local))
+            {
+                if (_moveMarkerGo.activeSelf) _moveMarkerGo.SetActive(false);
+                return;
+            }
+            _moveMarkerRt.anchoredPosition = local;
+            _moveMarkerRt.sizeDelta = e is Building ? new Vector2(96f, 96f) : new Vector2(56f, 56f);
+            if (!_moveMarkerGo.activeSelf) _moveMarkerGo.SetActive(true);
         }
 
         private void Apply(int cx, int cy)
         {
             // 主城笔刷只是挪一座城，不能一次挪 5 座；其余笔刷按边长铺开。
-            if (Current == Brush.BaseA || Current == Brush.BaseB || Current == Brush.BaseC)
+            if (Current == Brush.BaseA || Current == Brush.BaseB || Current == Brush.BaseC
+                || Current == Brush.UnitPlace || Current == Brush.BuildingPlace
+                || Current == Brush.RemoveObject || Current == Brush.MoveObject)
             {
                 ApplyOne(cx, cy);
                 return;
             }
 
-            int half = Mathf.Clamp(BrushSize, 1, 5) / 2;
-            for (int dz = -half; dz <= half; dz++)
-                for (int dx = -half; dx <= half; dx++)
-                    ApplyOne(cx + dx, cy + dz);
+            int n = Mathf.Clamp(BrushSize, MinBrushSize, MaxBrushSize);
+            BuildingFootprint.Bounds(n, cx, cy, out int x0, out int y0, out int x1, out int y1);
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                    ApplyOne(x, y);
         }
 
         private void ApplyOne(int cx, int cy)
@@ -258,6 +404,36 @@ namespace IronCrown.Game
                     break;
                 case Brush.BaseC:
                     MoveBaseSlot(2, cx, cy);
+                    break;
+                case Brush.UnitPlace:
+                    {
+                        var team = _world.TeamAtSide(BaseSide,
+                            Mathf.Clamp(BaseIndex, 1, BaseSideCount(BaseSide)) - 1);
+                        if (_world.Map.IsPassable(cx, cy))
+                        {
+                            float wx, wz;
+                            _world.Map.CellToWorld(cx, cy, out wx, out wz);
+                            var type = (UnitType)Mathf.Clamp(UnitPlaceIndex, 0, 4);
+                            int count = Mathf.Clamp(PlaceCount, 1, 100);
+                            for (int i = 0; i < count; i++)
+                                _world.SpawnScenarioUnit(type, team, wx, wz);
+                            _unsaved = true;
+                        }
+                    }
+                    break;
+                case Brush.BuildingPlace:
+                    {
+                        var team = _world.TeamAtSide(BaseSide,
+                            Mathf.Clamp(BaseIndex, 1, BaseSideCount(BaseSide)) - 1);
+                        var type = (BuildingType)Mathf.Clamp(BuildingPlaceIndex, 1, 6);
+                        if (_world.PlaceScenarioBuilding(team, type, cx, cy) != null) _unsaved = true;
+                    }
+                    break;
+                case Brush.RemoveObject:
+                    RemoveObjectAt(cx, cy);
+                    break;
+                case Brush.MoveObject:
+                    MoveObjectAt(cx, cy);
                     break;
                 default:
                     {
@@ -304,12 +480,157 @@ namespace IronCrown.Game
             return null;
         }
 
+        /// <summary>同一格已经有单位就不重复放（按住鼠标拖动时每帧都会 Apply）。</summary>
+        private Unit UnitAtCell(int cx, int cy)
+        {
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                var u = _world.Units[i];
+                if (!u.Alive) continue;
+                int ux, uy;
+                _world.Map.WorldToCell(u.X, u.Z, out ux, out uy);
+                if (ux == cx && uy == cy) return u;
+            }
+            return null;
+        }
+
+        private Building CastleAt(int cx, int cy)
+        {
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || b.Type != BuildingType.Castle) continue;
+                if (BuildingFootprint.Contains(b.Type, b.CellX, b.CellZ, cx, cy)) return b;
+            }
+            return null;
+        }
+
+        /// <summary>把当前开局农民收编成场景单位，避免编辑器里删/移后读档又自动冒出来。</summary>
+        private void PromoteStartingUnits()
+        {
+            bool changed = false;
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                var u = _world.Units[i];
+                if (!u.Alive || _world.ScenarioUnitIds.Contains(u.Id)) continue;
+                _world.ScenarioUnitIds.Add(u.Id);
+                changed = true;
+            }
+            if (changed)
+            {
+                _world.SuppressStartingPeasants = true;
+                _unsaved = true;
+            }
+        }
+
+        /// <summary>只删场景预置对象：优先找占到该格的预置建筑，再找该格的预置单位。</summary>
+        private void RemoveObjectAt(int cx, int cy)
+        {
+            // “删对象”也覆盖资源点，避免玩家把树/矿当成对象时点半天没反应；
+            // 专用的“删资源”笔刷仍然保留，拖拽范围更直观。
+            if (NodeAt(cx, cy) != null)
+            {
+                EraseNodeAt(cx, cy);
+                return;
+            }
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || b.Type == BuildingType.Castle) continue;
+                if (!BuildingFootprint.Contains(b.Type, b.CellX, b.CellZ, cx, cy)) continue;
+                _world.ScenarioBuildingIds.Add(b.Id);
+                _world.RemoveScenarioBuilding(b);
+                _unsaved = true;
+                return;
+            }
+            var u = UnitAtCell(cx, cy);
+            if (u != null)
+            {
+                if (!_world.ScenarioUnitIds.Contains(u.Id)) PromoteStartingUnits();
+                if (_world.RemoveScenarioUnit(u)) _unsaved = true;
+                return;
+            }
+            if (CastleAt(cx, cy) != null)
+                SetToast("主城不能用删对象，请用蓝/红/紫主城笔刷");
+        }
+
+        private bool TryPickScenarioObject(int cx, int cy, out int id, out bool building)
+        {
+            id = -1;
+            building = false;
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || b.Type == BuildingType.Castle) continue;
+                if (!BuildingFootprint.Contains(b.Type, b.CellX, b.CellZ, cx, cy)) continue;
+                id = b.Id;
+                building = true;
+                return true;
+            }
+            var u = UnitAtCell(cx, cy);
+            if (u != null)
+            {
+                id = u.Id;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>两步移动：第一下选中预置对象，第二下点目标格；右键取消。</summary>
+        private void MoveObjectAt(int cx, int cy)
+        {
+            if (_moveId < 0)
+            {
+                if (TryPickScenarioObject(cx, cy, out int id, out bool building))
+                {
+                    _moveId = id;
+                    _moveIsBuilding = building;
+                    SetToast("已选中" + (building ? "建筑" : "单位") + "，再点目标格（右键取消）");
+                }
+                else if (CastleAt(cx, cy) != null)
+                    SetToast("主城请用蓝/红/紫主城笔刷移动");
+                else
+                    SetToast("点一个单位或非主城建筑");
+                return;
+            }
+
+            var e = _world.GetEntity(_moveId);
+            if (e == null || !e.Alive)
+            {
+                _moveId = -1;
+                SetToast("选中的对象已经不在了");
+                return;
+            }
+            bool ok;
+            if (_moveIsBuilding)
+            {
+                _world.ScenarioBuildingIds.Add(e.Id);
+                ok = _world.MoveScenarioBuilding((Building)e, cx, cy);
+            }
+            else
+            {
+                if (!_world.ScenarioUnitIds.Contains(e.Id)) PromoteStartingUnits();
+                ok = _world.MoveScenarioUnit((Unit)e, cx, cy);
+            }
+            if (ok)
+            {
+                _unsaved = true;
+                _moveId = -1;
+                SetToast("已移动" + (_moveIsBuilding ? "建筑" : "单位"));
+            }
+            else SetToast("这里放不下");
+        }
+
         private void EraseNodeAt(int cx, int cy)
         {
             var n = NodeAt(cx, cy);
             if (n != null)
             {
                 n.Alive = false;
+                n.Amount = 0f;
+                // 地图编辑器里没有“采空过渡”，直接移出列表，否则渲染层仍会把死节点画出来，
+                // 玩家看到的就是“删资源按钮没反应”。
+                _world.Nodes.Remove(n);
                 _unsaved = true;
             }
         }
@@ -366,6 +687,7 @@ namespace IronCrown.Game
 
             _canvasGo.AddComponent<GraphicRaycaster>();
             var root = _canvasGo.GetComponent<RectTransform>();
+            _rootRt = root;
 
             var bar = new GameObject("Bar", typeof(RectTransform), typeof(Image));
             bar.transform.SetParent(root, false);
@@ -373,7 +695,7 @@ namespace IronCrown.Game
             barRt.anchorMin = new Vector2(0f, 1f);
             barRt.anchorMax = new Vector2(1f, 1f);
             barRt.pivot = new Vector2(0.5f, 1f);
-            barRt.offsetMin = new Vector2(0f, -216f);
+            barRt.offsetMin = new Vector2(0f, -264f);
             barRt.offsetMax = Vector2.zero;
             var barImg = bar.GetComponent<Image>();
             barImg.color = UiTheme.PaperA(0.95f);   // 2026-12-12：编辑器顶栏改成羊皮纸，彻底去深色
@@ -387,23 +709,47 @@ namespace IronCrown.Game
             BuildBrushRow(bar.transform, TerrainBrushNames, TerrainBrushes, -38f);
             // 内容行 7 个（含三方主城），按钮收窄到 74、间距 76，给右侧"主城位"留空间。
             BuildBrushRow(bar.transform, ContentBrushNames, ContentBrushes, -86f, 74f, 76f);
+            // 第三行：场景预置单位/建筑。类型和队伍跟当前笔刷走；主城位 < > 选同方第几个玩家。
+            BuildBrushRow(bar.transform, ObjectBrushNames, ObjectBrushes, -134f, 72f, 76f);
+            var typeMinus = MakeButton(bar.transform, "类型-", new Vector2(330f, -134f), new Vector2(50f, 42f),
+                () => StepPlaceType(-1), 18);
+            _placeControls.Add(typeMinus.transform.parent.gameObject);
+            _placeTypeText = MakeLabel(bar.transform, "—", 14,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(384f, -134f), new Vector2(100f, 42f),
+                UiTheme.Ink);
+            _placeTypeText.alignment = TextAlignmentOptions.Center;
+            _placeControls.Add(_placeTypeText.gameObject);
+            var typePlus = MakeButton(bar.transform, "类型+", new Vector2(488f, -134f), new Vector2(50f, 42f),
+                () => StepPlaceType(+1), 18);
+            _placeControls.Add(typePlus.transform.parent.gameObject);
+            var blue = MakeButton(bar.transform, "蓝", new Vector2(546f, -134f), new Vector2(42f, 42f),
+                () => SelectPlaceSide(0), 16);
+            var red = MakeButton(bar.transform, "红", new Vector2(592f, -134f), new Vector2(42f, 42f),
+                () => SelectPlaceSide(1), 16);
+            var purple = MakeButton(bar.transform, "紫", new Vector2(638f, -134f), new Vector2(42f, 42f),
+                () => SelectPlaceSide(2), 16);
+            _placeControls.Add(blue.transform.parent.gameObject);
+            _placeControls.Add(red.transform.parent.gameObject);
+            _placeControls.Add(purple.transform.parent.gameObject);
+            _placeCountField = UiInput.Create(bar.transform, _font, new Vector2(692f, -134f),
+                new Vector2(64f, 42f), "1-100", PlaceCount.ToString(), 3, OnPlaceCountChanged);
+            _placeCountField.contentType = TMP_InputField.ContentType.IntegerNumber;
+            _placeCountField.onEndEdit.AddListener(OnPlaceCountEndEdit);
+            _placeCountGo = _placeCountField.gameObject;
+            _placeControls.Add(_placeCountGo);
 
-            // 刷子尺寸：1×1 / 3×3 / 5×5 都只影响地表和资源；主城笔刷仍然只挪一座。
+            // 刷子尺寸：范围 1~9 任意整数；只影响地表和资源，主城笔刷仍然只挪一座。
             MakeLabel(bar.transform, "尺寸", 13,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(448f, -38f), new Vector2(48f, 42f),
                 UiTheme.InkSoft);
-            for (int i = 0; i < BrushSizes.Length; i++)
-            {
-                int size = BrushSizes[i];
-                var t = MakeButton(bar.transform, size + "×" + size, new Vector2(500f + i * 84f, -38f),
-                    new Vector2(80f, 42f), () =>
-                    {
-                        BrushSize = size;
-                        HighlightBrush();
-                    }, 16);
-                _brushSizeTexts.Add(t);
-                _brushSizeImages.Add(t.transform.parent.GetComponent<Image>());
-            }
+            MakeButton(bar.transform, "尺寸-", new Vector2(500f, -38f), new Vector2(52f, 42f),
+                () => StepBrushSize(-1), 18);
+            _brushSizeValue = MakeLabel(bar.transform, "1×1", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(552f, -38f), new Vector2(76f, 42f),
+                UiTheme.Ink);
+            _brushSizeValue.alignment = TextAlignmentOptions.Center;
+            MakeButton(bar.transform, "尺寸+", new Vector2(632f, -38f), new Vector2(52f, 42f),
+                () => StepBrushSize(+1), 18);
 
             // 主城"第几座"：第二行右侧，和内容刷子同排但留足间距；
             // 2v2/3v3 时同一边有好几座城，两个主城笔刷都跟着这个档位走。
@@ -419,8 +765,8 @@ namespace IronCrown.Game
             MakeBaseButton(bar.transform, ">", 728f, () => StepBase(+1));
 
             MakeLabel(bar.transform,
-                "刷子 1/3/5 作用于地表和资源　·　槽位 < > 换图　主城位 < > 选第几座", 12,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -184f), new Vector2(680f, 22f),
+                "对象：< > 类型 · 蓝/红/紫 队伍 · ×N 每次数量（仅单位） · 对象随图存盘", 12,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -232f), new Vector2(620f, 22f),
                 UiTheme.InkSoft);
 
             // 右侧按钮**贴右边缘锚定**：写死 x 坐标在窄屏上会被挤出画布（用户实测看不见「退出」）
@@ -450,24 +796,24 @@ namespace IronCrown.Game
 
             // 槽位选择：< 槽位 1 > 。用 ASCII 的 < > 而不是 ◀ ▶ —— 楷体没有这两个字形，会显示成方框
             MakeLabel(bar.transform, "槽位", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -134f), new Vector2(40f, 42f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -182f), new Vector2(40f, 42f),
                 UiTheme.InkSoft);
             MakeSlotButton(bar.transform, "<", 64f, () => StepSlot(-1));
             _slotText = MakeLabel(bar.transform, "槽位 1", 14,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f, -140f), new Vector2(140f, 22f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f, -188f), new Vector2(140f, 22f),
                 UiTheme.Ink);
             MakeSlotButton(bar.transform, ">", 244f, () => StepSlot(+1));
 
             // 地图尺寸 + 自定义名字
             _sizeText = MakeLabel(bar.transform, "地图 96×96", 14,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -136f), new Vector2(130f, 22f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -184f), new Vector2(130f, 22f),
                 UiTheme.Ink);
 
             MakeLabel(bar.transform, "名称", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(430f, -136f), new Vector2(36f, 22f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(430f, -184f), new Vector2(36f, 22f),
                 UiTheme.InkSoft);
 
-            _nameField = UiInput.Create(bar.transform, _font, new Vector2(470f, -138f), new Vector2(250f, 26f),
+            _nameField = UiInput.Create(bar.transform, _font, new Vector2(470f, -186f), new Vector2(250f, 26f),
                 "给这张图起个名字", "", 16, null);
             _nameField.onEndEdit.AddListener(v =>
             {
@@ -478,23 +824,38 @@ namespace IronCrown.Game
             });
 
             _toast = MakeLabel(bar.transform, "", 15,
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-20f, -184f), new Vector2(620f, 24f),
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-20f, -232f), new Vector2(620f, 24f),
                 UiTheme.Ok);
             ((RectTransform)_toast.transform).pivot = new Vector2(1f, 1f);
             _toast.alignment = TextAlignmentOptions.Right;
             _toast.raycastTarget = false;
 
+            var marker = new GameObject("MoveMarker", typeof(RectTransform), typeof(Image));
+            marker.transform.SetParent(root, false);
+            _moveMarkerRt = (RectTransform)marker.transform;
+            _moveMarkerRt.anchorMin = new Vector2(0.5f, 0.5f);
+            _moveMarkerRt.anchorMax = new Vector2(0.5f, 0.5f);
+            _moveMarkerRt.pivot = new Vector2(0.5f, 0.5f);
+            _moveMarkerRt.sizeDelta = new Vector2(56f, 56f);
+            var mimg = marker.GetComponent<Image>();
+            mimg.sprite = UiIcons.Disc;
+            mimg.color = UiTheme.A(UiTheme.Ok, 0.28f);
+            mimg.raycastTarget = false;
+            _moveMarkerGo = marker;
+            _moveMarkerGo.SetActive(false);
+
             RefreshSlotText();
+            RefreshPlaceType();
         }
 
         private void MakeSlotButton(Transform bar, string label, float x, Action onClick)
         {
-            var t = MakeButton(bar, label, new Vector2(x, -134f), new Vector2(32f, 42f), onClick);
+            var t = MakeButton(bar, label, new Vector2(x, -182f), new Vector2(32f, 42f), onClick);
             var rt = (RectTransform)t.transform.parent;
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(x, -134f);
+            rt.anchoredPosition = new Vector2(x, -182f);
         }
 
         /// <summary>主城位档位的 &lt; &gt; 按钮（在调色板第一行的右端）。</summary>
@@ -517,6 +878,12 @@ namespace IronCrown.Game
             if (v > per) v = 1;
             BaseIndex = v;
             RefreshSlotText();
+        }
+
+        private void StepBrushSize(int delta)
+        {
+            BrushSize = Mathf.Clamp(BrushSize + delta, MinBrushSize, MaxBrushSize);
+            if (_brushSizeValue != null) _brushSizeValue.text = BrushSize + "×" + BrushSize;
         }
 
         private void StepSlot(int delta)
@@ -560,6 +927,7 @@ namespace IronCrown.Game
 
         private void SelectBrush(Brush b)
         {
+            _moveId = -1;
             Current = b;
             if (b == Brush.BaseA) BaseSide = 0;
             else if (b == Brush.BaseB) BaseSide = 1;
@@ -567,6 +935,59 @@ namespace IronCrown.Game
             if (b == Brush.BaseA || b == Brush.BaseB || b == Brush.BaseC)
                 BaseIndex = Mathf.Clamp(BaseIndex, 1, BaseSideCount(BaseSide));
             HighlightBrush();
+            RefreshSlotText();
+            RefreshPlaceType();
+        }
+
+        private void RefreshPlaceType()
+        {
+            if (_placeTypeText == null) return;
+            if (Current == Brush.UnitPlace)
+                _placeTypeText.text = Defs.Unit((UnitType)Mathf.Clamp(UnitPlaceIndex, 0, 4)).Name;
+            else if (Current == Brush.BuildingPlace)
+                _placeTypeText.text = Defs.Building((BuildingType)Mathf.Clamp(BuildingPlaceIndex, 1, 6)).Name;
+            else
+                _placeTypeText.text = "—";
+            // 类型/队伍控件只在“放单位/放建筑”时露出，平时让第三行和右侧留白，
+            // 不再把类型、队伍、主城位和对象按钮挤在一起。
+            bool show = Current == Brush.UnitPlace || Current == Brush.BuildingPlace;
+            for (int i = 0; i < _placeControls.Count; i++)
+                if (_placeControls[i] != null) _placeControls[i].SetActive(show);
+            if (_placeCountGo != null) _placeCountGo.SetActive(Current == Brush.UnitPlace);
+        }
+
+        private void StepPlaceType(int dir)
+        {
+            if (Current == Brush.UnitPlace)
+                UnitPlaceIndex = (UnitPlaceIndex + dir + 5) % 5;
+            else if (Current == Brush.BuildingPlace)
+                BuildingPlaceIndex = 1 + ((BuildingPlaceIndex - 1 + dir + 6) % 6);
+            RefreshPlaceType();
+        }
+
+        private void OnPlaceCountChanged(string v)
+        {
+            if (_syncingPlaceCount) return;
+            if (int.TryParse(v, out int n)) PlaceCount = Mathf.Clamp(n, 1, 100);
+        }
+
+        private void OnPlaceCountEndEdit(string v)
+        {
+            if (!int.TryParse(v, out int n)) n = 1;
+            PlaceCount = Mathf.Clamp(n, 1, 100);
+            if (_placeCountField != null)
+            {
+                _syncingPlaceCount = true;
+                _placeCountField.text = PlaceCount.ToString();
+                _syncingPlaceCount = false;
+            }
+        }
+
+        private void SelectPlaceSide(int side)
+        {
+            if (_world == null || side < 0 || side >= _world.SideTotal()) return;
+            BaseSide = side;
+            BaseIndex = Mathf.Clamp(BaseIndex, 1, BaseSideCount(BaseSide));
             RefreshSlotText();
         }
 
@@ -699,6 +1120,7 @@ namespace IronCrown.Game
                 _savedSlot = Slot;
                 _unsaved = false;
                 _confirmKey = null;
+                if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
                 SetToast("已读入槽位 " + Slot + "，可以接着改");
                 Debug.Log("[IronCrown] 地图已读入编辑器（槽位 " + Slot + "）：" + CustomMaps.PathFor(Slot));
             }
@@ -754,21 +1176,6 @@ namespace IronCrown.Game
                 }
             }
 
-            for (int i = 0; i < _brushSizeTexts.Count; i++)
-            {
-                bool on = i < BrushSizes.Length && BrushSizes[i] == BrushSize;
-                if (_brushSizeTexts[i] != null)
-                {
-                    _brushSizeTexts[i].color = on ? UiTheme.Ink : UiTheme.InkSoft;
-                    _brushSizeTexts[i].fontStyle = on ? FontStyles.Bold : FontStyles.Normal;
-                }
-                if (i < _brushSizeImages.Count && _brushSizeImages[i] != null)
-                {
-                    _brushSizeImages[i].color = on
-                        ? UiTheme.Tinted(UiTheme.Accent, 0.42f)
-                        : UiTheme.PaperDeep;
-                }
-            }
         }
 
         private TextMeshProUGUI MakeLabel(Transform parent, string text, int size, Vector2 aMin, Vector2 aMax,

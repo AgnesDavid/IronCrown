@@ -39,6 +39,15 @@ namespace IronCrown.Sim
 
         public static int Count { get { return Presets.Length; } }
 
+        private static readonly Random PickRandom = new Random();
+
+        /// <summary>“随机”对局：从所有内置战术图里随机抽一张，而不是每局都回到固定默认图。</summary>
+        public static MapData BuildRandom(int size, int perSide)
+        {
+            int preset = 1 + PickRandom.Next(Presets.Length - 1);
+            return Build(preset, size, perSide);
+        }
+
         /// <summary>0 = 随机（返回 null，调用方走 World.CreateDefault）。</summary>
         public static MapData Build(int preset, int size)
         {
@@ -517,6 +526,48 @@ namespace IronCrown.Sim
 
             for (int i = 0; i < d.Bases.Count; i++)
                 AddBaseResources(d, sides, d.Bases[i]);
+
+            // 通用平衡图不再是一整块草地：中央加可通行湿地，给新模式的交战区一点地形差异。
+            // Marsh 只增加移动成本、不阻断，任意两方仍然都能走到，不会破坏“任意人数可玩”。
+            Disc(d, n / 2, n / 2, Math.Max(2, n / 18), Terrain.Marsh);
+            if (sides == 2)
+            {
+                Disc(d, n / 3, n / 2, Math.Max(2, n / 28), Terrain.Marsh);
+                Disc(d, n - 1 - n / 3, n / 2, Math.Max(2, n / 28), Terrain.Marsh);
+
+                // 两边通用图加一条中央山脊，只留两个对称隘口；所有玩家都必须争渡口。
+                // 山脊两端不封地图边，两侧仍有外围路线，保证任意人数都能打。
+                int gapR = Math.Max(2, n / 40);
+                int gapA = n / 3, gapB = n - 1 - n / 3;
+                for (int y = n / 2 - 1; y <= n / 2; y++)
+                {
+                    for (int x = 3; x < n - 3; x++)
+                    {
+                        if (Math.Abs(x - gapA) <= gapR || Math.Abs(x - gapB) <= gapR) continue;
+                        d.Set(x, y, Terrain.Mountain);
+                    }
+                }
+            }
+            else
+            {
+                // 三方图：每个方向放一块对称岩丘，避免三角中心完全空旷；岩丘之间留足绕行空间。
+                for (int s = 0; s < 3; s++)
+                {
+                    int bx = 0, by = 0, bc = 0;
+                    for (int i = 0; i < d.Bases.Count; i++)
+                    {
+                        var b = d.Bases[i];
+                        if (b.Side != s) continue;
+                        bx += b.X;
+                        by += b.Y;
+                        bc++;
+                    }
+                    if (bc == 0) continue;
+                    int mx = n / 2 + (int)((bx / (float)bc - n / 2) * 0.52f);
+                    int my = n / 2 + (int)((by / (float)bc - n / 2) * 0.52f);
+                    Disc(d, mx, my, Math.Max(2, n / 22), Terrain.Mountain);
+                }
+            }
 
             if (sides == 2)
             {

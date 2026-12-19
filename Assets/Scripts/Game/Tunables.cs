@@ -115,7 +115,25 @@ namespace IronCrown.Game
         public const int IdCooldownSpear = 79;
         public const int IdCooldownCavalry = 80;
 
-        public const int Count = 81;
+        // ---- 2026-12-18：升级参数（第三页）。全部追加在末尾，旧键不下标错位 ----
+        public const int IdUpgradeUnitAttack = 81;
+        public const int IdUpgradeUnitHp = 82;
+        public const int IdUpgradeUnitArmor = 83;
+        public const int IdUpgradeUnitGoldBase = 84;
+        public const int IdUpgradeUnitGoldStep = 85;
+        public const int IdUpgradeBuildingHp = 86;
+        public const int IdUpgradeBuildingWoodBase = 87;
+        public const int IdUpgradeBuildingWoodStep = 88;
+        public const int IdUpgradeBuildingStoneBase = 89;
+        public const int IdUpgradeBuildingStoneStep = 90;
+        public const int IdUpgradeFarmFood = 91;
+        public const int IdUpgradeTrainSpeed = 92;
+        public const int IdUpgradeTowerAttack = 93;
+        public const int IdUpgradeTowerRange = 94;
+        public const int IdUpgradeCastlePop = 95;
+        public const int IdUpgradeOtherPop = 96;
+
+        public const int Count = 97;
 
         public static readonly string[] Labels =
         {
@@ -137,6 +155,11 @@ namespace IronCrown.Game
             "农民训练", "步兵训练", "弓兵训练", "长枪兵训练", "骑兵训练",
             "农民人口", "步兵人口", "弓兵人口", "长枪兵人口", "骑兵人口",
             "农民攻速", "步兵攻速", "弓兵攻速", "长枪兵攻速", "骑兵攻速",
+            "单位攻击/级", "单位生命/级", "单位护甲/级",
+            "升级金基础", "升级金递增",
+            "建筑生命/级", "升级木基础", "升级木递增", "升级石基础", "升级石递增",
+            "农场产粮/级", "训练加速/级", "箭塔攻击/级", "箭塔射程/级",
+            "主城人口/级", "其他人口/级",
         };
 
         public static readonly float[] Min =
@@ -159,6 +182,9 @@ namespace IronCrown.Game
             0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
             1, 1, 1, 1, 1,
             0.05f, 0.05f, 0.05f, 0.05f, 0.05f,
+            0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0,
         };
 
         public static readonly float[] Max =
@@ -184,6 +210,9 @@ namespace IronCrown.Game
             1000, 1000, 1000, 1000, 1000,
             100, 100, 100, 100, 100,
             100f, 100f, 100f, 100f, 100f,
+            5, 5, 100, 100000, 100000,
+            5, 100000, 100000, 100000, 100000,
+            5, 0.5f, 1000, 50, 1000, 1000,
         };
 
         public static readonly float[] Step =
@@ -206,28 +235,23 @@ namespace IronCrown.Game
             0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
             1, 1, 1, 1, 1,
             0.05f, 0.05f, 0.05f, 0.05f, 0.05f,
+            0.01f, 0.01f, 1, 50, 50,
+            0.01f, 10, 10, 10, 10,
+            0.05f, 0.05f, 0.5f, 0.5f, 1, 1,
         };
 
         public static readonly bool[] IsInt =
         {
-            true, true, true, true,
-            false, false, false, false,
-            false, false, true,
-            false, false, false, false, false,
-            false, false, false, false, false,
-            false, false, false, false, false,
-            false, false, false, false,
-            true, true, true, true, true, true,
-            true, false, true, true, true,
-            false, false, false, false,
-            true,
-            false, false, false, false, false,
-            true, true, true, true, true,
-            true, true, true, true, true,
-            true, true, true, true, true,
-            false, false, false, false, false,
-            true, true, true, true, true,
-            false, false, false, false, false,
+            true, true, true, true, false, false, false, false, false, false,
+            true, false, false, false, false, false, false, false, false, false,
+            false, false, false, false, false, false, false, false, false, false,
+            true, true, true, true, true, true, true, false, true, true,
+            true, false, false, false, false, true, false, false, false, false,
+            false, true, true, true, true, true, true, true, true, true,
+            true, true, true, true, true, true, false, false, false, false,
+            false, true, true, true, true, true, false, false, false, false,
+            false, false, false, true, true, true, false, true, true, true,
+            true, false, false, false, false, true, true,
         };
 
         public static readonly float[] Value = new float[Count];
@@ -322,6 +346,22 @@ namespace IronCrown.Game
             () => SimTuning.UnitCooldown[2],
             () => SimTuning.UnitCooldown[3],
             () => SimTuning.UnitCooldown[4],
+            () => SimTuning.UnitAttackPerLevel,
+            () => SimTuning.UnitHpPerLevel,
+            () => SimTuning.UnitArmorPerLevel,
+            () => SimTuning.UnitUpgradeGoldBase,
+            () => SimTuning.UnitUpgradeGoldStep,
+            () => SimTuning.BuildingHpPerLevel,
+            () => SimTuning.BuildingUpgradeWoodBase,
+            () => SimTuning.BuildingUpgradeWoodStep,
+            () => SimTuning.BuildingUpgradeStoneBase,
+            () => SimTuning.BuildingUpgradeStoneStep,
+            () => SimTuning.FarmFoodPerLevel,
+            () => SimTuning.BuildingTrainSpeedPerLevel,
+            () => SimTuning.TowerAttackPerLevel,
+            () => SimTuning.TowerRangePerLevel,
+            () => SimTuning.CastlePopPerLevel,
+            () => SimTuning.OtherPopPerLevel,
         };
 
         private static readonly Action<float>[] Setters =
@@ -407,6 +447,22 @@ namespace IronCrown.Game
             v => SimTuning.UnitCooldown[2] = v,
             v => SimTuning.UnitCooldown[3] = v,
             v => SimTuning.UnitCooldown[4] = v,
+            v => SimTuning.UnitAttackPerLevel = v,
+            v => SimTuning.UnitHpPerLevel = v,
+            v => SimTuning.UnitArmorPerLevel = Mathf.RoundToInt(v),
+            v => SimTuning.UnitUpgradeGoldBase = Mathf.RoundToInt(v),
+            v => SimTuning.UnitUpgradeGoldStep = Mathf.RoundToInt(v),
+            v => SimTuning.BuildingHpPerLevel = v,
+            v => SimTuning.BuildingUpgradeWoodBase = Mathf.RoundToInt(v),
+            v => SimTuning.BuildingUpgradeWoodStep = Mathf.RoundToInt(v),
+            v => SimTuning.BuildingUpgradeStoneBase = Mathf.RoundToInt(v),
+            v => SimTuning.BuildingUpgradeStoneStep = Mathf.RoundToInt(v),
+            v => SimTuning.FarmFoodPerLevel = v,
+            v => SimTuning.BuildingTrainSpeedPerLevel = v,
+            v => SimTuning.TowerAttackPerLevel = v,
+            v => SimTuning.TowerRangePerLevel = v,
+            v => SimTuning.CastlePopPerLevel = Mathf.RoundToInt(v),
+            v => SimTuning.OtherPopPerLevel = Mathf.RoundToInt(v),
         };
 
         public static void Load()

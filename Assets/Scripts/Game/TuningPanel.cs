@@ -148,6 +148,26 @@ namespace IronCrown.Game
             new[] { 2, 5 },
         };
 
+        /// <summary>第三页：升级参数（2026-12-19）。单位/建筑/其他三栏。</summary>
+        private static readonly int[][] UpgradeGroups =
+        {
+            new[] { Tunables.IdUpgradeUnitAttack, Tunables.IdUpgradeUnitHp, Tunables.IdUpgradeUnitArmor,
+                    Tunables.IdUpgradeUnitGoldBase, Tunables.IdUpgradeUnitGoldStep },
+            new[] { Tunables.IdUpgradeBuildingHp, Tunables.IdUpgradeBuildingWoodBase,
+                    Tunables.IdUpgradeBuildingWoodStep, Tunables.IdUpgradeBuildingStoneBase,
+                    Tunables.IdUpgradeBuildingStoneStep },
+            new[] { Tunables.IdUpgradeFarmFood, Tunables.IdUpgradeTrainSpeed, Tunables.IdUpgradeTowerAttack,
+                    Tunables.IdUpgradeTowerRange, Tunables.IdUpgradeCastlePop, Tunables.IdUpgradeOtherPop },
+        };
+        private static readonly string[] UpgradeGroupNames =
+        {
+            "兵种升级", "建筑升级", "其他升级",
+        };
+        private static readonly int[][] UpgradeColumnGroups =
+        {
+            new[] { 0 }, new[] { 1 }, new[] { 2 },
+        };
+
         private Font _font;
         private GameObject _root;
         private bool _open;
@@ -161,8 +181,10 @@ namespace IronCrown.Game
         private Image _speedBox;
         private GameObject _pageBase;
         private GameObject _pageMore;
+        private GameObject _pageUpgrade;
         private Image _pageBaseTab;
         private Image _pageMoreTab;
+        private Image _pageUpgradeTab;
 
         /// <summary>点「应用并重开」时回调，由 BattleBootstrap 注入。</summary>
         public Action OnApplyRestart;
@@ -289,6 +311,7 @@ namespace IronCrown.Game
 
             Size(MakeButton(header.transform, "Tab.Base", "基础", StepBg, Ink, 14, font), 70f, 28f);
             Size(MakeButton(header.transform, "Tab.More", "更多", StepBg, Ink, 14, font), 70f, 28f);
+            Size(MakeButton(header.transform, "Tab.Upgrade", "升级", StepBg, Ink, 14, font), 70f, 28f);
 
             var close = MakeButton(header.transform, "Close", "×", CloseBg, Muted, 20, font);
             Size(close, 30f, 30f);
@@ -321,6 +344,9 @@ namespace IronCrown.Game
             BuildPage(win.transform, "Page.Base", ColumnGroups, Groups, GroupNames, font);
             var morePage = BuildPage(win.transform, "Page.More", MoreColumnGroups, MoreGroups, MoreGroupNames, font);
             morePage.SetActive(false);
+            var upgradePage = BuildPage(win.transform, "Page.Upgrade", UpgradeColumnGroups, UpgradeGroups,
+                UpgradeGroupNames, font);
+            upgradePage.SetActive(false);
 
             MakeGap(win.transform, "Gap18", 18f);
 
@@ -651,14 +677,19 @@ namespace IronCrown.Game
             WireButton(Find(_root.transform, WindowName, "Footer", "CloseAll"), () => SetOpen(false));
             var pageBase = FindDeep(_root.transform, "Page.Base");
             var pageMore = FindDeep(_root.transform, "Page.More");
+            var pageUpgrade = FindDeep(_root.transform, "Page.Upgrade");
             _pageBase = pageBase != null ? pageBase.gameObject : null;
             _pageMore = pageMore != null ? pageMore.gameObject : null;
+            _pageUpgrade = pageUpgrade != null ? pageUpgrade.gameObject : null;
             var baseTab = FindDeep(_root.transform, "Tab.Base");
             var moreTab = FindDeep(_root.transform, "Tab.More");
+            var upgradeTab = FindDeep(_root.transform, "Tab.Upgrade");
             _pageBaseTab = baseTab != null ? baseTab.GetComponent<Image>() : null;
             _pageMoreTab = moreTab != null ? moreTab.GetComponent<Image>() : null;
+            _pageUpgradeTab = upgradeTab != null ? upgradeTab.GetComponent<Image>() : null;
             WireButton(baseTab, () => ShowPage(0));
             WireButton(moreTab, () => ShowPage(1));
+            WireButton(upgradeTab, () => ShowPage(2));
 
             WireButton(Find(_root.transform, WindowName, "Footer", "Reset"), () =>
             {
@@ -734,14 +765,16 @@ namespace IronCrown.Game
             ShowPage(0);
         }
 
-        /// <summary>参数分页（基础 / 更多）。同一时间只激活一页；窗体高度由当前页决定。</summary>
+        /// <summary>参数分页（基础 / 更多 / 升级）。同一时间只激活一页；窗体高度由当前页决定。</summary>
         public void ShowPage(int page)
         {
-            page = Mathf.Clamp(page, 0, 1);
+            page = Mathf.Clamp(page, 0, 2);
             if (_pageBase != null) _pageBase.SetActive(page == 0);
             if (_pageMore != null) _pageMore.SetActive(page == 1);
+            if (_pageUpgrade != null) _pageUpgrade.SetActive(page == 2);
             if (_pageBaseTab != null) _pageBaseTab.color = page == 0 ? ValueFocusBg : StepBg;
             if (_pageMoreTab != null) _pageMoreTab.color = page == 1 ? ValueFocusBg : StepBg;
+            if (_pageUpgradeTab != null) _pageUpgradeTab.color = page == 2 ? ValueFocusBg : StepBg;
             if (_root != null)
             {
                 LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)_root.transform);

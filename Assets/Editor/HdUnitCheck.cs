@@ -188,6 +188,16 @@ namespace IronCrown.EditorTools
                     }
                 }
                 line += string.Format("，贴图 {0}/{1}", nTex, nMat);
+                var smrsAll = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                int vtxCount = 0, boneCount = 0;
+                for (int s = 0; s < smrsAll.Length; s++)
+                {
+                    if (smrsAll[s].sharedMesh != null) vtxCount += smrsAll[s].sharedMesh.vertexCount;
+                    if (smrsAll[s].bones != null) boneCount += smrsAll[s].bones.Length;
+                }
+                Debug.Log("[高清兵自检] 资产 " + Names[i] + "：SkinnedMeshRenderer=" + smrsAll.Length
+                          + "，网格顶点=" + vtxCount + "，骨骼=" + boneCount
+                          + "，材质=" + nMat + "，Animator=" + anims.Length);
                 // 参考速必须和运行时同一个缩放。0 A.D. Prefab 的缩放通常≈1（生成时已归一），
                 // KayKit 兜底 Prefab 则会在此处被换算到运行时身高。
                 float walkRef = HdUnits.MeasureGaitSpeed(prefab, false, i, scale);
@@ -269,6 +279,8 @@ namespace IronCrown.EditorTools
             }
 
             CheckNoCapNoThrash();
+            CheckLod();
+            CheckVat();
 
             Debug.Log(_fail == 0
                 ? "[高清兵自检] PASS（" + _ok + "/5 兵种，目标身高 " + TargetHeight
@@ -288,6 +300,116 @@ namespace IronCrown.EditorTools
         /// 现在要求：可见单位全部拿到实例，包括离镜头中心 88 米的单位；稳定后
         /// 连续 5 拍不再调用 Create。
         /// </summary>
+        /// <summary>距离 LOD 的共享判断：半径随 zoom 走，远景不再建高清、改由批次层画。</summary>
+        private static void CheckLod()
+        {
+            GameObject go = null;
+            try
+            {
+                go = new GameObject("HdLodCheck");
+                var cam = go.AddComponent<Camera>();
+                cam.orthographic = true;
+                cam.orthographicSize = 16f;
+                var rig = go.AddComponent<CameraRig>();
+                rig.FrameAt(0f, 0f, 16f);
+                float radius = HdLod.Radius(cam, rig);
+                bool near = HdLod.Near(rig, cam, 0f, 0f, false);
+                bool far = !HdLod.Near(rig, cam, radius + 10f, 0f, false);
+                bool forced = HdLod.Near(rig, cam, radius + 10f, 0f, true);
+                if (!near || !far || !forced)
+                {
+                    Fail("[高清兵自检] 距离 LOD 判断不对：near=" + near + " far=" + far
+                         + " forced=" + forced + " radius=" + radius);
+                }
+                else
+                {
+                    Debug.Log("[高清兵自检] OK   距离 LOD：zoom 16 → 高清半径 " + radius.ToString("0.0")
+                              + "m；近景高清、远景批次、编辑器强制高清");
+                }
+            }
+            catch (System.Exception e)
+            {
+                Fail("[高清兵自检] 距离 LOD 自检崩了：" + e.Message);
+            }
+            finally
+            {
+                if (go != null) Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>
+        /// VAT 路径回归：VAT 打开后允许有“单位被画出来”，但不能再为这些兵创建每兵一个
+        /// GameObject / SkinnedMeshRenderer；LiveCount 必须等于可见单位数，CreateCalls 必须为 0。
+        /// 这只验证构建/数据/提交计数，画面观感仍需实机。
+        /// </summary>
+        private static void CheckVat()
+        {
+            int oldStyle = GameSettings.RenderStyle;
+            bool oldFog = GameSettings.Fog;
+            bool oldUse = HdUnits.UseVat;
+            GameObject root = null;
+            GameObject camGo = null;
+            try
+            {
+                GameSettings.RenderStyle = RenderStyle.Hd;
+                GameSettings.Fog = false;
+                HdUnits.UseVat = true;
+
+                var world = World.CreateDefault(192);
+                int added = 0;
+                for (int i = 0; i < 100; i++)
+                {
+                    int type = i % 5;
+                    float x = -16f + (i % 20) * 1.1f;
+                    float z = -6f + (i / 20) * 1.0f;
+                    if (world.SpawnUnit((UnitType)type, Team.Player, x, z) != null) added++;
+                }
+                int expected = 0;
+                for (int i = 0; i < world.Units.Count; i++)
+                    if (world.Units[i].Alive) expected++;
+
+                root = new GameObject("HdVatCheck");
+                var hd = root.AddComponent<HdUnits>();
+                camGo = new GameObject("HdVatCheckCam");
+                var cam = camGo.AddComponent<Camera>();
+                cam.orthographic = true;
+                cam.orthographicSize = 120f;
+                cam.aspect = 16f / 9f;
+                cam.nearClipPlane = 0.1f;
+                cam.farClipPlane = 1000f;
+                camGo.transform.position = new Vector3(0f, 100f, 0f);
+                camGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+
+                hd.Init(world, cam);
+                hd.SetWorld(world);
+                for (int f = 0; f < 3; f++) hd.DebugUpdateOnce();
+
+                if (!hd.VatActive)
+                    Fail("[高清兵自检] VAT 没有启用（构建失败或着色器/纹理缺失）");
+                else if (hd.LiveCount != expected)
+                    Fail("[高清兵自检] VAT 可见数不对：live=" + hd.LiveCount + " expected=" + expected);
+                else if (hd.CreateCalls != 0)
+                    Fail("[高清兵自检] VAT 模式仍创建了 " + hd.CreateCalls + " 个每兵 GameObject");
+                else if (hd.TotalCount != expected)
+                    Fail("[高清兵自检] VAT 模式总数/池不对：total=" + hd.TotalCount + " expected=" + expected);
+                else
+                    Debug.Log("[高清兵自检] OK   VAT：单位 " + expected + "（新增 " + added
+                              + "），VAT live=" + hd.LiveCount + "，每兵 GameObject=0");
+            }
+            catch (System.Exception e)
+            {
+                Fail("[高清兵自检] VAT 自检崩了：" + e.Message);
+            }
+            finally
+            {
+                GameSettings.RenderStyle = oldStyle;
+                GameSettings.Fog = oldFog;
+                HdUnits.UseVat = oldUse;
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+                if (camGo != null) UnityEngine.Object.DestroyImmediate(camGo);
+            }
+        }
+
         private static void CheckNoCapNoThrash()
         {
             int oldStyle = GameSettings.RenderStyle;

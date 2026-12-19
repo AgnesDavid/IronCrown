@@ -3106,7 +3106,7 @@ namespace IronCrown.Sim
                 else { dirX = 0f; dirZ = 0f; }
             }
 
-            int half = Defs.Building(type).Size / 2;
+            int cells = Defs.Building(type).Footprint;
             w.Map.WorldToCell(cx, cz, out int bx, out int by);
 
             for (int r = 4; r <= 16; r++)
@@ -3118,7 +3118,7 @@ namespace IronCrown.Sim
                         if (Math.Abs(dx) != r && Math.Abs(dy) != r) continue;
 
                         int gx = bx + dx, gy = by + dy;
-                        if (!CanPlace(w, gx, gy, half)) continue;
+                        if (!CanPlace(w, gx, gy, cells)) continue;
 
                         if (dirX != 0f || dirZ != 0f)
                         {
@@ -3138,11 +3138,12 @@ namespace IronCrown.Sim
             return false;
         }
 
-        private static bool CanPlace(World w, int gx, int gy, int half)
+        private static bool CanPlace(World w, int gx, int gy, int cells)
         {
-            for (int y = gy - half; y <= gy + half; y++)
+            BuildingFootprint.Bounds(cells, gx, gy, out int x0, out int y0, out int x1, out int y1);
+            for (int y = y0; y <= y1; y++)
             {
-                for (int x = gx - half; x <= gx + half; x++)
+                for (int x = x0; x <= x1; x++)
                 {
                     if (!w.Map.InBounds(x, y)) return false;
                     if (!w.Map.IsPassable(x, y)) return false;

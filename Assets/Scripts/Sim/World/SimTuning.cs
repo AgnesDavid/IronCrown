@@ -139,6 +139,30 @@ namespace IronCrown.Sim
         /// true = 按阵位排成横队；false = 所有人直接冲向目标点，靠分离自然散开。</summary>
         public static bool AutoFormation = true;
 
+        // ---- 升级（2026-12-18 玩家要求“自定义参数把升级参数也加进来”）----
+        /// <summary>每级单位攻击倍率（0.20 = +20%）、生命倍率、护甲绝对值。</summary>
+        public static float UnitAttackPerLevel = 0.2f;
+        public static float UnitHpPerLevel = 0.15f;
+        public static int UnitArmorPerLevel = 2;
+
+        /// <summary>升到下一级花费 = Base + 当前等级 × Step。</summary>
+        public static int UnitUpgradeGoldBase = 100;
+        public static int UnitUpgradeGoldStep = 150;
+
+        /// <summary>建筑每级生命倍率（0.5 = +50%）。</summary>
+        public static float BuildingHpPerLevel = 0.5f;
+        public static int BuildingUpgradeWoodBase = 80;
+        public static int BuildingUpgradeWoodStep = 70;
+        public static int BuildingUpgradeStoneBase = 40;
+        public static int BuildingUpgradeStoneStep = 40;
+
+        public static float FarmFoodPerLevel = 0.4f;
+        public static float BuildingTrainSpeedPerLevel = 0.15f;
+        public static float TowerAttackPerLevel = 3f;
+        public static float TowerRangePerLevel = 1f;
+        public static int CastlePopPerLevel = 10;
+        public static int OtherPopPerLevel = 4;
+
         // ---- 单位：生命 / 攻击 / 移速（5 种兵，下标 = (int)UnitType）----
         public static readonly float[] UnitHp = new float[5];
         public static readonly float[] UnitAttack = new float[5];
@@ -177,6 +201,23 @@ namespace IronCrown.Sim
             AiPeasantTargetCap = 22;
             AiTowerTarget = 1;
             AiScoutInterval = 45f;
+
+            UnitAttackPerLevel = 0.2f;
+            UnitHpPerLevel = 0.15f;
+            UnitArmorPerLevel = 2;
+            UnitUpgradeGoldBase = 100;
+            UnitUpgradeGoldStep = 150;
+            BuildingHpPerLevel = 0.5f;
+            BuildingUpgradeWoodBase = 80;
+            BuildingUpgradeWoodStep = 70;
+            BuildingUpgradeStoneBase = 40;
+            BuildingUpgradeStoneStep = 40;
+            FarmFoodPerLevel = 0.4f;
+            BuildingTrainSpeedPerLevel = 0.15f;
+            TowerAttackPerLevel = 3f;
+            TowerRangePerLevel = 1f;
+            CastlePopPerLevel = 10;
+            OtherPopPerLevel = 4;
 
             CastleHealRate = 2.5f;
             CastleHealRadius = 9f;

@@ -384,7 +384,7 @@ namespace IronCrown.Game
             // 2026-12-17：显示页加了“高清保护”第 7 行，行距 52→48；仍给底部按钮留余量。
             const float step = 48f;
 
-            // ---- 第 1 页：显示与系统（左 6 行 / 右 7 行）----
+            // ---- 第 1 页：显示与系统（左 6 行 / 右 6 行；全屏并入“窗口大小”）----
             SectionHeader(_pages[0].transform, -col, 162f, w, "音频 / 显示");
             SectionHeader(_pages[0].transform, col, 162f, w, "外观 / 系统");
             float ay = y0;
@@ -400,6 +400,9 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "小地图", -col, ay, w, () => ShowHide,
                 () => GameSettings.Minimap ? 0 : 1,
                 i => GameSettings.Minimap = i == 0); ay -= step;
+            AddRow(_pages[0].transform, "小地图旋转", -col, ay, w, () => OnOff,
+                () => GameSettings.MinimapRotate ? 0 : 1,
+                i => GameSettings.MinimapRotate = i == 0); ay -= step;
             AddRow(_pages[0].transform, "血条文字", -col, ay, w, () => LabelNames,
                 () => Mathf.Clamp(GameSettings.LabelMode, 0, 2),
                 i => GameSettings.LabelMode = i); ay -= step;
@@ -417,12 +420,19 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "地形外观", col, ay, w, () => GameSettings.TerrainLookNames,
                 () => Mathf.Clamp(GameSettings.TerrainLook, 0, GameSettings.TerrainLookNames.Length - 1),
                 i => GameSettings.TerrainLook = i); ay -= step;
-            AddRow(_pages[0].transform, "全屏", col, ay, w, () => OnOff,
-                () => GameSettings.Fullscreen ? 0 : 1,
-                i => GameSettings.Fullscreen = i == 0); ay -= step;
-            AddRow(_pages[0].transform, "窗口大小", col, ay, w, () => GameSettings.WindowSizeNames,
-                () => Mathf.Clamp(GameSettings.WindowSizeIndex, 0, GameSettings.WindowSizeNames.Length - 1),
-                i => GameSettings.WindowSizeIndex = i); ay -= step;
+            AddRow(_pages[0].transform, "窗口大小", col, ay, w, () => GameSettings.WindowModeNames,
+                () => GameSettings.Fullscreen
+                    ? 0
+                    : Mathf.Clamp(GameSettings.WindowSizeIndex, 0, GameSettings.WindowSizeNames.Length - 1) + 1,
+                i =>
+                {
+                    if (i == 0) GameSettings.Fullscreen = true;
+                    else
+                    {
+                        GameSettings.Fullscreen = false;
+                        GameSettings.WindowSizeIndex = Mathf.Clamp(i - 1, 0, GameSettings.WindowSizeNames.Length - 1);
+                    }
+                }); ay -= step;
             AddRow(_pages[0].transform, "战争迷雾", col, ay, w, () => OnOff,
                 () => GameSettings.Fog ? 0 : 1,
                 i => GameSettings.Fog = i == 0);
@@ -430,6 +440,7 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "高清保护", col, ay, w, () => GameSettings.HdBudgetNames,
                 () => Mathf.Clamp(GameSettings.HdBudgetIndex, 0, GameSettings.HdBudgetNames.Length - 1),
                 i => GameSettings.HdBudgetIndex = i);
+            ay -= step;
 
             // ---- 第 2 页：对局与恢复（左右各 6 行）----
             SectionHeader(_pages[1].transform, -col, 162f, w, "开局");

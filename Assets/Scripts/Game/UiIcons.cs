@@ -13,6 +13,8 @@ namespace IronCrown.Game
     public static class UiIcons
     {
         private static Sprite _triangleDown;
+        private static Sprite _disc;
+        private static Sprite _northArrow;
 
         /// <summary>向下的实心三角（展开标记）。32×32 纹理，边缘 1px 抗锯齿。</summary>
         public static Sprite TriangleDown
@@ -49,6 +51,75 @@ namespace IronCrown.Game
                     100f, 0, SpriteMeshType.FullRect);
                 _triangleDown.name = "IronCrown.TriangleDown";
                 return _triangleDown;
+            }
+        }
+
+        /// <summary>圆盘（小地图旋转时的圆形遮罩）。128×128，抗锯齿边缘。</summary>
+        public static Sprite Disc
+        {
+            get
+            {
+                if (_disc != null) return _disc;
+
+                const int size = 128;
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.name = "IronCrown.Disc";
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+
+                float c = (size - 1) * 0.5f;
+                float radius = size * 0.5f - 1.5f;
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        float d = radius - Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c));
+                        float a = Mathf.Clamp01(d + 0.5f);
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                    }
+                }
+
+                tex.Apply();
+                _disc = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f),
+                    100f, 0, SpriteMeshType.FullRect);
+                _disc.name = "IronCrown.Disc";
+                return _disc;
+            }
+        }
+
+        /// <summary>
+        /// 地图北向指针（不是文字“北”）：尖头 + 细柄，默认指向上方。
+        /// 64×64，放在小地图边缘时按相机旋转角度转。
+        /// </summary>
+        public static Sprite NorthArrow
+        {
+            get
+            {
+                if (_northArrow != null) return _northArrow;
+
+                const int size = 64;
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.name = "IronCrown.NorthArrow";
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+
+                // 尖头三角：顶点(32,60)、两翼(52,28)/(12,28)；下方是 6 px 宽的竖直柄。
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        bool inHead = y >= 28 && y <= 60
+                                      && Mathf.Abs(x - 32) <= (60 - y) * 0.62f;
+                        bool inStem = y >= 6 && y <= 30 && Mathf.Abs(x - 32) <= 3.2f;
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, inHead || inStem ? 1f : 0f));
+                    }
+                }
+
+                tex.Apply();
+                _northArrow = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f),
+                    100f, 0, SpriteMeshType.FullRect);
+                _northArrow.name = "IronCrown.NorthArrow";
+                return _northArrow;
             }
         }
     }

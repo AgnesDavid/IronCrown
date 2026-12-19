@@ -38,7 +38,8 @@ namespace IronCrown.EditorTools
             {
                 var type = (BuildingType)t;
                 int size = Defs.Building(type).Size;
-                float footprint = size * Grow[t];
+                float footprint = Defs.Building(type).Footprint;
+                float heightFootprint = size * Grow[t];
                 // 箭塔三档按 HdBuildings.TowerTargetHeight 等差递增（玩家"Lv1 太大、升级后太小"）
                 bool tower = type == BuildingType.Tower;
                 float towerLast = 0f;
@@ -71,11 +72,10 @@ namespace IronCrown.EditorTools
 
                     // Prefab 底面归一化到 1×1，所以 h0 就是"每 1 米底面对应的高度"；
                     // 运行时按 h0 × 底面 等比放大，比例 = 1，不会变形。
-                    float actual = h0 * footprint;
+                    float actual = h0 * heightFootprint;
                     if (tower)
                     {
                         actual = HdBuildings.TowerTargetHeight[lv - 1];
-                        footprint = actual / h0;
                         if (lv > 1 && actual <= towerLast)
                             Fail("箭塔 Lv" + lv + " 高 " + actual.ToString("0.00") + " 没高过 Lv" + (lv - 1)
                                  + " 的 " + towerLast.ToString("0.00") + "（升级后反而变小）");

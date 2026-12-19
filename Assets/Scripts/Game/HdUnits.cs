@@ -117,10 +117,15 @@ namespace IronCrown.Game
 
         private Color TeamTint(Team team)
         {
+            return TeamTintFor(_world, team);
+        }
+
+        internal static Color TeamTintFor(World world, Team team)
+        {
             if (team == Team.Player) return TintPlayer;
-            if (_world != null)
+            if (world != null)
             {
-                int side = _world.Alliance[(int)team];
+                int side = world.Alliance[(int)team];
                 if (side == 0) return TintAlly;
                 if (side == 1) return TintFoe;
                 return TintFoe2;
@@ -130,6 +135,7 @@ namespace IronCrown.Game
 
         private World _world;
         private Camera _cam;
+        private CameraRig _rig;
         private readonly Plane[] _frustum = new Plane[6];
         private GameObject _root;
         private readonly GameObject[] _prefab = new GameObject[5];
@@ -150,7 +156,7 @@ namespace IronCrown.Game
         /// 新开一局时最多保留多少只旧高清对象跨局复用。池子跨局保留会让“总实例”永远只增不减，
         /// 2026-12-17 日志已经看到池 2008 / 本局新 900；这里在每局开头回收多余对象。
         /// </summary>
-        public const int PoolRetainAtNewWorld = 600;
+        public const int PoolRetainAtNewWorld = 400;
         /// <summary>自检用：Create 被调用了几次（包括从池里取）。稳定场面下这个数不应每帧增长。</summary>
         private int _createCalls;
         private int _newInstances;
@@ -163,6 +169,13 @@ namespace IronCrown.Game
         /// </summary>
         public const int BatchFallbackInstanceThreshold = 900;
         private bool _batchFallback;
+        /// <summary>
+        /// 0.9.0.102 之后：BattleBootstrap 会打开真正的 VAT 渲染路径。
+        /// 默认 false，保留旧的每兵一个 GameObject 路径，HdUnitCheck 的旧回归测试仍可跑。
+        /// </summary>
+        public static bool UseVat;
+        private HdVatRenderer _vat;
+        public bool VatActive { get { return UseVat && _vat != null && _vat.Ready; } }
 
         public bool Ready { get; private set; }
         public bool BatchFallback { get { return _batchFallback; } }
@@ -182,7 +195,7 @@ namespace IronCrown.Game
         public bool SuppressFog;
 
         /// <summary>当前真正在画的个数（给 `[渲染统计]` 用：区分"高清兵"和批次兵）。</summary>
-        public int LiveCount { get { return _live.Count; } }
+        public int LiveCount { get { return VatActive ? _vat.VisibleCount : _live.Count; } }
         /// <summary>自检用：看有没有每帧反复从池里取/换单位。</summary>
         public int CreateCalls { get { return _createCalls; } }
 
@@ -190,6 +203,7 @@ namespace IronCrown.Game
         {
             _world = world;
             _cam = cam;
+            _rig = cam != null ? cam.GetComponent<CameraRig>() : null;
             _block = new MaterialPropertyBlock();
 
             for (int i = 0; i < 5; i++)
@@ -272,12 +286,37 @@ namespace IronCrown.Game
 
             _root = new GameObject("HdUnits");
             _root.transform.SetParent(transform, false);
+
+            if (UseVat)
+            {
+                try
+                {
+                    _vat = new HdVatRenderer();
+                    if (!_vat.Build(_prefab, _prefabScale, _walkRef, _runRef))
+                    {
+                        _vat.Dispose();
+                        _vat = null;
+                        Debug.LogWarning("[高清VAT] 构建失败，退回每兵一个 SkinnedMeshRenderer");
+                    }
+                }
+                catch (System.Exception e)
+                {
+                    if (_vat != null)
+                    {
+                        _vat.Dispose();
+                        _vat = null;
+                    }
+                    _vat = null;
+                    Debug.LogWarning("[高清VAT] 构建异常，退回每兵一个模型：" + e.Message);
+                }
+            }
         }
 
         public void SetWorld(World world)
         {
             _world = world;
             _batchFallback = false;
+            if (_vat != null) _vat.Reset();
             // 每局重新计"本局新建实例"：上一局的大战已经把池子填满，新局应优先复用，
             // 不能因为上一局的累计数 >= 900 就整局强制批次渲染。池子仍保留（内存有上限）。
             _newInstances = 0;
@@ -454,6 +493,13 @@ namespace IronCrown.Game
                 return;
             }
 
+            if (VatActive)
+            {
+                _batchFallback = false;
+                _vat.Render(_world, _cam, _rig, SuppressFog);
+                return;
+            }
+
             // 0 = 玩家主动关闭保护。默认 900，宽松 1800（设置里可改）。
             int hdLimit = GameSettings.HdBudgetLimit;
             if (!_batchFallback && hdLimit > 0 && _newInstances >= hdLimit)
@@ -481,6 +527,16 @@ namespace IronCrown.Game
                 }
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
+
+                // 距离 LOD：近景用高清，远景交给批次层画。与 RenderBatches 共用 HdLod，
+                // 所以两边不会出现"高清和批次各画一半"或都画/都不画。编辑器里强制全部高清。
+                if (!HdLod.Near(_rig, _cam, u.X, u.Z, SuppressFog))
+                {
+                    Live far;
+                    if (_live.TryGetValue(u.Id, out far)) far.LastSeen = now - GraceSeconds - 1f;
+                    offscreen++;
+                    continue;
+                }
 
                 if (!SuppressFog && GameSettings.Fog && !_world.IsVisible(u.X, u.Z)) { fogged++; continue; }
 
@@ -621,12 +677,12 @@ namespace IronCrown.Game
                 _free[live.Type].Add(live.Go);
             }
 
-            // 一个都没画出来时打个日志说明原因（几乎只会是"全在迷雾里"）。
+            // 一个都没画出来时打个日志说明原因（全在迷雾里/全在 LOD 远景也算正常）。
             if (_live.Count == 0 && !_loggedEmpty && _world.Units.Count > 0)
             {
                 _loggedEmpty = true;
-                Debug.LogWarning("[高清] 一个兵都没画：单位 " + _world.Units.Count + "，迷雾 " + fogged
-                                 + "，镜头外 " + offscreen);
+                Debug.Log("[高清] 本帧高清 0：单位 " + _world.Units.Count + "，迷雾 " + fogged
+                          + "，镜头外或远景 " + offscreen);
             }
         }
 
@@ -759,7 +815,7 @@ namespace IronCrown.Game
         }
 
         /// <summary>布料材质判定：0 A.D. 的袍子材质名形如 `tunic_01_01.png@m_tunic_short`。</summary>
-        private static bool IsCloth(Material m)
+        internal static bool IsCloth(Material m)
         {
             string n = m.name.ToLowerInvariant();
             return n.Contains("tunic") || n.Contains("dress") || n.Contains("cloth")
@@ -777,7 +833,7 @@ namespace IronCrown.Game
         /// 朝向：优先用模拟层给的 FaceX/FaceZ（站着打架/采集时也会对着目标），
         /// 再按 720°/s 平滑转过去，避免目标切换时瞬间翻面。
         /// </summary>
-        private static Quaternion FaceRotation(Unit u, Quaternion fallback, float dt)
+        internal static Quaternion FaceRotation(Unit u, Quaternion fallback, float dt)
         {
             float fx = u.FaceX, fz = u.FaceZ;
             if (fx * fx + fz * fz < 1e-6f)
@@ -796,7 +852,7 @@ namespace IronCrown.Game
         /// 半格只走一半，都只有实际位移才是对的。这样自定义速度、卡墙、短距离移动
         /// 三种情况才是同一个公式，不会各自漂移。
         /// </summary>
-        private static float GroundSpeed(Unit u)
+        internal static float GroundSpeed(Unit u)
         {
             float dx = u.X - u.PrevX;
             float dz = u.Z - u.PrevZ;
@@ -835,10 +891,46 @@ namespace IronCrown.Game
             _live.Clear();
         }
 
+        private void OnDestroy()
+        {
+            if (_vat != null)
+            {
+                _vat.Dispose();
+                _vat = null;
+            }
+        }
+
         /// <summary>自检用：批处理里没有 Update 循环，手动跑一拍。</summary>
         public void DebugUpdateOnce()
         {
             Update();
+        }
+    }
+
+    /// <summary>
+    /// 高清/批次的距离切换。HdUnits 和 BattleBootstrap.RenderBatches 都调这里，
+    /// 半径随正交缩放变化，避免"镜头拉远后高清还全画"和"两边判断不一致"。
+    /// </summary>
+    public static class HdLod
+    {
+        public static float Radius(Camera cam, CameraRig rig)
+        {
+            float zoom = rig != null ? rig.Zoom : (cam != null ? cam.orthographicSize : 16f);
+            // 2026-12-18 玩家截图：视野边缘的兵也被降成批次几何体，视觉上不可接受。
+            // 大半径按“屏幕对角线可覆盖”给：正交高度 zoom，横向 aspect×zoom，
+            // 俯角58°时地面纵深约1.18×zoom，对角线约2.2×zoom；再加20m余量覆盖旋转镜头。
+            // 因此屏幕内的兵一律走高清；此半径之外的批次只在屏幕外，不再造成可见降级。
+            // VAT 完成后会用高模实例化 LOD 重新启用可见远景切换。
+            return Mathf.Max(24f, zoom * 2.2f + 20f);
+        }
+
+        public static bool Near(CameraRig rig, Camera cam, float x, float z, bool forceNear)
+        {
+            if (forceNear || rig == null) return true;
+            float r = Radius(cam, rig);
+            float dx = x - rig.FocusX;
+            float dz = z - rig.FocusZ;
+            return dx * dx + dz * dz <= r * r;
         }
     }
 }

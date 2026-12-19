@@ -9,6 +9,8 @@
 2. **固定 20 Hz 逻辑 + 集团寻路**：一条指令只寻路一次，全队沿同一条走廊走，画面 60+ fps 插值。
 
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
+> 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
+> `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
 
 ## 玩法
 
@@ -4375,3 +4377,397 @@ headless 几何/逻辑检查，没有真人实时鼠标/画面验证；拐角探
 `IronCrown-0.9.0.99-win64.zip`（76,261,621 bytes，SHA256
 `21F01CBE01DFDA004783DAD776F240DCFADD0C535D9BC0E20413BBF7F8A822F6`）：
 <https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.99>。
+
+## 第三十八轮：距离 LOD、阴影尺寸、主城血量、池上限 400，0.9.0.100（2026-12-18）
+
+**当前版本 0.9.0.100**。这一轮针对新反馈和后续优化要求：
+
+### 1. 阴影太大 / 主城血量
+
+- 方向光仰角 52°→64°（影长缩短约 40%），阴影强度 0.85→0.65；仍由设置“阴影”控制。
+- 主城 HP 900→**2400**（+50%/级仍保留）。对照：AoE2 Town Center 2400，
+  WC3 Town Hall 1500→2500，SC2 Command Center 1500；本作 900 明显偏低。
+  SimBench 的 teammatch/wall/multimatch1000 等 15 个模式仍 PASS。
+
+### 2. 距离 LOD（近景高清 / 远景批次）
+
+- 新增 `HdLod`：半径 `max(18m, 正交 zoom×1.25)`。
+- HdUnits 只建近景高清实例；远景单位由批次层用 `DrawMeshInstanced` 画；
+  两边共用判断，编辑器强制全高清；已有超范围实例立即还池，避免 0.4s 重影。
+- 近景高清兵的阴影代理单独进 near 批（ShadowsOnly）；远景单位进普通批（主画面+投影）。
+- `HdUnitCheck` 新增 LOD 自检：zoom16 → 半径20m，近/远/强制三种判断 PASS。
+
+### 3. HD 池/风险提示/内存审计
+
+- 新局空池保留上限 600→**400**；默认每局新建 900 → HD 总实例峰值约 **1300**。
+- 设置第三档改名 **“关闭（涨内存）”**；关闭档开局 HUD 再提示内存风险。
+- 新增 [`docs/贴图与模型内存审计.md`](docs/贴图与模型内存审计.md)：
+  源贴图 68 张/18.7MB（多数已压缩），源模型 173 个/170MB；
+  1.42~2.1GB 的主要来源是每只 HD 兵的 SkinnedMeshRenderer/Animator 原生对象，
+  继续压贴图收益有限。
+
+### 4. 验证 / 仍缺
+
+- 编译 0 error；UI/Startup/HdUnit/Render/HdBuilding 全 PASS；
+  SimBench 15 个模式 PASS；打包 **0.9.0.100**，清日志/Burst 后 **3633 files match**。
+- **真正的 GPU 蒙皮/VAT 合批还没做**：当前已落地的 GPU instancing 用于远景批次和
+  阴影代理；近景高清仍是每兵一个 SkinnedMeshRenderer。贴图审计也确认继续压贴图
+  解决不了 GB 级原生内存。下一步必须做真正的蒙皮实例化/VAT（以及更进一步的 LOD），
+  这是渲染架构级改动。
+
+## 第三十九轮：中性粒子、自动索敌 12m、版本号规则，0.9.0.101（2026-12-18）
+
+**当前版本 0.9.0.101**（本地构建；用户指示暂时不推 GitHub）。
+
+### 1. 红/黄/蓝方块特效
+
+- 根因不是模型，而是 `ParticleFx` 的 `ParticleSystem` 使用 `Sprites/Default` 却没给主贴图，
+  Unity 默认画纯白方块，再被事件色染成红/黄/蓝/绿/橙。
+- 改为运行时生成 32×32 柔边圆点纹理；所有粒子共用一个材质；颜色改中性灰尘/火星；
+  攻击 1 颗、死亡 6、训练 4、建筑完成 8、建筑摧毁 26；初速 0.9、重力 0.05。
+- 不直接删反馈，避免命中/死亡/建造完成完全没表现。
+- 调研见 [`docs/特效与自动索敌调研.md`](docs/特效与自动索敌调研.md)。
+
+### 2. 自动索敌范围
+
+- `AggroRange` 8→**12m**，`LeashRange` 14→**18m**。
+- 试过 14m/22m：SimBench 3v3 会拖到 2400 秒打不完；12m/18m 的 teammatch 正常结束。
+- 同类参考：WC3 acquisition range、SC2 Automatic Targeting scan range、AoE2 LOS/search。
+  单兵自动索敌只覆盖前排是 RTS 常态；12m 是当前平衡点。
+
+### 3. 版本号控制 / 流场纠正
+
+- 新增 [`CHANGELOG.md`](CHANGELOG.md)：版本规则 `0.x.y.<build>`，
+  `ProjectSettings.asset.bundleVersion` 唯一版本源，构建递增末段、写入 exe 和 manifest 头，
+  发布 tag 用 `v<版本号>`。
+- **流场寻路已经在 Sim 里**（`Assets/Scripts/Sim/Path/FlowField.cs`，同目的地 ≥32 人自动走流场）；
+  之前把它列成“还没做”是错误，本轮纠正。没有改流场算法。
+
+### 4. 验证
+
+| 检查 | 结果 |
+|---|---|
+| 编译/打包 | PASS，0 error；**0.9.0.101**，清日志/Burst 后 **3633 files match** |
+| UI / Startup / HdUnit / Render / HdBuilding | PASS |
+| SimBench | 18 个模式 PASS（含 teammatch、bigmove/crowd、alert/target/river） |
+
+**仍未做**：真正的 GPU 蒙皮实例化/VAT；0.9.0.101 的粒子观感、索敌手感、阴影尺寸/LOD/主城HP
+需实机。GitHub 暂缓（用户明确），远端仍是 v0.9.0.99。
+
+### 5. VAT 进度
+
+- `HdUnitCheck` 新增真实资产诊断：每兵种 1~2 个 SkinnedMeshRenderer、811~2304 顶点、
+  102~188 骨骼、2~6 材质、1~2 Animator。
+- 设计/烘焙方案见
+  [`docs/GPU蒙皮实例化-VAT设计.md`](docs/GPU蒙皮实例化-VAT设计.md)：
+  顶点位置烘焙成纹理、每实例动画数据用 MaterialPropertyBlock 数组、
+  布料子网格单独队伍染色、骑兵双骨架、与现有距离 LOD/阴影代理衔接。
+- **VAT 渲染器/着色器尚未实现**；近景高清仍是每兵一个 SkinnedMeshRenderer。
+
+## 第四十轮：屏幕内全部高清、单位阴影再缩小，0.9.0.102（2026-12-18）
+
+**当前版本 0.9.0.102**（本地构建，仍不推 GitHub）。
+
+### 1. 视野边缘单位不再退回几何体
+
+- 根因：0.9.0.100 的距离 LOD 对屏幕内远处单位也用低模批次画，玩家截图确认不可接受。
+- `HdLod.Radius` 改为 `max(24, zoom×2.2+20)`：按 16:9、58° 俯角的地面可见对角线
+  再加 20m 余量计算，屏幕内单位全部走高清；只有屏幕外/半径外才进批次。
+- `HdUnitCheck` 距离 LOD 自检：zoom16 → 半径 **55.2m**，近/远/编辑器强制都通过。
+- 代价：视野内高清对象增加，FPS/内存会回升；真正的可见远景高清切换要等 VAT。
+
+### 2. 单位阴影再缩小
+
+- 方向光仰角 64°→**80°**（影长从约 0.49 倍身高缩到约 0.18 倍）；
+- `shadowStrength` 0.65→**0.5**；
+- 主光阴影 `Soft`→**Hard**，消除软阴影半影造成的视觉“变宽”；
+- 仍由低模代理投影，HD 模型不逐只进 shadow map。
+
+### 3. 验证
+
+| 检查 | 结果 |
+|---|---|
+| 编译/打包 | PASS；**0.9.0.102**，清日志/Burst 后 **3633 files match** |
+| UI / Startup / HdUnit / Render / HdBuilding | PASS |
+| VAT | 仍只有资产测量/设计，渲染器/着色器未实现 |
+
+## 第四十一轮：GPU 蒙皮/VAT 第一版，0.9.0.103（2026-12-18）
+
+**当前版本 0.9.0.103**。真正把“每兵一个 SkinnedMeshRenderer”换成顶点动画纹理 +
+GPU 实例化的第一版；**需要实机验证观感/性能**。
+
+### 1. 烘焙器
+
+- 每个高清 Prefab 按状态 Idle/Walk/Run/Attack/Gather 取
+  `runtimeAnimatorController.animationClips`，每状态 12 帧；
+- `AnimationClip.SampleAnimation` + `SkinnedMeshRenderer.BakeMesh` 烘焙顶点位置到
+  RGBAFloat 纹理（宽=顶点数，高=5×12），网格 uv1.x 存归一化顶点索引；
+- 骑兵 horse/rider 两套 Animator 都烘焙，并做与 HdUnits 相同的鞍骨-hip 对齐；
+- 5 兵种构建约 **0.07s**；实测烘焙高 2.46/2.51/2.92/2.50/3.65m
+  （动画抬手/举弓/骑马，绑定目标 2.2/2.6m）。
+
+### 2. VAT shader
+
+`Assets/Resources/Shaders/IronCrownVatUnit.shader`：surface shader（target 3.5，
+`multi_compile_instancing`）。每实例 `_Anim=(rowA,rowB,blend,0)` 与 `_Tint=布料队伍色`
+通过 `MaterialPropertyBlock.SetVectorArray` 传入；vertex 阶段采样两行并插值。
+`_UseTint` 只对布料材质生效。
+
+### 3. HdUnits 集成
+
+- `HdUnits.UseVat` 由 BattleBootstrap 打开；VAT ready 时不再创建每兵 GameObject；
+- 构建失败会自动回退旧的每兵一个 SkinnedMeshRenderer；
+- 死亡 0.35s 交给批次层；近景阴影仍走低模代理，不逐只投影；
+- `[内存]` 日志加 `VAT=1`；`HdUnitCheck` 新增 VAT 自检：
+  106 个单位、VAT live=106、每兵 GameObject=0。
+
+### 4. 限制与验证
+
+- **尚未实机看过画面**（本轮不擅自启动 GUI）；第一版只做简单 Lambert 光照，
+  原 PBR/法线贴图未接，法线仍是绑定姿态，尸体是低模批次。
+- 若观感/性能不行，可先关 `HdUnits.UseVat` 回退，再继续迭代 shader/烘焙。
+- 编译/打包、UI/Startup/HdUnit/Render/HdBuilding 全 PASS；**0.9.0.103**，
+  清日志/Burst 后 **3633 files match**。GitHub 仍暂缓。
+
+## 第四十二轮：真实轮廓阴影（VAT 自投影），0.9.0.104（2026-12-18）
+
+**当前版本 0.9.0.104**。
+
+### 1. 阴影为什么是椭圆
+
+玩家三次反馈：影子里没有单位形状，只是接近圆/椭圆；并且说仰角 **64°** 的形状更好。
+根因是 0.9.0.99 起近景单位一直用低模代理（胶囊/圆柱身体）投影，80° 只是把代理的
+椭圆压得更圆。**0.9.0.102 的 80° 是错误方向。**
+
+### 2. 本轮修法
+
+- 方向光 **80°→64°**；保留 `Hard` 与强度 0.5。
+- VAT 高模自己进 shadow map：
+  - `IronCrownVatUnit.shader` 加 `addshadow fullforwardshadows`；
+  - `HdVatRenderer` 的 `DrawMeshInstanced` 在开阴影时用 `ShadowCastingMode.On`；
+  - `BattleBootstrap` 对 `HdUnits.VatActive` 的近景兵不再加低模代理；
+- 结果：影子带头/肩/武器/马匹轮廓，不再是一律的椭圆；低模代理仅保留给旧路径/建筑。
+
+### 3. 验证
+
+- VAT 自检 106 单位 / live106 / 每兵 GameObject=0；
+- UI/Startup/HdUnit/Render/HdBuilding PASS；
+- **0.9.0.104**，清日志/Burst 后 **3633 files match**；
+- **VAT 第一版和真实阴影尚未被玩家肉眼验证**；如果 VAT 本体显示异常，查看
+  `Player.log` 的 `[高清VAT]`，必要时把 `HdUnits.UseVat` 关掉回退旧路径。
+
+## 第四十三轮：新一批反馈的第一批，0.9.0.105（2026-12-18）
+
+**当前版本 0.9.0.105**。玩家一次提了 7 项，本轮先落地两个 UI 项并完成一批根因核对；
+未完成项明确留账。
+
+### 已做
+
+- **设置**：删掉独立的“全屏”行；“窗口大小”下拉第一项改为“全屏”，其余仍为
+  1280×720 / 1600×900 / 1920×1080 / 屏幕80%。`UiLayoutCheck` 同步更新，PASS。
+- **结算页**：`EndPanel` 现在按可见列的整体包围盒把“行标签 + 数值列”居中，
+  修复两列时明显偏左。截图确认还要继续优化，但偏移先消掉。
+
+### 已查明但还没改
+
+| 项 | 结论 |
+|---|---|
+| 建筑重叠/单位没入 | 视觉建筑被放大 2×（塔3×），放置/阻挡仍用原始 `def.Size`；`half=Size/2` 闭区间又让 Size=2 变3×3。需要统一 footprint，预览/碰撞/拆除/出生/半径同源 |
+| 单位卡拐角 | 最新 replay `replaystuck` 仍 2408 个≥2s episode，最长 175.3s；不是简单连通域，路径连通、草地、仍在 Moving。需要流场方向可视化 + 局部避让/窄口；试过的“长窗口幽灵”反而变差，已撤 |
+| 小地图旋转 | 可做，但要同步旋转地形/标记/相机框、反算点击；按 [Minimap Rotation](https://www.gamedeveloper.com/design/minimap-rotation) 的取舍做成设置项并加北向箭头 |
+
+### 调研参考
+
+- 小地图：<https://www.gamedeveloper.com/design/minimap-rotation>；
+- 结算/赛后：<https://dev.overwolf.com/ow-native/guides/product-guidelines/app-screen-behavior/post-game-behavior>、
+  <https://www.gamedeveloper.com/design/how-post-game-screens-keep-us-playing-or-don-t->；
+- 建筑放置：<https://docs.gamedevspice.com/rtsengine/manual/08_Modules/10_Advanced_Building_Placement.html>
+  （每个建筑定义独立的占地区域，预览要显示全部占用格）。
+
+### 待办（未完成，不算通过）
+
+- 建筑统一 footprint、预览对齐、单位不可进入；
+- 单位卡拐角/山坳的局部避让/窄口修复（需先把 replay 的2408 episode压下去）；
+- 小地图随视角旋转（含设置/北向/点击反算）；
+- 地图编辑器画刷可调 + 主城数量/新模式 UI；
+- 设置页自定义参数表格式布局 + 升级参数；
+- 结算页进一步改版。
+
+## 第四十四轮：统一建筑 footprint，0.9.0.106（2026-12-18）
+
+**当前版本 0.9.0.106**。
+
+### 1. 建筑占地/预览/单位进入的统一
+
+- 新增 `BuildingFootprint` 作为唯一口径：奇数边长以锚点格中心为中心；偶数边长以
+  锚点格右上边界为中心（2×2/4×4/6×6 对齐整数格）。旧代码 `half=Size/2` 的闭区间
+  会把 Size=2 的兵营/农场算成3×3，预览却是2×2。
+- 实际 footprint：主城3、兵营2、房屋2、农场2、箭塔2、城墙1、仓库2；`Size` 仅保留
+  给美术比例/高度。
+- 预览、放置校验、阻挡、拆除解阻、AI选点、主城移动、出兵偏移、`Building.Radius`
+  全部改用 footprint。
+- `HdBuildings` 的视觉底面改为 footprint；高度保持之前玩家认可的观感，因此建筑会
+  比原来窄，有些偏高。批量建筑渲染同步改 footprint。
+- `SpawnPeasantsAround` 跳过被建筑占住的格子；基地清理范围随之扩大。
+- SimBench `buildcmd` 新增断言：
+  - 2×2 房屋相同格/相邻格部分重叠均被拒；
+  - 从房屋中心生成的兵被挪到屋外；
+  - 地图编辑器拖主城到房屋仍被拒。
+  全部 PASS；`default/maps/multimode/mapteam/teammate/grow` 全 PASS。
+
+### 2. 验证
+
+编译、UI/Startup/HdUnit/Render/HdBuilding PASS；SimBench 18 模式 PASS；
+**0.9.0.106** 清日志/Burst 后 **3633 files match**。
+
+**仍待实机确认**：建筑变窄后的观感。若不好看，下一步调高度/模型比例，不再改碰撞。
+路径卡拐角、地图编辑器画刷/主城数量、小地图旋转、自定义参数表格/升级参数尚未做。
+
+## 第四十五轮：地图编辑器刷子可调，0.9.0.107（2026-12-18）
+
+- 刷子边长从固定 1/3/5 改为 **1~9 任意整数**（含偶数），用“尺寸 -/+”和当前
+  `N×N` 标签调节；绘制/擦除按 `BuildingFootprint.Bounds` 算实际格数。
+- 地图编辑器原有三方/每方多主城：蓝/红/紫主城笔刷、“主城位 1/N”随该方人数、
+  2v2/3v3/三方存档/试玩，`UiLayoutCheck` 全 PASS；“人数超过存档主城数”的自定义图会隐藏。
+- 验证：compile/UI PASS（+/- 1→5→4→5、5×5 实刷25格山）；**0.9.0.107**，
+  清日志/Burst 后 **3633 files match**。
+- 仍未做：设置页自定义参数表格布局与升级参数、小地图旋转、路径卡拐角。
+
+## 第四十六轮：升级参数与青草铺满，0.9.0.108（2026-12-19）
+
+- 自定义参数 81→**97项**，新增第三页“升级”（`Tab.Upgrade`）：单位攻击/生命/护甲成长、
+  升级金基础/递增、建筑生命成长、建筑木/石升级基础/递增、农场产粮、训练加速、
+  箭塔攻击/射程、主城/其他人口成长。
+- `SimTuning` 字段新增，`Defs/World/HudUI/RulesPage` 全部改读这些字段；
+  快照反射自动带上新字段；`TuningPrefabBuilder` 已重生成，UI/Startup 自检 PASS。
+- 青草只有下面约1/4：`GrassCapacity=4096` 按 y 扫描顺序截断；192/256 图草量
+  18432/32768。改容量 **40000**，并按 **1023** 分块调用 `DrawMeshInstanced`
+  （单次上限）。`RenderCheck` 加容量断言。
+- 验证：SimBench 18模式、编译、UI（三页共97行）、Startup、Render、HdUnit、
+  HdBuilding 全部 PASS；打包 **0.9.0.108**。
+
+## 第四十七轮：山/水平滑补片，0.9.0.109（2026-12-19）
+
+- 新样式山/水不再整格方台：每格中心峰/盆 + 四角渐变补片；只有四周四格同类时角才
+  用真实高度，边界角回0，和草地无缝；法线按径向平滑。单位只站平地格，旧“原来的”
+  地形外观仍保持原方块样式。
+- `RenderCheck` 青草/绘制断言加上后 PASS；编译/UI/Startup/Render/HdUnit/HdBuilding PASS；
+  **0.9.0.109**，清日志/Burst 后 **3633 files match**。
+- 观感仍待实机确认：这是低多边形平滑山/水岸，不是成品山体美术，水也没有新水波/反射
+  水体着色器；整个项目的 UI 设计系统、小地图旋转、路径卡拐角仍待继续。
+
+## 第四十八轮：小地图随视角旋转，0.9.0.111（2026-12-19）
+
+- 小地图纹理和标记跟随 `CameraRig.Yaw` 旋转，相机前方朝上；北牌“北”沿北方向
+  绕小地图边缘移动，字保持正立。
+- 旋转方图放进圆形遮罩（`UiIcons.Disc`），外框/内底改为圆盘，避免四角穿帮。
+- 视野框先旋转焦点、再按相机半宽/半高画轴对齐框；点击坐标逆旋转；圆盘外四角
+  不响应点击；左右键导航/派兵逻辑保留。
+- 验证：compile/UI PASS；**0.9.0.111**，清日志/Burst 后 **3633 files match**。
+- 目前跟随旋转常开，没有设置开关；观感需实机确认。
+
+## 第四十九轮：小地图旋转开关，0.9.0.112（2026-12-19）
+
+- 设置页“显示与系统”新增 **小地图旋转** 开/关，默认开；关闭时固定北向。
+- 关闭后地图/北牌/视野框/点击映射都回北向；圆形外框保留。
+- StartupCheck 增加字段往返，UiLayoutCheck 设置页 20 项通过；compile/UI/Startup
+  PASS；**0.9.0.112**，清日志/Burst 后 **3633 files match**。
+
+## 第五十轮：结算页改版，0.9.0.113（2026-12-19）
+
+- 结算页顶部加结果色条；副标题写明获胜方；战绩表隔行底色；
+  每行最优值用强调色（损失越低越好，其余越高越好，2方以上才高亮）。
+- UI 自检 42 个文字、元素不越界、按钮可用；compile/UI/Startup PASS；
+  SimBench 关键6模式 PASS；**0.9.0.113**，清日志/Burst 后 **3633 files match**。
+- 路径 2秒净位移侧移实验使回放 episode 2423→2712，已撤回；卡拐角仍未解决。
+
+## 第五十一轮：水回退/草地性能/VAT尸体/方小地图，0.9.0.114（2026-12-19）
+
+- 水回退到原来的平面 -0.30（玩家反馈 0.9.0.109 的每格水盆更假）；山保留平滑补片。
+- FPS：草地密度自适应（≤128 1/2、≤192 1/4、>192 1/8）、按镜头半径裁剪、
+  草不接收阴影、容量 40000→12000。
+- VAT 死亡不再切批次方块：VAT 用最后一帧姿态播 0.35s 倒地；批次层在 HD 模式不画尸体。
+- 小地图回方形；旋转时按包围盒缩放保住四角；北向改为箭头图标（无“北”字）。
+- compile/UI/Startup/Render/HdUnit/HdBuilding PASS；**0.9.0.114**，清日志/Burst后
+  **3633 files match**。
+- 地图编辑器建筑/单位摆放已调研（Atlas/SC2 的图层式编辑器），本轮未实现。
+
+## 第五十二轮：地图编辑器场景对象，0.9.0.115（2026-12-19）
+
+- MapData 新增 PlacedUnits/PlacedBuildings，支持 unit/building 序列化行与缩放。
+- World 追踪 ScenarioUnitIds/ScenarioBuildingIds；CreateCustom 生成预置对象，
+  FromWorld 只导出场景预置对象（不会固化临时兵），回放重建保留。
+- 地图编辑器第三行“放单位/放建筑”、类型 -/+、蓝/红/紫队伍、主城位选玩家；
+  存盘/读盘/试玩均保留。SimBench sceneobj 与 UiLayoutCheck 都是实际放置+往返。
+- 验证全部通过；**0.9.0.115**，清日志/Burst后 **3633 files match**。
+- 未做：场景对象删除/移动/旋转。
+
+## 第五十三轮：场景对象删除，0.9.0.116（2026-12-19）
+
+- World 增加 RemoveScenarioUnit/RemoveScenarioBuilding；地图编辑器第三行加“删对象”笔刷。
+- 自检实际放了单位+建筑+额外单位，再删额外单位，存盘/读盘都是1/1；SimBench sceneobj
+  也验证删预置建筑/单位。默认开局农民不删。
+- **0.9.0.116**，清日志/Burst后 **3633 files match**；仍缺对象移动/旋转。
+
+## 第五十四轮：场景对象移动，0.9.0.117（2026-12-19）
+
+- 地图编辑器第三行“移对象”：两步点选，右键取消；单位和建筑都能移动。
+- 建筑移动按 footprint 重判/回滚阻挡；单位移动检查目标可走且无其他单位。
+- UI 自检实际移动农民和兵营成功，存盘/读盘1/1；**0.9.0.117**，3633 files match。
+- 对象旋转未做（建筑无朝向）。
+
+## 第五十五轮：删资源/青草开关/路径调优，0.9.0.118（2026-12-19）
+
+- 地图编辑器删资源：原地只设 Alive=false 不设 DiedAt，渲染层仍画；改为直接从 Nodes 移除。
+- 新增设置“青草”开关；关闭直接跳过草批次。GPU instancing 按兵种/阵营/外观批次，
+  1023 实例分块；草是实例像素成本，不是每兵一个 draw call。
+- 地图编辑器类型/队伍控件只在放单位/放建筑时显示，减少第三行拥挤。
+- 同队 Moving 推挤 15%→2%，队友 15%；replay 2423→2150，bigmove >16m 286→130。
+- compile/UI/Startup PASS；3633 files match。
+
+## 第五十六~五十七轮：结算重做、地形三选项、编辑器便利性、随机地图，0.9.0.119/120（2026-12-19）
+
+- EndPanel 彻底重做：1320×800、大标题、本局最佳阵营卡（综合评分+明细）、我方4项KPI、
+  重构战绩表、主次按钮层级；调研来源 Game Developer/Rematch/THE FINALS。
+- TerrainLook 合并成 3 选项：贴图 / 贴图 + 青草 / 纯色；新默认无草；旧“纯色”保留，旧
+  “贴图+草”迁到新默认。独立青草设置删除。
+- 地图编辑器：对象笔刷单击放置、单位数量×1~50 可切；删/移支持默认开局单位
+  （首次操作固化场景单位并进 MapData 的 SuppressStartingPeasants）；移动选中高亮圈；
+  类型/队伍/数量控件按需显示。
+- 回退同队2%推挤到15%（玩家不接受大量单位重叠）；路径卡住回到旧水平，未解决。
+- “随机”标准图改为随机抽内置图；新模式平衡图中央加可通行湿地。
+- 0.9.0.119/120 编译/UI/Startup、SimBench关键模式通过；3633 files match。
+
+## 第五十八轮：数量直输、骑兵 VAT、寻路预算，0.9.0.121（2026-12-19）
+
+- 地图编辑器每次放单位数量改为文本框直输 1~100；结束编辑 clamp，非法值回 1。
+- 骑兵骑手对齐：VAT 烘焙不再移动 rider 根节点，改为把鞍/胯差值加到骑手烘焙顶点；
+  需玩家实机确认“人不再钻到马下”。
+- 路径卡住：寻路预算/tick 4→48；同队推挤保持15%（无重叠）。旧录像卡住 episode
+  2423→36；bigmove/crowd/完整 SimBench通过。仍未清零。
+- compile/UI/Startup/HdUnit(VAT 106) PASS；0.9.0.121，3633 files match。
+
+## 第五十九轮：山体连续曲面、读盘相机、编辑器拖放、深色结算，0.9.0.122（2026-12-19）
+
+- 读盘后相机锁死：InputLocked 受 _waitingForStart 影响，编辑器打开时已解除；读盘清焦点。
+- 山体：掩码两次高斯模糊+4×4细分连续曲面，山脚收坡；仍用0 A.D.岩石贴图。
+- 编辑器：按住拖动连续放单位/建筑、拖动删对象（含资源）、拖动移对象；数量直输保留。
+- 结算页：深色战报面板、圆形胜负徽章、金色主按钮；UI自检57文字。
+- 地图生成：两方中央山脊+两个隘口；三方对称岩丘。
+- 0.9.0.122，compile/UI/Startup/Render/HdUnit PASS，3633 files match。
+
+## 第六十轮：山体回退 + 结算击杀曲线，0.9.0.123（2026-12-19）
+
+- 山体回退到0.9.0.109之前的0.9m平顶台地+侧壁+岩石贴图；连续高度场不再调用。
+- World每2秒采样三方累计击杀；EndPanel新增“累计击杀曲线”卡（smoothstep曲线、
+  网格、阵营图例）；KPI卡缩到132宽，腾出560宽图表卡。
+- 0.9.0.123：compile/UI(结算59文字)/Startup/Render/HdUnit PASS；3633 files match。
+
+## 第六十一轮：团结Terrain实验选项、路径节点预算，0.9.0.124~0.126（2026-12-19）
+
+- 地形外观新增第4项“团结 Terrain 山体（实验）”：只把山体换成运行时 UnityEngine.Terrain，
+  其余地形/水/草仍用原网格；Terrain无内置水，默认关闭，待实机确认。
+- 路径不可达时 Moving→Idle兜底；PathNodesPerTick 65536→262144，寻路预算48保持，
+  无同队推挤重叠。旧录像episode 36→34，最长41.7s→5.4s；bigmove平均4.05ms PASS。
+- 0.9.0.126，3635 files match。UI全局、卡住清零、水面、草刷边缘、编辑器UI、地图生成、
+  对象旋转等仍未完成。

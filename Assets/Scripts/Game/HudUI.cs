@@ -1388,7 +1388,7 @@ namespace IronCrown.Game
             var d = Defs.Unit((UnitType)dominant);
             _sb.Length = 0;
             if (types > 1) _sb.Append("（按 ").Append(d.Name).Append(" 计）");
-            _sb.Append("攻击 ").Append(Mathf.RoundToInt(d.Attack * (1f + Defs.UnitAttackPerLevel * lvl)))
+            _sb.Append("攻击 ").Append(Mathf.RoundToInt(d.Attack * (1f + SimTuning.UnitAttackPerLevel * lvl)))
                .Append("   护甲 ").Append(Mathf.RoundToInt(d.Armor + lvl))
                .Append("   射程 ").Append(d.Range.ToString("0.0"))
                .Append("   攻速 ").Append(d.Cooldown.ToString("0.0")).Append(" 秒")
@@ -1436,8 +1436,8 @@ namespace IronCrown.Game
             switch (b.Type)
             {
                 case BuildingType.Tower:
-                    stats = "攻击 " + Mathf.RoundToInt(b.Def.Attack + 3f * (b.Level - 1))
-                          + "   射程 " + (b.Def.Range + (b.Level - 1)).ToString("0.0")
+                    stats = "攻击 " + Mathf.RoundToInt(b.Def.Attack + SimTuning.TowerAttackPerLevel * (b.Level - 1))
+                          + "   射程 " + (b.Def.Range + SimTuning.TowerRangePerLevel * (b.Level - 1)).ToString("0.0")
                           + "   视野 " + b.Def.Vision.ToString("0");
                     break;
                 case BuildingType.Farm:

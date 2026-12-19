@@ -233,12 +233,17 @@ namespace IronCrown.Game
 
             sb.Append("\n<b>五、升级</b>\n");
             sb.Append("  单位（按兵种，一次性买断，全场同类型立即生效）：每级 +")
-              .Append((Defs.UnitAttackPerLevel * 100f).ToString("0")).Append("% 攻击、+")
-              .Append((Defs.UnitHpPerLevel * 100f).ToString("0")).Append("% 生命、+")
-              .Append(Defs.UnitArmorPerLevel).Append(" 护甲；最多 Lv").Append(Defs.MaxUnitLevel + 1)
+              .Append((SimTuning.UnitAttackPerLevel * 100f).ToString("0")).Append("% 攻击、+")
+              .Append((SimTuning.UnitHpPerLevel * 100f).ToString("0")).Append("% 生命、+")
+              .Append(SimTuning.UnitArmorPerLevel).Append(" 护甲；最多 Lv").Append(Defs.MaxUnitLevel + 1)
               .Append("；价格 ").Append(Defs.UnitUpgradeGold(0)).Append(" / ")
               .Append(Defs.UnitUpgradeGold(1)).Append(" 金\n");
-            sb.Append("  建筑（按类型，同类一起升）：每级 +50% 生命，产能 +40%/级、训练 -15%/级；主城 +10 人口、房屋 +4；最多 Lv")
+            sb.Append("  建筑（按类型，同类一起升）：每级 +")
+              .Append((SimTuning.BuildingHpPerLevel * 100f).ToString("0"))
+              .Append("% 生命，产能 +").Append((SimTuning.FarmFoodPerLevel * 100f).ToString("0"))
+              .Append("%/级、训练 -").Append((SimTuning.BuildingTrainSpeedPerLevel * 100f).ToString("0"))
+              .Append("%/级；主城 +").Append(SimTuning.CastlePopPerLevel)
+              .Append(" 人口、房屋 +").Append(SimTuning.OtherPopPerLevel).Append("；最多 Lv")
               .Append(Defs.MaxBuildingLevel).Append('\n');
             sb.Append("  建筑升级后，再建同类建筑会直接按已解锁等级建造（不再从 Lv1 重来）\n");
 

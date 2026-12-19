@@ -107,6 +107,7 @@ namespace IronCrown.EditorTools
                 GameSettings.Volume = 0.6f;
                 GameSettings.Shadows = false;
                 GameSettings.Minimap = false;
+                GameSettings.MinimapRotate = false;
                 GameSettings.LabelMode = 2;
                 GameSettings.SpeedValue = 3.25f;
                 GameSettings.SpeedIndex = GameSettings.NearestSpeedIndex(3.25f);
@@ -132,7 +133,7 @@ namespace IronCrown.EditorTools
                 GameSettings.RenderStyle = 2;
                 GameSettings.HdBudgetIndex = 2;
                 GameSettings.BuildStyle = 2;
-                GameSettings.TerrainLook = 1;
+                GameSettings.TerrainLook = 2;
                 GameSettings.MusicMode = 4;
                 GameSettings.WindowSizeIndex = 3;
                 GameSettings.UiScaleIndex = 4;
@@ -143,6 +144,7 @@ namespace IronCrown.EditorTools
                 SameFloat(bad, "音量", GameSettings.Volume, 0.6f);
                 SameBool(bad, "阴影", GameSettings.Shadows, false);
                 SameBool(bad, "小地图", GameSettings.Minimap, false);
+                SameBool(bad, "小地图旋转", GameSettings.MinimapRotate, false);
                 SameInt(bad, "血条文字", GameSettings.LabelMode, 2);
                 SameInt(bad, "倍速档位", GameSettings.SpeedIndex, 3);
                 SameFloat(bad, "倍速", GameSettings.SpeedValue, 3.25f);
@@ -168,7 +170,7 @@ namespace IronCrown.EditorTools
                 SameInt(bad, "小兵外观", GameSettings.RenderStyle, 2);
                 SameInt(bad, "高清保护", GameSettings.HdBudgetIndex, 2);
                 SameInt(bad, "建筑外观", GameSettings.BuildStyle, 2);
-                SameInt(bad, "地形外观", GameSettings.TerrainLook, 1);
+                SameInt(bad, "地形外观", GameSettings.TerrainLook, 2);
                 SameInt(bad, "音乐模式", GameSettings.MusicMode, 4);
                 SameInt(bad, "窗口大小", GameSettings.WindowSizeIndex, 3);
                 SameInt(bad, "界面大小", GameSettings.UiScaleIndex, 4);
@@ -429,7 +431,7 @@ namespace IronCrown.EditorTools
         private sealed class SettingsSnapshot
         {
             public float Volume;
-            public bool Shadows, Minimap, Fullscreen, Fog, RecordReplays, AutoFormation;
+            public bool Shadows, Minimap, MinimapRotate, Fullscreen, Fog, RecordReplays, AutoFormation;
             public int LabelMode, SpeedIndex, MapSize, ResourceIndex, MapPreset;
             public int MultiMapSlot;
             public int Sides;
@@ -447,6 +449,7 @@ namespace IronCrown.EditorTools
                     Volume = GameSettings.Volume,
                     Shadows = GameSettings.Shadows,
                     Minimap = GameSettings.Minimap,
+                    MinimapRotate = GameSettings.MinimapRotate,
                     LabelMode = GameSettings.LabelMode,
                     SpeedIndex = GameSettings.SpeedIndex,
                     SpeedValue = GameSettings.SpeedValue,
@@ -480,6 +483,7 @@ namespace IronCrown.EditorTools
                 GameSettings.Volume = Volume;
                 GameSettings.Shadows = Shadows;
                 GameSettings.Minimap = Minimap;
+                GameSettings.MinimapRotate = MinimapRotate;
                 GameSettings.LabelMode = LabelMode;
                 GameSettings.SpeedIndex = SpeedIndex;
                 GameSettings.SpeedValue = SpeedValue;

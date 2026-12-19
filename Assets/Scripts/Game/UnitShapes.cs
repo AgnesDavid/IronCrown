@@ -323,8 +323,10 @@ namespace IronCrown.Game
         /// </summary>
         public const int Capacity = 1024;
 
-        /// <summary>青草要按格子撒，比单位多两个数量级（128×128 的图约 2000 丛）。</summary>
-        public const int GrassCapacity = 4096;
+        /// <summary>青草按格子撒，但大图按密度稀疏：192 图约 9200 丛、256 图约 8200 丛。
+        /// 4096 会截断大图（表现为只有下面有草）；40000 会让大图 3.3 万丛拖到 FPS 6。
+        /// 12000 覆盖“密度自适应”后的最大量，同时保留余量。</summary>
+        public const int GrassCapacity = 12000;
 
         public const int UnitBodyBase = 0;
         public const int UnitPartBase = 40;

@@ -100,6 +100,9 @@ namespace IronCrown.Game
         private MeshLibrary _meshLib;
         private ShapeSet _shapes;
         private GameObject _terrainGo;
+        private GameObject _toolTerrainGo;
+        private TerrainData _toolTerrainData;
+        private TerrainLayer _toolTerrainLayer;
 
         /// <summary>
         /// 地形网格与 18 个材质：**跨重建复用**。
@@ -177,7 +180,12 @@ namespace IronCrown.Game
         private Material[] _materials;
         private Mesh[] _batchMeshes;
         private Matrix4x4[][] _batches;
+        private Matrix4x4[] _instChunk;
         private int[] _batchCount;
+        /// <summary>距离 LOD：近景高清的阴影代理单独一批，不能和远景批次混在一次 draw 里。</summary>
+        private Matrix4x4[][] _nearBatches;
+        private int[] _nearBatchCount;
+        private bool _writeNear;
 
         private static bool _booted;
 
@@ -484,9 +492,13 @@ namespace IronCrown.Game
                 light.type = LightType.Directional;
                 light.intensity = 1.15f;
                 light.color = new Color(1f, 0.96f, 0.88f);
-                light.shadows = LightShadows.Soft;
-                light.shadowStrength = 0.85f;
-                lightGo.transform.rotation = Quaternion.Euler(52f, -35f, 0f);
+                // Hard：软阴影的半影会让单位影子看起来更宽；高角度+硬边影子更短更贴地。
+                light.shadows = LightShadows.Hard;
+                // 2026-12-18 玩家三次反馈：80° 把影子压成近圆形，反而没有单位形状；
+                // 明确说 64° 的形状更好。回到 64°，保留 Hard/0.5 控制半影宽度；
+                // 单位影子改由 VAT 高模自身投影（不再用低模胶囊代理），形状才像人。
+                light.shadowStrength = 0.5f;
+                lightGo.transform.rotation = Quaternion.Euler(64f, -35f, 0f);
 
                 // 补一盏冷色反向光，避免阴影面全黑（比调 ambient 更有体积感）
                 var fillGo = new GameObject("Fill Light");
@@ -803,6 +815,9 @@ namespace IronCrown.Game
             _batchMeshes = new Mesh[BatchCount];
             _batches = new Matrix4x4[BatchCount][];
             _batchCount = new int[BatchCount];
+            _nearBatches = new Matrix4x4[BatchCount][];
+            _instChunk = new Matrix4x4[1023];
+            _nearBatchCount = new int[BatchCount];
 
             Color teamBlue = new Color(0.34f, 0.58f, 0.98f);
             Color teamAlly = new Color(0.30f, 0.86f, 0.80f);   // 队友：青色，一眼看出"这不是我的兵"
@@ -918,6 +933,8 @@ namespace IronCrown.Game
                 }
                 // 青草是一个格子可能长一丛，实例数比单位多两个数量级，单独给大容量。
                 _batches[i] = new Matrix4x4[i == BatchGrass ? BatchGrassCapacity : BatchCapacity];
+                if (i < RenderBatchLayout.BuildingBase)
+                    _nearBatches[i] = new Matrix4x4[_batches[i].Length];
             }
 
             BuildGrassAssets(shader);
@@ -1106,7 +1123,7 @@ namespace IronCrown.Game
             {
                 _memLogTimer = 30f;
                 Debug.Log(string.Format(
-                    "[内存] t={0:0}s 工作集={1:0}MB 原生={2:0}MB 保留={3:0}MB 托管={4:0}MB 单位={5} 高清活实例={6} 高清池={7} 本局新实例={8} 高清总实例={9} 累计取池={10} 高清回退={11}",
+                    "[内存] t={0:0}s 工作集={1:0}MB 原生={2:0}MB 保留={3:0}MB 托管={4:0}MB 单位={5} 高清活实例={6} 高清池={7} 本局新实例={8} 高清总实例={9} 累计取池={10} 高清回退={11} VAT={12}",
                     _world.Time, System.Environment.WorkingSet / 1048576.0,
                     UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / 1048576.0,
                     UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / 1048576.0,
@@ -1116,7 +1133,8 @@ namespace IronCrown.Game
                     _hdUnits != null ? _hdUnits.NewInstances : 0,
                     _hdUnits != null ? _hdUnits.TotalCount : 0,
                     _hdUnits != null ? _hdUnits.CreateCalls : 0,
-                    _hdUnits != null && _hdUnits.BatchFallback ? 1 : 0));
+                    _hdUnits != null && _hdUnits.BatchFallback ? 1 : 0,
+                    _hdUnits != null && _hdUnits.VatActive ? 1 : 0));
             }
 
             // 高清池超过预算切批次时说一声，别让玩家以为高清模型忽然丢了。
@@ -1136,7 +1154,10 @@ namespace IronCrown.Game
             bool tuningOpen = _tuning != null && _tuning.IsOpen;
             bool modal = (_settings != null && _settings.IsOpen) || tuningOpen
                          || (_hud != null && _hud.SpeedEditorOpen);
-            InputLocked = modal || _waitingForStart;
+            // 地图编辑器打开时允许镜头缩放/平移：读盘后 _waitingForStart 仍为 true
+            // （避免退出编辑器时偷偷开局），以前会把 CameraRig 整个锁死。
+            bool editorOpenNow = _editor != null && _editor.IsOpen;
+            InputLocked = modal || (_waitingForStart && !editorOpenNow);
 
             // 暂停有两个来源：玩家自己按的（_pauseManual）和"面板开着"（ModalOpen）。
             // 以前只有一个 _paused 布尔，打开设置再关掉会把玩家手动暂停的状态一起吃掉，
@@ -1164,7 +1185,7 @@ namespace IronCrown.Game
             // 水面缓慢流动：只改材质的 UV 偏移，没有额外 draw call，也不碰网格（不涨内存）。
             // 没有这一步的话，水面就是一块纯蓝平板 —— 玩家 2026-12-14："山水之类的也不真实"。
             // 旧地形外观不流动（"原来的地形"要原样可切回）。
-            if (_terrainMats != null && GameSettings.TerrainLook != 1)
+            if (_terrainMats != null && GameSettings.TerrainLook != 2)
             {
                 Vector2 scroll = new Vector2(Time.time * 0.017f, Time.time * 0.011f);
                 for (int k = 0; k < 3; k++)
@@ -1342,7 +1363,12 @@ namespace IronCrown.Game
 
         private void RenderBatches(float alpha = 0f)
         {
-            for (int i = 0; i < BatchCount; i++) _batchCount[i] = 0;
+            for (int i = 0; i < BatchCount; i++)
+            {
+                _batchCount[i] = 0;
+                _nearBatchCount[i] = 0;
+            }
+            _writeNear = false;
 
             // 地图编辑器里必须看见**整张图**。迷雾只是"不画"，但逻辑上的可见/已探索格子
             // 开局时只覆盖自家基地周围，所以下面几处按迷雾裁剪的判断在编辑器里要全部跳过 ——
@@ -1362,14 +1388,17 @@ namespace IronCrown.Game
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
 
-                // 高清档：主画面交给 HdUnits（SkinnedMeshRenderer）画；只有不投代理阴影时才不用批次。
-                if (hdUnitView && !shadowProxy) continue;
-
                 // 战争迷雾：看不见的敌人不渲染（迷雾**关掉**时要全都能看见）
                 if (!editorView && !FogOff && u.Team != Team.Player && !_world.IsVisible(u.X, u.Z)) continue;
+
+                // 距离 LOD：近景高清；远景进普通批次主画面；近景只有阴影时才进 near 代理批。
+                bool nearHd = hdUnitView && HdLod.Near(_rig, _cam, u.X, u.Z, editorView);
+                // VAT 的兵自己投高模影子（HdVatRenderer 用 ShadowCastingMode.On），
+                // 不能再同时投一份低模胶囊代理阴影——否则既重复，又把形状糊成椭圆。
+                if (nearHd && (_hdUnits.VatActive || !shadowProxy)) continue;
                 int k = (int)u.Type;
                 bool selected = _selection != null && _selection.IsSelected(u.Id);
-                if (hdUnitView) selected = false;   // 代理阴影不需要按选中态拆批次
+                if (nearHd) selected = false;   // 代理阴影不需要按选中态拆批次
                 int slot = UnitSlot(SideGroup(u.Team), selected, u.Type);
 
                 float x = Mathf.Lerp(u.PrevX, u.X, alpha);
@@ -1385,6 +1414,7 @@ namespace IronCrown.Game
                 }
 
                 Vector3 bodyScale = _shapes != null ? _shapes.UnitBodyScale[k] : Vector3.one;
+                _writeNear = nearHd;
                 Add(UnitBodyBatch(slot),
                     new Vector3(x, h * 0.5f + bob, z),
                     new Vector3(w * bodyScale.x, h * bodyScale.y, w * bodyScale.z));
@@ -1403,9 +1433,11 @@ namespace IronCrown.Game
 
                 // 手上的东西：草帽 / 剑 / 弓 / 长枪。远看是一小撮颜色，近看能分清兵种。
                 AddEquipment(u, x, z, h, w, bob);
+                _writeNear = false;
             }
 
-            // 非高清档：倒下的兵也要有个"倒地"过渡（高清档由 HdUnits 播）。
+            // 非高清档才由批次层画倒下的兵；高清档（含 VAT）自己负责尸体，
+            // 否则 VAT 模式下 0.35 秒尸体是低模几何体，正是玩家看到的“死亡冒方块”。
             if (!hdUnitView)
             {
                 for (int i = 0; i < _world.Remains.Count; i++)
@@ -1439,7 +1471,7 @@ namespace IronCrown.Game
                 if (!editorView && !FogOff && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
 
                 int side = Mathf.Clamp(SideOf(b.Team), 0, 2);
-                float size = b.Def.Size;
+                float size = b.Def.Footprint;
                 float full = BuildingVisualHeight(b.Type);
                 float h = Mathf.Lerp(0.35f, full, Mathf.Clamp01(b.Progress));
 
@@ -1472,7 +1504,7 @@ namespace IronCrown.Game
                     et = Mathf.Clamp01(et);
                     float ee = et * et * (3f - 2f * et);
                     int side = SideOf(db.Team) == 0 ? 0 : 1;
-                    float size = db.Def.Size;
+                    float size = db.Def.Footprint;
                     float full = BuildingVisualHeight(db.Type);
                     float h = full * (1f - 0.85f * ee);
                     var center = new Vector3(db.X, h * 0.5f, db.Z);
@@ -1530,23 +1562,41 @@ namespace IronCrown.Game
             // 青草：只在草地格子上长，每 3 格长一丛（哈希决定，同一张图每次都一样）。
             // 站在草地上没有草，是玩家 2026-12-14 直接点名的："能不能加点青草"。
             // 旧地形外观里不撒草 —— "原来的地形"要能原样切回来。
-            if (GameSettings.TerrainLook != 1 && _grassMesh != null && _grassMat != null)
+            if (GameSettings.TerrainLook == 1 && _grassMesh != null && _grassMat != null)
             {
                 var map = _world.Map;
                 int gsize = map.Size;
                 float ghalf = gsize * 0.5f;
+                // 大图降低草丛密度：256 图如果仍按一半草地撒，约 3.3 万丛，
+                // 2026-12-19 实机 FPS 掉到 6。128 以下保持原密度，192 起逐级稀疏，
+                // 但草仍会分布到全图（不是按扫描顺序截断）。
+                int grassMask = gsize <= 128 ? 1 : (gsize <= 192 ? 3 : 7);
+                // 再按镜头视野裁掉屏幕外的草：RenderBatches 每帧重建，相机移动后草会跟上。
+                // 不裁的话，即使 256 图已经降了密度，全图 8~9 千丛仍然全部提交。
+                float grassCullR = float.MaxValue;
+                if (_rig != null && _cam != null)
+                {
+                    float hw = _rig.Zoom * Mathf.Max(0.1f, _cam.aspect);
+                    float hz = _rig.Zoom / Mathf.Max(0.2f, Mathf.Sin(_rig.pitch * Mathf.Deg2Rad));
+                    grassCullR = Mathf.Sqrt(hw * hw + hz * hz) + 6f;
+                }
                 for (int gy = 0; gy < gsize; gy++)
                 {
                     for (int gx = 0; gx < gsize; gx++)
                     {
                         if (map.GetTerrain(gx, gy) != IronCrown.Sim.Terrain.Grass) continue;
                         uint gh = Hash(gx, gy);
-                        if ((gh & 1) != 0) continue;           // 一半的草地格子（约 0.5 丛/m²）
+                        if (((int)gh & grassMask) != 0) continue;
                         // 抖动到格子里的随机一点，不要笔直排队
                         float jx = ((gh >> 8) & 0xFF) / 255f;
                         float jz = ((gh >> 16) & 0xFF) / 255f;
                         float wx = gx + jx - ghalf;
                         float wz = gy + jz - ghalf;
+                        if (grassCullR < 1e9f)
+                        {
+                            float cdx = wx - _rig.FocusX, cdz = wz - _rig.FocusZ;
+                            if (cdx * cdx + cdz * cdz > grassCullR * grassCullR) continue;
+                        }
                         if (!editorView && !FogOff && !_world.IsExplored(wx, wz)) continue;
                         float gs2 = 0.80f + ((gh >> 24) & 0xFF) / 255f * 0.55f;
                         float gyaw = ((gh >> 4) & 0xFF) * (360f / 256f);
@@ -1565,17 +1615,14 @@ namespace IronCrown.Game
                 if (casts) RenderStats.AddShadow(count);
                 if (useInstancing && SystemInfo.supportsInstancing)
                 {
-                    bool shadowsOnly = shadowProxy
-                                       && ((hdUnitView && i < RenderBatchLayout.BuildingBase)
-                                           || (hdBuildView && i >= RenderBatchLayout.BuildingBase
-                                                            && i < RenderBatchLayout.Gold));
+                    bool shadowsOnly = shadowProxy && hdBuildView
+                                       && i >= RenderBatchLayout.BuildingBase && i < RenderBatchLayout.Gold;
                     var castMode = !casts ? UnityEngine.Rendering.ShadowCastingMode.Off
                         : (shadowsOnly ? UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
                             : UnityEngine.Rendering.ShadowCastingMode.On);
-                    bool receive = GameSettings.Shadows && !shadowsOnly;
+                    bool receive = GameSettings.Shadows && !shadowsOnly && i != BatchGrass;
                     RenderStats.AddInstanced(count);
-                    Graphics.DrawMeshInstanced(_batchMeshes[i], 0, _materials[i], _batches[i], count,
-                        null, castMode, receive, 0, null);
+                    DrawInstancedBatch(_batchMeshes[i], _materials[i], _batches[i], count, castMode, receive);
                 }
                 else
                 {
@@ -1583,6 +1630,42 @@ namespace IronCrown.Game
                     for (int k = 0; k < count; k++)
                         Graphics.DrawMesh(_batchMeshes[i], _batches[i][k], _materials[i], 0);
                 }
+            }
+
+            // 近景高清兵的阴影代理：它们不在普通单位批里（HdUnits 负责主画面），
+            // 单独以 ShadowsOnly 提交，避免和远景批次混在一次 cast mode 里。
+            if (shadowProxy)
+            {
+                for (int i = 0; i < RenderBatchLayout.BuildingBase; i++)
+                {
+                    int count = _nearBatchCount[i];
+                    if (count == 0) continue;
+                    RenderStats.AddShadow(count);
+                    DrawInstancedBatch(_batchMeshes[i], _materials[i], _nearBatches[i], count,
+                        UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Graphics.DrawMeshInstanced 的单次上限约 1023 个实例。青草在 192×192/256×256 图上
+        /// 有 1.8~3.3 万丛，旧代码一次塞 4096 个会把后半张图（或整批）截掉；这里按1023分块，
+        /// 既能让草铺满全图，也不超过 API 上限。
+        /// </summary>
+        private void DrawInstancedBatch(Mesh mesh, Material mat, Matrix4x4[] src, int count,
+            UnityEngine.Rendering.ShadowCastingMode castMode, bool receive)
+        {
+            if (count <= 1023)
+            {
+                Graphics.DrawMeshInstanced(mesh, 0, mat, src, count, null, castMode, receive, 0, null);
+                return;
+            }
+            if (_instChunk == null || _instChunk.Length < 1023) _instChunk = new Matrix4x4[1023];
+            for (int start = 0; start < count; start += 1023)
+            {
+                int n = Mathf.Min(1023, count - start);
+                System.Array.Copy(src, start, _instChunk, 0, n);
+                Graphics.DrawMeshInstanced(mesh, 0, mat, _instChunk, n, null, castMode, receive, 0, null);
             }
         }
 
@@ -1618,13 +1701,13 @@ namespace IronCrown.Game
             float h = BuildingVisualHeight(type);
 
             float wx, wz;
-            _world.Map.CellToWorld(gx, gy, out wx, out wz);
+            BuildingFootprint.CenterWorld(_world.Map, type, gx, gy, out wx, out wz);
 
             _ghostBlock.SetVector("_Color",
                 valid ? new Color(0.35f, 1f, 0.55f, 0.32f) : new Color(1f, 0.35f, 0.30f, 0.32f));
 
             var m = Matrix4x4.TRS(new Vector3(wx, h * 0.5f, wz), Quaternion.identity,
-                new Vector3(def.Size, h, def.Size));
+                new Vector3(def.Footprint, h, def.Footprint));
             RenderStats.AddMesh();
             Graphics.DrawMesh(_cubeMesh, m, _ghostMat, 0, _cam, 0, _ghostBlock);
         }
@@ -1636,6 +1719,16 @@ namespace IronCrown.Game
 
         private void Add(int batch, Vector3 pos, Vector3 scale, Quaternion rot)
         {
+            if (_writeNear)
+            {
+                var near = _nearBatches[batch];
+                if (near == null) { _writeNear = false; return; }
+                int cn = _nearBatchCount[batch];
+                if (cn >= near.Length) return;
+                near[cn] = Matrix4x4.TRS(pos, rot, scale);
+                _nearBatchCount[batch] = cn + 1;
+                return;
+            }
             int c = _batchCount[batch];
             if (c >= _batches[batch].Length) return;
             _batches[batch][c] = Matrix4x4.TRS(pos, rot, scale);
@@ -1694,9 +1787,9 @@ namespace IronCrown.Game
             int size = map.Size;
             int cellCount = size * size;
 
-            // 地形外观（设置里可切）：0 = 扫描贴图 + 青草（新），1 = 原来的纯色 × 灰度细节（旧）。
+            // 地形外观：0 = 扫描贴图（无草），1 = 扫描贴图 + 青草，2 = 原来的纯色 × 灰度细节。
             // 旧样式是玩家 2026-12-14 要求保留的，所以两条路都留着，只是在这里分叉。
-            bool oldLook = GameSettings.TerrainLook == 1;
+            bool oldLook = GameSettings.TerrainLook == 2;
             _terrainLookApplied = GameSettings.TerrainLook;
             float uvPerMeter = oldLook ? (1f / 3f) : (1f / 2f);
 
@@ -1727,11 +1820,13 @@ namespace IronCrown.Game
                     IronCrown.Sim.Terrain t = map.GetTerrain(x, y);
                     int ti = (int)t;
                     if (ti < 0 || ti > 5) ti = 0;
+                    if (GameSettings.TerrainLook == 3 && t == IronCrown.Sim.Terrain.Mountain)
+                        continue;   // 实验模式由团结 Terrain 负责山体
 
                     // 地形起伏（2026-12-11）：山和树林抬起来、水面略微下沉。
                     // 以前整张图是一块平板，只有颜色差别 —— 俯视角下"山"看起来就是一块灰地板。
                     // 抬起来之后，山脊/河岸有了厚度，配合侧面的暗色就有了体积感。
-                    float y0 = TerrainHeight(t);
+                    float y0 = oldLook ? TerrainHeight(t) : TerrainBaseHeight(t);
 
                     int baseIndex = verts.Count;
                     // UV 用**世界坐标**：新样式每 2 m 重复一次（原来 3 m），旧样式保持 3 m。
@@ -1781,7 +1876,7 @@ namespace IronCrown.Game
 
                     // 侧面：只有比邻居高才画（矮的一侧是别人的顶面，画了反而叠出双层）。
                     // 侧面放进**同一种地形的最暗色阶**，不用额外材质，draw call 不变。
-                    AddTerrainSides(map, tris, Tones, verts, normals, uvs, ti, x, y, x0, x1, z0, z1, y0);
+                    AddTerrainSides(map, tris, Tones, verts, normals, uvs, ti, x, y, x0, x1, z0, z1, y0, oldLook);
                 }
             }
 
@@ -1922,6 +2017,11 @@ namespace IronCrown.Game
             // 地面不自己投影（超大网格进 shadow map 很贵），但负责接收单位和建筑的影子。
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = true;
+
+            if (GameSettings.TerrainLook == 3)
+                BuildToolMountainTerrain();
+            else
+                ClearToolMountainTerrain();
         }
 
         /// <summary>
@@ -1934,6 +2034,92 @@ namespace IronCrown.Game
         {
             if (_world == null) return;
             BuildTerrainMesh();
+        }
+
+        /// <summary>
+        /// 实验选项：只把山交给团结 Terrain（高度图 + TerrainLayer），
+        /// 其余地形/水/青草仍由现有网格负责。Terrain 没有内置水面，所以不改水。
+        /// </summary>
+        private void BuildToolMountainTerrain()
+        {
+            ClearToolMountainTerrain();
+            if (_world == null) return;
+            int size = _world.Map.Size;
+            var field = new float[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    field[y * size + x] = _world.Map.GetTerrain(x, y) == IronCrown.Sim.Terrain.Mountain ? 1f : 0f;
+            var tmp = new float[size * size];
+            for (int pass = 0; pass < 2; pass++)
+            {
+                BlurHorizontal(field, tmp, size);
+                BlurVertical(tmp, field, size);
+            }
+
+            const int res = 257;
+            var heights = new float[res, res];
+            for (int j = 0; j < res; j++)
+            {
+                float gy = (j / (res - 1f)) * size;
+                for (int i = 0; i < res; i++)
+                {
+                    float gx = (i / (res - 1f)) * size;
+                    float h = MountainHeight(field, size, gx, gy);
+                    heights[j, i] = Mathf.Clamp01(h / 0.95f);
+                }
+            }
+
+            _toolTerrainData = new TerrainData
+            {
+                heightmapResolution = res,
+                size = new Vector3(size, 1.4f, size),
+                name = "IronCrown_TerrainMountain",
+            };
+            _toolTerrainData.SetHeights(0, 0, heights);
+
+            Texture2D rock = Resources.Load<Texture2D>("Textures/ground_dark_rock");
+            _toolTerrainLayer = new TerrainLayer
+            {
+                name = "IronCrown_TerrainRock",
+                diffuseTexture = rock,
+                tileSize = new Vector2(4f, 4f),
+                tileOffset = new Vector2(0f, 0f),
+            };
+            _toolTerrainData.terrainLayers = new[] { _toolTerrainLayer };
+
+            _toolTerrainGo = UnityEngine.Terrain.CreateTerrainGameObject(_toolTerrainData);
+            _toolTerrainGo.name = "TuanjieTerrainMountain";
+            _toolTerrainGo.transform.position = new Vector3(-size * 0.5f, -0.5f, -size * 0.5f);
+            _toolTerrainGo.transform.SetParent(_terrainGo != null ? _terrainGo.transform.parent : null, false);
+            _toolTerrainGo.transform.position = new Vector3(-size * 0.5f, -0.5f, -size * 0.5f);
+            var collider = _toolTerrainGo.GetComponent<TerrainCollider>();
+            if (collider != null) Destroy(collider);
+            var terrain = _toolTerrainGo.GetComponent<UnityEngine.Terrain>();
+            if (terrain != null)
+            {
+                terrain.heightmapPixelError = 4f;
+                terrain.drawInstanced = true;
+                terrain.allowAutoConnect = false;
+            }
+        }
+
+        private void ClearToolMountainTerrain()
+        {
+            if (_toolTerrainGo != null)
+            {
+                Destroy(_toolTerrainGo);
+                _toolTerrainGo = null;
+            }
+            if (_toolTerrainData != null)
+            {
+                Destroy(_toolTerrainData);
+                _toolTerrainData = null;
+            }
+            if (_toolTerrainLayer != null)
+            {
+                Destroy(_toolTerrainLayer);
+                _toolTerrainLayer = null;
+            }
         }
 
         /// <summary>
@@ -1972,6 +2158,230 @@ namespace IronCrown.Game
             }
         }
 
+        /// <summary>基础地面高度：山也回到最初 0.9m 台地；水保持原来的平面。</summary>
+        private static float TerrainBaseHeight(IronCrown.Sim.Terrain t)
+        {
+            return TerrainHeight(t);
+        }
+
+        /// <summary>
+        /// 山/水的新样式平滑补片：每格一个中心顶点 + 四个角。
+        /// 格子的四角只在“四个相邻格都是同类地形”时才抬起/下凹，边界角一律0，
+        /// 所以山脚、河岸不会和草地产生台阶或缝隙。中心峰/盆高度加稳定哈希噪声。
+        /// </summary>
+        private static void AddSmoothTerrainCell(IronCrown.Sim.GridMap map, List<int>[] tris, int tones,
+            List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs,
+            int ti, int x, int y, float x0, float x1, float z0, float z1,
+            IronCrown.Sim.Terrain t, float uvPerMeter)
+        {
+            bool mountain = t == IronCrown.Sim.Terrain.Mountain;
+            var list = tris[ti * tones + (mountain ? 0 : 1)];
+
+            float n = ((Hash(x, y) >> 8) & 0xFF) / 255f;
+            float centerH = mountain ? 0.88f + n * 0.20f : -0.31f - n * 0.10f;
+            float cx = x0 + 0.5f, cz = z0 + 0.5f;
+            int baseIndex = verts.Count;
+
+            verts.Add(new Vector3(cx, centerH, cz));
+            normals.Add(Vector3.up);
+            uvs.Add(new Vector2(cx * uvPerMeter, cz * uvPerMeter));
+
+            float[] cornerX = { x0, x0, x1, x1 };
+            float[] cornerZ = { z0, z1, z1, z0 };
+            int[] cornerVx = { x, x, x + 1, x + 1 };
+            int[] cornerVy = { y, y + 1, y + 1, y };
+            for (int k = 0; k < 4; k++)
+            {
+                float cornerH = SmoothTerrainCornerHeight(map, cornerVx[k], cornerVy[k], t);
+                verts.Add(new Vector3(cornerX[k], cornerH, cornerZ[k]));
+                // 径向法线：中心朝上、四角朝外略向上，形成圆滑的受光过渡。
+                float ny = mountain ? 0.75f : 0.55f;
+                normals.Add(new Vector3(cornerX[k] - cx, ny, cornerZ[k] - cz).normalized);
+                uvs.Add(new Vector2(cornerX[k] * uvPerMeter, cornerZ[k] * uvPerMeter));
+            }
+
+            // 中心0，四角1..4；绕序和原来的顶面一致（朝上）。
+            list.Add(baseIndex + 1); list.Add(baseIndex + 2); list.Add(baseIndex);
+            list.Add(baseIndex + 2); list.Add(baseIndex + 3); list.Add(baseIndex);
+            list.Add(baseIndex + 3); list.Add(baseIndex + 4); list.Add(baseIndex);
+            list.Add(baseIndex + 4); list.Add(baseIndex + 1); list.Add(baseIndex);
+        }
+
+        /// <summary>四角共享顶点：只有当周围四格全是同类山/水时才用真实高度；
+        /// 否则回到0，让补片边缘贴着草地，不出现悬空边。</summary>
+        private static float SmoothTerrainCornerHeight(IronCrown.Sim.GridMap map, int vx, int vy,
+            IronCrown.Sim.Terrain t)
+        {
+            for (int dy = -1; dy <= 0; dy++)
+            {
+                for (int dx = -1; dx <= 0; dx++)
+                {
+                    int x = vx + dx, y = vy + dy;
+                    if (x < 0 || y < 0 || x >= map.Size || y >= map.Size) return 0f;
+                    if (map.GetTerrain(x, y) != t) return 0f;
+                }
+            }
+            float noise = (((Hash(vx, vy) & 0xFF) / 255f) - 0.5f) * (t == IronCrown.Sim.Terrain.Mountain ? 0.10f : 0.03f);
+            return TerrainHeight(t) + noise;
+        }
+
+        // ---------------- 山体：连续高度场，不再一格一个尖峰 ----------------
+
+        private const int MountainSubdiv = 4;
+        private static readonly float[] MountainBlurKernel =
+        {
+            0.06136f, 0.24477f, 0.38774f, 0.24477f, 0.06136f,
+        };
+
+        /// <summary>
+        /// 用"山格掩码 + 两次高斯模糊"做连续高度场，再在每个山格内 4×4 细分生成曲面。
+        /// 这样山脚会向草地自然收坡，轮廓不再按 1 米格子逐格跳；地图逻辑格仍然是原来的
+        /// Impassable 山格，只改可见网格。
+        /// </summary>
+        private static void AddMountainPatch(IronCrown.Sim.GridMap map, List<int>[] tris, int tones,
+            List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, float uvPerMeter)
+        {
+            int size = map.Size;
+            var field = new float[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    field[y * size + x] = map.GetTerrain(x, y) == IronCrown.Sim.Terrain.Mountain ? 1f : 0f;
+            var tmp = new float[size * size];
+            for (int pass = 0; pass < 2; pass++)
+            {
+                BlurHorizontal(field, tmp, size);
+                BlurVertical(tmp, field, size);
+            }
+
+            int ti = (int)IronCrown.Sim.Terrain.Mountain;
+            var list = tris[ti * tones + 0];
+            const int n = MountainSubdiv + 1;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    if (field[y * size + x] < 0.002f) continue;
+                    float maxH = 0f;
+                    var heights = new float[n * n];
+                    for (int j = 0; j < n; j++)
+                    {
+                        for (int i = 0; i < n; i++)
+                        {
+                            float gx = x + i / (float)MountainSubdiv;
+                            float gy = y + j / (float)MountainSubdiv;
+                            float h = MountainHeight(field, size, gx, gy);
+                            heights[j * n + i] = h;
+                            if (h > maxH) maxH = h;
+                        }
+                    }
+                    if (maxH < 0.012f) continue;
+
+                    int baseIndex = verts.Count;
+                    for (int j = 0; j < n; j++)
+                    {
+                        for (int i = 0; i < n; i++)
+                        {
+                            float gx = x + i / (float)MountainSubdiv;
+                            float gy = y + j / (float)MountainSubdiv;
+                            float wx = gx - size * 0.5f;
+                            float wz = gy - size * 0.5f;
+                            verts.Add(new Vector3(wx, heights[j * n + i], wz));
+                            normals.Add(MountainNormal(field, size, gx, gy));
+                            uvs.Add(new Vector2(wx * uvPerMeter, wz * uvPerMeter));
+                        }
+                    }
+                    for (int j = 0; j < MountainSubdiv; j++)
+                    {
+                        for (int i = 0; i < MountainSubdiv; i++)
+                        {
+                            int a = baseIndex + j * n + i;
+                            int b = a + n;
+                            int c = b + 1;
+                            int d = a + 1;
+                            list.Add(a); list.Add(b); list.Add(c);
+                            list.Add(a); list.Add(c); list.Add(d);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void BlurHorizontal(float[] src, float[] dst, int size)
+        {
+            const int R = 2;
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                for (int x = 0; x < size; x++)
+                {
+                    float sum = 0f;
+                    for (int k = -R; k <= R; k++)
+                    {
+                        int xx = x + k;
+                        if (xx < 0) xx = 0;
+                        else if (xx >= size) xx = size - 1;
+                        sum += src[row + xx] * MountainBlurKernel[k + R];
+                    }
+                    dst[row + x] = sum;
+                }
+            }
+        }
+
+        private static void BlurVertical(float[] src, float[] dst, int size)
+        {
+            const int R = 2;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float sum = 0f;
+                    for (int k = -R; k <= R; k++)
+                    {
+                        int yy = y + k;
+                        if (yy < 0) yy = 0;
+                        else if (yy >= size) yy = size - 1;
+                        sum += src[yy * size + x] * MountainBlurKernel[k + R];
+                    }
+                    dst[y * size + x] = sum;
+                }
+            }
+        }
+
+        private static float SampleMountainField(float[] field, int size, float cx, float cy)
+        {
+            int x0 = Mathf.FloorToInt(cx), y0 = Mathf.FloorToInt(cy);
+            float tx = cx - x0, ty = cy - y0;
+            int x1 = Mathf.Clamp(x0 + 1, 0, size - 1);
+            int y1 = Mathf.Clamp(y0 + 1, 0, size - 1);
+            x0 = Mathf.Clamp(x0, 0, size - 1);
+            y0 = Mathf.Clamp(y0, 0, size - 1);
+            float a = Mathf.Lerp(field[y0 * size + x0], field[y0 * size + x1], tx);
+            float b = Mathf.Lerp(field[y1 * size + x0], field[y1 * size + x1], tx);
+            return Mathf.Lerp(a, b, ty);
+        }
+
+        private static float MountainHeight(float[] field, int size, float gx, float gy)
+        {
+            float f = SampleMountainField(field, size, gx - 0.5f, gy - 0.5f);
+            float t = Mathf.Clamp01((f - 0.035f) / 0.72f);
+            float rise = t * t * (3f - 2f * t);
+            if (rise <= 0f) return 0f;
+            float n1 = Mathf.PerlinNoise(gx * 0.52f + 37.1f, gy * 0.52f + 91.3f) - 0.5f;
+            float n2 = Mathf.PerlinNoise(gx * 1.65f + 11.0f, gy * 1.65f + 53.0f) - 0.5f;
+            float h = rise * (0.92f + n1 * 0.30f + n2 * 0.08f);
+            return Mathf.Max(0f, h);
+        }
+
+        private static Vector3 MountainNormal(float[] field, int size, float gx, float gy)
+        {
+            const float e = 0.16f;
+            float hl = MountainHeight(field, size, gx - e, gy);
+            float hr = MountainHeight(field, size, gx + e, gy);
+            float hd = MountainHeight(field, size, gx, gy - e);
+            float hu = MountainHeight(field, size, gx, gy + e);
+            return new Vector3(hl - hr, 2f * e, hd - hu).normalized;
+        }
+
         /// <summary>
         /// 地形"高度场"：台地高度 + 每格一点微噪声（±2.5 cm）。
         ///
@@ -1982,7 +2392,7 @@ namespace IronCrown.Game
         {
             int size = map.Size;
             if (x < 0 || y < 0 || x >= size || y >= size) return 0f;
-            return TerrainHeight(map.GetTerrain(x, y)) + ((Hash(x, y) & 0xFF) / 255f - 0.5f) * 0.05f;
+            return TerrainBaseHeight(map.GetTerrain(x, y)) + ((Hash(x, y) & 0xFF) / 255f - 0.5f) * 0.05f;
         }
 
         /// <summary>由高度场取法线（中心差分）。格子四角各算一次，明暗就是连续的。</summary>
@@ -2003,7 +2413,8 @@ namespace IronCrown.Game
         /// </summary>
         private static void AddTerrainSides(GridMap map, List<int>[] tris, int tones,
                                             List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs,
-                                            int ti, int x, int y, float x0, float x1, float z0, float z1, float top)
+                                            int ti, int x, int y, float x0, float x1, float z0, float z1, float top,
+                                            bool oldLook)
         {
             int size = map.Size;
             var list = tris[ti * tones];
@@ -2020,7 +2431,7 @@ namespace IronCrown.Game
                 }
                 else
                 {
-                    bottom = TerrainHeight(map.GetTerrain(nx, ny));
+                    bottom = oldLook ? TerrainHeight(map.GetTerrain(nx, ny)) : TerrainBaseHeight(map.GetTerrain(nx, ny));
                     if (bottom >= top - 0.001f) continue;
                 }
 
@@ -2674,7 +3085,9 @@ namespace IronCrown.Game
                 {
                     if (customSlot > 0)
                         Debug.LogWarning("[IronCrown] 自定义地图不可用（槽位 " + customSlot + "），退回程序生成");
-                    data = MapLibrary.Build(GameSettings.MapPreset, GameSettings.MapSizeValue, perSide);
+                    data = GameSettings.MapPreset == 0 || GameSettings.MapPreset >= MapLibrary.Count
+                        ? MapLibrary.BuildRandom(GameSettings.MapSizeValue, perSide)
+                        : MapLibrary.Build(GameSettings.MapPreset, GameSettings.MapSizeValue, perSide);
                 }
                 else
                 {
@@ -2716,6 +3129,8 @@ namespace IronCrown.Game
 
             LoadWorld(w);
             FocusOnPlayerCastle();   // 开局镜头对准自己的主城，不用玩家自己拖
+            if (GameSettings.HdBudgetIndex == 2 && _hud != null)
+                _hud.FlashMessage("高清保护已关闭：大军队的高清对象可能占用大量内存");
 
             // 上一局存下的倍速（参数面板里可以填任意值）在这一局接着用
             SetSpeed(GameSettings.Speed);
@@ -2988,8 +3403,9 @@ namespace IronCrown.Game
             {
                 var go = new GameObject("HdUnitsRoot");
                 go.transform.SetParent(transform, false);
+                HdUnits.UseVat = true;
                 _hdUnits = go.AddComponent<HdUnits>();
-            _hdUnits.Init(_world, _cam);
+                _hdUnits.Init(_world, _cam);
             }
             else
             {

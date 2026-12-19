@@ -13,6 +13,7 @@ namespace IronCrown.Game
         private const string KVolume = "IronCrown.Settings.Volume";
         private const string KShadows = "IronCrown.Settings.Shadows";
         private const string KMinimap = "IronCrown.Settings.Minimap";
+        private const string KMinimapRotate = "IronCrown.Settings.MinimapRotate";
         private const string KLabels = "IronCrown.Settings.Labels";
         private const string KSpeed = "IronCrown.Settings.SpeedIndex";
         private const string KSpeedValue = "IronCrown.Settings.SpeedValue";
@@ -63,7 +64,7 @@ namespace IronCrown.Game
         /// 玩家看到的就是"外观设置没保存"。迁移只允许做一次，做完写这个标记。
         /// </summary>
         private const string KSchema = "IronCrown.Settings.Schema";
-        private const int SchemaVersion = 2;
+        private const int SchemaVersion = 3;
 
         /// <summary>主音量 0~1，按 0.1 一档。</summary>
         public static float Volume = 0.8f;
@@ -71,6 +72,8 @@ namespace IronCrown.Game
         public static bool Shadows = true;
         /// <summary>小地图显示。</summary>
         public static bool Minimap = true;
+        /// <summary>小地图跟随镜头 yaw 旋转（关闭则固定北向，地图仍保持圆形外框）。</summary>
+        public static bool MinimapRotate = true;
         /// <summary>0 = 仅受伤/选中（Smart），1 = 全部，2 = 关闭。和 <see cref="LabelMode"/> 枚举一一对应。</summary>
         public static int LabelMode = 0;
         /// <summary>
@@ -101,6 +104,11 @@ namespace IronCrown.Game
         /// 所以"整个界面按比例缩放"是引擎那边的行为，这一档只是给一个合适的起始尺寸。
         /// </summary>
         public static readonly string[] WindowSizeNames = { "1280 × 720", "1600 × 900", "1920 × 1080", "屏幕 80%" };
+        /// <summary>设置页合并后的“窗口大小”下拉：第一项是全屏，其余对应 WindowSizeIndex。</summary>
+        public static readonly string[] WindowModeNames =
+        {
+            "全屏", "1280 × 720", "1600 × 900", "1920 × 1080", "屏幕 80%",
+        };
         public static int WindowSizeIndex = 1;
 
         // ---- 自定义对局 ----
@@ -219,7 +227,7 @@ namespace IronCrown.Game
         /// 保护计数是**本局新建高清实例**（池里跨局保留的不算），不是场上总兵力；关闭后不要再用超大高清军队长时间打。
         /// </summary>
         public static int HdBudgetIndex = 0;
-        public static readonly string[] HdBudgetNames = { "900 新实例", "1800 新实例", "关闭保护" };
+        public static readonly string[] HdBudgetNames = { "900 新实例", "1800 新实例", "关闭（涨内存）" };
         public static int HdBudgetLimit
         {
             get { return HdBudgetIndex <= 0 ? 900 : (HdBudgetIndex == 1 ? 1800 : 0); }
@@ -238,13 +246,12 @@ namespace IronCrown.Game
         };
 
         /// <summary>
-        /// 地形外观（2026-12-14 玩家要求"原来的地形可以保存，在设置里切换"）：
-        /// 0 = 扫描贴图 + 青草（新），1 = 原来的纯色 × 灰度细节（旧）。
+        /// 地形外观：0 = 贴图（新默认，无草），1 = 贴图 + 青草，2 = 原来的纯色 × 灰度细节。
         /// 切换后立刻重建地形网格，不用重开一局。
         /// </summary>
         public static int TerrainLook = 0;
 
-        public static readonly string[] TerrainLookNames = { "贴图 + 青草", "原来的纯色" };
+        public static readonly string[] TerrainLookNames = { "贴图", "贴图 + 青草", "纯色", "团结 Terrain 山体（实验）" };
 
         /// <summary>
         /// 音乐来源：0 = 自动（合成曲 + `Music\` 文件夹里的曲子）/ 1 = 只用合成曲 /
@@ -374,6 +381,7 @@ namespace IronCrown.Game
             Volume = Mathf.Clamp01(PlayerPrefs.GetFloat(KVolume, 0.8f));
             Shadows = PlayerPrefs.GetInt(KShadows, 1) == 1;
             Minimap = PlayerPrefs.GetInt(KMinimap, 1) == 1;
+            MinimapRotate = PlayerPrefs.GetInt(KMinimapRotate, 1) == 1;
             LabelMode = Mathf.Clamp(PlayerPrefs.GetInt(KLabels, 0), 0, 2);
             SpeedIndex = Mathf.Clamp(PlayerPrefs.GetInt(KSpeed, 1), 0, SpeedValues.Length - 1);
             // 老版本只存了档位下标：没有浮点键时按档位回推，玩家的"默认 ×1"不会丢
@@ -420,13 +428,21 @@ namespace IronCrown.Game
             RepairMode = Mathf.Clamp(PlayerPrefs.GetInt(KRepairMode, 0), 0, 3);
             // 旧存档里「模型」档是下标 2（已删），必须迁移，否则老玩家的档位会整体错一位
             int unitStyle = PlayerPrefs.GetInt(KStyle, 1);
-            if (schema < SchemaVersion) unitStyle = IronCrown.Game.RenderStyle.MigrateLegacy(unitStyle);
+            if (schema < 2) unitStyle = IronCrown.Game.RenderStyle.MigrateLegacy(unitStyle);
             RenderStyle = IronCrown.Game.RenderStyle.Clamp(unitStyle);
             HdBudgetIndex = Mathf.Clamp(PlayerPrefs.GetInt(KHdBudget, 0), 0, HdBudgetNames.Length - 1);
-            TerrainLook = Mathf.Clamp(PlayerPrefs.GetInt(KTerrain, 0), 0, 1);
+            int terrainLook = PlayerPrefs.GetInt(KTerrain, 0);
+            if (schema < 3 && PlayerPrefs.HasKey(KTerrain))
+            {
+                // 旧 0（贴图+草）不再默认带草；旧 1 的纯色继续保留为纯色。
+                terrainLook = terrainLook == 1 ? 2 : 0;
+            }
+            TerrainLook = Mathf.Clamp(terrainLook, 0, 3);
+            if (schema < 3 && PlayerPrefs.HasKey(KTerrain))
+                PlayerPrefs.SetInt(KTerrain, TerrainLook);
             // 建筑外观以前存的是风格下标（0 自动 / 1 纯方块 / … / 5 高清），现在存菜单下标
             int buildStyle = PlayerPrefs.GetInt(KBuildStyle, 0);
-            if (schema < SchemaVersion) buildStyle = IronCrown.Game.BuildingStyle.MigrateLegacyMenu(buildStyle);
+            if (schema < 2) buildStyle = IronCrown.Game.BuildingStyle.MigrateLegacyMenu(buildStyle);
             BuildStyle = Mathf.Clamp(buildStyle, 0, BuildStyleNames.Length - 1);
             MusicMode = Mathf.Clamp(PlayerPrefs.GetInt(KMusicMode, 0), 0, MusicModeNames.Length - 1);
             WindowSizeIndex = Mathf.Clamp(PlayerPrefs.GetInt(KWindow, 1), 0, WindowSizeNames.Length - 1);
@@ -443,6 +459,7 @@ namespace IronCrown.Game
             PlayerPrefs.SetFloat(KVolume, Volume);
             PlayerPrefs.SetInt(KShadows, Shadows ? 1 : 0);
             PlayerPrefs.SetInt(KMinimap, Minimap ? 1 : 0);
+            PlayerPrefs.SetInt(KMinimapRotate, MinimapRotate ? 1 : 0);
             PlayerPrefs.SetInt(KLabels, LabelMode);
             PlayerPrefs.SetInt(KSpeed, SpeedIndex);
             PlayerPrefs.SetFloat(KSpeedValue, SpeedValue);
@@ -481,6 +498,7 @@ namespace IronCrown.Game
             Volume = 0.8f;
             Shadows = true;
             Minimap = true;
+            MinimapRotate = true;
             LabelMode = 0;
             SpeedIndex = 1;
             SpeedValue = 1f;

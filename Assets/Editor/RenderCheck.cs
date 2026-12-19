@@ -86,6 +86,19 @@ namespace IronCrown.EditorTools
             problems += CheckResources(log);
             problems += CheckTerrainTextures(log);
             problems += CheckBatchLayout(log);
+            // 大图密度自适应后：192×192 最多约 9216 丛，256×256 约 8192 丛。
+            int maxGrass = 192 * 192 / 4;
+            if (RenderBatchLayout.GrassCapacity < maxGrass)
+            {
+                problems++;
+                log.AppendLine("[渲染自检][青草] FAIL：容量 " + RenderBatchLayout.GrassCapacity
+                               + " < 192 图最多 " + maxGrass + " 丛");
+            }
+            else
+            {
+                log.AppendLine("[渲染自检][青草] OK：容量 " + RenderBatchLayout.GrassCapacity
+                               + " ≥ 192 图最多 " + maxGrass + " 丛（256 图约8192），且绘制按 1023 分块");
+            }
             return problems;
         }
 

@@ -688,8 +688,8 @@ namespace IronCrown.EditorTools
                 {
                     new[]
                     {
-                        "音量", "音乐", "阴影", "小地图", "血条文字", "界面大小",
-                        "小兵外观", "建筑外观", "地形外观", "全屏", "窗口大小", "战争迷雾",
+                        "音量", "音乐", "阴影", "小地图", "小地图旋转", "血条文字", "界面大小",
+                        "小兵外观", "建筑外观", "地形外观", "窗口大小", "战争迷雾",
                         "高清保护",
                     },
                     new[]
@@ -1004,7 +1004,7 @@ namespace IronCrown.EditorTools
                 }
 
                 var buttons = canvas.GetComponentsInChildren<Button>(true);
-                log.AppendLine(tag + " 按钮 " + buttons.Length + " 个（11 画笔 + 3 刷子尺寸 + 7 右侧 + 2 槽位 + 2 主城位）");
+                log.AppendLine(tag + " 按钮 " + buttons.Length + " 个（11 画笔 + 2 尺寸调整 + 7 右侧 + 2 槽位 + 2 主城位）");
                 if (buttons.Length < 25)
                 {
                     problems++;
@@ -1099,6 +1099,8 @@ namespace IronCrown.EditorTools
                     { "金矿", MapEditor.Brush.Gold }, { "树林", MapEditor.Brush.Wood },
                     { "石矿", MapEditor.Brush.Stone }, { "删资源", MapEditor.Brush.Erase },
                     { "蓝方主城", MapEditor.Brush.BaseA }, { "红方主城", MapEditor.Brush.BaseB },
+                    { "放单位", MapEditor.Brush.UnitPlace }, { "放建筑", MapEditor.Brush.BuildingPlace },
+                    { "删对象", MapEditor.Brush.RemoveObject }, { "移对象", MapEditor.Brush.MoveObject },
                 };
 
                 int brushesChecked = 0;
@@ -1132,30 +1134,32 @@ namespace IronCrown.EditorTools
                     log.AppendLine(tag + " 「森林」刷子还在，玩家已经要求删掉");
                 }
 
-                // 刷子尺寸：三个档位都要能点，点 5×5 之后真的把 5×5 地表刷出来。
-                int sizeChecked = 0;
-                int[] brushSizes = { 1, 3, 5 };
-                for (int i = 0; i < brushSizes.Length; i++)
-                {
-                    var sizeBtn = FindButton(canvas, "Bar", "B." + brushSizes[i] + "×" + brushSizes[i]);
-                    if (sizeBtn == null)
-                    {
-                        problems++;
-                        log.AppendLine(tag + " 缺刷子尺寸「" + brushSizes[i] + "×" + brushSizes[i] + "」");
-                        continue;
-                    }
-                    Click(sizeBtn);
-                    sizeChecked++;
-                    if (editor.BrushSize != brushSizes[i])
-                    {
-                        problems++;
-                        log.AppendLine(tag + " 点「" + brushSizes[i] + "×" + brushSizes[i] + "」后 BrushSize=" + editor.BrushSize);
-                    }
-                }
-                if (sizeChecked != brushSizes.Length)
+                // 刷子尺寸：1~9 任意整数，点 + 到 5×5、再点 - 到 4×4；
+                // 最后用 5×5 刷山，确认真的刷出 25 格（不是只改标签）。
+                var sizePlus = FindButton(canvas, "Bar", "B.尺寸+");
+                var sizeMinus = FindButton(canvas, "Bar", "B.尺寸-");
+                if (sizePlus == null || sizeMinus == null)
                 {
                     problems++;
-                    log.AppendLine(tag + " 刷子尺寸按钮不全：" + sizeChecked + "/" + brushSizes.Length);
+                    log.AppendLine(tag + " 缺刷子尺寸 +/- 按钮");
+                }
+                else
+                {
+                    for (int i = 0; i < 4; i++) Click(sizePlus);
+                    int up5 = editor.BrushSize;
+                    Click(sizeMinus);
+                    int down4 = editor.BrushSize;
+                    Click(sizePlus);
+                    int back5 = editor.BrushSize;
+                    if (up5 != 5 || down4 != 4 || back5 != 5)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 刷子尺寸调整不对：+4=" + up5 + " -1=" + down4 + " +1=" + back5);
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 刷子尺寸：+/- 可调 1→5→4→5（含偶数）");
+                    }
                 }
 
                 editor.Current = MapEditor.Brush.Mountain;
@@ -1171,7 +1175,79 @@ namespace IronCrown.EditorTools
                 }
                 else
                 {
-                    log.AppendLine(tag + " 刷子尺寸：1/3/5 可点，5×5 在 (30,30) 实测刷出 25 格山");
+                    log.AppendLine(tag + " 刷子尺寸：5×5 在 (30,30) 实测刷出 25 格山");
+                }
+
+                // 场景预置对象：放一个单位和一个建筑，并进入存盘数据；试玩/存档不能丢。
+                editor.BaseSide = 0;
+                editor.BaseIndex = 1;
+                editor.UnitPlaceIndex = 0;
+                int unitsBefore = world.ScenarioUnitIds.Count;
+                editor.Current = MapEditor.Brush.UnitPlace;
+                editor.DebugPaint(60, 60);
+                bool placedUnit = world.ScenarioUnitIds.Count == unitsBefore + 1;
+                int bldBefore = world.ScenarioBuildingIds.Count;
+                editor.BuildingPlaceIndex = 1;
+                editor.Current = MapEditor.Brush.BuildingPlace;
+                editor.DebugPaint(64, 60);
+                bool placedBuilding = world.ScenarioBuildingIds.Count == bldBefore + 1;
+                int extraBefore = world.ScenarioUnitIds.Count;
+                editor.Current = MapEditor.Brush.UnitPlace;
+                editor.DebugPaint(80, 50);
+                bool extraUnit = world.ScenarioUnitIds.Count == extraBefore + 1;
+                editor.Current = MapEditor.Brush.RemoveObject;
+                editor.DebugPaint(80, 50);
+                bool removedUnit = world.ScenarioUnitIds.Count == extraBefore;
+                log.AppendLine(tag + " 场景对象：单位=" + placedUnit + " 建筑=" + placedBuilding
+                                   + " 额外单位/删除=" + extraUnit + "/" + removedUnit);
+                if (!placedUnit || !placedBuilding || !extraUnit || !removedUnit)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 场景对象笔刷没把单位/建筑放进世界");
+                }
+
+                // 两步移动：先点对象，再点目标格；单位和建筑都要跟着走。
+                int moveUnitId = -1, moveBldId = -1;
+                for (int i = 0; i < world.Units.Count; i++)
+                    if (world.ScenarioUnitIds.Contains(world.Units[i].Id)) moveUnitId = world.Units[i].Id;
+                for (int i = 0; i < world.Buildings.Count; i++)
+                    if (world.ScenarioBuildingIds.Contains(world.Buildings[i].Id)) moveBldId = world.Buildings[i].Id;
+                editor.Current = MapEditor.Brush.MoveObject;
+                editor.DebugPaint(60, 60);
+                editor.DebugPaint(70, 50);
+                var movedUnit = world.GetEntity(moveUnitId) as Unit;
+                int mux = -1, muy = -1;
+                if (movedUnit != null) world.Map.WorldToCell(movedUnit.X, movedUnit.Z, out mux, out muy);
+                bool movedUnitOk = movedUnit != null && mux == 70 && muy == 50;
+                editor.DebugPaint(64, 60);
+                editor.DebugPaint(66, 60);
+                var movedBld = world.GetEntity(moveBldId) as Building;
+                bool movedBldOk = movedBld != null && movedBld.CellX == 66 && movedBld.CellZ == 60;
+                log.AppendLine(tag + " 场景对象移动：单位=" + movedUnitOk + " 建筑=" + movedBldOk);
+                if (!movedUnitOk || !movedBldOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 场景对象两步移动失败");
+                }
+
+                // 删资源：按钮之前只置 Alive=false、不设 DiedAt，渲染层会把死节点一直画着。
+                var victimNode = world.Nodes[0];
+                int vnx, vny;
+                world.Map.WorldToCell(victimNode.X, victimNode.Z, out vnx, out vny);
+                int nodesBefore = world.Nodes.Count;
+                editor.BrushSize = 1;
+                editor.Current = MapEditor.Brush.Erase;
+                editor.DebugPaint(vnx, vny);
+                bool nodeErased = world.Nodes.Count == nodesBefore - 1;
+                editor.Current = victimNode.Kind == ResType.Gold ? MapEditor.Brush.Gold
+                    : victimNode.Kind == ResType.Wood ? MapEditor.Brush.Wood : MapEditor.Brush.Stone;
+                editor.DebugPaint(vnx, vny);
+                bool nodeRestored = world.Nodes.Count == nodesBefore;
+                log.AppendLine(tag + " 删资源：移除=" + nodeErased + " 重放恢复=" + nodeRestored);
+                if (!nodeErased || !nodeRestored)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 删资源笔刷没有真正移除节点");
                 }
 
                 // 「看全图」必须真的把整张地图装进视野（否则编辑器里只看得到家门口那一圈）
@@ -1243,6 +1319,17 @@ namespace IronCrown.EditorTools
                         {
                             log.AppendLine(tag + " 存盘写入主城：蓝 " + c0 + " / 红 " + c1);
                         }
+                        int pu = onDisk != null ? onDisk.PlacedUnits.Count : -1;
+                        int pb = onDisk != null ? onDisk.PlacedBuildings.Count : -1;
+                        if (pu != 1 || pb != 1)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 存盘丢了场景对象：单位 " + pu + " / 建筑 " + pb);
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 存盘写入场景对象：单位 1 / 建筑 1");
+                        }
                     }
 
                     // 对战地图列表要能看见这张图（用户要的："对战地图应该加上自己编辑的地图"）
@@ -1279,7 +1366,9 @@ namespace IronCrown.EditorTools
                     {
                         log.AppendLine(tag + " 存盘→读盘（槽位 " + editor.Slot + "）：尺寸 " + loaded.Size
                                        + "，资源点 " + loaded.Nodes.Count
-                                       + "，主城 蓝 " + loaded.CountBases(0) + " 座 / 红 " + loaded.CountBases(1) + " 座");
+                                       + "，主城 蓝 " + loaded.CountBases(0) + " 座 / 红 " + loaded.CountBases(1) + " 座"
+                                       + "，场景单位 " + loaded.PlacedUnits.Count
+                                       + " / 建筑 " + loaded.PlacedBuildings.Count);
                         if (loaded.CountBases(0) != 2 || loaded.CountBases(1) != 2)
                         {
                             problems++;
@@ -2317,14 +2406,15 @@ namespace IronCrown.EditorTools
                 var valueTexts = new TMP_Text[Tunables.Count];
                 var pageBaseTab = FindButton(root, "Header", "Tab.Base");
                 var pageMoreTab = FindButton(root, "Header", "Tab.More");
-                if (pageBaseTab == null || pageMoreTab == null)
+                var pageUpgradeTab = FindButton(root, "Header", "Tab.Upgrade");
+                if (pageBaseTab == null || pageMoreTab == null || pageUpgradeTab == null)
                 {
                     problems++;
-                    log.AppendLine(tag + " 找不到分页按钮 Tab.Base / Tab.More");
+                    log.AppendLine(tag + " 找不到分页按钮 Tab.Base / Tab.More / Tab.Upgrade");
                 }
                 int totalRows = 0;
                 float sampleH = 0f, sampleW = 0f;
-                var pageTabs = new[] { pageBaseTab, pageMoreTab };
+                var pageTabs = new[] { pageBaseTab, pageMoreTab, pageUpgradeTab };
                 for (int page = 0; page < pageTabs.Length; page++)
                 {
                     if (pageTabs[page] != null) Click(pageTabs[page]);
@@ -2439,7 +2529,7 @@ namespace IronCrown.EditorTools
                 }
                 else
                 {
-                    log.AppendLine(tag + " 共 " + totalRows + " 行（两页），行高 " + sampleH.ToString("0")
+                    log.AppendLine(tag + " 共 " + totalRows + " 行（三页），行高 " + sampleH.ToString("0")
                                    + "，行宽 " + sampleW.ToString("0") + "，无重叠、全部在窗体内");
                 }
 

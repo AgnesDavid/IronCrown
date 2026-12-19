@@ -61,6 +61,9 @@ namespace IronCrown.Sim
         public int CostStone;
         public float Hp;
         public int Size;
+        /// <summary>实际占地边长（格）。0.9.0.106 起放置/阻挡/预览统一用它；
+        /// Size 仍给美术缩放用（HD 建筑视觉 = Size×grow）。</summary>
+        public int Footprint;
         public float BuildTime;
         public int PopCap;
         public float FoodRate;
@@ -82,7 +85,11 @@ namespace IronCrown.Sim
         /// </summary>
         public static float CarryCapacity { get { return SimTuning.CarryCapacity; } }
 
-        public const float AggroRange = 8f;
+        // 2026-12-18：8→12。玩家反馈“敌人走近一大堆军队时只有一小部分兵上前”；
+        // 8m 只有约 4 个 2m 格，密集阵型后排根本不在自动索敌范围。14m 实跑 3v3
+        // 会让 AI 军团被拉扯到 2400 秒打不完（teammatch 失败）；12m 是实测平衡点。
+        // Leash 同步从 14 调到 18，避免刚接敌就被拉回。
+        public const float AggroRange = 12f;
 
         /// <summary>每种资源的基础存储上限（金木食石各自独立）。</summary>
         public const int BaseResourceCap = 1000;
@@ -100,7 +107,7 @@ namespace IronCrown.Sim
         /// 追多远就放弃。待命单位被远程摸一下会去追，但不该追到地图另一头。
         /// 只有"顺手反击"的单位受这个限制；玩家明确下的攻击移动不受影响。
         /// </summary>
-        public const float LeashRange = 14f;
+        public const float LeashRange = 18f;
 
         /// <summary>
         /// 资源点再生速度（每秒，每个点）。默认 0.35，可在参数面板里改；
@@ -235,14 +242,17 @@ namespace IronCrown.Sim
         {
             // 名字     木    石   HP     占地 建造  人口  食物/秒 射程 攻击 冷却 视野
             // 主城：食物 0.2/秒（原来是 0.1）。农民改吃食物之后，开局全靠这点底粮撑到第一个农场。
-            new BuildingDef { Name = "主城", CostWood = 0,   CostStone = 0,  Hp = 900f,  Size = 3, BuildTime = 0f,  PopCap = 15, FoodRate = 0f, Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 11f },
-            new BuildingDef { Name = "兵营", CostWood = 150, CostStone = 0,  Hp = 500f,  Size = 2, BuildTime = 20f, PopCap = 0,  FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 8f },
-            new BuildingDef { Name = "房屋", CostWood = 50,  CostStone = 0,  Hp = 240f,  Size = 1, BuildTime = 12f, PopCap = 10, FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 7f },
+            // 2026-12-18：主城 900 → 2400。对比同类 RTS：AoE2 Town Center 2400 HP，
+            // WC3 Town Hall 1500（可升到 2500），SC2 Command Center 1500；本作 900 且
+            // 单位攻击/攻速远高于 AoE2，主城被一小队兵几秒拆掉。保留 +50%/级。
+            new BuildingDef { Name = "主城", CostWood = 0,   CostStone = 0,  Hp = 2400f, Size = 3, Footprint = 3, BuildTime = 0f,  PopCap = 15, FoodRate = 0f, Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 11f },
+            new BuildingDef { Name = "兵营", CostWood = 150, CostStone = 0,  Hp = 500f,  Size = 2, Footprint = 2, BuildTime = 20f, PopCap = 0,  FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 8f },
+            new BuildingDef { Name = "房屋", CostWood = 50,  CostStone = 0,  Hp = 240f,  Size = 1, Footprint = 2, BuildTime = 12f, PopCap = 10, FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 7f },
             // 农场：0.5 食/秒（原来是 0.7）。
             // 0.7 时两块农场就够养活整支军队，食物永远是溢出资源；0.35 又太慢（实测打成僵局）。
             // 0.5 大约是"一个半农民的口粮"，食物仍然宽裕但不再免费。
-            new BuildingDef { Name = "农场", CostWood = 60,  CostStone = 0,  Hp = 300f,  Size = 2, BuildTime = 15f, PopCap = 0,  FoodRate = 0f, Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 7f },
-            new BuildingDef { Name = "箭塔", CostWood = 100, CostStone = 60, Hp = 600f,  Size = 1, BuildTime = 18f, PopCap = 0,  FoodRate = 0f,   Range = 7f, Attack = 6f, Cooldown = 1.5f, Vision = 10f },
+            new BuildingDef { Name = "农场", CostWood = 60,  CostStone = 0,  Hp = 300f,  Size = 2, Footprint = 2, BuildTime = 15f, PopCap = 0,  FoodRate = 0f, Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 7f },
+            new BuildingDef { Name = "箭塔", CostWood = 100, CostStone = 60, Hp = 600f,  Size = 1, Footprint = 2, BuildTime = 18f, PopCap = 0,  FoodRate = 0f,   Range = 7f, Attack = 6f, Cooldown = 1.5f, Vision = 10f },
             // 城墙：一格一段，很便宜、很快，作用是**挡路**而不是输出。
             //
             // 2026-12-04 第一版：15 木 / 600 血 → **10 木 / 500 血 / 2 秒**。
@@ -258,10 +268,10 @@ namespace IronCrown.Sim
             // 好处：石头原来只有两个出口（箭塔 60、建筑升级 40/级），城墙给它一个有战术意义的长期出口；
             // 木头本来是全场的瓶颈（兵营/房屋/农场/弓兵都抢它）。代价：石头采集最慢（0.45 vs 木 0.70），
             // 所以"围墙"从此是一次认真的投资，而不是顺手。
-            new BuildingDef { Name = "城墙", CostWood = 0,   CostStone = 5,  Hp = 500f,  Size = 1, BuildTime = 2f,  PopCap = 0,  FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 3f },
+            new BuildingDef { Name = "城墙", CostWood = 0,   CostStone = 5,  Hp = 500f,  Size = 1, Footprint = 1, BuildTime = 2f,  PopCap = 0,  FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 3f },
             // 仓库：既是**投放点**（农民就近交货，少跑路），也是**采集光环**（附近 12 米内 +25% 速度）。
             // 只做投放点的话在这张图上几乎没用 —— 矿离主城只有 3~9 米，路上本来就没几秒。
-            new BuildingDef { Name = "仓库", CostWood = 60,  CostStone = 0,  Hp = 300f,  Size = 1, BuildTime = 12f, PopCap = 0,  FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 6f },
+            new BuildingDef { Name = "仓库", CostWood = 60,  CostStone = 0,  Hp = 300f,  Size = 1, Footprint = 2, BuildTime = 12f, PopCap = 0,  FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 6f },
         };
 
         /// <summary>
@@ -292,10 +302,6 @@ namespace IronCrown.Sim
         public const int MaxUnitLevel = 2;
         public const int MaxBuildingLevel = 3;
 
-        /// <summary>每级：攻击 +20%，生命 +15%，护甲 +2（2026-12-12 调整）。</summary>
-        public const float UnitAttackPerLevel = 0.2f;
-        public const float UnitHpPerLevel = 0.15f;
-        public const int UnitArmorPerLevel = 2;
 
         /// <summary>
         /// 兵种升级只花**黄金**（2026-12-03 从"金 + 食"改的）。
@@ -304,13 +310,22 @@ namespace IronCrown.Sim
         /// 让升级吃金，等于给金找了一个出口，也不会和"造兵"抢同一口粮。
         /// 价格按等级递增：Lv1→2 = 100 金，Lv2→3 = 250 金（2026-12-12 从 100/200 上调）。
         /// </summary>
-        public static int UnitUpgradeGold(int level) { return 100 + level * 150; }
+        public static int UnitUpgradeGold(int level)
+        {
+            return SimTuning.UnitUpgradeGoldBase + level * SimTuning.UnitUpgradeGoldStep;
+        }
 
         /// <summary>保留这个函数是为了兼容旧调用；现在返回 0，兵种升级不再吃食物。</summary>
         public static int UnitUpgradeFood(int level) { return 0; }
 
-        public static int BuildingUpgradeWood(int level) { return 80 + level * 70; }
-        public static int BuildingUpgradeStone(int level) { return 40 + level * 40; }
+        public static int BuildingUpgradeWood(int level)
+        {
+            return SimTuning.BuildingUpgradeWoodBase + level * SimTuning.BuildingUpgradeWoodStep;
+        }
+        public static int BuildingUpgradeStone(int level)
+        {
+            return SimTuning.BuildingUpgradeStoneBase + level * SimTuning.BuildingUpgradeStoneStep;
+        }
 
         public static bool CanTrain(BuildingType b, UnitType u)
         {

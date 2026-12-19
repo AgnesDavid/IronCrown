@@ -31,6 +31,7 @@ namespace IronCrown.Game
         private Image _frameImg;
         private RawImage _view;
         private RectTransform _rect;
+        private RectTransform _northGo;
         private Texture2D _tex;
         private Color32[] _pixels;
         private float _timer;
@@ -112,21 +113,52 @@ namespace IronCrown.Game
             innerImg.color = UiTheme.Darken(UiTheme.PaperDeep, 0.52f);   // 未探明的地方是"旧纸的暗褐"，不是黑洞
             innerImg.raycastTarget = false;
 
-            var go = new GameObject("Minimap", typeof(RectTransform), typeof(RawImage));
+            var go = new GameObject("Minimap", typeof(RectTransform), typeof(Image));
             go.transform.SetParent(inner.transform, false);
             _rect = go.GetComponent<RectTransform>();
             _rect.anchorMin = Vector2.zero;
             _rect.anchorMax = Vector2.one;
             _rect.offsetMin = new Vector2(4f, 4f);
             _rect.offsetMax = new Vector2(-4f, -4f);
+            var inputImg = go.GetComponent<Image>();
+            inputImg.color = new Color(0f, 0f, 0f, 0f);
+            inputImg.raycastTarget = true;   // 透明输入层，挡住世界点击
 
-            _view = go.GetComponent<RawImage>();
-            _view.raycastTarget = true;   // 挡住世界点击
+            var viewGo = new GameObject("MinimapTexture", typeof(RectTransform), typeof(RawImage));
+            viewGo.transform.SetParent(go.transform, false);
+            var viewRt = viewGo.GetComponent<RectTransform>();
+            viewRt.anchorMin = Vector2.zero;
+            viewRt.anchorMax = Vector2.one;
+            viewRt.offsetMin = Vector2.zero;
+            viewRt.offsetMax = Vector2.zero;
+            _view = viewGo.GetComponent<RawImage>();
+            _view.raycastTarget = false;
             _view.color = Color.white;
+
+            BuildNorthArrow(inner.transform);
 
             BuildBorder();
 
             RebuildTexture();
+        }
+
+        /// <summary>世界北的指针：地图随镜头旋转时，指针沿北方向绕边缘转，不再用“北”字。</summary>
+        private void BuildNorthArrow(Transform parent)
+        {
+            var go = new GameObject("MinimapNorth", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            _northGo = go.GetComponent<RectTransform>();
+            _northGo.anchorMin = new Vector2(0.5f, 0.5f);
+            _northGo.anchorMax = new Vector2(0.5f, 0.5f);
+            _northGo.pivot = new Vector2(0.5f, 0.5f);
+            _northGo.sizeDelta = new Vector2(18f, 24f);
+            var img = go.GetComponent<Image>();
+            img.sprite = UiIcons.NorthArrow;
+            img.color = UiTheme.PaperLight;
+            img.raycastTarget = false;
+            var outline = go.AddComponent<Outline>();
+            outline.effectColor = new Color(0.10f, 0.14f, 0.12f, 0.85f);
+            outline.effectDistance = new Vector2(1.2f, -1.2f);
         }
 
         public void Bind(World world)
@@ -191,6 +223,17 @@ namespace IronCrown.Game
                 Redraw();
             }
 
+            if (_view != null)
+            {
+                // 方形地图要跟着镜头 yaw 转，还要保住四个角：旋转时按包围盒缩放，
+                // 让旋转后的整张方图始终塞进方框（0°时原尺寸，45°时约0.707）。
+                // 玩家可在设置里关掉，回到固定北向的方图。
+                float yaw = MapYawRadians();
+                float fit = 1f / Mathf.Max(0.01f, Mathf.Abs(Mathf.Cos(yaw)) + Mathf.Abs(Mathf.Sin(yaw)));
+                _view.rectTransform.localRotation = Quaternion.Euler(0f, 0f, yaw * Mathf.Rad2Deg);
+                _view.rectTransform.localScale = new Vector3(fit, fit, 1f);
+            }
+
             UpdateViewFrame();
             HandleMouse();
         }
@@ -229,9 +272,8 @@ namespace IronCrown.Game
         }
 
         /// <summary>
-        /// 视野框：正交相机 + 只有俯仰角时，屏幕矩形投到地面上仍然是一个轴对齐矩形，
-        /// 所以只要算中心点和两个半宽就够了。
-        /// </summary>
+        /// 视野框：地图跟着镜头 yaw 转之后，视野矩形在屏幕坐标里仍然是轴对齐的；
+        /// 只需要把焦点按 yaw 转到小地图坐标里，再按相机的半宽/半高画框。</summary>
         private void UpdateViewFrame()
         {
             if (_rig == null || _border[0] == null) return;
@@ -243,10 +285,19 @@ namespace IronCrown.Game
             float halfW = _rig.Zoom * Mathf.Max(0.1f, cam.aspect);
             float halfZ = _rig.Zoom / Mathf.Max(0.2f, Mathf.Sin(_rig.pitch * Mathf.Deg2Rad));
 
-            float x0 = ((_rig.FocusX - halfW) + extent) / (extent * 2f);
-            float x1 = ((_rig.FocusX + halfW) + extent) / (extent * 2f);
-            float z0 = ((_rig.FocusZ - halfZ) + extent) / (extent * 2f);
-            float z1 = ((_rig.FocusZ + halfZ) + extent) / (extent * 2f);
+            float fx = (_rig.FocusX + extent) / (extent * 2f) - 0.5f;
+            float fz = (_rig.FocusZ + extent) / (extent * 2f) - 0.5f;
+            float yaw = MapYawRadians();
+            float cs = Mathf.Cos(yaw), sn = Mathf.Sin(yaw);
+            float fit = 1f / Mathf.Max(0.01f, Mathf.Abs(cs) + Mathf.Abs(sn));
+            float ux = (fx * cs - fz * sn) * fit + 0.5f;
+            float uz = (fx * sn + fz * cs) * fit + 0.5f;
+            float hx = halfW / (extent * 2f) * fit;
+            float hz = halfZ / (extent * 2f) * fit;
+            float x0 = ux - hx;
+            float x1 = ux + hx;
+            float z0 = uz - hz;
+            float z1 = uz + hz;
 
             x0 = Mathf.Clamp01(x0); x1 = Mathf.Clamp01(x1);
             z0 = Mathf.Clamp01(z0); z1 = Mathf.Clamp01(z1);
@@ -262,6 +313,13 @@ namespace IronCrown.Game
             SetEdge(1, px0, pz1 - t, Mathf.Max(t, px1 - px0), t); // 上
             SetEdge(2, px0, pz0, t, Mathf.Max(t, pz1 - pz0));   // 左
             SetEdge(3, px1 - t, pz0, t, Mathf.Max(t, pz1 - pz0)); // 右
+
+            if (_northGo != null)
+            {
+                float radius = Mathf.Max(6f, _rect.rect.width * 0.5f - 16f);
+                _northGo.anchoredPosition = new Vector2(-sn, cs) * radius;
+                _northGo.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(-sn, cs) * Mathf.Rad2Deg);
+            }
         }
 
         private void SetEdge(int index, float x, float y, float w, float h)
@@ -269,6 +327,12 @@ namespace IronCrown.Game
             var rt = _border[index].rectTransform;
             rt.anchoredPosition = new Vector2(x, y);
             rt.sizeDelta = new Vector2(w, h);
+        }
+
+        private float MapYawRadians()
+        {
+            if (!GameSettings.MinimapRotate || _rig == null) return 0f;
+            return _rig.Yaw * Mathf.Deg2Rad;
         }
 
         private void HandleMouse()
@@ -286,8 +350,16 @@ namespace IronCrown.Game
             float ny = Mathf.Clamp01((local.y - r.yMin) / Mathf.Max(1f, r.height));
 
             float extent = _world.Map.Size * 0.5f;
-            float wx = (nx - 0.5f) * extent * 2f;
-            float wz = (ny - 0.5f) * extent * 2f;
+            float yaw = MapYawRadians();
+            float cs = Mathf.Cos(yaw), sn = Mathf.Sin(yaw);
+            float fit = 1f / Mathf.Max(0.01f, Mathf.Abs(cs) + Mathf.Abs(sn));
+            // 先反算旋转时的缩放，再逆旋转回世界 X/Z。
+            float ddx = (nx - 0.5f) / fit, ddy = (ny - 0.5f) / fit;
+            float wnx = ddx * cs + ddy * sn;
+            float wnz = -ddx * sn + ddy * cs;
+            if (Mathf.Abs(wnx) > 0.5f || Mathf.Abs(wnz) > 0.5f) return;
+            float wx = wnx * extent * 2f;
+            float wz = wnz * extent * 2f;
 
             if (Input.GetMouseButton(0))
             {

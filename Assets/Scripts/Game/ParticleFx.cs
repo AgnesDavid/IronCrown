@@ -10,6 +10,8 @@ namespace IronCrown.Game
     public sealed class ParticleFx : MonoBehaviour
     {
         private ParticleSystem _ps;
+        private Material _mat;
+        private Texture2D _softDot;
         private bool _ready;
 
         public void Init()
@@ -23,9 +25,9 @@ namespace IronCrown.Game
             main.loop = false;
             main.playOnAwake = false;
             main.startLifetime = 0.5f;
-            main.startSpeed = 3.2f;
-            main.startSize = 0.16f;
-            main.gravityModifier = 0.9f;
+            main.startSpeed = 0.9f;
+            main.startSize = 0.14f;
+            main.gravityModifier = 0.05f;
             main.maxParticles = 1200;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
@@ -42,8 +44,11 @@ namespace IronCrown.Game
             var renderer = go.GetComponent<ParticleSystemRenderer>();
             if (shader != null && renderer != null)
             {
-                renderer.material = new Material(shader);
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _softDot = MakeSoftDot();
+                _mat = new Material(shader);
+                if (_softDot != null) _mat.mainTexture = _softDot;
+                renderer.material = _mat;
+               renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
             }
 
@@ -62,19 +67,20 @@ namespace IronCrown.Game
                 switch (e.Type)
                 {
                     case GameEventType.Attack:
-                        Burst(pos, new Color(1f, 0.75f, 0.3f), 2);
+                        // 中性灰尘/火星，不再用高饱和红黄蓝方块；攻击频率高，只留一颗。
+                        Burst(pos, new Color(0.95f, 0.90f, 0.78f, 0.55f), 1);
                         break;
                     case GameEventType.UnitDied:
-                        Burst(pos, new Color(0.9f, 0.25f, 0.2f), 10);
+                        Burst(pos, new Color(0.55f, 0.50f, 0.42f, 0.55f), 6);
                         break;
                     case GameEventType.UnitTrained:
-                        Burst(pos, new Color(0.5f, 0.85f, 1f), 6);
+                        Burst(pos, new Color(0.80f, 0.78f, 0.65f, 0.35f), 4);
                         break;
                     case GameEventType.BuildingDone:
-                        Burst(pos, new Color(0.45f, 1f, 0.55f), 16);
+                        Burst(pos, new Color(0.80f, 0.75f, 0.60f, 0.35f), 8);
                         break;
                     case GameEventType.BuildingDestroyed:
-                        Burst(pos, new Color(1f, 0.55f, 0.15f), 46);
+                        Burst(pos, new Color(0.45f, 0.42f, 0.38f, 0.65f), 26);
                         break;
                 }
             }
@@ -86,6 +92,43 @@ namespace IronCrown.Game
             main.startColor = color;
             _ps.transform.position = pos;
             _ps.Emit(count);
+        }
+
+        /// <summary>
+        /// 默认 Sprites/Default 没有贴图时，ParticleSystem 画出来就是纯白方块；
+        /// 生成一张柔边圆点，所有事件共用，既没有额外资源文件也不会各自泄漏。
+        /// </summary>
+        private static Texture2D MakeSoftDot()
+        {
+            const int n = 32;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false)
+            {
+                name = "FxSoftDot",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            var px = new Color[n * n];
+            for (int y = 0; y < n; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x + 0.5f) / n * 2f - 1f;
+                    float dy = (y + 0.5f) / n * 2f - 1f;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(1f - d);
+                    a = a * a * (3f - 2f * a);
+                    px[y * n + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private void OnDestroy()
+        {
+            if (_mat != null) Destroy(_mat);
+            if (_softDot != null) Destroy(_softDot);
         }
     }
 }

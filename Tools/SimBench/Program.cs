@@ -94,7 +94,10 @@ namespace IronCrown.Bench
                 return ReplayAiCheck(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "replaystuck")
                 return ReplayStuckCheck(args.Length > 1 ? args[1] : null);
+            if (args.Length > 0 && args[0] == "stuckdetail")
+                return ReplayStuckDetail(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "upgrade") return UpgradeCheck();
+            if (args.Length > 0 && args[0] == "sceneobj") return SceneObjectCheck();
             if (args.Length > 0 && args[0] == "peace")
                 return PeaceProbe(args.Length > 1 ? int.Parse(args[1]) : 20,
                                   args.Length > 2 ? int.Parse(args[2]) : 1800);
@@ -1699,6 +1702,10 @@ namespace IronCrown.Bench
         {
             const int mapSize = 192;
             var w = World.CreateDefault(mapSize);
+            w.DebugLogStuck = true;
+            int initialPlayerUnits = 0;
+            for (int i = 0; i < w.Units.Count; i++)
+                if (w.Units[i].Alive && w.Units[i].Team == Team.Player) initialPlayerUnits++;
 
             int perSide = Math.Max(1, total / 2);
             int cols = Math.Max(1, (int)Math.Sqrt(perSide));
@@ -1718,6 +1725,7 @@ namespace IronCrown.Bench
             }
 
             Console.WriteLine($"=== 万兵{(move ? "移动" : "基线")}：{mapSize}×{mapSize} 图，生成 {spawned} 个兵，跑 {seconds} 秒 ===");
+            Console.WriteLine($"  初始我方单位 {initialPlayerUnits}，本次指令 id 数 {ids.Count}");
 
             float tx = 0f, tz = 0f;
             if (move)
@@ -1783,6 +1791,22 @@ namespace IronCrown.Bench
                     else far++;
                 }
                 Console.WriteLine($"  距离分布：≤8 m {near8}，8~16 m {near16}，>16 m {far}；仍在移动 {stillMoving}");
+                int shown = 0;
+                var idSet = new HashSet<int>(ids);
+                for (int i = 0; i < w.Units.Count && shown < 12; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive || u.Team != Team.Player) continue;
+                    float dx = u.X - u.GoalX, dz = u.Z - u.GoalZ;
+                    float d = (float)Math.Sqrt(dx * dx + dz * dz);
+                    if (d <= 8f) continue;
+                    int ugx, ugz, ggx, ggz, tgx, tgz;
+                    w.Map.WorldToCell(u.X, u.Z, out ugx, out ugz);
+                    w.Map.WorldToCell(u.GoalX, u.GoalZ, out ggx, out ggz);
+                    w.Map.WorldToCell(0f, 0f, out tgx, out tgz);
+                    Console.WriteLine($"    未到#{u.Id} inOrder={idSet.Contains(u.Id)} pos=({u.X:0.0},{u.Z:0.0}) goal=({u.GoalX:0.0},{u.GoalZ:0.0}) d={d:0.0} state={u.State} pathLen={u.PathLen} idx={u.PathIdx} direct={u.DirectOk} tries={u.StuckTries} stuck={u.StuckTime:0.00} reg={w.Paths.Regions.RegionAt(ugx, ugz)}/{w.Paths.Regions.RegionAt(ggx, ggz)}/{w.Paths.Regions.RegionAt(tgx, tgz)} terrain={w.Map.GetTerrain(ugx, ugz)}");
+                    shown++;
+                }
             }
 
             Console.WriteLine($"  内存：{GC.GetTotalMemory(false) / (1024 * 1024)} MB");
@@ -4789,6 +4813,7 @@ namespace IronCrown.Bench
             public UnitType Type;
             public int PathLen;
             public bool DirectOk;
+            public bool Reported;
         }
 
         private sealed class StuckProbeEpisode
@@ -4802,6 +4827,138 @@ namespace IronCrown.Bench
             public bool DirectOk;
             public Terrain Ground;
             public int Duration { get { return EndTick - StartTick; } }
+        }
+
+        /// <summary>回放卡住的现场快照：2 秒不动时打印周围格子、邻居和航点。</summary>
+        private static int ReplayStuckDetail(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return 1;
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null)
+            {
+                Console.WriteLine("FAIL：录像解析失败");
+                return 1;
+            }
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) return 1;
+            var w = runner.World;
+            var states = new Dictionary<int, StuckProbeState>();
+            int shown = 0;
+
+            while (runner.Tick < replay.TickCount && !w.GameOver && shown < 6)
+            {
+                runner.Step();
+                int now = runner.Tick;
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    StuckProbeState st;
+                    if (!states.TryGetValue(u.Id, out st))
+                    {
+                        st = new StuckProbeState { RefX = u.X, RefZ = u.Z, LastProgressTick = now };
+                        states[u.Id] = st;
+                    }
+                    if (!u.Alive || u.State != UnitState.Moving)
+                    {
+                        st.RefX = u.X;
+                        st.RefZ = u.Z;
+                        st.LastProgressTick = now;
+                        st.Reported = false;
+                        continue;
+                    }
+                    float dx = u.X - st.RefX, dz = u.Z - st.RefZ;
+                    if (dx * dx + dz * dz > 2.25f)
+                    {
+                        st.RefX = u.X;
+                        st.RefZ = u.Z;
+                        st.LastProgressTick = now;
+                        st.Reported = false;
+                    }
+                    else if (!st.Reported && now - st.LastProgressTick >= 40)
+                    {
+                        st.Reported = true;
+                        shown++;
+                        DumpStuckDetail(w, u, now);
+                        if (shown >= 6) break;
+                    }
+                }
+            }
+            Console.WriteLine("已显示 " + shown + " 个卡住现场");
+            return 0;
+        }
+
+        private static void DumpStuckDetail(World w, Unit u, int tick)
+        {
+            int cx, cy, gx, gy;
+            w.Map.WorldToCell(u.X, u.Z, out cx, out cy);
+            w.Map.WorldToCell(u.GoalX, u.GoalZ, out gx, out gy);
+            Console.WriteLine($"\n--- t={tick / 20f:0.0}s #{u.Id} {Defs.Unit(u.Type).Name} team={(int)u.Team}"
+                              + $" pos=({u.X:0.0},{u.Z:0.0}) cell=({cx},{cy}) goal=({u.GoalX:0.0},{u.GoalZ:0.0})"
+                              + $" goalCell=({gx},{gy}) pass={w.Map.IsPassable(cx, cy)} terrain={w.Map.GetTerrain(cx, cy)}"
+                              + $" state={u.State} direct={u.DirectOk} pathLen={u.PathLen} idx={u.PathIdx}"
+                              + $" noProgTries={u.NoProgressTries} stuckTries={u.StuckTries} ---");
+            var pathCells = new Dictionary<int, int>();
+            for (int k = 0; k < u.PathLen; k++)
+            {
+                int px, py;
+                w.Map.WorldToCell(u.PathX[k], u.PathZ[k], out px, out py);
+                pathCells[py * 10000 + px] = k;
+            }
+            int near2 = 0, near2alive = 0;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var o = w.Units[i];
+                if (o == u || !o.Alive) continue;
+                float ddx = o.X - u.X, ddz = o.Z - u.Z;
+                if (ddx * ddx + ddz * ddz <= 4f) near2++;
+                if (ddx * ddx + ddz * ddz <= 4f && o.Team == u.Team) near2alive++;
+            }
+            Console.WriteLine($"  邻居≤2m：{near2}（同队 {near2alive}）");
+            if (u.PathIdx >= 0 && u.PathIdx < u.PathLen)
+                Console.WriteLine($"  到下一航点 lineClear={w.Map.LineClear(u.X, u.Z, u.PathX[u.PathIdx], u.PathZ[u.PathIdx])}"
+                                  + $" dist={u.DistTo(u.PathX[u.PathIdx], u.PathZ[u.PathIdx]):0.0}");
+            for (int k = 0; k < Math.Min(6, u.PathLen); k++)
+            {
+                int px, py;
+                w.Map.WorldToCell(u.PathX[k], u.PathZ[k], out px, out py);
+                Console.WriteLine($"  path[{k}]=({u.PathX[k]:0.0},{u.PathZ[k]:0.0}) cell=({px},{py})"
+                                  + $" pass={w.Map.IsPassable(px, py)}" + (k == u.PathIdx ? " <idx" : ""));
+            }
+            if (u.PathLen == 0) Console.WriteLine("  path: 空");
+            for (int dy = 5; dy >= -5; dy--)
+            {
+                var sb = new System.Text.StringBuilder();
+                for (int dx = -5; dx <= 5; dx++)
+                {
+                    int x = cx + dx, y = cy + dy;
+                    char c = ' ';
+                    if (!w.Map.InBounds(x, y)) { sb.Append('?'); continue; }
+                    if (w.Map.IsBlocked(x, y)) c = '#';
+                    else
+                    {
+                        switch (w.Map.GetTerrain(x, y))
+                        {
+                            case Terrain.Water: c = '~'; break;
+                            case Terrain.Mountain: c = '^'; break;
+                            case Terrain.Marsh: c = ','; break;
+                            default: c = '.'; break;
+                        }
+                    }
+                    int key = y * 10000 + x;
+                    if (pathCells.ContainsKey(key)) c = 'P';
+                    if (x == cx && y == cy) c = 'U';
+                    for (int i = 0; i < w.Units.Count; i++)
+                    {
+                        var o = w.Units[i];
+                        if (!o.Alive || o == u) continue;
+                        int ox, oy;
+                        w.Map.WorldToCell(o.X, o.Z, out ox, out oy);
+                        if (ox == x && oy == y) { c = o.Team == u.Team ? 'a' : 'e'; break; }
+                    }
+                    sb.Append(c);
+                }
+                Console.WriteLine("  |" + sb + "| " + (dy == 0 ? "← z=" + cy : ""));
+            }
         }
 
         /// <summary>
@@ -5188,14 +5345,24 @@ namespace IronCrown.Bench
             // 建筑不能部分重叠：普通放置和地图编辑器拖主城都必须在被占格上拒绝。
             var overlapHouse = w.PlaceBuilding(Team.Player, BuildingType.House, 30, 30, true);
             var overlapHouse2 = w.PlaceBuilding(Team.Player, BuildingType.House, 30, 30, true);
+            // 2×2 房屋：对角/相邻格上的第二座也必须被拒；且从房屋中心生成单位
+            // 必须被挪到屋外（视觉占地=逻辑占地=2×2）。
+            var overlapPartial = w.PlaceBuilding(Team.Player, BuildingType.House, 31, 31, true);
+            var insideProbe = w.SpawnUnit(UnitType.Soldier, Team.Player, 30.5f, 30.5f);
+            w.Map.WorldToCell(insideProbe.X, insideProbe.Z, out int ix0, out int iy0);
+            bool unitOutside = insideProbe != null && !w.Map.IsBlocked(ix0, iy0);
+            bool houseFootprint = w.Map.IsBlocked(30, 30) && w.Map.IsBlocked(31, 31)
+                                  && !w.Map.IsBlocked(32, 32);
             AddCastleForProbe(w, Team.Player, 40, 40);
             var castle = w.NearestCastle(Team.Player, 0f, 0f);
             bool castleOntoHouse = castle != null && !w.MoveCastle(Team.Player, 30, 30);
             bool castleToFree = castle != null && w.MoveCastle(Team.Player, 40, 30)
                                 && castle.CellX == 40 && castle.CellZ == 30;
-            bool overlapOk = overlapHouse != null && overlapHouse2 == null && castleOntoHouse && castleToFree;
-            Console.WriteLine($"[重叠] 同格第二座房屋被拒={overlapHouse2 == null}，主城拖到房屋上被拒={castleOntoHouse}，"
-                              + $"主城挪到空地={castleToFree}");
+            bool overlapOk = overlapHouse != null && overlapHouse2 == null && overlapPartial == null
+                             && castleOntoHouse && castleToFree && unitOutside && houseFootprint;
+            Console.WriteLine($"[重叠] 同格第二座房屋被拒={overlapHouse2 == null}，相邻格部分重叠被拒={overlapPartial == null}，"
+                              + $"房屋占地={houseFootprint}，房屋中心出兵在屋外={unitOutside}，"
+                              + $"主城拖到房屋上被拒={castleOntoHouse}，主城挪到空地={castleToFree}");
             if (!overlapOk) fails++;
 
             // 战斗摧毁建筑也必须退还人口上限（以前只有主动拆除会退）。
@@ -5464,6 +5631,62 @@ namespace IronCrown.Bench
             bool ok = arrived >= 44 && dup == 0 && jitter == 0 && totalTick / Math.Max(1, ticks) < 8.0
                       && longestStuck <= 1.0f;
             Console.WriteLine(ok ? "PASS：窄口/墙角基本全部到达且不抖" : "FAIL：看上面的数字");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>地图预置对象：存盘/读盘 + CreateCustom 生成 + FromWorld 只导出预置对象。</summary>
+        private static int SceneObjectCheck()
+        {
+            var data = new MapData(64);
+            data.AddBase(16, 16, 0);
+            data.AddBase(47, 47, 1);
+            data.AddNode(24, 24, ResType.Gold, 1500f);
+            data.AddPlacedBuilding(30, 30, 0, 0, BuildingType.House);
+            data.AddPlacedUnit(35, 35, 0, 0, UnitType.Soldier);
+            data.SuppressStartingPeasants = true;
+
+            var parsed = MapData.Parse(data.Serialize());
+            bool roundtrip = parsed != null
+                             && parsed.SuppressStartingPeasants
+                             && parsed.PlacedBuildings.Count == 1
+                             && parsed.PlacedUnits.Count == 1
+                             && parsed.PlacedBuildings[0].Type == BuildingType.House
+                             && parsed.PlacedUnits[0].Type == UnitType.Soldier;
+
+            var w = World.CreateCustom(parsed, 1);
+            int houses = 0, soldiers = 0;
+            if (w != null)
+            {
+                for (int i = 0; i < w.Buildings.Count; i++)
+                    if (w.Buildings[i].Alive && w.Buildings[i].Type == BuildingType.House) houses++;
+                for (int i = 0; i < w.Units.Count; i++)
+                    if (w.Units[i].Alive && w.Units[i].Type == UnitType.Soldier) soldiers++;
+            }
+            var back = w != null ? MapData.FromWorld(w) : null;
+            bool tracked = w != null && w.ScenarioBuildingIds.Count == 1 && w.ScenarioUnitIds.Count == 1;
+            bool exported = back != null && back.PlacedBuildings.Count == 1 && back.PlacedUnits.Count == 1
+                            && back.SuppressStartingPeasants;
+            bool removed = false;
+            if (w != null)
+            {
+                for (int i = 0; i < w.Buildings.Count; i++)
+                    if (w.ScenarioBuildingIds.Contains(w.Buildings[i].Id))
+                    {
+                        removed = w.RemoveScenarioBuilding(w.Buildings[i]);
+                        break;
+                    }
+                for (int i = 0; i < w.Units.Count; i++)
+                    if (w.ScenarioUnitIds.Contains(w.Units[i].Id))
+                    {
+                        removed &= w.RemoveScenarioUnit(w.Units[i]);
+                        break;
+                    }
+                removed &= w.ScenarioBuildingIds.Count == 0 && w.ScenarioUnitIds.Count == 0;
+            }
+            Console.WriteLine("[场景对象] 往返=" + roundtrip + " House=" + houses + " Soldier=" + soldiers
+                              + " 预置追踪=" + tracked + " 导出=" + exported + " 删除=" + removed);
+            bool ok = roundtrip && w != null && houses == 1 && soldiers == 1 && tracked && exported && removed;
+            Console.WriteLine(ok ? "PASS：地图预置建筑/单位" : "FAIL：地图预置建筑/单位");
             return ok ? 0 : 1;
         }
 
