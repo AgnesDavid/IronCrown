@@ -20,8 +20,8 @@ namespace IronCrown.Game
     /// </summary>
     public static class CustomMaps
     {
-        /// <summary>槽位数量。6 个够用，再多下拉列表就放不下了。</summary>
-        public const int Slots = 6;
+        /// <summary>槽位数量。100 个；下拉列表由 UiDropdown 自动分页。</summary>
+        public const int Slots = 100;
 
         /// <summary>自检用：把目录指到临时目录，避免碰到玩家真正的存档。</summary>
         public static string DirOverride;

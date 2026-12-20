@@ -103,6 +103,8 @@ namespace IronCrown.Game
         private GameObject _toolTerrainGo;
         private TerrainData _toolTerrainData;
         private TerrainLayer _toolTerrainLayer;
+        private TerrainLayer _toolTerrainLayerGrass;
+        private Material _toolTerrainMat;
 
         /// <summary>
         /// 地形网格与 18 个材质：**跨重建复用**。
@@ -1800,7 +1802,7 @@ namespace IronCrown.Game
             // 每种地形 3 个色阶（深/中/浅），格子和格子之间就有明暗差，不再是一整块纯色。
             // 6 种 × 3 档 = 18 个 submesh；地形本来就只有 1 个物体，多 12 个 draw call 可以忽略。
             const int Tones = 3;
-            var tris = new System.Collections.Generic.List<int>[6 * Tones];
+            var tris = new System.Collections.Generic.List<int>[6 * Tones + 1];
             for (int i = 0; i < tris.Length; i++) tris[i] = new System.Collections.Generic.List<int>(cellCount * 2);
 
             float half = size * 0.5f;
@@ -1820,13 +1822,15 @@ namespace IronCrown.Game
                     IronCrown.Sim.Terrain t = map.GetTerrain(x, y);
                     int ti = (int)t;
                     if (ti < 0 || ti > 5) ti = 0;
-                    if (GameSettings.TerrainLook == 3 && t == IronCrown.Sim.Terrain.Mountain)
-                        continue;   // 实验模式由团结 Terrain 负责山体
 
                     // 地形起伏（2026-12-11）：山和树林抬起来、水面略微下沉。
                     // 以前整张图是一块平板，只有颜色差别 —— 俯视角下"山"看起来就是一块灰地板。
                     // 抬起来之后，山脊/河岸有了厚度，配合侧面的暗色就有了体积感。
                     float y0 = oldLook ? TerrainHeight(t) : TerrainBaseHeight(t);
+                    // 团结 Terrain 模式：底层再保留一张低处的山体兜底。
+                    // Terrain 正常时它在 Terrain 下面；Terrain 失败时不至于露出黑色空洞。
+                    if (GameSettings.TerrainLook == 3 && t == IronCrown.Sim.Terrain.Mountain)
+                        y0 = -0.5f;
 
                     int baseIndex = verts.Count;
                     // UV 用**世界坐标**：新样式每 2 m 重复一次（原来 3 m），旧样式保持 3 m。
@@ -1880,6 +1884,10 @@ namespace IronCrown.Game
                 }
             }
 
+            var colors = new List<Color>(verts.Count);
+            for (int i = 0; i < verts.Count; i++) colors.Add(Color.white);
+            AddShoreBanks(map, tris[6 * Tones], verts, normals, uvs, colors);
+
             var mesh = _terrainMesh;
             if (mesh == null)
             {
@@ -1894,6 +1902,7 @@ namespace IronCrown.Game
             mesh.SetVertices(verts);
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(colors);
 
             // 水没有扫描贴图，仍然用"基色 × 灰度细节图"；其余五种地形直接铺 CC0 扫描贴图
             // （Poly Haven，Tools/PolyHaven/fetch_tex.ps1 抓下来并缩到 512）。
@@ -1901,7 +1910,7 @@ namespace IronCrown.Game
             {
                 new Color(0.30f, 0.42f, 0.24f),
                 new Color(0.32f, 0.31f, 0.30f),
-                new Color(0.16f, 0.30f, 0.45f),
+                new Color(0.25f, 0.52f, 0.68f),
                 new Color(0.15f, 0.28f, 0.15f),
                 new Color(0.35f, 0.32f, 0.21f),
                 new Color(0.50f, 0.46f, 0.36f),
@@ -1938,6 +1947,8 @@ namespace IronCrown.Game
             float[] toneK = oldLook ? new[] { 0.88f, 1.00f, 1.10f } : new[] { 0.95f, 1.00f, 1.05f };
 
             var shader = FindLitShader();
+            Shader waterShader = oldLook ? null : Resources.Load<Shader>("Shaders/IronCrownWater");
+            Shader shoreShader = Resources.Load<Shader>("Shaders/IronCrownShore");
 
             // 地面细节贴图（2026-12-14）：256×256 的灰度细节，**只加纹理不改色相** ——
             // 基色还是每类地形那一份，贴图乘上去，草地/沙地/泥地各自保留自己的颜色。
@@ -1949,12 +1960,12 @@ namespace IronCrown.Game
             }
 
             var materials = _terrainMats;
-            if (materials == null || materials.Length != 6 * Tones)
+            if (materials == null || materials.Length != 6 * Tones + 1)
             {
-                materials = new Material[6 * Tones];
+                materials = new Material[6 * Tones + 1];
                 _terrainMats = materials;
             }
-            mesh.subMeshCount = 6 * Tones;
+            mesh.subMeshCount = 6 * Tones + 1;
             for (int i = 0; i < 6; i++)
             {
                 for (int k = 0; k < Tones; k++)
@@ -1965,11 +1976,16 @@ namespace IronCrown.Game
                     // 旧样式：所有地形都回到"基色 × 灰度细节图"；新样式才用扫描贴图。
                     bool water = i == (int)IronCrown.Sim.Terrain.Water;
                     Texture2D tex = oldLook ? _groundDetail : (_groundTex != null ? _groundTex[i] : null);
-                    if (water && tex == null) tex = _groundDetail;
+                    if (water && tex == null && oldLook) tex = _groundDetail;
                     Color c = (oldLook || water ? baseColors[i] : texTint[i]) * toneK[k];
                     c.a = 1f;
                     // 材质只在第一次建；颜色/贴图是常量，重建时重复赋值不产生新对象
-                    if (materials[m] == null) materials[m] = new Material(shader);
+                    Shader useShader = water && waterShader != null ? waterShader : shader;
+                    if (materials[m] == null || materials[m].shader != useShader)
+                    {
+                        if (materials[m] != null) Destroy(materials[m]);
+                        materials[m] = new Material(useShader);
+                    }
                     materials[m].color = c;
                     if (tex != null)
                     {
@@ -1978,6 +1994,33 @@ namespace IronCrown.Game
                     }
                     // 切回旧样式时把水面的滚动偏移归零，否则会接着上次的相位
                     if (oldLook) materials[m].mainTextureOffset = Vector2.zero;
+                }
+            }
+            mesh.SetTriangles(tris[6 * Tones], 6 * Tones);
+            int shoreSlot = 6 * Tones;
+            Shader shoreMatShader = shoreShader != null ? shoreShader : shader;
+            if (materials[shoreSlot] == null || materials[shoreSlot].shader != shoreMatShader)
+            {
+                if (materials[shoreSlot] != null) Destroy(materials[shoreSlot]);
+                materials[shoreSlot] = new Material(shoreMatShader);
+            }
+            if (shoreShader != null)
+            {
+                if (_groundTex != null && _groundTex[0] != null)
+                    materials[shoreSlot].SetTexture("_GrassTex", _groundTex[0]);
+                if (_groundTex != null && _groundTex[4] != null)
+                    materials[shoreSlot].SetTexture("_MudTex", _groundTex[4]);
+                materials[shoreSlot].SetColor("_GrassColor", new Color(0.98f, 1.04f, 0.92f, 1f));
+                materials[shoreSlot].SetColor("_MudColor", new Color(0.92f, 0.94f, 0.90f, 1f));
+                materials[shoreSlot].SetColor("_WaterColor", new Color(0.33f, 0.63f, 0.76f, 1f));
+            }
+            else
+            {
+                materials[shoreSlot].color = new Color(0.93f, 0.87f, 0.72f, 1f);
+                if (_groundTex != null && _groundTex[4] != null)
+                {
+                    materials[shoreSlot].mainTexture = _groundTex[4];
+                    materials[shoreSlot].mainTextureScale = Vector2.one;
                 }
             }
 
@@ -2072,12 +2115,14 @@ namespace IronCrown.Game
             _toolTerrainData = new TerrainData
             {
                 heightmapResolution = res,
+                alphamapResolution = res,
                 size = new Vector3(size, 1.4f, size),
                 name = "IronCrown_TerrainMountain",
             };
             _toolTerrainData.SetHeights(0, 0, heights);
 
             Texture2D rock = Resources.Load<Texture2D>("Textures/ground_dark_rock");
+            Texture2D grassGround = Resources.Load<Texture2D>("Textures/ground_grass_ground");
             _toolTerrainLayer = new TerrainLayer
             {
                 name = "IronCrown_TerrainRock",
@@ -2085,7 +2130,23 @@ namespace IronCrown.Game
                 tileSize = new Vector2(4f, 4f),
                 tileOffset = new Vector2(0f, 0f),
             };
-            _toolTerrainData.terrainLayers = new[] { _toolTerrainLayer };
+            _toolTerrainLayerGrass = new TerrainLayer
+            {
+                name = "IronCrown_TerrainGrass",
+                diffuseTexture = grassGround,
+                tileSize = new Vector2(3f, 3f),
+                tileOffset = new Vector2(0f, 0f),
+            };
+            _toolTerrainData.terrainLayers = new[] { _toolTerrainLayer, _toolTerrainLayerGrass };
+            var alphas = new float[res, res, 2];
+            for (int j = 0; j < res; j++)
+                for (int i = 0; i < res; i++)
+                {
+                    float rockW = Mathf.SmoothStep(0.36f, 0.68f, heights[j, i]);
+                    alphas[j, i, 0] = rockW;
+                    alphas[j, i, 1] = 1f - rockW;
+                }
+            _toolTerrainData.SetAlphamaps(0, 0, alphas);
 
             _toolTerrainGo = UnityEngine.Terrain.CreateTerrainGameObject(_toolTerrainData);
             _toolTerrainGo.name = "TuanjieTerrainMountain";
@@ -2095,12 +2156,37 @@ namespace IronCrown.Game
             var collider = _toolTerrainGo.GetComponent<TerrainCollider>();
             if (collider != null) Destroy(collider);
             var terrain = _toolTerrainGo.GetComponent<UnityEngine.Terrain>();
+            terrain.enabled = true;
+            terrain.drawHeightmap = true;
+            terrain.drawTreesAndFoliage = true;
+            // 默认 Terrain 材质在打包后可能被剥离；Resources 里这份材质把着色器钉进包。
+            var defaultTerrainMat = Resources.Load<Material>("Shaders/TerrainDefault");
+            if (defaultTerrainMat != null)
+            {
+                _toolTerrainMat = new Material(defaultTerrainMat);
+                terrain.materialTemplate = _toolTerrainMat;
+            }
             if (terrain != null)
             {
                 terrain.heightmapPixelError = 4f;
                 terrain.drawInstanced = true;
                 terrain.allowAutoConnect = false;
             }
+            float minH = float.MaxValue, maxH = float.MinValue;
+            for (int j = 0; j < res; j++)
+                for (int i = 0; i < res; i++)
+                {
+                    float h = heights[j, i];
+                    if (h < minH) minH = h;
+                    if (h > maxH) maxH = h;
+                }
+            Debug.Log("[团结Terrain] 山体高度 " + minH.ToString("0.00") + ".." + maxH.ToString("0.00")
+                      + "，层 " + (_toolTerrainData.terrainLayers != null ? _toolTerrainData.terrainLayers.Length : 0)
+                      + "，岩石贴图 " + (rock != null)
+                      + "，对象激活 " + (_toolTerrainGo != null && _toolTerrainGo.activeInHierarchy)
+                      + "，材质 " + (terrain.materialTemplate != null
+                          ? terrain.materialTemplate.shader.name : "默认")
+                      + "，位置 " + _toolTerrainGo.transform.position);
         }
 
         private void ClearToolMountainTerrain()
@@ -2119,6 +2205,16 @@ namespace IronCrown.Game
             {
                 Destroy(_toolTerrainLayer);
                 _toolTerrainLayer = null;
+            }
+            if (_toolTerrainLayerGrass != null)
+            {
+                Destroy(_toolTerrainLayerGrass);
+                _toolTerrainLayerGrass = null;
+            }
+            if (_toolTerrainMat != null)
+            {
+                Destroy(_toolTerrainMat);
+                _toolTerrainMat = null;
             }
         }
 
@@ -2469,6 +2565,76 @@ namespace IronCrown.Game
             }
         }
 
+        /// <summary>
+        /// 草/水交界处加一段泥岸缓坡，把原来的 0.3 m 垂直台阶藏起来。
+        /// 岸只伸进水里 0.38 m，窄河道中间仍保留水面。
+        /// </summary>
+        private static void AddShoreBanks(GridMap map, List<int> bank, List<Vector3> verts,
+                                          List<Vector3> normals, List<Vector2> uvs, List<Color> colors)
+        {
+            int size = map.Size;
+            float half = size * 0.5f;
+            const float width = 0.38f;
+            const float waterBottom = -0.34f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    var t = map.GetTerrain(x, y);
+                    if (t == IronCrown.Sim.Terrain.Water || t == IronCrown.Sim.Terrain.Mountain)
+                        continue;
+                    float top = TerrainBaseHeight(t);
+                    float x0 = x - half, x1 = x0 + 1f;
+                    float z0 = y - half, z1 = z0 + 1f;
+                    if (x > 0 && map.GetTerrain(x - 1, y) == IronCrown.Sim.Terrain.Water)
+                        AddShoreQuad(bank, verts, normals, uvs, colors,
+                            new Vector3(x0, top, z0), new Vector3(x0, top, z1),
+                            new Vector3(x0 - width, waterBottom, z0), new Vector3(x0 - width, waterBottom, z1));
+                    if (x + 1 < size && map.GetTerrain(x + 1, y) == IronCrown.Sim.Terrain.Water)
+                        AddShoreQuad(bank, verts, normals, uvs, colors,
+                            new Vector3(x1, top, z0), new Vector3(x1, top, z1),
+                            new Vector3(x1 + width, waterBottom, z0), new Vector3(x1 + width, waterBottom, z1));
+                    if (y > 0 && map.GetTerrain(x, y - 1) == IronCrown.Sim.Terrain.Water)
+                        AddShoreQuad(bank, verts, normals, uvs, colors,
+                            new Vector3(x0, top, z0), new Vector3(x1, top, z0),
+                            new Vector3(x0, waterBottom, z0 - width), new Vector3(x1, waterBottom, z0 - width));
+                    if (y + 1 < size && map.GetTerrain(x, y + 1) == IronCrown.Sim.Terrain.Water)
+                        AddShoreQuad(bank, verts, normals, uvs, colors,
+                            new Vector3(x0, top, z1), new Vector3(x1, top, z1),
+                            new Vector3(x0, waterBottom, z1 + width), new Vector3(x1, waterBottom, z1 + width));
+                }
+            }
+        }
+
+        private static void AddShoreQuad(List<int> bank, List<Vector3> verts, List<Vector3> normals,
+                                         List<Vector2> uvs, List<Color> colors,
+                                         Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            int i = verts.Count;
+            verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+            for (int k = 0; k < 4; k++) normals.Add(Vector3.up);
+            const float uv = 0.5f;
+            uvs.Add(new Vector2(a.x * uv, a.z * uv));
+            uvs.Add(new Vector2(b.x * uv, b.z * uv));
+            uvs.Add(new Vector2(c.x * uv, c.z * uv));
+            uvs.Add(new Vector2(d.x * uv, d.z * uv));
+            colors.Add(new Color(0f, 0f, 0f, 1f));
+            colors.Add(new Color(0f, 0f, 0f, 1f));
+            colors.Add(new Color(1f, 1f, 1f, 1f));
+            colors.Add(new Color(1f, 1f, 1f, 1f));
+            Vector3 n = Vector3.Cross(b - a, c - a);
+            if (n.y >= 0f)
+            {
+                bank.Add(i); bank.Add(i + 1); bank.Add(i + 2);
+                bank.Add(i); bank.Add(i + 2); bank.Add(i + 3);
+            }
+            else
+            {
+                bank.Add(i); bank.Add(i + 2); bank.Add(i + 1);
+                bank.Add(i); bank.Add(i + 3); bank.Add(i + 2);
+            }
+        }
+
         /// <summary>格子的稳定哈希：地形色阶和法线扰动都用它，保证同一张图每次生成一模一样。</summary>
         private static uint Hash(int x, int y)
         {
@@ -2636,6 +2802,8 @@ namespace IronCrown.Game
                 if (_hud != null) _hud.FlashMessage("回放中不能打开地图编辑器");
                 return;
             }
+
+            if (_selection != null) _selection.CancelPlacement();
 
             // 编辑器里左键是画笔：必须停掉框选，否则每拖一下都会拉出一个选择框
             if (_selection != null) _selection.enabled = false;

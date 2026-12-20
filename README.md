@@ -4771,3 +4771,91 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
   无同队推挤重叠。旧录像episode 36→34，最长41.7s→5.4s；bigmove平均4.05ms PASS。
 - 0.9.0.126，3635 files match。UI全局、卡住清零、水面、草刷边缘、编辑器UI、地图生成、
   对象旋转等仍未完成。
+
+## 第六十二轮：箭塔攻击、编辑器选择删除、水面着色器，0.9.0.127（2026-12-19）
+
+- 箭塔不攻击根因：塔中心格 blocked，HasAttackSight 从中心做 LineClear 判起点失败；
+  改为传 source，先跨过自身 footprint 再查视线。SimBench `tower` 目标HP 110→86。
+- 地图编辑器：删对象改为点击/框选（Shift增选）+左下“删除选中”/Delete；资源可选；
+  删除直接移出 Units/Buildings/_byId，不再留下尸体；支持默认单位、主城移动；
+  提示行显示对象归属到哪一方第几座主城。
+- 新增 IronCrownWater 着色器（波纹法线/Fresnel/高光），新地形样式水面使用；观感待实机。
+- 0.9.0.127：compile/UI/Startup/Render、SimBench tower PASS；3636 files match。
+
+## 第六十三轮：Terrain黑洞修复、水面提亮，0.9.0.128/129（2026-12-20）
+
+- 团结Terrain运行时不显示：补 alphamapResolution + SetAlphamaps（第一层权重1）；
+  底部保留 y=-0.5 山体兜底，Terrain失败也不露黑；新增 `[团结Terrain]` 诊断日志。
+- 水面着色器提亮：deep 0.78 / shallow 1.38+、8% emission。
+- 0.9.0.129：compile/UI/Render PASS，3636 files match；Terrain/水面观感待实机。
+
+## 第六十四轮：地图编辑器页签，0.9.0.130（2026-12-20）
+
+- 地图编辑器顶部新增 地表/资源/对象 三个页签，只显示当前页画笔；
+  切页会自动切到该页第一个画笔；UI 自检通过。
+- 0.9.0.130 build/verify PASS，3636 files match；Terrain/水面观感仍待实机。
+
+## 第六十五轮：地图编辑器平铺/主城编号/光圈、Terrain材质、水面换材质，0.9.0.132（2026-12-20）
+
+- 地图编辑器删除页签：地表5、资源3、单位逐个5、建筑逐个7（含主城）全部平铺；
+  删/移对象在标题行，队伍/数量/主城位常驻；主城在地图上标“蓝1/红2/紫3…”。
+- 删对象选中标记改为绿色空心光圈（UiIcons.Ring）。
+- Terrain 新增 Resources 材质 `TerrainDefault.mat`（Nature/Terrain/Standard）并赋给运行时
+  materialTemplate，防止默认材质被剥离；alphamap/兜底保留。
+- 水面去掉 ground_detail 纹理，基色提亮到(0.25,0.52,0.68)，加波光/Emission。
+- 两边随机图增加中央河+桥变体。0.9.0.132 UI/Startup/Render PASS，3636 files match。
+
+## 第六十六轮：100张自定义地图、选图分页、草水泥岸，0.9.0.133（2026-12-20）
+
+- `CustomMaps.Slots` 6→100；编辑器“选图”使用分页下拉（10项/页），设置下拉也自动分页。
+- 地形新增第19个 submesh 的泥岸缓坡（宽0.38m，草地/沼泽/道路到水底 -0.34），
+  遮住原本垂直的草水台阶。
+- Terrain 着色器加入 Always Included；运行时 Terrain 强制 enabled/drawHeightmap。
+- 存储：实际 5 张图 3.4~51.3 KB；100 张常见约 0.5~5 MB（纯文本，不含贴图）。
+- 0.9.0.133 compile/UI/Startup/Render PASS，3636 files match。
+
+## 第六十七轮：水岸纹理级融合、分页修复，0.9.0.134（2026-12-20）
+
+- 水岸新增 IronCrownShore 着色器：顶点色 0→1 混草→泥→水色；岸坡不再纯泥色。
+- UiDropdown 分页行名改绝对下标，修翻页后旧 Item0 误命中的自检/点击问题；
+  UI 自检新增 25 项分页断言。
+- 地图编辑器“选图”空槽文案修正；UI 自检断言 100 槽与选图按钮。
+- 0.9.0.134 compile/UI/Render PASS，build PASS，3636 files match。
+
+## 第六十八轮：主城编号层级、选图修复、山草过渡、生产参数分组，0.9.0.135（2026-12-20）
+
+- 主城编号/选择光圈/选框改到 Bar 之前绘制，不再压顶部 UI；UI 自检断言。
+- UiDropdown 父画布隐藏时自动升为根 Canvas，修复地图编辑器“选 图”无反应。
+- 运行时山体 Terrain 加草地层，按高度 smoothstep 权重和岩石层渐变。
+- 自定义参数生产页改为按单位分组（每单位金/木/食/训练/人口/攻速）。
+- 0.9.0.135 compile/UI/Startup/Render PASS，3636 files match。
+
+## 第六十九轮：选图下拉缩放修复、参数表格页，0.9.0.136（2026-12-20）
+
+- 选图下拉父画布隐藏时不再升根 Canvas（会丢 CanvasScaler 导致巨大跑偏），
+  改为移动到触发器所在活跃根 Canvas（MapEditor/HUD/Settings）。
+- 自定义参数新增“生产表”（5 单位×6 项）与“升级表”（16 项）两个可编辑表格页，
+  数值格与行输入共用 Tunables；原“更多”页改名“生产”。
+- 0.9.0.136 compile/UI/Startup/Render PASS，3636 files match。
+
+## 第七十轮：参数表覆盖 97 项、选图缩放修复，0.9.0.137（2026-12-20）
+
+- 选图下拉在父画布隐藏时移动到触发器所在活跃根 Canvas，不再丢 CanvasScaler。
+- 参数表覆盖全部 97 项：基础表26、单位表5×11=55、升级表16；默认打开单位表。
+- 0.9.0.137 compile/UI/Startup/Render PASS，3636 files match。
+
+## 第七十一轮：自定义参数改为四张纯表格，0.9.0.138（2026-12-20）
+
+- 撤掉旧三栏列表页，仅保留基础/单位/生产/升级四张表；
+  基础26 + 单位25 + 生产30 + 升级16 = 97 项；默认单位表。
+- 表格数值全部直接输入，移除重复的 +/- 行；速度/恢复默认/关闭保存保留。
+- TuningPrefab 从 1368 Transform 缩到 413；UI 自检换成表格版。
+- 0.9.0.138 compile/UI/Startup/Render PASS，3636 files match。
+
+## 第七十二轮：滚动选图、圈选容量、基础表合并、对战连放修复，0.9.0.139（2026-12-20）
+
+- UiDropdown 改滚动列表 + 右侧 Scrollbar（不再分页），地图编辑器/设置共用。
+- 地图编辑器框选光圈 64→512。
+- 基础参数表按 6 组各“表头+一行数值”合并；输入框底色改为面板纸色。
+- 城墙不再无条件连放；所有建筑必须按 Shift 才连放；进编辑器时取消遗留放置状态。
+- 0.9.0.139 compile/UI/Startup/Render PASS，build PASS，3636 files match。

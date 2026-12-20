@@ -535,16 +535,31 @@ namespace IronCrown.Sim
                 Disc(d, n / 3, n / 2, Math.Max(2, n / 28), Terrain.Marsh);
                 Disc(d, n - 1 - n / 3, n / 2, Math.Max(2, n / 28), Terrain.Marsh);
 
-                // 两边通用图加一条中央山脊，只留两个对称隘口；所有玩家都必须争渡口。
-                // 山脊两端不封地图边，两侧仍有外围路线，保证任意人数都能打。
                 int gapR = Math.Max(2, n / 40);
                 int gapA = n / 3, gapB = n - 1 - n / 3;
-                for (int y = n / 2 - 1; y <= n / 2; y++)
+                bool riverVariant = PickRandom.Next(2) == 0;
+                if (riverVariant)
                 {
-                    for (int x = 3; x < n - 3; x++)
+                    // 随机给部分两边图一条中央河：两个对称渡口/桥，水不可走、桥面是道路。
+                    for (int y = n / 2 - 1; y <= n / 2; y++)
                     {
-                        if (Math.Abs(x - gapA) <= gapR || Math.Abs(x - gapB) <= gapR) continue;
-                        d.Set(x, y, Terrain.Mountain);
+                        for (int x = 0; x < n; x++)
+                        {
+                            bool bridge = Math.Abs(x - gapA) <= gapR || Math.Abs(x - gapB) <= gapR;
+                            d.Set(x, y, bridge ? Terrain.Road : Terrain.Water);
+                        }
+                    }
+                }
+                else
+                {
+                    // 否则是一条中央山脊，只留两个对称隘口；两端不封边，外侧仍可绕。
+                    for (int y = n / 2 - 1; y <= n / 2; y++)
+                    {
+                        for (int x = 3; x < n - 3; x++)
+                        {
+                            if (Math.Abs(x - gapA) <= gapR || Math.Abs(x - gapB) <= gapR) continue;
+                            d.Set(x, y, Terrain.Mountain);
+                        }
                     }
                 }
             }

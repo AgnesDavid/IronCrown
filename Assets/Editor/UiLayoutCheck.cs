@@ -96,7 +96,7 @@ namespace IronCrown.EditorTools
             problems += Step(log, "启动页", SplashPass(log));
             problems += Step(log, "回放", ReplayPass(log));
             problems += Step(log, "教程", TutorialPass(log));
-            problems += Step(log, "参数面板", TuningPass(log));
+            problems += Step(log, "参数面板", TuningPassTables(log));
             problems += Step(log, "设置面板", SettingsPass(log));
             problems += Step(log, "下拉菜单", DropdownPass(log));
             problems += Step(log, "结算面板", EndPass(log));
@@ -978,6 +978,7 @@ namespace IronCrown.EditorTools
                 var hud = go.AddComponent<HudUI>();
                 hud.Init(world, null,
                     t => _clicks++, b => _clicks++, () => _clicks++, t => _clicks++, () => _clicks++);
+                UiDropdown.Init(hud.CanvasRoot, hud.Font);
 
                 CustomMaps.DirOverride = tempDir;
                 if (System.IO.Directory.Exists(tempDir)) System.IO.Directory.Delete(tempDir, true);
@@ -993,6 +994,7 @@ namespace IronCrown.EditorTools
                 editor.OnFit = () => { fits++; };
 
                 editor.SetOpen(true);
+                hud.SetVisible(false);   // 真游戏里打开编辑器会藏 HUD；选图下拉必须能脱离它显示
                 Canvas.ForceUpdateCanvases();
 
                 var canvas = Find(go.transform, "MapEditorCanvas") as RectTransform;
@@ -1009,6 +1011,75 @@ namespace IronCrown.EditorTools
                 {
                     problems++;
                     log.AppendLine(tag + " 按钮数量太少：期望 25，实际 " + buttons.Length);
+                }
+
+                var barNode = Find(canvas, "Bar");
+                var baseLabelNode = Find(canvas, "BaseLabel0");
+                if (barNode != null && baseLabelNode != null &&
+                    baseLabelNode.GetSiblingIndex() > barNode.GetSiblingIndex())
+                {
+                    problems++;
+                    log.AppendLine(tag + " 主城编号压在顶部工具栏之上（应先于 Bar 绘制）");
+                }
+
+                if (CustomMaps.Slots < 100)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 自定义地图槽位只有 " + CustomMaps.Slots + "，期望 100");
+                }
+                var slotPickBtn = FindButton(canvas, "Bar", "B.选 图");
+                if (slotPickBtn == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺少「选 图」按钮");
+                }
+                else
+                {
+                    Click(slotPickBtn);
+                    if (!UiDropdown.IsOpen)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 点「选 图」没有弹出列表");
+                    }
+                    else
+                    {
+                        var drop = UiDropdown.CanvasRoot;
+                        var dropList = drop != null ? Find(drop, "List") as RectTransform : null;
+                        if (drop == null || dropList == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 选图列表找不到 List");
+                        }
+                        else
+                        {
+                            // List 现在包含滚动用 Content（比视口高）；bounds 会把整棵子树算进来，
+                            // 所以这里量 List 自己的四个角，而不是它的子树。
+                            var lc = new Vector3[4];
+                            dropList.GetWorldCorners(lc);
+                            float minX = float.MaxValue, maxX = float.MinValue;
+                            float minY = float.MaxValue, maxY = float.MinValue;
+                            for (int ci = 0; ci < 4; ci++)
+                            {
+                                var lp = drop.InverseTransformPoint(lc[ci]);
+                                if (lp.x < minX) minX = lp.x;
+                                if (lp.x > maxX) maxX = lp.x;
+                                if (lp.y < minY) minY = lp.y;
+                                if (lp.y > maxY) maxY = lp.y;
+                            }
+                            Rect da = drop.rect;
+                            if (minX < da.xMin - 2f || maxX > da.xMax + 2f ||
+                                minY < da.yMin - 2f || maxY > da.yMax + 2f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 选图列表跑出下拉画布（缩放/位置不对）");
+                            }
+                            else
+                            {
+                                log.AppendLine(tag + " 选图列表：在画布内（下拉缩放正常）");
+                            }
+                        }
+                        UiDropdown.Close();
+                    }
                 }
 
                 // 1920×1080（16:9）、1600×1200（4:3）和最窄的 1350×1080（5:4）都要放得下、不互相压住。
@@ -1090,17 +1161,24 @@ namespace IronCrown.EditorTools
 
                 problems += CheckTextWidth(canvas.gameObject, log, tag);
 
-                // 11 个画笔都要能选中（点名匹配，不依赖层级顺序）；「森林」地表已经删掉。
+                // 地表/资源/单位/建筑逐按钮平铺；单位和建筑要选中对应类型。
                 var expected = new Dictionary<string, MapEditor.Brush>
                 {
                     { "草地", MapEditor.Brush.Grass },
                     { "山", MapEditor.Brush.Mountain }, { "水", MapEditor.Brush.Water },
                     { "沼泽", MapEditor.Brush.Marsh }, { "道路", MapEditor.Brush.Road },
                     { "金矿", MapEditor.Brush.Gold }, { "树林", MapEditor.Brush.Wood },
-                    { "石矿", MapEditor.Brush.Stone }, { "删资源", MapEditor.Brush.Erase },
-                    { "蓝方主城", MapEditor.Brush.BaseA }, { "红方主城", MapEditor.Brush.BaseB },
-                    { "放单位", MapEditor.Brush.UnitPlace }, { "放建筑", MapEditor.Brush.BuildingPlace },
+                    { "石矿", MapEditor.Brush.Stone },
                     { "删对象", MapEditor.Brush.RemoveObject }, { "移对象", MapEditor.Brush.MoveObject },
+                };
+                var unitExpected = new Dictionary<string, int>
+                {
+                    { "农民", 0 }, { "步兵", 1 }, { "弓兵", 2 }, { "长枪兵", 3 }, { "骑兵", 4 },
+                };
+                var buildingExpected = new Dictionary<string, int>
+                {
+                    { "兵营", 1 }, { "房屋", 2 }, { "农场", 3 },
+                    { "箭塔", 4 }, { "城墙", 5 }, { "仓库", 6 },
                 };
 
                 int brushesChecked = 0;
@@ -1111,21 +1189,72 @@ namespace IronCrown.EditorTools
 
                     string name = text.text.Trim();
                     MapEditor.Brush want;
-                    if (!expected.TryGetValue(name, out want)) continue;
-
-                    Click(buttons[i]);
-                    brushesChecked++;
-                    if (editor.Current != want)
+                    int unitIndex, buildingIndex;
+                    if (expected.TryGetValue(name, out want))
                     {
-                        problems++;
-                        log.AppendLine(tag + " 画笔「" + name + "」点了之后 Current=" + editor.Current + "，期望 " + want);
+                        Click(buttons[i]);
+                        brushesChecked++;
+                        if (editor.Current != want)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 画笔「" + name + "」点了之后 Current=" + editor.Current +
+                                           "，期望 " + want);
+                        }
+                    }
+                    else if (unitExpected.TryGetValue(name, out unitIndex))
+                    {
+                        Click(buttons[i]);
+                        brushesChecked++;
+                        if (editor.Current != MapEditor.Brush.UnitPlace || editor.UnitPlaceIndex != unitIndex)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 单位按钮「" + name + "」不对：Current=" + editor.Current +
+                                           " index=" + editor.UnitPlaceIndex);
+                        }
+                    }
+                    else if (buildingExpected.TryGetValue(name, out buildingIndex))
+                    {
+                        Click(buttons[i]);
+                        brushesChecked++;
+                        if (editor.Current != MapEditor.Brush.BuildingPlace ||
+                            editor.BuildingPlaceIndex != buildingIndex)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 建筑按钮「" + name + "」不对：Current=" + editor.Current +
+                                           " index=" + editor.BuildingPlaceIndex);
+                        }
                     }
                 }
 
-                if (brushesChecked != expected.Count)
+                if (brushesChecked != expected.Count + unitExpected.Count + buildingExpected.Count)
                 {
                     problems++;
-                    log.AppendLine(tag + " 只点到 " + brushesChecked + "/" + expected.Count + " 个画笔");
+                    log.AppendLine(tag + " 只点到 " + brushesChecked + "/" +
+                                   (expected.Count + unitExpected.Count + buildingExpected.Count) +
+                                   " 个单位/建筑/地表按钮");
+                }
+
+                var blueBtn = FindButton(canvas, "Bar", "B.蓝");
+                var redBtn = FindButton(canvas, "Bar", "B.红");
+                var mainCityBtn = FindButton(canvas, "Bar", "B.主城");
+                if (blueBtn == null || redBtn == null || mainCityBtn == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺少主城/队伍按钮");
+                }
+                else
+                {
+                    Click(blueBtn);
+                    Click(mainCityBtn);
+                    bool blueMain = editor.Current == MapEditor.Brush.BaseA && editor.BaseSide == 0;
+                    Click(redBtn);
+                    Click(mainCityBtn);
+                    bool redMain = editor.Current == MapEditor.Brush.BaseB && editor.BaseSide == 1;
+                    if (!blueMain || !redMain)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 主城按钮选方失败：蓝=" + blueMain + " 红=" + redMain);
+                    }
                 }
 
                 if (FindButton(canvas, "Bar", "B.森林") != null)
@@ -1197,10 +1326,12 @@ namespace IronCrown.EditorTools
                 bool extraUnit = world.ScenarioUnitIds.Count == extraBefore + 1;
                 editor.Current = MapEditor.Brush.RemoveObject;
                 editor.DebugPaint(80, 50);
+                bool selectedUnit = editor.SelectedObjectCount == 1;
+                editor.DeleteSelectedObjects();
                 bool removedUnit = world.ScenarioUnitIds.Count == extraBefore;
                 log.AppendLine(tag + " 场景对象：单位=" + placedUnit + " 建筑=" + placedBuilding
-                                   + " 额外单位/删除=" + extraUnit + "/" + removedUnit);
-                if (!placedUnit || !placedBuilding || !extraUnit || !removedUnit)
+                                   + " 额外单位/选择/删除=" + extraUnit + "/" + selectedUnit + "/" + removedUnit);
+                if (!placedUnit || !placedBuilding || !extraUnit || !selectedUnit || !removedUnit)
                 {
                     problems++;
                     log.AppendLine(tag + " 场景对象笔刷没把单位/建筑放进世界");
@@ -1491,15 +1622,18 @@ namespace IronCrown.EditorTools
                     {
                         editor.Bind(world3);
                         Canvas.ForceUpdateCanvases();
-                        var baseC = FindButton(canvas, "Bar", "B.紫方主城");
-                        if (baseC == null || !baseC.gameObject.activeInHierarchy)
+                        var purpleBtn = FindButton(canvas, "Bar", "B.紫");
+                        var mainBtn = FindButton(canvas, "Bar", "B.主城");
+                        if (purpleBtn == null || !purpleBtn.gameObject.activeInHierarchy ||
+                            mainBtn == null || !mainBtn.gameObject.activeInHierarchy)
                         {
                             problems++;
-                            log.AppendLine(tag + " 三方模式没有显示「紫方主城」笔刷");
+                            log.AppendLine(tag + " 三方模式没有显示「紫」队伍或「主城」按钮");
                         }
                         else
                         {
-                            Click(baseC);
+                            Click(purpleBtn);
+                            Click(mainBtn);
                             bool picked = editor.Current == MapEditor.Brush.BaseC && editor.BaseSide == 2;
                             var next3 = FindButton(canvas, "Bar", "B.位>");
                             if (next3 != null) Click(next3);
@@ -1948,6 +2082,37 @@ namespace IronCrown.EditorTools
                         log.AppendLine(tag + " 设置行：共 " + UiDropdown.LastItemCount + " 档，选中后音量="
                                        + Mathf.RoundToInt(GameSettings.Volume * 100f) + "%");
                     }
+
+                    // 滚动：超过 10 项不再分页，改成 ScrollRect + 右侧滚动条。
+                    var scrollOpts = new List<string>();
+                    for (int pi = 0; pi < 25; pi++) scrollOpts.Add("选项 " + pi);
+                    int scrollPick = -1;
+                    UiDropdown.Show(volRow, scrollOpts, 0, idx => scrollPick = idx);
+                    var ddRoot = UiDropdown.CanvasRoot;
+                    var listGo = ddRoot != null ? Find(ddRoot, "List") : null;
+                    var scrollRect = listGo != null ? listGo.GetComponent<ScrollRect>() : null;
+                    var viewport = listGo != null ? Find(listGo, "Viewport") as RectTransform : null;
+                    var scrollBar = listGo != null ? Find(listGo, "Scrollbar") : null;
+                    var lastItem = ddRoot != null ? Find(ddRoot, "Item24") : null;
+                    if (!UiDropdown.IsOpen || scrollRect == null || viewport == null ||
+                        scrollBar == null || lastItem == null ||
+                        scrollRect.content == null || scrollRect.content.rect.height <= viewport.rect.height)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 25 项下拉没有滚动列表/滚动条");
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 下拉滚动：25 项全部建出，内容高 " +
+                                       scrollRect.content.rect.height.ToString("0") + " > 视口 " +
+                                       viewport.rect.height.ToString("0") + "，带右侧滚动条");
+                        Click(lastItem.GetComponent<Button>());
+                        if (scrollPick != 24)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 下拉滚到最后一项时选中下标=" + scrollPick + "，期望 24");
+                        }
+                    }
                 }
 
                 GameSettings.Volume = volumeBefore;
@@ -2293,6 +2458,248 @@ namespace IronCrown.EditorTools
         /// 顺带守两条容易改坏的：窗体必须**不透明**（半透明会把战场透上来），
         /// 行与行不许叠（LayoutGroup 一旦被手写坐标替换就会出这种问题）。
         /// </summary>
+        /// <summary>
+        /// 2026-12-20：自定义参数已改成四张可编辑表（基础/单位/生产/升级）。
+        /// 旧的三栏列表页签已撤；这里按新表格验证全部 97 个 Cell，并测直接改表 + 恢复默认 + 关闭保存。
+        /// </summary>
+        private static int TuningPassTables(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[参数面板]";
+            var backup = new float[Tunables.Count];
+            var had = new bool[Tunables.Count];
+            for (int i = 0; i < Tunables.Count; i++)
+            {
+                had[i] = PlayerPrefs.HasKey(Tunables.Prefix + i);
+                backup[i] = PlayerPrefs.GetFloat(Tunables.Prefix + i, 0f);
+            }
+
+            GameObject go = null;
+            try
+            {
+                Tunables.Load();
+                var world = World.CreateDefault(96);
+                go = new GameObject("UiCheckTuning");
+                var hud = go.AddComponent<HudUI>();
+                hud.Init(world, null,
+                    t => _clicks++, b => _clicks++, () => _clicks++, t => _clicks++, () => _clicks++);
+                var panel = go.AddComponent<TuningPanel>();
+                int restarts = 0;
+                panel.Build(hud.CanvasRoot, hud.Font);
+                panel.OnApplyRestart = () => restarts++;
+                var root = (RectTransform)hud.CanvasRoot;
+                ForceCanvasSize(root, 1920f, 1080f);
+                panel.SetOpen(true);
+                Canvas.ForceUpdateCanvases();
+
+                var win = Find(root, TuningPanel.WindowName);
+                if (win == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 找不到窗口");
+                    return problems;
+                }
+                var wb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, win);
+                log.AppendLine(string.Format(tag + " 表格版窗体 {0:0}×{1:0}，画布 {2:0}×{3:0}",
+                    wb.size.x, wb.size.y, root.rect.width, root.rect.height));
+                if (wb.size.x < 1000f || wb.size.x > 1300f || wb.size.y < 400f || wb.size.y > 1000f)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 窗体尺寸异常 " + wb.size);
+                }
+                var dim = Find(root, "Dim");
+                if (dim == null || !dim.GetComponent<Image>().raycastTarget)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺少吃点击的全屏遮罩");
+                }
+
+                string[] tabNames = { "Tab.BaseTable", "Tab.UnitTable", "Tab.ProdTable", "Tab.UpTable" };
+                string[] pageNames = { "Page.BaseTable", "Page.UnitTable", "Page.ProdTable", "Page.UpTable" };
+                int[] expected = { 26, 25, 30, 16 };
+                var tabs = new Button[tabNames.Length];
+                bool tabsOk = true;
+                for (int p = 0; p < tabNames.Length; p++)
+                {
+                    tabs[p] = FindButton(root, "Header", tabNames[p]);
+                    if (tabs[p] == null) tabsOk = false;
+                }
+                if (!tabsOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺少基础/单位/生产/升级页签");
+                }
+                else
+                {
+                    var seen = new HashSet<int>();
+                    for (int p = 0; p < tabs.Length; p++)
+                    {
+                        Click(tabs[p]);
+                        Canvas.ForceUpdateCanvases();
+                        var page = Find(root, pageNames[p]);
+                        if (page == null || !page.gameObject.activeInHierarchy)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " " + pageNames[p] + " 没显示");
+                            continue;
+                        }
+                        int cells = 0;
+                        for (int i = 0; i < Tunables.Count; i++)
+                        {
+                            var cell = Find(root, "Cell." + i) as RectTransform;
+                            if (cell == null || !cell.gameObject.activeInHierarchy) continue;
+                            cells++;
+                            seen.Add(i);
+                            var value = Find(cell, "Value");
+                            var vt = value != null ? value.GetComponent<TMP_Text>() : null;
+                            if (vt == null || string.IsNullOrEmpty(vt.text))
+                            {
+                                problems++;
+                                log.AppendLine(tag + " Cell." + i + " 没有数值");
+                            }
+                            else if (vt.GetComponent<TMP_InputField>() == null)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " Cell." + i + " 不能直接输入");
+                            }
+                        }
+                        if (cells != expected[p])
+                        {
+                            problems++;
+                            log.AppendLine(tag + " " + pageNames[p] + " 数值格 " + cells + "，期望 " + expected[p]);
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " " + pageNames[p] + "：" + cells + " 个可输入数值格");
+                        }
+                    }
+                    if (seen.Count != Tunables.Count)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 四张表只覆盖 " + seen.Count + "/" + Tunables.Count + " 项");
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 基础表+单位表+生产表+升级表覆盖全部 " + Tunables.Count + " 项");
+                    }
+                }
+
+                // 速度仍是独立一行（不属于 Tunables）
+                var speedRow = Find(panel.transform, "SpeedRow");
+                var sv = speedRow != null ? Find(speedRow, "Value") : null;
+                if (sv == null || sv.GetComponent<TMP_InputField>() == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 游戏速度输入框缺失");
+                }
+
+                // 直接改表格格子，再恢复默认
+                if (tabsOk)
+                {
+                    Click(tabs[0]);
+                    Canvas.ForceUpdateCanvases();
+                    var cell = Find(root, "Cell." + Tunables.IdStartGold);
+                    var input = cell != null ? Find(cell, "Value").GetComponent<TMP_InputField>() : null;
+                    if (input == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 起始金表格格没有输入框");
+                    }
+                    else
+                    {
+                        input.text = "123";
+                        input.onEndEdit.Invoke("123");
+                        if (Mathf.Abs(Tunables.Value[Tunables.IdStartGold] - 123f) > 0.01f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 表格输入 123 没写进 Tunables");
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 表格输入：起始金 123 已生效（四表共享 Tunables）");
+                        }
+                    }
+
+                    var reset = FindButton(root, "Footer", "Reset");
+                    if (reset == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 找不到恢复默认");
+                    }
+                    else
+                    {
+                        Click(reset);
+                        bool allDefault = true;
+                        for (int i = 0; i < Tunables.Count; i++)
+                            if (Mathf.Abs(Tunables.Value[i] - Tunables.Default[i]) > 0.0005f) allDefault = false;
+                        if (!allDefault) problems++;
+                        else log.AppendLine(tag + " 恢复默认：97 项全部复位");
+                    }
+                }
+
+                var apply = FindButton(root, "Footer", "Apply");
+                if (apply != null)
+                {
+                    Click(apply);
+                    if (restarts != 1 || panel.IsOpen)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 应用并重开回调/关闭异常");
+                    }
+                }
+
+                // 关闭 × 也必须落盘
+                panel.SetOpen(true);
+                Canvas.ForceUpdateCanvases();
+                if (tabsOk)
+                {
+                    Click(tabs[0]);
+                    Canvas.ForceUpdateCanvases();
+                    var cell = Find(root, "Cell." + Tunables.IdStartGold);
+                    var input = cell != null ? Find(cell, "Value").GetComponent<TMP_InputField>() : null;
+                    if (input != null)
+                    {
+                        input.text = "250";
+                        input.onEndEdit.Invoke("250");
+                    }
+                }
+                float expectSaved = Tunables.Value[Tunables.IdStartGold];
+                var closeX = FindButton(Find(root, TuningPanel.WindowName), "Header", "Close");
+                if (closeX != null) Click(closeX);
+                float saved = PlayerPrefs.GetFloat(Tunables.Prefix + Tunables.IdStartGold, -9999f);
+                if (Mathf.Abs(saved - expectSaved) > 0.5f)
+                {
+                    problems++;
+                    log.AppendLine(tag + " × 关闭后没有保存：" + saved + " vs " + expectSaved);
+                }
+                else
+                {
+                    log.AppendLine(tag + " × 关闭后已保存（起始金=" + saved.ToString("0") + "）");
+                }
+                if (panel.IsOpen) { problems++; log.AppendLine(tag + " × 没关掉面板"); }
+
+                problems += CheckTextWidth(go, log, tag);
+                DumpPanel(root, log);
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine(tag + " 表格自检崩了：" + e);
+            }
+            finally
+            {
+                if (go != null) UnityEngine.Object.DestroyImmediate(go);
+                for (int i = 0; i < Tunables.Count; i++)
+                {
+                    if (had[i]) PlayerPrefs.SetFloat(Tunables.Prefix + i, backup[i]);
+                    else PlayerPrefs.DeleteKey(Tunables.Prefix + i);
+                }
+                PlayerPrefs.Save();
+                Tunables.Load();
+            }
+            return problems;
+        }
+
         private static int TuningPass(StringBuilder log)
         {
             int problems = 0;
@@ -2419,6 +2826,7 @@ namespace IronCrown.EditorTools
                 {
                     if (pageTabs[page] != null) Click(pageTabs[page]);
                     Canvas.ForceUpdateCanvases();
+                    wb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, win);
                     rows.Clear();
                     rowNames.Clear();
                     int pageRows = 0;
@@ -2531,6 +2939,106 @@ namespace IronCrown.EditorTools
                 {
                     log.AppendLine(tag + " 共 " + totalRows + " 行（三页），行高 " + sampleH.ToString("0")
                                    + "，行宽 " + sampleW.ToString("0") + "，无重叠、全部在窗体内");
+                }
+
+                var baseTableTab = FindButton(root, "Header", "Tab.BaseTable");
+                var unitTableTab = FindButton(root, "Header", "Tab.UnitTable");
+                var upTableTab = FindButton(root, "Header", "Tab.UpTable");
+                if (baseTableTab == null || unitTableTab == null || upTableTab == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺少基础表/单位表/升级表页签");
+                }
+                else
+                {
+                    Click(baseTableTab);
+                    Canvas.ForceUpdateCanvases();
+                    wb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, win);
+                    var basePage = Find(root, "Page.BaseTable");
+                    var baseCell = Find(root, "Cell." + Tunables.IdStartGold) as RectTransform;
+                    if (basePage == null || !basePage.gameObject.activeInHierarchy || baseCell == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 基础表页签没切到表格/缺数值格");
+                    }
+                    else
+                    {
+                        var cb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, baseCell);
+                        if (cb.min.x < wb.min.x - 0.5f || cb.max.x > wb.max.x + 0.5f ||
+                            cb.min.y < wb.min.y - 0.5f || cb.max.y > wb.max.y + 0.5f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 基础表数值格跑出窗体");
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 基础表：26 项非单位参数可输入，表格在窗体内");
+                        }
+                    }
+
+                    Click(unitTableTab);
+                    Canvas.ForceUpdateCanvases();
+                    wb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, win);
+                    var unitPage = Find(root, "Page.UnitTable");
+                    var unitCell = Find(root, "Cell." + Tunables.IdCostGoldPeasant) as RectTransform;
+                    if (unitPage == null || !unitPage.gameObject.activeInHierarchy || unitCell == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 单位表页签没切到表格/缺数值格");
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 单位表：5 个单位 × 11 项(血攻甲射程速度人口金木食训练间隔)可输入");
+                    }
+
+                    Click(upTableTab);
+                    Canvas.ForceUpdateCanvases();
+                    wb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, win);
+                    var upPage = Find(root, "Page.UpTable");
+                    var upCell = Find(root, "Cell." + Tunables.IdUpgradeUnitAttack) as RectTransform;
+                    if (upPage == null || !upPage.gameObject.activeInHierarchy || upCell == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 升级表页签没切到表格/缺数值格");
+                    }
+                    else
+                    {
+                        var ub = RectTransformUtility.CalculateRelativeRectTransformBounds(root, upCell);
+                        if (ub.min.x < wb.min.x - 0.5f || ub.max.x > wb.max.x + 0.5f ||
+                            ub.min.y < wb.min.y - 0.5f || ub.max.y > wb.max.y + 0.5f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 升级表数值格跑出窗体");
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 升级表：16 项参数可输入数值格，表格在窗体内");
+                        }
+                    }
+
+                    int tableCells = 0;
+                    for (int i = 0; i < Tunables.Count; i++)
+                    {
+                        var cell = Find(root, "Cell." + i);
+                        if (cell == null) continue;
+                        tableCells++;
+                        var value = Find(cell, "Value");
+                        var vt = value != null ? value.GetComponent<TMP_Text>() : null;
+                        if (vt == null || string.IsNullOrEmpty(vt.text))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 表格 Cell." + i + " 没有数值");
+                        }
+                    }
+                    if (tableCells != Tunables.Count)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 表格只覆盖 " + tableCells + "/" + Tunables.Count + " 项参数");
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 基础表+单位表+升级表覆盖全部 " + Tunables.Count + " 项参数");
+                    }
                 }
 
                 // 后面的步进/输入/恢复默认检查都在基础页

@@ -98,6 +98,7 @@ namespace IronCrown.Bench
                 return ReplayStuckDetail(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "upgrade") return UpgradeCheck();
             if (args.Length > 0 && args[0] == "sceneobj") return SceneObjectCheck();
+            if (args.Length > 0 && args[0] == "tower") return TowerCheck();
             if (args.Length > 0 && args[0] == "peace")
                 return PeaceProbe(args.Length > 1 ? int.Parse(args[1]) : 20,
                                   args.Length > 2 ? int.Parse(args[2]) : 1800);
@@ -5635,6 +5636,34 @@ namespace IronCrown.Bench
         }
 
         /// <summary>地图预置对象：存盘/读盘 + CreateCustom 生成 + FromWorld 只导出预置对象。</summary>
+        private static int TowerCheck()
+        {
+            var w = World.CreateDefault(96);
+            Building tower = null;
+            for (int gy = 18; gy <= 32 && tower == null; gy += 2)
+                for (int gx = 18; gx <= 32 && tower == null; gx += 2)
+                    tower = w.PlaceScenarioBuilding(Team.Player, BuildingType.Tower, gx, gy);
+            if (tower == null)
+            {
+                Console.WriteLine("FAIL：箭塔测试放置失败");
+                return 1;
+            }
+            float wx, wz;
+            w.Map.CellToWorld(tower.CellX + 4, tower.CellZ, out wx, out wz);
+            var enemy = w.SpawnScenarioUnit(UnitType.Soldier, Team.Enemy, wx, wz);
+            if (enemy == null)
+            {
+                Console.WriteLine("FAIL：箭塔测试敌人生成失败");
+                return 1;
+            }
+            float hp0 = enemy.Hp;
+            for (int i = 0; i < 180; i++) w.Tick(0.05f);
+            bool damaged = !enemy.Alive || enemy.Hp < hp0 - 0.01f;
+            Console.WriteLine("箭塔攻击：" + (damaged ? "OK" : "FAIL")
+                              + $" 目标HP {hp0:0.0}→{enemy.Hp:0.0} 塔位置=({tower.CellX},{tower.CellZ})");
+            return damaged ? 0 : 1;
+        }
+
         private static int SceneObjectCheck()
         {
             var data = new MapData(64);

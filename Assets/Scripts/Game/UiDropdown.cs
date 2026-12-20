@@ -9,9 +9,7 @@ namespace IronCrown.Game
     /// <summary>
     /// 下拉选择器（像视频播放器的倍速菜单）：点触发器 → 下面弹出选项列表 → 点一项就选中并收起。
     ///
-    /// 为什么不再用"点一下切下一档"：设置里有 13 行选项、每行 2~7 档，
-    /// 玩家想从 ×2 回到 ×1 得点两下还得记住顺序。列表能把所有档位一次摆出来，一眼选。
-    ///
+    /// 2026-12-20 玩家要求：超过 10 项（无关卡/设置地图列表）不要分页，改成**可滚动列表 + 右侧滚动条**。
     /// 实现要点（都是踩过坑之后的写法）：
     ///   1. **独立 Canvas**（overrideSorting=400）：弹层要压过设置面板(200)和启动页(100)；
     ///   2. **全屏透明遮罩**：点空白处收起，同时防止点穿到下面的按钮；
@@ -23,6 +21,7 @@ namespace IronCrown.Game
         private const float RowH = 32f;
         private const float PadY = 6f;
         private const float MinWidth = 180f;
+        private const int MaxVisibleRows = 10;
 
         // 羊皮纸配色（2026-12-11 玩家要求）：下拉是设置面板的一部分，不能还是原来那套深蓝。
         private static readonly Color ListBg = new Color(0.905f, 0.860f, 0.725f, 0.99f);
@@ -35,12 +34,18 @@ namespace IronCrown.Game
         private static GameObject _canvasGo;
         private static RectTransform _canvasRt;
         private static RectTransform _list;
+        private static RectTransform _viewport;
+        private static RectTransform _content;
+        private static ScrollRect _scroll;
+        private static Scrollbar _scrollbar;
         private static int _builtFor = -1;
+        private static int _current;
 
         /// <summary>上一次打开的选项，用来估算弹层需要多宽（见 LongestOptionWidth）。</summary>
         private static IList<string> _options;
 
         public static bool IsOpen { get { return _canvasGo != null && _canvasGo.activeSelf; } }
+        public static RectTransform CanvasRoot { get { return _canvasRt; } }
 
         public static void Init(Transform parent, Font font)
         {
@@ -66,7 +71,7 @@ namespace IronCrown.Game
             blocker.transform.SetParent(_canvasGo.transform, false);
             Stretch((RectTransform)blocker.transform);
 
-            var img = blocker.GetComponent<Image>();   // 建的时候已经带 Image，再 AddComponent 会返回 null
+            var img = blocker.GetComponent<Image>();
             img.color = new Color(0f, 0f, 0f, 0.001f);
             img.raycastTarget = true;
 
@@ -79,7 +84,7 @@ namespace IronCrown.Game
             list.transform.SetParent(_canvasGo.transform, false);
             _list = (RectTransform)list.transform;
             // 锚在**正中间**：这样 anchoredPosition 和 rect 坐标是同一套（中心为原点），
-            // 下面 Place() 算出来的坐标可以直接用。锚在左边会让所有 x 少一个半宽。
+            // 下面 Place() 算出来的坐标可以直接用。
             _list.anchorMin = new Vector2(0.5f, 0.5f);
             _list.anchorMax = new Vector2(0.5f, 0.5f);
             _list.pivot = new Vector2(0f, 1f);
@@ -89,6 +94,79 @@ namespace IronCrown.Game
             listImg.type = Image.Type.Sliced;
             listImg.color = ListBg;
             listImg.raycastTarget = true;
+
+            var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D), typeof(Image));
+            viewport.transform.SetParent(_list, false);
+            _viewport = (RectTransform)viewport.transform;
+            _viewport.anchorMin = Vector2.zero;
+            _viewport.anchorMax = Vector2.one;
+            _viewport.offsetMin = new Vector2(6f, PadY);
+            _viewport.offsetMax = new Vector2(-22f, -PadY);
+            var vImg = viewport.GetComponent<Image>();
+            vImg.color = new Color(0f, 0f, 0f, 0f);
+            vImg.raycastTarget = true;
+
+            var content = new GameObject("Content", typeof(RectTransform));
+            content.transform.SetParent(_viewport, false);
+            _content = (RectTransform)content.transform;
+            _content.anchorMin = new Vector2(0f, 1f);
+            _content.anchorMax = new Vector2(1f, 1f);
+            _content.pivot = new Vector2(0f, 1f);
+            _content.anchoredPosition = Vector2.zero;
+
+            _scroll = _list.gameObject.AddComponent<ScrollRect>();
+            _scroll.viewport = _viewport;
+            _scroll.content = _content;
+            _scroll.horizontal = false;
+            _scroll.vertical = true;
+            _scroll.movementType = ScrollRect.MovementType.Clamped;
+            _scroll.scrollSensitivity = 48f;
+            _scroll.inertia = false;
+
+            // 右侧滚动条：只在内容超过一屏时由 ScrollRect 自动显示
+            var barGo = new GameObject("Scrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            barGo.transform.SetParent(_list, false);
+            var barRt = (RectTransform)barGo.transform;
+            barRt.anchorMin = new Vector2(1f, 0f);
+            barRt.anchorMax = new Vector2(1f, 1f);
+            barRt.pivot = new Vector2(1f, 0.5f);
+            barRt.anchoredPosition = new Vector2(-4f, 0f);
+            barRt.sizeDelta = new Vector2(12f, -PadY * 2f);
+            var track = barGo.GetComponent<Image>();
+            track.sprite = HudUI.RoundedSprite;
+            track.type = Image.Type.Sliced;
+            track.color = new Color(0.72f, 0.66f, 0.50f, 0.85f);
+            track.raycastTarget = true;
+
+            var slide = new GameObject("Sliding Area", typeof(RectTransform));
+            slide.transform.SetParent(barGo.transform, false);
+            var slideRt = (RectTransform)slide.transform;
+            slideRt.anchorMin = Vector2.zero;
+            slideRt.anchorMax = Vector2.one;
+            slideRt.offsetMin = new Vector2(2f, 2f);
+            slideRt.offsetMax = new Vector2(-2f, -2f);
+
+            var handle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handle.transform.SetParent(slide.transform, false);
+            var handleRt = (RectTransform)handle.transform;
+            handleRt.anchorMin = Vector2.zero;
+            handleRt.anchorMax = new Vector2(1f, 0.25f);
+            handleRt.offsetMin = Vector2.zero;
+            handleRt.offsetMax = Vector2.zero;
+            var handleImg = handle.GetComponent<Image>();
+            handleImg.sprite = HudUI.RoundedSprite;
+            handleImg.type = Image.Type.Sliced;
+            handleImg.color = new Color(0.55f, 0.39f, 0.16f, 1f);
+
+            _scrollbar = barGo.GetComponent<Scrollbar>();
+            _scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            _scrollbar.handleRect = handleRt;
+            _scrollbar.targetGraphic = handleImg;
+            _scrollbar.value = 1f;
+
+            _scroll.verticalScrollbar = _scrollbar;
+            _scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+            _scroll.verticalScrollbarSpacing = 0f;
 
             _canvasGo.SetActive(false);
         }
@@ -103,17 +181,36 @@ namespace IronCrown.Game
             }
 
             if (_canvasGo == null) return;   // 没 Init（比如自检没建 HUD）就别崩
+            // HUD 隐藏（地图编辑器打开时）时下拉不能跟着整棵画布一起消失。
+            // 不能升成根 Canvas：根 Canvas 没有 HUD 的 CanvasScaler，会按屏幕像素显示、巨大跑偏。
+            // 移到触发器所在的活动根 Canvas，继承同一套缩放。
+            if (_canvasGo.transform.parent == null ||
+                !_canvasGo.transform.parent.gameObject.activeInHierarchy)
+            {
+                var triggerCanvas = trigger.GetComponentInParent<Canvas>();
+                Canvas target = triggerCanvas != null ? triggerCanvas.rootCanvas : null;
+                if (target != null && target.gameObject.activeInHierarchy &&
+                    target.gameObject != _canvasGo)
+                {
+                    _canvasGo.transform.SetParent(target.transform, false);
+                    Stretch(_canvasRt);
+                    _canvasRt.localScale = Vector3.one;
+                    _canvasRt.anchoredPosition = Vector2.zero;
+                }
+            }
 
-            BuildItems(options, current, onPick);
             _options = options;
+            _current = current;
+            BuildItems(options, current, onPick);
             Place(trigger, options.Count);
             _canvasGo.SetActive(true);
             _list.SetAsLastSibling();
+            Canvas.ForceUpdateCanvases();
+            ScrollToCurrent(options.Count, current);
         }
 
         /// <summary>
-        /// 下拉收起时的回调（只调一次）。设置面板用它把展开箭头转回朝下 ——
-        /// 没有这个回调，玩家点空白处收起后箭头会一直朝上。
+        /// 下拉收起时的回调（只调一次）。设置面板用它把展开箭头转回朝下。
         /// </summary>
         public static Action OnClosed;
 
@@ -137,21 +234,22 @@ namespace IronCrown.Game
 
         private static void BuildItems(IList<string> options, int current, Action<int> onPick)
         {
-            for (int i = _list.childCount - 1; i >= 0; i--)
-                UnityEngine.Object.Destroy(_list.GetChild(i).gameObject);
+            for (int i = _content.childCount - 1; i >= 0; i--)
+                UnityEngine.Object.Destroy(_content.GetChild(i).gameObject);
 
+            _builtFor = options.Count;
             for (int i = 0; i < options.Count; i++)
             {
                 int idx = i;
-                var row = new GameObject("Item" + i, typeof(RectTransform), typeof(Image));
-                row.transform.SetParent(_list, false);
+                var row = new GameObject("Item" + idx, typeof(RectTransform), typeof(Image));
+                row.transform.SetParent(_content, false);
 
                 var rt = (RectTransform)row.transform;
                 rt.anchorMin = new Vector2(0f, 1f);
-                rt.anchorMax = new Vector2(1f, 1f);   // 横向跟着列表拉伸
+                rt.anchorMax = new Vector2(1f, 1f);   // 横向跟着内容拉伸
                 rt.pivot = new Vector2(0.5f, 1f);
                 rt.sizeDelta = new Vector2(-12f, RowH - 2f);   // 左右各留 6
-                rt.anchoredPosition = new Vector2(0f, -PadY - i * RowH);
+                rt.anchoredPosition = new Vector2(0f, -i * RowH);
 
                 var img = row.GetComponent<Image>();
                 img.sprite = HudUI.RoundedSprite;
@@ -169,8 +267,10 @@ namespace IronCrown.Game
                 btn.colors = colors;
                 btn.onClick.AddListener(() =>
                 {
+                    var pick = onPick;
+                    int picked = idx;
                     Close();
-                    if (onPick != null) onPick(idx);
+                    if (pick != null) pick(picked);
                 });
 
                 MakeLabel(row.transform, options[idx], 15, Ink, TextAnchor.MiddleLeft,
@@ -210,7 +310,6 @@ namespace IronCrown.Game
 
         /// <summary>
         /// 估算最长选项的宽度（不建 TMP 实例，按"中文 = 1 个字宽、ASCII = 0.52 个字宽"折算）。
-        /// 只用来决定弹层要多宽，宁可宽一点也不要文字溢出圆角背景。
         /// </summary>
         private static float LongestOptionWidth()
         {
@@ -226,7 +325,6 @@ namespace IronCrown.Game
                 for (int k = 0; k < s.Length; k++)
                 {
                     char c = s[k];
-                    // 富文本标签（<color=...>）不该算进去
                     if (c == '<')
                     {
                         int close = s.IndexOf('>', k);
@@ -242,32 +340,44 @@ namespace IronCrown.Game
         /// <summary>把列表放到触发器下方；下方放不下就翻到上方；左右也夹在画布内。</summary>
         private static void Place(RectTransform trigger, int count)
         {
-            float height = count * RowH + PadY * 2f - 2f;
+            int visible = Mathf.Min(count, MaxVisibleRows);
+            float height = visible * RowH + PadY * 2f - 2f;
 
             var corners = new Vector3[4];
-            trigger.GetWorldCorners(corners);   // 0=左下 2=右上
+            trigger.GetWorldCorners(corners);
 
-            // 用世界坐标换算到弹层画布的本地坐标：触发器和弹层可能挂在**不同的 Canvas** 上
-            // （设置面板 200 / HUD 10），各自缩放不同，走屏幕坐标会在缩放不一致时算偏。
             Vector3 localBl = _canvasRt.InverseTransformPoint(corners[0]);
             Vector3 localTr = _canvasRt.InverseTransformPoint(corners[2]);
 
             float width = Mathf.Max(MinWidth, localTr.x - localBl.x);
-            // 选项文字比触发器宽时（例如"自定义 1 · 96×96 · 12 资源"）把弹层撑开，
-            // 否则名字会溢出圆角背景，看起来像排版坏了。
             width = Mathf.Max(width, LongestOptionWidth() + 40f);
             float x = localBl.x;
-            float y = localBl.y - 4f;          // 贴住触发器底边
+            float y = localBl.y - 4f;
 
             Rect area = _canvasRt.rect;
-            if (y - height < area.yMin + 8f) y = localTr.y + 4f + height;   // 翻到上方
+            if (y - height < area.yMin + 8f) y = localTr.y + 4f + height;
             if (x + width > area.xMax - 8f) x = area.xMax - 8f - width;
             if (x < area.xMin + 8f) x = area.xMin + 8f;
             if (y > area.yMax - 8f) y = area.yMax - 8f;
 
             _list.sizeDelta = new Vector2(width, height);
             _list.anchoredPosition = new Vector2(x, y);
+            _content.sizeDelta = new Vector2(0f, count * RowH);
+            _content.anchoredPosition = Vector2.zero;
             _builtFor = count;
+        }
+
+        private static void ScrollToCurrent(int count, int current)
+        {
+            if (_scroll == null) return;
+            if (count <= MaxVisibleRows)
+            {
+                _scroll.verticalNormalizedPosition = 1f;
+                return;
+            }
+            float t = Mathf.Clamp01((current - (MaxVisibleRows - 1) * 0.5f) /
+                                    (count - MaxVisibleRows));
+            _scroll.verticalNormalizedPosition = 1f - t;
         }
 
         private static void Stretch(RectTransform rt)
@@ -278,7 +388,7 @@ namespace IronCrown.Game
             rt.offsetMax = Vector2.zero;
         }
 
-        /// <summary>自检用：当前是否建了列表（-1 表示没建）。</summary>
+        /// <summary>自检用：当前建了多少项（含被滚动裁掉的）。</summary>
         public static int LastItemCount { get { return _builtFor; } }
     }
 }

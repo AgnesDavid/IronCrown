@@ -14,6 +14,7 @@ namespace IronCrown.Game
     {
         private static Sprite _triangleDown;
         private static Sprite _disc;
+        private static Sprite _ring;
         private static Sprite _northArrow;
 
         /// <summary>向下的实心三角（展开标记）。32×32 纹理，边缘 1px 抗锯齿。</summary>
@@ -84,6 +85,41 @@ namespace IronCrown.Game
                     100f, 0, SpriteMeshType.FullRect);
                 _disc.name = "IronCrown.Disc";
                 return _disc;
+            }
+        }
+
+        /// <summary>空心光圈（地图编辑器选中效果，对战选区同款）。128×128。</summary>
+        public static Sprite Ring
+        {
+            get
+            {
+                if (_ring != null) return _ring;
+
+                const int size = 128;
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.name = "IronCrown.Ring";
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+
+                float c = (size - 1) * 0.5f;
+                float outer = size * 0.5f - 1.5f;
+                float inner = outer - 7f;
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        float dist = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c));
+                        float a = Mathf.Clamp01(dist - inner + 0.5f)
+                                * Mathf.Clamp01(outer - dist + 0.5f);
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                    }
+                }
+
+                tex.Apply();
+                _ring = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f),
+                    100f, 0, SpriteMeshType.FullRect);
+                _ring.name = "IronCrown.Ring";
+                return _ring;
             }
         }
 

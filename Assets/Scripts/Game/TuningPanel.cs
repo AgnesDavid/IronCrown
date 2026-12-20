@@ -69,7 +69,7 @@ namespace IronCrown.Game
         private static readonly Color Rule = UiTheme.A(UiTheme.Ink, 0.14f);
         private static readonly Color Accent = UiTheme.Accent;
         private static readonly Color StepBg = UiTheme.PaperDeep;
-        private static readonly Color ValueBg = UiTheme.PaperLight;
+        private static readonly Color ValueBg = UiTheme.Paper;
         private static readonly Color ValueFocusBg = new Color(0.995f, 0.965f, 0.870f, 1f);
         private static readonly Color ResetBg = UiTheme.PaperShade;
         private static readonly Color ApplyBg = UiTheme.Tinted(UiTheme.Ok, 0.75f);
@@ -122,30 +122,60 @@ namespace IronCrown.Game
         /// <summary>第二页：兵种造价、训练时间、人口占用、攻击间隔（2026-12-17）。</summary>
         private static readonly int[][] MoreGroups =
         {
-            new[] { Tunables.IdCostGoldPeasant, Tunables.IdCostGoldSoldier, Tunables.IdCostGoldArcher,
-                    Tunables.IdCostGoldSpear, Tunables.IdCostGoldCavalry },
-            new[] { Tunables.IdCostWoodPeasant, Tunables.IdCostWoodSoldier, Tunables.IdCostWoodArcher,
-                    Tunables.IdCostWoodSpear, Tunables.IdCostWoodCavalry },
-            new[] { Tunables.IdCostFoodPeasant, Tunables.IdCostFoodSoldier, Tunables.IdCostFoodArcher,
-                    Tunables.IdCostFoodSpear, Tunables.IdCostFoodCavalry },
-            new[] { Tunables.IdBuildTimePeasant, Tunables.IdBuildTimeSoldier, Tunables.IdBuildTimeArcher,
-                    Tunables.IdBuildTimeSpear, Tunables.IdBuildTimeCavalry },
-            new[] { Tunables.IdPopPeasant, Tunables.IdPopSoldier, Tunables.IdPopArcher,
-                    Tunables.IdPopSpear, Tunables.IdPopCavalry },
-            new[] { Tunables.IdCooldownPeasant, Tunables.IdCooldownSoldier, Tunables.IdCooldownArcher,
-                    Tunables.IdCooldownSpear, Tunables.IdCooldownCavalry },
+            new[] { Tunables.IdCostGoldPeasant, Tunables.IdCostWoodPeasant, Tunables.IdCostFoodPeasant,
+                    Tunables.IdBuildTimePeasant, Tunables.IdPopPeasant, Tunables.IdCooldownPeasant },
+            new[] { Tunables.IdCostGoldSoldier, Tunables.IdCostWoodSoldier, Tunables.IdCostFoodSoldier,
+                    Tunables.IdBuildTimeSoldier, Tunables.IdPopSoldier, Tunables.IdCooldownSoldier },
+            new[] { Tunables.IdCostGoldArcher, Tunables.IdCostWoodArcher, Tunables.IdCostFoodArcher,
+                    Tunables.IdBuildTimeArcher, Tunables.IdPopArcher, Tunables.IdCooldownArcher },
+            new[] { Tunables.IdCostGoldSpear, Tunables.IdCostWoodSpear, Tunables.IdCostFoodSpear,
+                    Tunables.IdBuildTimeSpear, Tunables.IdPopSpear, Tunables.IdCooldownSpear },
+            new[] { Tunables.IdCostGoldCavalry, Tunables.IdCostWoodCavalry, Tunables.IdCostFoodCavalry,
+                    Tunables.IdBuildTimeCavalry, Tunables.IdPopCavalry, Tunables.IdCooldownCavalry },
         };
 
         private static readonly string[] MoreGroupNames =
         {
-            "单位金价", "单位木价", "单位食价", "训练时间", "人口占用", "攻击间隔",
+            "农民", "步兵", "弓兵", "长枪兵", "骑兵",
         };
 
         private static readonly int[][] MoreColumnGroups =
         {
             new[] { 0, 3 },
             new[] { 1, 4 },
-            new[] { 2, 5 },
+            new[] { 2 },
+        };
+
+        /// <summary>
+        /// 单位总表：每行一个兵种，列依次是血/攻/甲/射程/速度/人口/金/木/食/训练/间隔。
+        /// Tunables 的 id 不是按这个顺序连续排的（攻击/速度后补过），所以这里显式列。
+        /// </summary>
+        private static readonly int[][] UnitTableRows =
+        {
+            new[] { Tunables.IdHpPeasant, Tunables.IdAtkPeasant, Tunables.IdArmorPeasant,
+                    Tunables.IdRangePeasant, Tunables.IdSpeedPeasant },
+            new[] { Tunables.IdHpSoldier, Tunables.IdAtkSoldier, Tunables.IdArmorSoldier,
+                    Tunables.IdRangeSoldier, Tunables.IdSpeedSoldier },
+            new[] { Tunables.IdHpArcher, Tunables.IdAtkArcher, Tunables.IdArmorArcher,
+                    Tunables.IdRangeArcher, Tunables.IdSpeedArcher },
+            new[] { Tunables.IdHpSpear, Tunables.IdAtkSpear, Tunables.IdArmorSpear,
+                    Tunables.IdRangeSpear, Tunables.IdSpeedSpear },
+            new[] { Tunables.IdHpCavalry, Tunables.IdAtkCavalry, Tunables.IdArmorCavalry,
+                    Tunables.IdRangeCavalry, Tunables.IdSpeedCavalry },
+        };
+
+        private static readonly int[][] ProdTableRows =
+        {
+            new[] { Tunables.IdPopPeasant, Tunables.IdCostGoldPeasant, Tunables.IdCostWoodPeasant,
+                    Tunables.IdCostFoodPeasant, Tunables.IdBuildTimePeasant, Tunables.IdCooldownPeasant },
+            new[] { Tunables.IdPopSoldier, Tunables.IdCostGoldSoldier, Tunables.IdCostWoodSoldier,
+                    Tunables.IdCostFoodSoldier, Tunables.IdBuildTimeSoldier, Tunables.IdCooldownSoldier },
+            new[] { Tunables.IdPopArcher, Tunables.IdCostGoldArcher, Tunables.IdCostWoodArcher,
+                    Tunables.IdCostFoodArcher, Tunables.IdBuildTimeArcher, Tunables.IdCooldownArcher },
+            new[] { Tunables.IdPopSpear, Tunables.IdCostGoldSpear, Tunables.IdCostWoodSpear,
+                    Tunables.IdCostFoodSpear, Tunables.IdBuildTimeSpear, Tunables.IdCooldownSpear },
+            new[] { Tunables.IdPopCavalry, Tunables.IdCostGoldCavalry, Tunables.IdCostWoodCavalry,
+                    Tunables.IdCostFoodCavalry, Tunables.IdBuildTimeCavalry, Tunables.IdCooldownCavalry },
         };
 
         /// <summary>第三页：升级参数（2026-12-19）。单位/建筑/其他三栏。</summary>
@@ -174,17 +204,21 @@ namespace IronCrown.Game
         private bool _bound;
         private readonly TextMeshProUGUI[] _valueTexts = new TextMeshProUGUI[Tunables.Count];
         private readonly TMP_InputField[] _valueInputs = new TMP_InputField[Tunables.Count];
+        private readonly TextMeshProUGUI[] _tableTexts = new TextMeshProUGUI[Tunables.Count];
+        private readonly TMP_InputField[] _tableInputs = new TMP_InputField[Tunables.Count];
 
         /// <summary>游戏速度那一行的控件。它不进 Tunables（那是 Sim 的参数），所以单独存三件。</summary>
         private TextMeshProUGUI _speedText;
         private TMP_InputField _speedInput;
         private Image _speedBox;
-        private GameObject _pageBase;
-        private GameObject _pageMore;
-        private GameObject _pageUpgrade;
-        private Image _pageBaseTab;
-        private Image _pageMoreTab;
-        private Image _pageUpgradeTab;
+        private GameObject _pageUnitTable;
+        private GameObject _pageBaseTable;
+        private GameObject _pageProdTable;
+        private GameObject _pageUpTable;
+        private Image _pageUnitTableTab;
+        private Image _pageBaseTableTab;
+        private Image _pageProdTableTab;
+        private Image _pageUpTableTab;
 
         /// <summary>点「应用并重开」时回调，由 BattleBootstrap 注入。</summary>
         public Action OnApplyRestart;
@@ -309,9 +343,10 @@ namespace IronCrown.Game
             tle.flexibleWidth = 1f;
             tle.minWidth = 120f;
 
-            Size(MakeButton(header.transform, "Tab.Base", "基础", StepBg, Ink, 14, font), 70f, 28f);
-            Size(MakeButton(header.transform, "Tab.More", "更多", StepBg, Ink, 14, font), 70f, 28f);
-            Size(MakeButton(header.transform, "Tab.Upgrade", "升级", StepBg, Ink, 14, font), 70f, 28f);
+            Size(MakeButton(header.transform, "Tab.BaseTable", "基础", StepBg, Ink, 14, font), 70f, 28f);
+            Size(MakeButton(header.transform, "Tab.UnitTable", "单位", StepBg, Ink, 14, font), 70f, 28f);
+            Size(MakeButton(header.transform, "Tab.ProdTable", "生产", StepBg, Ink, 14, font), 70f, 28f);
+            Size(MakeButton(header.transform, "Tab.UpTable", "升级", StepBg, Ink, 14, font), 70f, 28f);
 
             var close = MakeButton(header.transform, "Close", "×", CloseBg, Muted, 20, font);
             Size(close, 30f, 30f);
@@ -340,13 +375,15 @@ namespace IronCrown.Game
             BuildSpeedBlock(win.transform, font);
             MakeGap(win.transform, "GapSpeed", 10f);
 
-            // ---- 正文：两页（基础 / 更多），同一时间只显示一页 ----
-            BuildPage(win.transform, "Page.Base", ColumnGroups, Groups, GroupNames, font);
-            var morePage = BuildPage(win.transform, "Page.More", MoreColumnGroups, MoreGroups, MoreGroupNames, font);
-            morePage.SetActive(false);
-            var upgradePage = BuildPage(win.transform, "Page.Upgrade", UpgradeColumnGroups, UpgradeGroups,
-                UpgradeGroupNames, font);
-            upgradePage.SetActive(false);
+            // ---- 正文：四张表，同一时间只显示一张 ----
+            var baseTablePage = BuildBaseTablePage(win.transform, font);
+            baseTablePage.SetActive(false);
+            var unitTablePage = BuildUnitTablePage(win.transform, font);
+            unitTablePage.SetActive(false);
+            var prodTablePage = BuildProdTablePage(win.transform, font);
+            prodTablePage.SetActive(false);
+            var upTablePage = BuildUpTablePage(win.transform, font);
+            upTablePage.SetActive(false);
 
             MakeGap(win.transform, "Gap18", 18f);
 
@@ -391,6 +428,232 @@ namespace IronCrown.Game
             BuildColumn(page.transform, "Col.中", 1, font, columnGroups, groups, groupNames);
             BuildColumn(page.transform, "Col.右", 2, font, columnGroups, groups, groupNames);
             return page;
+        }
+
+        // ---------------- 参数表格（2026-12-20 玩家要求：生产/升级要像规则页那样成表） ----------------
+
+        private static GameObject BuildUnitTablePage(Transform parent, Font font)
+        {
+            var page = MakeNode(parent, "Page.UnitTable");
+            var v = page.AddComponent<VerticalLayoutGroup>();
+            v.spacing = 0f;
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            var title = MakeText(page.transform, "Title", "单位参数（点击数值可直接输入）", 16,
+                FontStyles.Bold, Ink, TextAnchor.MiddleLeft, font);
+            Size(title.gameObject, -1f, 30f);
+            BuildTableHeader(page.transform,
+                new[] { "单位", "血", "攻", "甲", "射程", "速度" },
+                new[] { 110f, 150f, 150f, 150f, 150f, 150f }, font);
+            for (int i = 0; i < UnitTableRows.Length; i++)
+                BuildUnitTableRow(page.transform, MoreGroupNames[i], UnitTableRows[i], i % 2 == 1, font, 110f, 150f);
+            return page;
+        }
+
+        private static GameObject BuildProdTablePage(Transform parent, Font font)
+        {
+            var page = MakeNode(parent, "Page.ProdTable");
+            var v = page.AddComponent<VerticalLayoutGroup>();
+            v.spacing = 0f;
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            var title = MakeText(page.transform, "Title", "生产参数（点击数值可直接输入）", 16,
+                FontStyles.Bold, Ink, TextAnchor.MiddleLeft, font);
+            Size(title.gameObject, -1f, 30f);
+            BuildTableHeader(page.transform,
+                new[] { "单位", "人口", "金", "木", "食", "训练秒", "攻击间隔" },
+                new[] { 110f, 140f, 140f, 140f, 140f, 140f, 140f }, font);
+            for (int i = 0; i < ProdTableRows.Length; i++)
+                BuildUnitTableRow(page.transform, MoreGroupNames[i], ProdTableRows[i], i % 2 == 1, font, 110f, 140f);
+            return page;
+        }
+
+        private static GameObject BuildBaseTablePage(Transform parent, Font font)
+        {
+            var page = MakeNode(parent, "Page.BaseTable");
+            var v = page.AddComponent<VerticalLayoutGroup>();
+            v.spacing = 0f;
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            var title = MakeText(page.transform, "Title", "基础参数（点击数值可直接输入）", 16,
+                FontStyles.Bold, Ink, TextAnchor.MiddleLeft, font);
+            Size(title.gameObject, -1f, 30f);
+            string[] catNames = { "开局", "采集", "AI 开局", "AI 策略", "规则", "治疗" };
+            int[][] ids =
+            {
+                new[] { Tunables.IdStartGold, Tunables.IdStartWood, Tunables.IdStartFood, Tunables.IdStartStone,
+                        Tunables.IdStartPeasants, Tunables.IdAiStartPeasants },
+                new[] { Tunables.IdCarry, Tunables.IdRateGold, Tunables.IdRateWood, Tunables.IdRateStone,
+                        Tunables.IdRegen, Tunables.IdFarmFood },
+                new[] { Tunables.IdAiStartGold, Tunables.IdAiStartWood, Tunables.IdAiStartFood, Tunables.IdAiStartStone },
+                new[] { Tunables.IdAiPushArmy, Tunables.IdAiPushAdvantage, Tunables.IdAiPeasantCap,
+                        Tunables.IdAiTowerTarget, Tunables.IdAiScoutInterval },
+                new[] { Tunables.IdQueueCap, Tunables.IdPeace },
+                new[] { Tunables.IdHealCostScale, Tunables.IdCastleHealRate, Tunables.IdCastleHealRadius },
+            };
+            for (int g = 0; g < ids.Length; g++)
+            {
+                var head = new string[ids[g].Length + 1];
+                var widths = new float[ids[g].Length + 1];
+                head[0] = catNames[g];
+                widths[0] = 130f;
+                for (int k = 0; k < ids[g].Length; k++)
+                {
+                    head[k + 1] = Tunables.Labels[ids[g][k]];
+                    widths[k + 1] = 140f;
+                }
+                BuildTableHeader(page.transform, head, widths, font);
+                BuildBaseValueRow(page.transform, catNames[g], ids[g], g % 2 == 1, font);
+            }
+            return page;
+        }
+
+        private static void BuildBaseValueRow(Transform parent, string category, int[] ids, bool band, Font font)
+        {
+            var row = MakeNode(parent, "BaseVal." + category);
+            var img = row.AddComponent<Image>();
+            img.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            img.raycastTarget = false;
+            var h = row.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(14, 10, 0, 0);
+            h.spacing = 6f;
+            h.childAlignment = TextAnchor.MiddleLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+            Size(row, -1f, 34f);
+
+            var blank = MakeNode(row.transform, "Name");
+            Size(blank, 130f, 26f);
+            for (int i = 0; i < ids.Length; i++)
+                MakeTableCell(row.transform, ids[i], 140f, font);
+        }
+
+        private static GameObject BuildUpTablePage(Transform parent, Font font)
+        {
+            var page = MakeNode(parent, "Page.UpTable");
+            var v = page.AddComponent<VerticalLayoutGroup>();
+            v.spacing = 0f;
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            var title = MakeText(page.transform, "Title", "升级参数（点击数值可直接输入）", 16,
+                FontStyles.Bold, Ink, TextAnchor.MiddleLeft, font);
+            Size(title.gameObject, -1f, 30f);
+            BuildTableHeader(page.transform, new[] { "分类", "升级项", "数值" },
+                new[] { 130f, 420f, 180f }, font);
+            int row = 0;
+            for (int g = 0; g < UpgradeGroups.Length; g++)
+            {
+                for (int k = 0; k < UpgradeGroups[g].Length; k++)
+                {
+                    BuildUpTableRow(page.transform, UpgradeGroupNames[g],
+                        UpgradeGroups[g][k], row % 2 == 1, font);
+                    row++;
+                }
+            }
+            return page;
+        }
+
+        private static void BuildTableHeader(Transform parent, string[] names, float[] widths, Font font)
+        {
+            var head = MakeNode(parent, "TableHead");
+            var img = head.AddComponent<Image>();
+            img.color = UiTheme.A(UiTheme.Edge, 0.12f);
+            img.raycastTarget = false;
+            var h = head.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(14, 10, 0, 0);
+            h.spacing = 6f;
+            h.childAlignment = TextAnchor.MiddleLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+            Size(head, -1f, 30f);
+            for (int i = 0; i < names.Length; i++)
+            {
+                var t = MakeText(head.transform, "H" + i, names[i], 14, FontStyles.Bold, Ink,
+                    TextAnchor.MiddleLeft, font);
+                Size(t.gameObject, widths[i], 26f);
+            }
+        }
+
+        private static void BuildUnitTableRow(Transform parent, string unitName, int[] ids, bool band, Font font,
+                                              float nameWidth, float cellWidth)
+        {
+            var row = MakeNode(parent, "ProdRow." + unitName);
+            var img = row.AddComponent<Image>();
+            img.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            img.raycastTarget = false;
+            var h = row.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(14, 10, 0, 0);
+            h.spacing = 6f;
+            h.childAlignment = TextAnchor.MiddleLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+            Size(row, -1f, 34f);
+
+            var name = MakeText(row.transform, "Name", unitName, 15, FontStyles.Bold, Ink,
+                TextAnchor.MiddleLeft, font);
+            Size(name.gameObject, nameWidth, 26f);
+            for (int i = 0; i < ids.Length; i++)
+                MakeTableCell(row.transform, ids[i], cellWidth, font);
+        }
+
+        private static void BuildUpTableRow(Transform parent, string category, int id, bool band, Font font)
+        {
+            var row = MakeNode(parent, "UpRow." + Tunables.Labels[id]);
+            var img = row.AddComponent<Image>();
+            img.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            img.raycastTarget = false;
+            var h = row.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(14, 10, 0, 0);
+            h.spacing = 6f;
+            h.childAlignment = TextAnchor.MiddleLeft;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = false;
+            Size(row, -1f, 30f);
+
+            var cat = MakeText(row.transform, "Category", category, 13, FontStyles.Normal, Muted,
+                TextAnchor.MiddleLeft, font);
+            Size(cat.gameObject, 130f, 24f);
+            var label = MakeText(row.transform, "Name", Tunables.Labels[id], 14, FontStyles.Normal, Ink,
+                TextAnchor.MiddleLeft, font);
+            Size(label.gameObject, 420f, 24f);
+            MakeTableCell(row.transform, id, 180f, font);
+        }
+
+        private static void MakeTableCell(Transform parent, int id, float width, Font font)
+        {
+            var cell = MakeNode(parent, "Cell." + id);
+            var img = cell.AddComponent<Image>();
+            img.sprite = HudUI.RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = ValueBg;
+            img.raycastTarget = true;
+            Size(cell, width, 25f);
+            var t = MakeText(cell.transform, "Value", "", 15, FontStyles.Normal, ValueInk,
+                TextAnchor.MiddleRight, font);
+            Stretch((RectTransform)t.transform);
+            var trt = (RectTransform)t.transform;
+            trt.offsetMin = new Vector2(6f, 0f);
+            trt.offsetMax = new Vector2(-6f, 0f);
         }
 
         private static void BuildColumn(Transform parent, string name, int col, Font font,
@@ -675,21 +938,26 @@ namespace IronCrown.Game
             WireButton(Find(_root.transform, "Dim"), () => SetOpen(false));
             WireButton(Find(_root.transform, WindowName, "Header", "Close"), () => SetOpen(false));
             WireButton(Find(_root.transform, WindowName, "Footer", "CloseAll"), () => SetOpen(false));
-            var pageBase = FindDeep(_root.transform, "Page.Base");
-            var pageMore = FindDeep(_root.transform, "Page.More");
-            var pageUpgrade = FindDeep(_root.transform, "Page.Upgrade");
-            _pageBase = pageBase != null ? pageBase.gameObject : null;
-            _pageMore = pageMore != null ? pageMore.gameObject : null;
-            _pageUpgrade = pageUpgrade != null ? pageUpgrade.gameObject : null;
-            var baseTab = FindDeep(_root.transform, "Tab.Base");
-            var moreTab = FindDeep(_root.transform, "Tab.More");
-            var upgradeTab = FindDeep(_root.transform, "Tab.Upgrade");
-            _pageBaseTab = baseTab != null ? baseTab.GetComponent<Image>() : null;
-            _pageMoreTab = moreTab != null ? moreTab.GetComponent<Image>() : null;
-            _pageUpgradeTab = upgradeTab != null ? upgradeTab.GetComponent<Image>() : null;
-            WireButton(baseTab, () => ShowPage(0));
-            WireButton(moreTab, () => ShowPage(1));
-            WireButton(upgradeTab, () => ShowPage(2));
+            var pageBaseTable = FindDeep(_root.transform, "Page.BaseTable");
+            var pageUnitTable = FindDeep(_root.transform, "Page.UnitTable");
+            var pageProdTable = FindDeep(_root.transform, "Page.ProdTable");
+            var pageUpTable = FindDeep(_root.transform, "Page.UpTable");
+            _pageBaseTable = pageBaseTable != null ? pageBaseTable.gameObject : null;
+            _pageUnitTable = pageUnitTable != null ? pageUnitTable.gameObject : null;
+            _pageProdTable = pageProdTable != null ? pageProdTable.gameObject : null;
+            _pageUpTable = pageUpTable != null ? pageUpTable.gameObject : null;
+            var baseTableTab = FindDeep(_root.transform, "Tab.BaseTable");
+            var unitTableTab = FindDeep(_root.transform, "Tab.UnitTable");
+            var prodTableTab = FindDeep(_root.transform, "Tab.ProdTable");
+            var upTableTab = FindDeep(_root.transform, "Tab.UpTable");
+            _pageBaseTableTab = baseTableTab != null ? baseTableTab.GetComponent<Image>() : null;
+            _pageUnitTableTab = unitTableTab != null ? unitTableTab.GetComponent<Image>() : null;
+            _pageProdTableTab = prodTableTab != null ? prodTableTab.GetComponent<Image>() : null;
+            _pageUpTableTab = upTableTab != null ? upTableTab.GetComponent<Image>() : null;
+            WireButton(baseTableTab, () => ShowPage(0));
+            WireButton(unitTableTab, () => ShowPage(1));
+            WireButton(prodTableTab, () => ShowPage(2));
+            WireButton(upTableTab, () => ShowPage(3));
 
             WireButton(Find(_root.transform, WindowName, "Footer", "Reset"), () =>
             {
@@ -742,6 +1010,24 @@ namespace IronCrown.Game
                 WireButton(Find(row, "Plus"), () => Step(id, +1));
             }
 
+            // 表格页的数值格：同样能直接输入，和左侧行共用同一个 Tunables[id]。
+            for (int i = 0; i < Tunables.Count; i++)
+            {
+                int id = i;
+                var cell = FindDeep(_root.transform, "Cell." + id);
+                if (cell == null) continue;
+                var value = FindDeep(cell, "Value");
+                if (value == null) continue;
+                var text = value.GetComponent<TextMeshProUGUI>();
+                var box = cell.GetComponent<Image>();
+                var input = MakeNumberInput(text, box);
+                if (input == null) continue;
+                _tableTexts[id] = text;
+                _tableInputs[id] = input;
+                input.onEndEdit.AddListener(s => CommitTyped(id, s));
+                input.text = Tunables.Format(id);
+            }
+
             // 游戏速度那一行：交互和其它参数**完全一样**，只是写的是 GameSettings 而不是 SimTuning。
             var speedRow = FindDeep(_root.transform, "SpeedRow");
             if (speedRow != null)
@@ -768,13 +1054,15 @@ namespace IronCrown.Game
         /// <summary>参数分页（基础 / 更多 / 升级）。同一时间只激活一页；窗体高度由当前页决定。</summary>
         public void ShowPage(int page)
         {
-            page = Mathf.Clamp(page, 0, 2);
-            if (_pageBase != null) _pageBase.SetActive(page == 0);
-            if (_pageMore != null) _pageMore.SetActive(page == 1);
-            if (_pageUpgrade != null) _pageUpgrade.SetActive(page == 2);
-            if (_pageBaseTab != null) _pageBaseTab.color = page == 0 ? ValueFocusBg : StepBg;
-            if (_pageMoreTab != null) _pageMoreTab.color = page == 1 ? ValueFocusBg : StepBg;
-            if (_pageUpgradeTab != null) _pageUpgradeTab.color = page == 2 ? ValueFocusBg : StepBg;
+            page = Mathf.Clamp(page, 0, 3);
+            if (_pageBaseTable != null) _pageBaseTable.SetActive(page == 0);
+            if (_pageUnitTable != null) _pageUnitTable.SetActive(page == 1);
+            if (_pageProdTable != null) _pageProdTable.SetActive(page == 2);
+            if (_pageUpTable != null) _pageUpTable.SetActive(page == 3);
+            if (_pageBaseTableTab != null) _pageBaseTableTab.color = page == 0 ? ValueFocusBg : StepBg;
+            if (_pageUnitTableTab != null) _pageUnitTableTab.color = page == 1 ? ValueFocusBg : StepBg;
+            if (_pageProdTableTab != null) _pageProdTableTab.color = page == 2 ? ValueFocusBg : StepBg;
+            if (_pageUpTableTab != null) _pageUpTableTab.color = page == 3 ? ValueFocusBg : StepBg;
             if (_root != null)
             {
                 LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)_root.transform);
@@ -859,7 +1147,7 @@ namespace IronCrown.Game
             {
                 _root.transform.SetAsLastSibling();   // 压在所有 HUD 之上（小地图、警报是后来建的）
                 RefreshAll();
-                ShowPage(0);                          // 每次打开从“基础”页开始，避免上次停在“更多”
+                ShowPage(1);                          // 默认打开“单位”表
             }
 
             if (_root.activeSelf != open) _root.SetActive(open);
@@ -884,24 +1172,29 @@ namespace IronCrown.Game
 
         private void RefreshOne(int id)
         {
-            var t = _valueTexts[id];
-            if (t == null) return;
-
-            var input = _valueInputs[id];
+            var rowText = _valueTexts[id];
+            var tableText = _tableTexts[id];
+            if (rowText == null && tableText == null) return;
             string text = Tunables.Format(id);
+            RefreshText(rowText, _valueInputs[id], text);
+            RefreshText(tableText, _tableInputs[id], text);
+            bool dirty = Mathf.Abs(Tunables.Value[id] - Tunables.Default[id]) > 0.0005f;
+            if (rowText != null) rowText.color = dirty ? ValueDirty : ValueInk;
+            if (tableText != null) tableText.color = dirty ? ValueDirty : ValueInk;
+        }
 
+        private static void RefreshText(TextMeshProUGUI text, TMP_InputField input, string value)
+        {
+            if (text == null) return;
             // 正在输入的那一格不要覆盖，否则光标会跳
             if (input != null)
             {
-                if (!input.isFocused && input.text != text) input.text = text;
+                if (!input.isFocused && input.text != value) input.text = value;
             }
-            else if (t.text != text)
+            else if (text.text != value)
             {
-                t.text = text;
+                text.text = value;
             }
-
-            bool dirty = Mathf.Abs(Tunables.Value[id] - Tunables.Default[id]) > 0.0005f;
-            t.color = dirty ? ValueDirty : ValueInk;
         }
 
         // ==================== 小工具 ====================

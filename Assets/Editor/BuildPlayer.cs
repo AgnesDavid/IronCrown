@@ -165,7 +165,8 @@ namespace IronCrown.EditorTools
         /// </summary>
         private static void EnsureRuntimeShaders()
         {
-            string[] wanted = { "Standard", "IronCrown/Overlay", "IronCrown/Fog" };
+            string[] wanted = { "Standard", "IronCrown/Overlay", "IronCrown/Fog", "IronCrown/Shore",
+                                "Nature/Terrain/Standard" };
 
             var assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
             if (assets == null || assets.Length == 0)

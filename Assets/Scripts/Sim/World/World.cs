@@ -1191,9 +1191,10 @@ namespace IronCrown.Sim
             var p = Players[(int)u.Team];
             p.Pop = Math.Max(0, p.Pop - u.Def.Pop);
             u.Alive = false;
-            u.DiedAt = Time;
-            Remains.Add(u);
             ScenarioUnitIds.Remove(u.Id);
+            // 地图编辑器是删除，不是战死：不要留下 Remains 让渲染层继续画尸体。
+            Units.Remove(u);
+            _byId.Remove(u.Id);
             return true;
         }
 
@@ -1320,9 +1321,9 @@ namespace IronCrown.Sim
                     if (Map.InBounds(x, y)) Map.SetBlocked(x, y, false);
             b.Alive = false;
             b.Hp = 0f;
-            b.DiedAt = Time;
-            Remains.Add(b);
             ScenarioBuildingIds.Remove(b.Id);
+            Buildings.Remove(b);
+            _byId.Remove(b.Id);
             return true;
         }
 
@@ -1476,7 +1477,7 @@ namespace IronCrown.Sim
         /// 最近的敌人。**敌我判定走联盟**（IsFoe），不是"队伍不同"——
         /// 2v2 里盟友的兵就站在旁边，不能当成敌人打。
         /// </summary>
-        public Entity NearestEnemy(Team team, float x, float z, float range)
+        public Entity NearestEnemy(Team team, float x, float z, float range, Entity source = null)
         {
             Entity best = null;
             float bestD = range;
@@ -1505,7 +1506,7 @@ namespace IronCrown.Sim
                             var u = Units[wi];
                             if (!u.Alive || !IsFoe(team, u.Team)) continue;
                             if (!IsVisibleTo(team, u.X, u.Z)) continue;
-                            if (!HasAttackSight(u, x, z)) continue;
+                            if (!HasAttackSight(u, x, z, source)) continue;
                             float d = u.DistTo(x, z);
                             if (d < bestD - 1e-5f || (Math.Abs(d - bestD) <= 1e-5f && u.Id < bestId))
                             {
@@ -1522,7 +1523,7 @@ namespace IronCrown.Sim
                     var u = Units[i];
                     if (!u.Alive || !IsFoe(team, u.Team)) continue;
                     if (!IsVisibleTo(team, u.X, u.Z)) continue;
-                    if (!HasAttackSight(u, x, z)) continue;
+                    if (!HasAttackSight(u, x, z, source)) continue;
                     float d = u.DistTo(x, z);
                     if (d < bestD - 1e-5f || (Math.Abs(d - bestD) <= 1e-5f && u.Id < bestId))
                     {
@@ -1537,7 +1538,7 @@ namespace IronCrown.Sim
                 var b = Buildings[i];
                 if (!b.Alive || !IsFoe(team, b.Team)) continue;
                 if (!IsVisibleTo(team, b.X, b.Z)) continue;
-                if (!HasAttackSight(b, x, z)) continue;
+                if (!HasAttackSight(b, x, z, source)) continue;
                 float d = b.DistTo(x, z);
                 if (d < bestD) { bestD = d; best = b; }
             }
@@ -1549,7 +1550,7 @@ namespace IronCrown.Sim
         /// 检查到目标边缘的直线（建筑中心格本身是 blocked，不能拿中心格查）。
         /// 玩家明确点的攻击仍走寻路，不受这条自动索敌限制。
         /// </summary>
-        private bool HasAttackSight(Entity target, float fromX, float fromZ)
+        private bool HasAttackSight(Entity target, float fromX, float fromZ, Entity source = null)
         {
             if (target == null) return false;
             float dx = target.X - fromX;
@@ -1566,7 +1567,19 @@ namespace IronCrown.Sim
                 tx -= dx * s;
                 tz -= dz * s;
             }
-            return Map.LineClear(fromX, fromZ, tx, tz);
+            float sx = fromX, sz = fromZ;
+            // 箭塔的中心格本身就是 blocked：直线检测必须先跨过自己的占地，
+            // 否则 Map.LineClear 从起点格就被判 false，塔永远找不到目标。
+            if (source is Building sb)
+            {
+                float skip = sb.Def.Footprint * 0.5f + 0.9f;
+                if (len > skip && len > 0.001f)
+                {
+                    sx += dx / len * skip;
+                    sz += dz / len * skip;
+                }
+            }
+            return Map.LineClear(sx, sz, tx, tz);
         }
 
         public bool CanAfford(Team team, UnitType type)
@@ -3026,7 +3039,7 @@ namespace IronCrown.Sim
                     if (b.QueueTimer <= 0f)
                     {
                         float range = def.Range + SimTuning.TowerRangePerLevel * (b.Level - 1);
-                        var target = NearestEnemy(b.Team, b.X, b.Z, range + b.Radius);
+                        var target = NearestEnemy(b.Team, b.X, b.Z, range + b.Radius, b);
                         if (target != null)
                         {
                             b.QueueTimer = def.Cooldown;
@@ -3662,7 +3675,6 @@ namespace IronCrown.Sim
         private void TryBuildPath(Unit u, float tx, float tz, int gx, int gy)
         {
             if (_pathBudget <= 0 || _pathNodes <= 0) return;
-
             _pathBudget--;
             int n = Paths.FindPath(u.X, u.Z, tx, tz, u.PathX, u.PathZ, PathService.MaxWaypoints);
             _pathNodes -= Paths.LastExpanded;   // 确定的开销计量：A* 展开了几格

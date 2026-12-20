@@ -38,6 +38,12 @@ namespace IronCrown.Game
         public bool IsSelected(int id) { return _selSet.Contains(id); }
         public bool IsPlacing { get { return _placing; } }
 
+        /// <summary>进入地图编辑器等模态界面时清掉未完成的放置，避免退出后还接着放。</summary>
+        public void CancelPlacement()
+        {
+            _placing = false;
+        }
+
         /// <summary>当前选中的己方建筑（用于升级面板），-1 表示没有。</summary>
         public int SelectedBuildingId = -1;
 
@@ -413,9 +419,10 @@ namespace IronCrown.Game
 
             // 2026-12-14 玩家："希望可以连续建造"。
             // 和 AoE4 一样：按住 Shift 再点地面 = 继续留在放置模式（可以连着排一片）；
-            // 城墙本来就保持连放（一段一段画顺手）；普通点击照旧放完就退出。
+            // 2026-12-20 玩家反馈：不按 Shift 也能连放是错的；所有建筑（包括城墙）
+            // 不按 Shift 都只放一个，连放必须按住 Shift。
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            if (_placeType != BuildingType.Wall && !shift) _placing = false;
+            if (!shift) _placing = false;
         }
 
         private bool TryGroundPoint(Vector3 screenPos, out Vector3 world)
