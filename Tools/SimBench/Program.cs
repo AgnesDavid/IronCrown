@@ -5295,16 +5295,16 @@ namespace IronCrown.Bench
             }
             var site = w.PlaceBuilding(Team.Player, BuildingType.Tower, 20, 10, true);
             int wood0 = p.Wood, stone0 = p.Stone;
-            w.SumUpgradeAllCost(Team.Player, BuildingType.Tower, 2, out int cw, out int cs, out int cc);
+            w.UpgradeAllCost(Team.Player, BuildingType.Tower, 2, out int cw, out int cs, out int cc);
             bool up1 = w.CommandUpgradeBuildingAll(Team.Player, towers[0].Id);
             bool lv2 = up1 && towers[0].Level == 2 && towers[1].Level == 2 && towers[2].Level == 2
-                       && site.Level == 1;
+                       && site.Level == 2;
             bool pay1 = p.Wood == wood0 - cw && p.Stone == stone0 - cs;
-            w.SumUpgradeAllCost(Team.Player, BuildingType.Tower, 3, out int cw2, out int cs2, out int cc2);
+            w.UpgradeAllCost(Team.Player, BuildingType.Tower, 3, out int cw2, out int cs2, out int cc2);
             int w1 = p.Wood, s1 = p.Stone;
             bool up2 = w.CommandUpgradeBuildingAll(Team.Player, towers[0].Id);
             bool lv3 = up2 && towers[0].Level == 3 && towers[1].Level == 3 && towers[2].Level == 3
-                       && site.Level == 1;
+                       && site.Level == 3;
             bool pay2 = p.Wood == w1 - cw2 && p.Stone == s1 - cs2;
             bool fullReject = !w.CommandUpgradeBuildingAll(Team.Player, towers[0].Id);
 
@@ -5312,8 +5312,8 @@ namespace IronCrown.Bench
             var freshTower = w.PlaceBuilding(Team.Player, BuildingType.Tower, 24, 10, true);
             bool inherit = freshTower != null && freshTower.Level == 3
                            && Math.Abs(freshTower.MaxHp - Defs.Building(BuildingType.Tower).Hp * 2f) < 0.01f;
-            Console.WriteLine($"[升级] 同类 {cc} 座 Lv2 总价 {cw}木/{cs}石，扣费正确={pay1}，全部升到 Lv2={lv2}，"
-                              + $"施工中的保持 Lv{site.Level}；Lv3 同类 {cc2} 座总价 {cw2}木/{cs2}石，扣费正确={pay2}，全部 Lv3={lv3}，满级再点被拒={fullReject}，"
+            Console.WriteLine($"[升级] 同类科技 Lv2：单次价 {cw}木/{cs}石，影响 {cc} 座，扣费正确={pay1}，全部升到 Lv2={lv2}（施工中也升）；"
+                              + $"Lv3 单次价 {cw2}木/{cs2}石，影响 {cc2} 座，扣费正确={pay2}，全部 Lv3={lv3}，满级再点被拒={fullReject}，"
                               + $"新建同类继承 Lv{(freshTower != null ? freshTower.Level : 0)}={inherit}");
             if (!(pay1 && lv2 && pay2 && lv3 && fullReject && inherit)) fails++;
 

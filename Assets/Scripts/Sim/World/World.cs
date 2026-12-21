@@ -2477,9 +2477,9 @@ namespace IronCrown.Sim
         }
 
         /// <summary>
-        /// 玩家 2026-12-14："升级一种建筑，希望能统一升级所有建筑。"
-        /// 和兵种升级（一升就是全体同类兵）同一个口径：点中任意一座，同类已建成的建筑一起升到下一级，
-        /// 每座各自付一次升级费、只扣一次总价。施工中的同类建筑先不升（等它建好再点）。
+        /// 同类建筑升级按“文明科技”处理：研究一次，所有现有同类（含施工中）和以后新建的同类
+        /// 都直接到下一级。费用只付一次科技价，不乘建筑数量 —— 否则“给现有建筑付费、
+        /// 却让以后建筑免费继承”会自相矛盾。
         /// </summary>
         public bool CommandUpgradeBuildingAll(Team team, int buildingId)
         {
@@ -2487,14 +2487,13 @@ namespace IronCrown.Sim
 
             var seed = GetEntity(buildingId) as Building;
             if (seed == null || !seed.Alive || seed.Team != team || !seed.Complete) return false;
-            int target = seed.Level + 1;
+            var p = Players[(int)team];
+            int current = Math.Max(seed.Level, p.BuildingLevel[(int)seed.Type]);
+            int target = current + 1;
             if (target > Defs.MaxBuildingLevel) return false;
 
-            int wood, stone, count;
-            SumUpgradeAllCost(team, seed.Type, target, out wood, out stone, out count);
-            if (count == 0) return false;
-
-            var p = Players[(int)team];
+            int wood = Defs.BuildingUpgradeWood(current);
+            int stone = Defs.BuildingUpgradeStone(current);
             if (p.Wood < wood || p.Stone < stone) return false;
             p.Wood -= wood;
             p.Stone -= stone;
@@ -2502,34 +2501,44 @@ namespace IronCrown.Sim
             for (int i = 0; i < Buildings.Count; i++)
             {
                 var b = Buildings[i];
-                if (!b.Alive || b.Team != team || b.Type != seed.Type || !b.Complete) continue;
+                if (!b.Alive || b.Team != team || b.Type != seed.Type) continue;
                 while (b.Level < target) ApplyBuildingUpgrade(b, team);
             }
             return true;
         }
 
-        /// <summary>把同类型的全部已建成建筑升到 targetLevel 需要的总资源与座数（界面按钮也用它算价）。</summary>
-        public void SumUpgradeAllCost(Team team, BuildingType type, int targetLevel,
-                                      out int wood, out int stone, out int count)
+        /// <summary>
+        /// 同类科技升到 targetLevel 的“单次科技价”与受影响座数。
+        /// 注意 wood/stone 不是按座数相乘的总价。
+        /// </summary>
+        public void UpgradeAllCost(Team team, BuildingType type, int targetLevel,
+                                   out int wood, out int stone, out int count)
         {
-            wood = 0;
-            stone = 0;
             count = 0;
-            if (targetLevel <= 1) return;
+            if (targetLevel <= 1)
+            {
+                wood = 0;
+                stone = 0;
+                return;
+            }
             if (targetLevel > Defs.MaxBuildingLevel) targetLevel = Defs.MaxBuildingLevel;
+            wood = Defs.BuildingUpgradeWood(targetLevel - 1);
+            stone = Defs.BuildingUpgradeStone(targetLevel - 1);
 
             for (int i = 0; i < Buildings.Count; i++)
             {
                 var b = Buildings[i];
-                if (!b.Alive || b.Team != team || b.Type != type || !b.Complete) continue;
+                if (!b.Alive || b.Team != team || b.Type != type) continue;
                 if (b.Level >= targetLevel) continue;
                 count++;
-                for (int l = b.Level; l < targetLevel; l++)
-                {
-                    wood += Defs.BuildingUpgradeWood(l);
-                    stone += Defs.BuildingUpgradeStone(l);
-                }
             }
+        }
+
+        /// <summary>旧名兼容；sum 已经不再按座数累加，统一走单次科技价。</summary>
+        public void SumUpgradeAllCost(Team team, BuildingType type, int targetLevel,
+                                      out int wood, out int stone, out int count)
+        {
+            UpgradeAllCost(team, type, targetLevel, out wood, out stone, out count);
         }
 
         private void ApplyBuildingUpgrade(Building b, Team team)

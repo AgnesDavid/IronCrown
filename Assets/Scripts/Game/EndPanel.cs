@@ -206,7 +206,7 @@ namespace IronCrown.Game
             DrawKillCurves(world, sides, sideCount);
 
             _resultHint.text = draw ? "同归于尽。再来一局换换手气？"
-                : (win ? "打得好。要不要换个地图再来一局？" : "差一点。换个打法再来一局？");
+                : (win ? "打得好。要不要换个地图再来一局？" : "兵败如山倒。换个打法再来一局？");
 
             if (_watchBtn != null) _watchBtn.SetActive(!string.IsNullOrEmpty(replayPath));
             _lastReplayPath = replayPath;

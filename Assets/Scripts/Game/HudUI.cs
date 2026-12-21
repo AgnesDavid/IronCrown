@@ -1484,31 +1484,28 @@ namespace IronCrown.Game
 
             _selNote.color = InkDim;
 
-            if (b.Level >= Defs.MaxBuildingLevel)
+            var me = _world.Players[(int)Team.Player];
+            int currentLevel = Mathf.Max(b.Level, me.BuildingLevel[(int)b.Type]);
+            if (currentLevel >= Defs.MaxBuildingLevel)
             {
                 _selNote.text = "已满级";
                 SetSelUpgrade(false, null, false);
                 return;
             }
 
-            // 2026-12-14 玩家："升级一种建筑，希望能统一升级所有建筑" ——
-            // 和兵种升级统一口径：点一次，同类已建成建筑全部升到下一级（每座各自算价、总价一次扣）。
-            int target = b.Level + 1;
+            // 2026-12-20：同类建筑升级是文明科技 —— 只付一次科技价，
+            // 现有同类（含施工中）和以后新建同类都到下一级。
+            int target = currentLevel + 1;
             int wood, stone, count;
-            _world.SumUpgradeAllCost(Team.Player, b.Type, target, out wood, out stone, out count);
+            _world.UpgradeAllCost(Team.Player, b.Type, target, out wood, out stone, out count);
             if (count <= 0) { SetSelUpgrade(false, null, false); return; }
-            var me = _world.Players[(int)Team.Player];
 
-            if (count > 1)
-                _selNote.text = "同类 " + count + " 座一起升 Lv" + target + "：" + UpgradeGain(b.Type);
-            else
-                _selNote.text = "升级 Lv" + target + "：" + wood + " 木 " + stone + " 石　（"
-                                + UpgradeGain(b.Type) + "）";
+            _selNote.text = "同类技术 Lv" + target + "（现有 " + count + " 座，后续同享）："
+                            + UpgradeGain(b.Type);
 
             // 按钮直接长在面板里：玩家点开建筑就能看到"升级要多少、加了什么"
             SetSelUpgrade(true,
-                (count > 1 ? "升级同类 " + count + " 座 → Lv" + target : "升级 Lv" + target)
-                + "\n" + wood + "木 " + stone + "石",
+                "升级同类技术 → Lv" + target + "\n" + wood + "木 " + stone + "石",
                 me.Wood >= wood && me.Stone >= stone);
         }
 
