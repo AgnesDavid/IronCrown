@@ -238,14 +238,14 @@ namespace IronCrown.Game
               .Append(SimTuning.UnitArmorPerLevel).Append(" 护甲；最多 Lv").Append(Defs.MaxUnitLevel + 1)
               .Append("；价格 ").Append(Defs.UnitUpgradeGold(0)).Append(" / ")
               .Append(Defs.UnitUpgradeGold(1)).Append(" 金\n");
-            sb.Append("  建筑（按类型，同类一起升）：每级 +")
+            sb.Append("  建筑（按类型，统一升级）：每级 +")
               .Append((SimTuning.BuildingHpPerLevel * 100f).ToString("0"))
               .Append("% 生命，产能 +").Append((SimTuning.FarmFoodPerLevel * 100f).ToString("0"))
               .Append("%/级、训练 -").Append((SimTuning.BuildingTrainSpeedPerLevel * 100f).ToString("0"))
               .Append("%/级；主城 +").Append(SimTuning.CastlePopPerLevel)
               .Append(" 人口、房屋 +").Append(SimTuning.OtherPopPerLevel).Append("；最多 Lv")
               .Append(Defs.MaxBuildingLevel).Append('\n');
-            sb.Append("  建筑升级后，再建同类建筑会直接按已解锁等级建造（不再从 Lv1 重来）\n");
+            sb.Append("  升级费只付一次，不乘同类座数；现有同类（含施工中）和以后新建同类都按已解锁等级\n");
 
             sb.Append("\n<b>六、对局规则</b>\n");
             sb.Append("  胜利：拆掉对方全部主城；队伍对战按联盟结算\n");

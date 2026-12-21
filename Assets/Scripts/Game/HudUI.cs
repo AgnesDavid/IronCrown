@@ -1500,12 +1500,12 @@ namespace IronCrown.Game
             _world.UpgradeAllCost(Team.Player, b.Type, target, out wood, out stone, out count);
             if (count <= 0) { SetSelUpgrade(false, null, false); return; }
 
-            _selNote.text = "同类技术 Lv" + target + "（现有 " + count + " 座，后续同享）："
+            _selNote.text = "升级同类型建筑 Lv" + target + "（现有 " + count + " 座，后续同享）："
                             + UpgradeGain(b.Type);
 
             // 按钮直接长在面板里：玩家点开建筑就能看到"升级要多少、加了什么"
             SetSelUpgrade(true,
-                "升级同类技术 → Lv" + target + "\n" + wood + "木 " + stone + "石",
+                "升级同类型建筑\n" + wood + "木 " + stone + "石",
                 me.Wood >= wood && me.Stone >= stone);
         }
 
