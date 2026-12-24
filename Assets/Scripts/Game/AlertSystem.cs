@@ -249,8 +249,7 @@ namespace IronCrown.Game
             _bannerText.raycastTarget = false;
 
             var shadow = textGo.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
-            shadow.effectDistance = new Vector2(0.6f, -0.8f);
+            UiTheme.StyleSoftTextShadow(shadow);
 
             go.SetActive(false);
             _banner = go;
@@ -282,7 +281,7 @@ namespace IronCrown.Game
                         int d = Mathf.Min(Mathf.Min(x, size - 1 - x), Mathf.Min(y, size - 1 - y));
                         float a = 1f - Mathf.Clamp01(d / (float)border);
                         a = Mathf.Pow(a, 1.7f);
-                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                        tex.SetPixel(x, y, UiTheme.A(Color.white, a));
                     }
                 }
                 tex.Apply();

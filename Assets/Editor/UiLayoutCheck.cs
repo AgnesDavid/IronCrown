@@ -40,6 +40,7 @@ namespace IronCrown.EditorTools
         private static readonly string[] Blocks =
         {
             "TopBar", "CommandBar", "SelPanel", "AlertBanner", "TrainPanel", "MinimapFrame", "AiPanel",
+            "CastleTrainPanel",
             "Chip.金", "Chip.木", "Chip.食", "Chip.石", "Chip.人",
             "Top.暂停", "Top.速度", "Top.退出", "Top.设置", "Top.AI情报", "Top.主菜单",
         };
@@ -53,6 +54,7 @@ namespace IronCrown.EditorTools
             { "TopBar", "Chip.*" },        // 资源格子画在顶部条上
             { "TopBar", "Top.*" },         // 暂停/速度/退出/设置 画在顶部条上
             { "CommandBar", "TrainPanel" },// 训练进度浮在命令条右半边
+            { "CastleTrainPanel", "TrainPanel" }, // 主城农民面板在下方，兵营面板叠在其上时也不互相换位
             { "CommandBar", "MinimapFrame" },// 小地图也浮在命令条右下角
         };
 
@@ -92,6 +94,7 @@ namespace IronCrown.EditorTools
             // （2026-12-11 就卡在这上面：明明每段都打印了成功行，却报 2 个问题）。
             problems += Step(log, "主界面", MainPass(log));
             problems += Step(log, "字形", FontGlyphPass(log));
+            problems += Step(log, "主题", ThemePass(log));
             problems += Step(log, "选中面板", SelectionPass(log));
             problems += Step(log, "启动页", SplashPass(log));
             problems += Step(log, "回放", ReplayPass(log));
@@ -103,6 +106,173 @@ namespace IronCrown.EditorTools
             problems += Step(log, "多阵营UI", MultiSideUiPass(log));
             problems += Step(log, "地图编辑器", EditorPass(log));
             return problems;
+        }
+
+        /// <summary>
+        /// 主题守卫：纸底正文/状态色的对比度必须 ≥4.5，且 UI 脚本里不允许再出现裸 `new Color(...)`。
+        /// 特效/渲染/相机文件有自己的调色职责，明确列在豁免表里；新增 UI 文件必须走 UiTheme。
+        /// </summary>
+        private static int ThemePass(StringBuilder log)
+        {
+            int problems = 0;
+            var textColors = new (string Name, Color Color)[]
+            {
+                ("Ink", UiTheme.Ink),
+                ("InkSoft", UiTheme.InkSoft),
+                ("Heading", UiTheme.Heading),
+                ("BodyStrong", UiTheme.BodyStrong),
+                ("ValueText", UiTheme.ValueText),
+                ("Ok", UiTheme.Ok),
+                ("Warn", UiTheme.Warn),
+                ("Bad", UiTheme.Bad),
+                ("Info", UiTheme.Info),
+            };
+            for (int i = 0; i < textColors.Length; i++)
+            {
+                float ratio = Contrast(textColors[i].Color, UiTheme.Paper);
+                if (ratio < 4.5f)
+                {
+                    problems++;
+                    log.AppendLine($"[主题] {textColors[i].Name} / Paper 对比度 {ratio:0.00} < 4.5");
+                }
+            }
+            var resultColors = new (string Name, Color Color)[]
+            {
+                ("ResultText", UiTheme.ResultText),
+                ("ResultMuted", UiTheme.ResultMuted),
+                ("ResultGold", UiTheme.ResultGold),
+                ("ResultWin", UiTheme.ResultWin),
+                ("ResultLose", UiTheme.ResultLose),
+                ("ResultDraw", UiTheme.ResultDraw),
+            };
+            for (int i = 0; i < resultColors.Length; i++)
+            {
+                float ratio = Contrast(resultColors[i].Color, UiTheme.ResultBg);
+                if (ratio < 4.5f)
+                {
+                    problems++;
+                    log.AppendLine($"[主题] {resultColors[i].Name} / ResultBg 对比度 {ratio:0.00} < 4.5");
+                }
+            }
+            int resourceChecked = 0;
+            for (int i = 0; i < UiTheme.ResourceHex.Length; i++)
+            {
+                Color c;
+                if (!ColorUtility.TryParseHtmlString(UiTheme.ResourceHex[i], out c)) continue;
+                resourceChecked++;
+                float ratio = Contrast(c, UiTheme.Paper);
+                if (ratio < 4.5f)
+                {
+                    problems++;
+                    log.AppendLine($"[主题] 资源色 {UiTheme.ResourceHex[i]} / Paper 对比度 {ratio:0.00} < 4.5");
+                }
+            }
+
+            var allowed = new HashSet<string>
+            {
+                "UiTheme.cs",
+                "ArrowFx.cs",
+                "BattleBootstrap.cs",
+                "CameraRig.cs",
+                "HdBuildings.cs",
+                "HdUnits.cs",
+                "HdVatRenderer.cs",
+                "ParticleFx.cs",
+            };
+            string dir = Path.Combine(Application.dataPath, "Scripts", "Game");
+            int rawHits = 0;
+            int scanned = 0;
+            if (Directory.Exists(dir))
+            {
+                foreach (string file in Directory.GetFiles(dir, "*.cs"))
+                {
+                    string name = Path.GetFileName(file);
+                    if (allowed.Contains(name)) continue;
+                    scanned++;
+                    string[] lines = File.ReadAllLines(file, Encoding.UTF8);
+                    for (int i = 0; i < lines.Length; i++)
+                    {
+                        string t = lines[i].TrimStart();
+                        if (t.StartsWith("//")) continue;
+                        if (!lines[i].Contains("new Color(")) continue;
+                        rawHits++;
+                        if (rawHits <= 8)
+                            log.AppendLine($"[主题] 裸色：{name}:{i + 1}");
+                    }
+                }
+            }
+            if (rawHits > 0)
+            {
+                problems++;
+                log.AppendLine($"[主题] UI 源码仍有 {rawHits} 处裸色（应改用 UiTheme token / 辅助函数，渲染特效文件已豁免）");
+            }
+            else
+            {
+                log.AppendLine($"[主题] 纸底 {textColors.Length} 项 + 战报 {resultColors.Length} 项 + 资源色 {resourceChecked} 项对比度通过；"
+                               + $"UI 源码 {scanned} 个文件 0 处裸色");
+            }
+
+            // Prefab 里烘的是生成时的颜色：改了 UiTheme 却没重跑 Builder，源码/自检会绿但运行仍旧色。
+            // 这里用最小但可失败的检查钉住当前资源格与关键按钮颜色，提醒重生成。
+            string uiDir = Path.Combine(Application.dataPath, "Resources", "UI");
+            int prefabChecks = 0;
+            string topBarPath = Path.Combine(uiDir, "TopBar.prefab");
+            if (File.Exists(topBarPath))
+            {
+                string topBar = File.ReadAllText(topBarPath, Encoding.UTF8);
+                for (int i = 0; i < UiTheme.ResourceHex.Length; i++)
+                {
+                    string hex = UiTheme.ResourceHex[i].Substring(1);
+                    if (topBar.Contains(hex)) continue;
+                    problems++;
+                    log.AppendLine($"[主题] TopBar.prefab 缺少资源色 #{hex}，可能没重跑 TopBarPrefabBuilder");
+                }
+                prefabChecks++;
+            }
+            string tuningPath = Path.Combine(uiDir, "TuningPanel.prefab");
+            if (File.Exists(tuningPath))
+            {
+                string tuning = File.ReadAllText(tuningPath, Encoding.UTF8);
+                if (!tuning.Contains("m_fontColor: {r: 0.235, g: 0.396, b: 0.165"))
+                {
+                    problems++;
+                    log.AppendLine("[主题] TuningPanel.prefab 的 Ok 文字色不是当前 token，可能没重跑 TuningPrefabBuilder");
+                }
+                prefabChecks++;
+            }
+            string selPath = Path.Combine(uiDir, "SelPanel.prefab");
+            if (File.Exists(selPath))
+            {
+                string sel = File.ReadAllText(selPath, Encoding.UTF8);
+                if (!sel.Contains("m_Color: {r: 0.235, g: 0.396, b: 0.165"))
+                {
+                    problems++;
+                    log.AppendLine("[主题] SelPanel.prefab 的 Ok 填充不是当前 token，可能没重跑 SelPanelPrefabBuilder");
+                }
+                prefabChecks++;
+            }
+            if (prefabChecks > 0)
+                log.AppendLine($"[主题] Prefab 颜色同步检查 {prefabChecks} 个通过");
+            return problems;
+        }
+
+        private static float Contrast(Color a, Color b)
+        {
+            float la = RelativeLuminance(a);
+            float lb = RelativeLuminance(b);
+            float hi = Math.Max(la, lb);
+            float lo = Math.Min(la, lb);
+            return (hi + 0.05f) / (lo + 0.05f);
+        }
+
+        private static float RelativeLuminance(Color c)
+        {
+            return 0.2126f * Linear(c.r) + 0.7152f * Linear(c.g) + 0.0722f * Linear(c.b);
+        }
+
+        private static float Linear(float v)
+        {
+            return v <= 0.03928f ? v / 12.92f : Mathf.Pow((v + 0.055f) / 1.055f, 2.4f);
         }
 
         /// <summary>记一段自检贡献了几个问题（0 不打印）。</summary>
@@ -510,8 +680,8 @@ namespace IronCrown.EditorTools
                     return problems;
                 }
 
-                string[] names = { "开 始 游 戏", "设  置", "回  放", "地图编辑", "退  出",
-                                   "第一次玩？点这里走一遍教程（约 1 分钟）" };
+                string[] names = { "开 始 游 戏", "设  置", "回  放", "地图编辑",
+                    "第一次玩？点这里走一遍教程（约 1 分钟）", "退  出" };
 
                 Vector2[] sizes = { new Vector2(1920f, 1080f), new Vector2(1350f, 1080f) };
                 for (int s = 0; s < sizes.Length; s++)
@@ -556,7 +726,7 @@ namespace IronCrown.EditorTools
 
                     // 标题和"本局配置"必须存在、在画布内、而且不压到按钮上。
                     // （2026-12-03 起不再有任何压暗层 —— 玩家要美术原色，所以文字的位置就是唯一的保障。）
-                    string[] texts = { "Title", "Summary" };
+                    string[] texts = { "VeniTitle", "RiseTitle", "Title", "Summary" };
                     for (int i = 0; i < texts.Length; i++)
                     {
                         var t = Find(canvas, texts[i]) as RectTransform;
@@ -602,15 +772,19 @@ namespace IronCrown.EditorTools
                         var settings = boxes[1].Value;  // 左
                         var replay = boxes[2].Value;    // 回放
                         var editor = boxes[3].Value;    // 地图编辑
-                        var quit = boxes[4].Value;      // 退出：420 宽
+                        var tutorial = boxes[4].Value;  // 新手教程
+                        var quit = boxes[5].Value;      // 退出：420 宽
 
                         // 三行对齐：上下两行同宽；中间三个等宽，左右边缘正好贴住上下两行
                         bool aligned = Mathf.Abs(play.width - quit.width) < 1f
                                        && Mathf.Abs(settings.width - replay.width) < 1f
                                        && Mathf.Abs(replay.width - editor.width) < 1f
+                                       && Mathf.Abs(tutorial.width - play.width) < 1f
                                        && Mathf.Abs(settings.xMin - play.xMin) < 2f
                                        && Mathf.Abs(editor.xMax - play.xMax) < 2f;
-                        if (!aligned) { problems++; log.AppendLine(tag + " " + label + " 三行按钮没有对齐"); }
+                       if (!aligned) { problems++; log.AppendLine(tag + " " + label + " 三行按钮没有对齐"); }
+                        // 教程在退出上方：y 更大（屏幕坐标）
+                        if (tutorial.center.y <= quit.center.y) { problems++; log.AppendLine(tag + " 新手教程不在退出上方"); }
                     }
                 }
 
@@ -758,7 +932,8 @@ namespace IronCrown.EditorTools
                     for (int i = 0; i < pages[p].Length; i++)
                     {
                         string name = pages[p][i];
-                        var row = Find(win, "Btn." + name) as RectTransform;
+                        string rowName = name == "音量" ? "VolumeRow" : "Btn." + name;
+                        var row = Find(win, rowName) as RectTransform;
                         if (row == null)
                         {
                             problems++;
@@ -1178,7 +1353,7 @@ namespace IronCrown.EditorTools
                 var buildingExpected = new Dictionary<string, int>
                 {
                     { "兵营", 1 }, { "房屋", 2 }, { "农场", 3 },
-                    { "箭塔", 4 }, { "城墙", 5 }, { "仓库", 6 },
+                    { "箭塔", 4 }, { "城墙", 5 }, { "仓库", 6 }, { "瞭望塔", 7 },
                 };
 
                 int brushesChecked = 0;
@@ -2052,37 +2227,38 @@ namespace IronCrown.EditorTools
                 Canvas.ForceUpdateCanvases();
 
                 // settings.transform 是普通 Transform（组件挂在一个空对象上），不能强转 RectTransform
-                var volRow = Find(settings.transform, "Btn.音量") as RectTransform;
+                var volRow = Find(settings.transform, "Btn.音乐") as RectTransform;
                 if (volRow == null)
                 {
                     problems++;
-                    log.AppendLine(tag + " 设置面板里找不到「音量」行");
+                    log.AppendLine(tag + " 设置面板里找不到「音乐」行");
                 }
                 else
                 {
                     Click(volRow.GetComponent<Button>());
                     Canvas.ForceUpdateCanvases();
 
-                    if (!UiDropdown.IsOpen) { problems++; log.AppendLine(tag + " 设置里的「音量」点了不弹"); }
+                    if (!UiDropdown.IsOpen) { problems++; log.AppendLine(tag + " 设置里的「音乐」点了不弹"); }
                     else
                     {
-                        problems += CheckPopupInside(root, volRow, tag + " 音量", log);
+                        problems += CheckPopupInside(root, volRow, tag + " 音乐", log);
 
                         var last = Find(root, "Item" + (UiDropdown.LastItemCount - 1));
                         if (last != null)
                         {
                             Click(last.GetComponent<Button>());
-                            float expected = (UiDropdown.LastItemCount - 1) / 5f;
-                            if (Mathf.Abs(GameSettings.Volume - expected) > 0.001f)
+                            int expected = UiDropdown.LastItemCount - 1;
+                            if (GameSettings.MusicMode != expected)
                             {
                                 problems++;
-                                log.AppendLine(tag + " 设置里选了「100%」，音量变成 " + GameSettings.Volume);
+                                log.AppendLine(tag + " 设置里选了最后一项，音乐模式变成 " + GameSettings.MusicMode);
                             }
                         }
-                        log.AppendLine(tag + " 设置行：共 " + UiDropdown.LastItemCount + " 档，选中后音量="
-                                       + Mathf.RoundToInt(GameSettings.Volume * 100f) + "%");
+                        log.AppendLine(tag + " 设置行：共 " + UiDropdown.LastItemCount + " 档，选中后音乐模式="
+                                       + GameSettings.MusicMode);
                     }
 
+                    // 音乐行没有下拉，滚动测试改用同一个设置行作触发器。
                     // 滚动：超过 10 项不再分页，改成 ScrollRect + 右侧滚动条。
                     var scrollOpts = new List<string>();
                     for (int pi = 0; pi < 25; pi++) scrollOpts.Add("选项 " + pi);
@@ -2375,6 +2551,7 @@ namespace IronCrown.EditorTools
             hud.OnCycleLabels = () => _clicks++;
             hud.OnOpenSettings = () => _clicks++;
             hud.OnAllAttack = () => _clicks++;
+            hud.OnAllAttackSustained = () => _clicks++;
             hud.OnAllRetreat = () => _clicks++;
             hud.OnOpenEditor = () => _clicks++;
             hud.OnSellFood = () => _clicks++;
@@ -2492,7 +2669,7 @@ namespace IronCrown.EditorTools
                 panel.SetOpen(true);
                 Canvas.ForceUpdateCanvases();
 
-                var win = Find(root, TuningPanel.WindowName);
+            var win = Find(root, TuningPanel.WindowName);
                 if (win == null)
                 {
                     problems++;
@@ -2507,7 +2684,7 @@ namespace IronCrown.EditorTools
                     problems++;
                     log.AppendLine(tag + " 窗体尺寸异常 " + wb.size);
                 }
-                var dim = Find(root, "Dim");
+            var dim = Find(root, "Dim");
                 if (dim == null || !dim.GetComponent<Image>().raycastTarget)
                 {
                     problems++;
@@ -2516,7 +2693,7 @@ namespace IronCrown.EditorTools
 
                 string[] tabNames = { "Tab.BaseTable", "Tab.UnitTable", "Tab.ProdTable", "Tab.UpTable" };
                 string[] pageNames = { "Page.BaseTable", "Page.UnitTable", "Page.ProdTable", "Page.UpTable" };
-                int[] expected = { 26, 25, 30, 16 };
+                int[] expected = { 28, 25, 30, 16 };
                 var tabs = new Button[tabNames.Length];
                 bool tabsOk = true;
                 for (int p = 0; p < tabNames.Length; p++)
@@ -2633,7 +2810,7 @@ namespace IronCrown.EditorTools
                         for (int i = 0; i < Tunables.Count; i++)
                             if (Mathf.Abs(Tunables.Value[i] - Tunables.Default[i]) > 0.0005f) allDefault = false;
                         if (!allDefault) problems++;
-                        else log.AppendLine(tag + " 恢复默认：97 项全部复位");
+                        else log.AppendLine(tag + " 恢复默认：" + Tunables.Count + " 项全部复位");
                     }
                 }
 
@@ -3320,6 +3497,7 @@ namespace IronCrown.EditorTools
                 bool dropBefore = UiDropdown.IsOpen;
                 int cmdBefore = hud != null ? hud.CommandRowsState : 0;
                 bool speedBefore = hud != null && hud.SpeedEditorOpen;
+                bool trainHiddenBefore = hud != null && hud.TrainingPanelsHidden;
 
                 var ped = new PointerEventData(EventSystem.current);
                 ped.button = PointerEventData.InputButton.Left;
@@ -3331,6 +3509,7 @@ namespace IronCrown.EditorTools
                                || (hud != null && hud.AiPanelOpen != aiBefore)
                                || (hud != null && hud.CommandRowsState != cmdBefore)
                                || (hud != null && hud.SpeedEditorOpen != speedBefore)
+                               || (hud != null && hud.TrainingPanelsHidden != trainHiddenBefore)
                                || UiDropdown.IsOpen != dropBefore;
 
                 // 倍速输入框是浮层，留着会挡住后面按钮的点击
@@ -3338,6 +3517,8 @@ namespace IronCrown.EditorTools
 
                 // 收起按钮会把那一行藏起来，后面的点击就点不到别的按钮了 —— 立刻展开回去
                 if (hud != null && hud.CommandRowsState != cmdBefore) hud.ResetCommandRows();
+                if (hud != null && hud.TrainingPanelsHidden != trainHiddenBefore)
+                    hud.SetTrainingPanelsHidden(trainHiddenBefore);
 
                 UiDropdown.Close();   // 弹层留在屏幕上会干扰后面的点击
 
@@ -3415,12 +3596,32 @@ namespace IronCrown.EditorTools
                 return problems;
             }
 
+            var castleT = Find(root, "CastleTrainPanel");
+            if (castleT == null || !castleT.gameObject.activeSelf)
+            {
+                problems++;
+                log.AppendLine("[训练面板] FAIL 主城训练面板没显示");
+            }
+            else
+            {
+                string ctitle = "";
+                var ctexts = castleT.GetComponentsInChildren<TextMeshProUGUI>(true);
+                for (int i = 0; i < ctexts.Length; i++)
+                    if (ctexts[i].text != null && ctexts[i].text.Contains("主城训练")) { ctitle = ctexts[i].text; break; }
+                if (ctitle.Length == 0)
+                {
+                    problems++;
+                    log.AppendLine("[训练面板] FAIL 找不到主城训练标题");
+                }
+                else log.AppendLine("[训练面板] 主城面板：" + ctitle);
+            }
+
             // 1) 标题必须写明在造什么（以前只写兵种，多兵营时分不清是哪座）
             string title = "";
             var texts = panelT.GetComponentsInChildren<TextMeshProUGUI>(true);
             for (int i = 0; i < texts.Length; i++)
             {
-                if (texts[i].text != null && texts[i].text.Contains("训练中")) { title = texts[i].text; break; }
+                if (texts[i].text != null && (texts[i].text.Contains("训练中") || texts[i].text.Contains("兵营训练"))) { title = texts[i].text; break; }
             }
             if (title.Length == 0)
             {
@@ -3448,10 +3649,10 @@ namespace IronCrown.EditorTools
                 }
             }
 
-            if (chips < 2)
+            if (chips < 1)
             {
                 problems++;
-                log.AppendLine("[训练面板] FAIL 只看得到 " + chips + " 条其他生产（期望 2：两座兵营）"
+                log.AppendLine("[训练面板] FAIL 只看得到 " + chips + " 条其他兵营（期望 1：兵营2）"
                                + "，队列 主城=农民 兵营1=" + ok1 + " 兵营2=" + ok2);
             }
             else if (labelled < chips)
@@ -3493,6 +3694,40 @@ namespace IronCrown.EditorTools
                         log.AppendLine("[训练面板] 点小按钮 → 选中建筑 " + sel.SelectedBuildingId + "（之前 " + before + "）");
                     }
                 }
+            }
+
+            // 4) 27 座兵营：2 列布局 + 列表必须能滚（27 个其他兵营 > 6 行可见）
+            {
+                int oldStart = world.Buildings.Count;
+                int placed = 0;
+                for (int gy = 6; gy < world.Map.Size - 6 && placed < 25; gy += 4)
+                    for (int gx = 6; gx < world.Map.Size - 6 && placed < 25; gx += 4)
+                    {
+                        var bx = world.PlaceBuilding(Team.Player, BuildingType.Barracks, gx, gy, true);
+                        if (bx != null) { bx.SetProgress(1f); placed++; }
+                    }
+                go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+                var listT = Find(panelT, "TrainList") as RectTransform;
+                var scroll = listT != null ? listT.GetComponent<ScrollRect>() : null;
+                bool canScroll = scroll != null && scroll.content != null && scroll.viewport != null
+                                 && scroll.content.rect.height > scroll.viewport.rect.height + 1f
+                                 && scroll.verticalScrollbar != null;
+                if (!canScroll || placed < 20)
+                {
+                    problems++;
+                    log.AppendLine("[训练面板] FAIL 27 兵营应可滚动（placed=" + placed + "，可滚=" + canScroll + "）");
+                }
+                else log.AppendLine("[训练面板] 27 兵营滚动列表通过（contentH="
+                                    + scroll.content.rect.height.ToString("0") + " > viewportH="
+                                    + scroll.viewport.rect.height.ToString("0") + "）");
+                for (int i = oldStart; i < world.Buildings.Count; i++)
+                    if (world.Buildings[i].Team == Team.Player && world.Buildings[i].Type == BuildingType.Barracks)
+                        world.Buildings[i].Alive = false;
+                // 把测试用的 25 座兵营从面板上撤掉，否则后面 CheckBlocks 会把
+                // 被 RectMask2D 裁掉的内容按钮也算进 TrainPanel 的包围盒。
+                go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
             }
 
             return problems;
@@ -3694,7 +3929,7 @@ namespace IronCrown.EditorTools
 
             // 面板不许盖住按钮：这类问题在 Blocks 表里看不出来（按钮不是"块"），
             // 但实际体验就是"按钮还在，只是被一块半透明面板压住了"。
-            string[] panels = { "SelPanel", "TrainPanel", "AlertBanner" };
+            string[] panels = { "SelPanel", "TrainPanel", "CastleTrainPanel", "AlertBanner" };
             var buttonsAll = root.GetComponentsInChildren<Button>(true);
             int compared = 0, covered = 0;
 

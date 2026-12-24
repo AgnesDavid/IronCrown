@@ -50,12 +50,12 @@ namespace IronCrown.Game
         /// <summary>警报脉冲的相位，让红框一闪一闪而不是死板地一直红。</summary>
         private float _alertPulse;
 
-        private static readonly Color Grass = new Color(0.42f, 0.50f, 0.32f);
-        private static readonly Color Mountain = new Color(0.45f, 0.42f, 0.36f);
-        private static readonly Color Water = new Color(0.30f, 0.42f, 0.52f);
-        private static readonly Color Forest = new Color(0.28f, 0.40f, 0.26f);
-        private static readonly Color Marsh = new Color(0.48f, 0.44f, 0.32f);
-        private static readonly Color Road = new Color(0.62f, 0.57f, 0.44f);
+        private static readonly Color Grass = UiTheme.MapGrass;
+        private static readonly Color Mountain = UiTheme.MapMountain;
+        private static readonly Color Water = UiTheme.MapWater;
+        private static readonly Color Forest = UiTheme.MapForest;
+        private static readonly Color Marsh = UiTheme.MapMarsh;
+        private static readonly Color Road = UiTheme.MapRoad;
 
         // 队伍色往纸色方向提亮一档：小地图是"旧地图上的兵棋"，太饱和会跳出来
         private static readonly Color UnitPlayer = Color.Lerp(UiTheme.TeamPlayer, Color.white, 0.35f);
@@ -121,7 +121,7 @@ namespace IronCrown.Game
             _rect.offsetMin = new Vector2(4f, 4f);
             _rect.offsetMax = new Vector2(-4f, -4f);
             var inputImg = go.GetComponent<Image>();
-            inputImg.color = new Color(0f, 0f, 0f, 0f);
+            inputImg.color = Color.clear;
             inputImg.raycastTarget = true;   // 透明输入层，挡住世界点击
 
             var viewGo = new GameObject("MinimapTexture", typeof(RectTransform), typeof(RawImage));
@@ -157,7 +157,7 @@ namespace IronCrown.Game
             img.color = UiTheme.PaperLight;
             img.raycastTarget = false;
             var outline = go.AddComponent<Outline>();
-            outline.effectColor = new Color(0.10f, 0.14f, 0.12f, 0.85f);
+            outline.effectColor = UiTheme.A(UiTheme.Ink, 0.85f);
             outline.effectDistance = new Vector2(1.2f, -1.2f);
         }
 
@@ -430,6 +430,35 @@ namespace IronCrown.Game
                 if (GameSettings.Fog && !_world.ExploredCells[cy * size + cx]) continue;
 
                 _pixels[cy * size + cx] = SideColor(u.Team, false);
+            }
+
+            // 2026-12-23 G-3：小地图画出敌方关键建筑的最后已知位置（不依赖当前是否可见）。
+            for (int i = 0; i < _world.Ais.Count; i++)
+            {
+                var intel = _world.Ais[i];
+                if (intel == null || intel.Team == Team.Player || Friendly(intel.Team)) continue;
+                var snap = intel.Capture(_world);
+                if (snap.HasEnemyFarm)
+                {
+                    int cx, cy;
+                    map.WorldToCell(snap.LastEnemyFarmX, snap.LastEnemyFarmZ, out cx, out cy);
+                    Plot(cx, cy, UiTheme.TeamFoe2);
+                }
+                if (snap.HasEnemyWarehouse)
+                {
+                    int cx, cy;
+                    map.WorldToCell(snap.LastEnemyWarehouseX, snap.LastEnemyWarehouseZ, out cx, out cy);
+                    Fill(cx, cy, 1, UiTheme.TeamFoe);
+                }
+                if (snap.HasEnemyWatchtower)
+                {
+                    int cx, cy;
+                    map.WorldToCell(snap.LastEnemyWatchtowerX, snap.LastEnemyWatchtowerZ, out cx, out cy);
+                    Plot(cx - 1, cy, UiTheme.Gold);
+                    Plot(cx + 1, cy, UiTheme.Gold);
+                    Plot(cx, cy - 1, UiTheme.Gold);
+                    Plot(cx, cy + 1, UiTheme.Gold);
+                }
             }
 
             _tex.SetPixels32(_pixels);

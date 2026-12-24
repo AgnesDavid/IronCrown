@@ -84,6 +84,29 @@ $p.WaitForExit()
 判据：`Get-Process Tuanjie` 已经为空、日志结尾出现 `Exiting without the bug reporter`，
 但命令还没返回 → 是在等子进程，不是编不过。
 
+### 判断「有没有进程占着当前工程」：按路径，不按进程名
+
+**不要**看到 `Get-Process IronCrown` 有结果就停手：用户可能把构建复制到别处试玩
+（例如 `D:\finger-empire\Build\IronCrown.exe`），那是独立副本，不会锁当前工程的文件，
+也不该阻止编译、界面自检或打包。只有下面两类才算「当前工程正在被占用」：
+
+1. `Tuanjie.exe` 正打开/使用当前工程（例如 `-projectPath` 指向 `D:\unity\UnityProjects\IronCrown`）；
+2. `IronCrown` 进程的可执行文件位于当前工程 `Build\` 下
+   （例如 `D:\unity\UnityProjects\IronCrown\Build\IronCrown.exe`）。
+
+```powershell
+$dst = 'D:\unity\UnityProjects\IronCrown'
+$blocking = Get-Process IronCrown,Tuanjie -ErrorAction SilentlyContinue | Where-Object {
+    $_.ProcessName -eq 'Tuanjie' -or
+    ($_.Path -and $_.Path.StartsWith((Join-Path $dst 'Build') + '\',
+        [StringComparison]::OrdinalIgnoreCase))
+}
+if ($blocking) { throw 'project build/editor process is running' }
+```
+
+别处复制出去的 exe 即使正在运行也不要等待它退出；如果确实有当前工程的实例，
+batchmode 可能报 `0x40000015`，先处理那个实例，不要换目录重试。
+
 **改 Sim 层不用开引擎**：`cd Tools\SimBench; dotnet build -c Release`（2 秒）编的就是
 `Assets/Scripts/Sim/**` 那份源码，报错行号和引擎一致；跑测试用 `bin\Release\net8.0\SimBench.exe <mode>`。
 只有动 HUD / 面板 / Prefab / 打包时才需要引擎这一轮。
@@ -4873,3 +4896,537 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - 失败页只显示“兵败如山倒”，删除后面的句子；
 - 规则页建筑升级说明改成“按类型，统一升级”。
 - 0.9.0.141 compile/UI PASS，3636 files match。
+
+## 第七十五轮：Moving 假卡恢复，0.9.0.142（2026-12-21）
+
+- 4 秒净位移 <0.5m 且仍 Moving 的单位退出为 Idle（清目标/路径）；
+  不重叠、不瞬移，只处理“仍显示在走却原地不动”。
+- 旧 3v3 录像：34 episodes / 最长 5.4s → 20 episodes / 最长 4.7s；
+  bigmove 平均 4.89ms、到达 ≤8m 85%，PASS。
+- 完整 SimBench 23 模式 PASS；0.9.0.142 按用户要求暂不推 GitHub。
+
+## 第七十六轮：水面顶点波浪，0.9.0.143（2026-12-21）
+
+- `IronCrownWater` 增加 vertex 位移（世界坐标双组行波，_WaveHeight=0.055），
+  水面几何开始真正起伏；仍无平面反射探针/真实天空反射。
+- 0.9.0.143 compile/UI/Render PASS；3636 files match；按用户要求暂不推 GitHub。
+
+## 第七十七轮：参数表格与启动页 UI 优化，0.9.0.144（2026-12-21）
+
+- 自定义参数基础/单位/生产/升级页统一：浅/深行底（Ink 0.025 / 0.09→0.11）区分，输入框底色跟随所在行
+  深浅，不再用突兀白底；数字列居中对齐，行高 38、输入框 30。
+- 升级页改成三块“表头 + 一行数值”：兵种升级 5 项、建筑升级 5 项、其他升级 6 项，16 项仍完整覆盖。
+- 启动页标题区改为左上角：IronCrown 70/72 号 + 摘要；按钮改为 开始 / 设置-回放-地图编辑 /
+  新手教程 / 退出，教程在退出上方。
+- 0.9.0.144→0.9.0.145：行底统一为浅色一条（去掉深浅相间），输入框与行底同色；
+  compile/UI/Render/Startup PASS；3636 files match；按用户要求暂不推 GitHub。
+- 0.9.0.146：启动页左上角放参考图两行英文（Veni, Vidi, Vici: / Rise of my Empire，
+  绿/紫红斜体）；表头除分类列外包居中，和数值对齐。
+
+## 第七十八轮：启动页、训练面板、箭塔与 AI，0.9.0.148（2026-12-21）
+
+- 启动页：Veni/Rise 下移，IronCrown 回居中原位，摘要上移；教程文案恢复。
+- 训练面板：主城农民与兵营分开；兵营列表 4×32 槽，多兵营全部可见。
+- 箭塔：10 攻/1.25 秒、等级攻击 +4；对弓/农 ×1.25、骑兵 ×1.10；tower 目标 110→54。
+- AI：修复 `HouseTargetFor` 人口满死锁；侦察到敌方 ≤2 兵时更早压上；
+  `opening`/`stances`/`intel`/`scout`/`rush`/`smart` 全 PASS。
+- AI 情报面板：548×462、摘要带、状态行、下一步与威胁条。
+- 自动列阵保留理想阵位、不再格心吸附；crowd/bigmove PASS。
+- 0.9.0.148 compile/UI/Startup/Render PASS；31 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第七十九轮：新增瞭望塔，0.9.0.149（2026-12-22）
+
+- 新增建筑「瞭望塔」：60 木 / 20 石、350 血、1×1、10 秒、无攻击、视野 18，每级 +3。
+- 建造菜单、地图编辑器、规则与数据、AI 情报、选中面板、升级按钮全部接入。
+- 渲染复用箭塔批次但高度更矮；`BuildingLevel` 数组扩到 8。
+- `SimBench watchtower` 验证视野 18→21、10m 目标可见、无塔不可见、攻击 0。
+- `Tools\Build.ps1` 改为按路径判断占用：复制到别处的 exe 不阻止构建。
+- 0.9.0.149 compile/UI/Startup/Render PASS；32 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十轮：训练面板修复/隐藏、自定义上限、AI 走廊、草地性能，0.9.0.150（2026-12-22）
+
+- 兵营训练面板改成 3 列可滚动列表，面板高度随 1~6 行变化；超过 6 行滚动，不再出现大片空白。
+- 两个训练面板都有「×」隐藏；隐藏后右上角「训练面板」恢复。
+- 自定义参数 97→99 项：兵营面板上限（64）、选择光圈上限（512）。
+- AI 建筑放置新增 8 方向走廊保护，避免把自己围死。
+- 草地密度减半、视野裁剪上限 48m，降低透明草面片的填充/实例成本。
+- 0.9.0.150 compile/UI/Startup/Render PASS；33 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十一轮：音量滑杆、箭塔、资源永久采空、地形材质合并、AI 记忆，0.9.0.151（2026-12-22）
+
+- 设置音量改为滑杆 + 百分比输入（0-100，可拖动/直接输入）。
+- 箭塔 1500 血 / 12 攻 / 1.2 秒，修复近身拆塔兵漏打；2~3 步兵打不下、4 步兵才换掉。
+- 资源采空永久消失，未采空节点仍缓慢回补；`regen` 回归更新。
+- 地形 18+1 材质/submesh 合并为 7（3 色阶改顶点色），新增 IronCrownTerrain.shader；纯色草地更浅。
+- 盟友 AI 不再往玩家主城排农民；AI 情报记忆延长到 240 秒（90 秒后半权重）。
+- 兵营面板上限默认 128；Shift+1..9 批量 5..45；启动页标题加暖金光边与分隔线。
+- 0.9.0.151 compile/UI/Startup/Render PASS；35 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十二轮：AI 敌主力记忆与防守距离，0.9.0.152（2026-12-22）
+
+- AI 侦察记录敌主力最后位置，面板显示；主城未知时侦察兵据此搜索。
+- 防守判断按入侵者离主城距离修正守军有效战力（贴脸 ×1.10，远处最多 -25%）。
+- 0.9.0.152 compile/UI/Startup/Render PASS；35 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十三轮：AI 侦察频率与进攻时机，0.9.0.153（2026-12-22）
+
+- 情报超过 150 秒未更新时侦察间隔 ×0.6（最少 20 秒）。
+- 看到敌方 ≤2 兵时进攻门槛降到 5；看到 ≥12 兵时门槛 +2。
+- 0.9.0.153 compile/UI/Startup/Render PASS；35 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十四轮：AI 骚扰保留守军，0.9.0.154（2026-12-22）
+
+- 骚扰前要求总兵数达到 `MinArmyToPush + max(3, MinArmyToPush/2)`，避免家里空虚。
+- 0.9.0.154 compile/UI/Startup/Render PASS；35 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十五轮：AI 防守期不停产，0.9.0.155（2026-12-22）
+
+- 被骚扰期间继续由 `Production` 补兵（军队未满、非 HoldAttacks），经济/扩张仍暂停。
+- 0.9.0.155 compile/UI/Startup/Render PASS；35 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十六轮：AI 按入侵者兵种补克制兵，0.9.0.156（2026-12-22）
+
+- 防守半径内统计入侵者兵种；≥2 个入侵者时优先生产对入侵兵种克制评分最高的兵种。
+- 0.9.0.156 compile/UI/Startup/Render PASS；35 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十七轮：AI 面板回防状态与配比回退，0.9.0.157（2026-12-22）
+
+- Snapshot 增加防守半径内可见入侵者数量，AI 面板“下一步”能正确显示回防。
+- 撤回“按入侵兵种覆盖生产配比”的实验：会因为一次骚扰打乱 50/30/20 兵种结构。
+- 0.9.0.157 compile/UI/Startup/Render PASS；35 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第八十八轮：训练面板贴右、升级列上移、滚轮不再缩放地图，0.9.0.158（2026-12-22）
+
+- 部队升级列整体上移 48px；兵营/主城训练面板贴右侧、宽 304、2 列兵营按钮。
+- 鼠标在 UI 上滚动只滚列表，`CameraRig` 不再缩放地图。
+- 新增 27 兵营滚动回归（contentH=325 > viewportH=150）。
+- 0.9.0.158 compile/UI/Startup/Render PASS；3636 files match；未推 GitHub。
+
+## 第八十九轮：训练加速显示与 AI 花掉库存，0.9.0.160（2026-12-22）
+
+- 兵营/主城升级按钮文案补上「训练 -15%」；`trainup` 验证 10.0s→8.5s、14.0s→11.9s。
+- AI 资源过剩阈值 4000→900（普通资源上限 1000），触发扩房/扩兵营/Lv3 升级；
+  木食满仓且金不足 700 时卖 200 换金。
+- 0.9.0.160 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十轮：升级收益文案动态化、满仓卖货，0.9.0.161（2026-12-22）
+
+- 升级按钮的训练加速百分比读取 `SimTuning.BuildingTrainSpeedPerLevel`。
+- AI 卖木/卖食阈值按 `CapFor`/`FoodCap`（含仓库加成）判断，满仓即换金。
+- 0.9.0.161 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十一轮：AI 多造房屋，0.9.0.162（2026-12-22）
+
+- AI 常规房屋上限 5→10（+100 人口），按“农民目标 + 军队目标 + 2”需要时盖。
+- 0.9.0.162 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十二轮：AI 按人口上限预留房屋余量，0.9.0.163（2026-12-22）
+
+- `HouseTargetFor` 增加 `popCap × 0.85` 下限，AI 更早补房，避免后期人口卡死。
+- 0.9.0.163 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十三轮：启动页分隔线与绿色标题边缘，0.9.0.164（2026-12-22）
+
+- 标题金色分隔线挪到第二行下方 6px；绿色 Veni 标题加深墨绿反描边 + 暖金边。
+- 0.9.0.164 compile/UI PASS；3636 files match；未推 GitHub。
+
+## 第九十四轮：两个生产面板贴最右边，0.9.0.165（2026-12-22）
+
+- TrainPanel/CastleTrainPanel 的 x 改为 -12，贴到屏幕最右边。
+- 0.9.0.165 compile/UI PASS；3636 files match；未推 GitHub。
+
+## 第九十五轮：AI 按箭塔数量选择目标，0.9.0.166（2026-12-22）
+
+- 目标建筑按覆盖箭塔数线性扣分（1 座 ×0.82、2 座 ×0.64、3 座 ×0.46，最低 ×0.30）。
+- 0.9.0.166 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十六轮：AI 区分塔阵压制与可拆目标，0.9.0.167（2026-12-22）
+
+- 新增 TowerContested：我方军队贴近箭塔（≤3.5m）时视为可压制，不再对附近建筑一律按塔阵惩罚。
+- 0.9.0.167 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十七轮：AI 侦察兵看完即回防，0.9.0.168（2026-12-22）
+
+- 侦察兵到达敌方基地附近或挨打后立刻返回主城，不再停在对家门口白送。
+- 0.9.0.168 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十八轮：AI 满粮后把人手推去金木石，0.9.0.169（2026-12-22）
+
+- 食物到仓库上限且木<400 时每座农场只留 1 人，人手去砍木/挖金/挖石。
+- 0.9.0.169 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第九十九轮：AI 侦察记住敌矿点并用于骚扰，0.9.0.170（2026-12-22）
+
+- 侦察兵在敌基地附近安全时更新敌军经济节点记忆，骚扰优先打那个矿点。
+- 0.9.0.170 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百轮：AI 骚扰矿点记忆有效期，0.9.0.171（2026-12-22）
+
+- 敌方矿点记忆超过 240 秒不再优先用于骚扰。
+- 0.9.0.171 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零一轮：AI 进攻中途补兵前线，0.9.0.172（2026-12-22）
+
+- 进攻中主城 35m 内的新兵会自动 attack-move 去敌方主城补线。
+- 0.9.0.172 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零二轮：AI 主攻时不另派骚扰，0.9.0.173（2026-12-22）
+
+- 主攻 _pushing 期间 Harass 直接返回，避免抽走 3 个兵分薄正面。
+- 0.9.0.173 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零三轮：AI 防守时让农民躲进主城，0.9.0.174（2026-12-22）
+
+- 防守缩回时把附近农民拉回主城，入侵者清空后恢复采集。
+- 0.9.0.174 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零四轮：AI 清场后放回躲藏农民，0.9.0.175（2026-12-22）
+
+- 入侵者清空后，躲藏且仍闲置的农民重新派去采集，避免站在主城不动。
+- 0.9.0.175 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零五轮：AI 降低城墙/瞭望塔攻击优先度，0.9.0.176（2026-12-22）
+
+- 目标评分：Wall 0.35、Watchtower 0.8，AI 先打兵营/农场/主城。
+- 0.9.0.176 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零六轮：AI 升级房屋，0.9.0.177（2026-12-22）
+
+- 主城/兵营满级后用多余木石升级房屋，每级 +4 人口。
+- 0.9.0.177 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零七轮：修复 AI 敌矿记忆有效期基准，0.9.0.178（2026-12-22）
+
+- 敌矿记忆改用 w.Time - LastEnemyNodeTime 判断 240 秒有效；到达敌方基地回防时不再刷新矿点。
+- 0.9.0.178 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零八轮：AI 按家门口入侵者调整本波生产，0.9.0.179（2026-12-22）
+
+- 家门口 ≥2 入侵者时，BuildPlan 以入侵者兵种 70% + 旧侦察 30% 计算本波配比。
+- 0.9.0.179 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百零九轮：修正本波入侵者克制配比，0.9.0.180（2026-12-22）
+
+- BuildPlan 直接统计防守半径内敌方兵种（≥2 个），70% 当前威胁 + 30% 旧侦察。
+- 0.9.0.180 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百一十轮：AI 同类建筑统一升级，0.9.0.181（2026-12-22）
+
+- AI 主城/兵营/房屋升级改用 CommandUpgradeBuildingAll，一次升级全部同类。
+- 0.9.0.181 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百一十一轮：AI 补线命令去抖，0.9.0.182（2026-12-22）
+
+- ReinforceFront 每 5 秒才对主城 35m 内新兵下一次命令，避免路径反复重置。
+- 0.9.0.182 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百一十二轮：重复攻击/移动命令不再重置朝向和路径，0.9.0.183（2026-12-22）
+
+- CommandAttack 同目标重复命令跳过；IssueGroupMove 同目标重复 attack-move 保留现行航点，修复全军进攻/大混战朝向抖动。
+- 0.9.0.183 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百一十三轮：完善重复攻击/移动命令去重，0.9.0.184（2026-12-22）
+
+- IssueGroupMove/CommandAttack 同目标命令保留有效路径，避免全军进攻/混战时朝向与寻路重置。
+- 0.9.0.184 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；facing/crowd/bigmove/allattack PASS；3636 files match；未推 GitHub。
+
+## 第一百一十四轮：阻止攻击移动部队被旁击反复改目标，0.9.0.185（2026-12-22）
+
+- AttackMove 且已有目标时 Retaliate 不再改 TargetId；目标死亡后再回到移动，避免混战朝向翻转。
+- 0.9.0.185 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；facing/crowd/bigmove/allattack PASS；3636 files match；未推 GitHub。
+
+## 第一百一十五轮：进攻中重复 attack-move 不打断攻击，0.9.0.186（2026-12-22）
+
+- IssueGroupMove 同目标 attack-move 对 Attacking 单位跳过，避免每 25 秒把交战兵改回 Moving、清空目标/路径。
+- 0.9.0.186 compile/UI/Startup/Render PASS；36 项 SimBench 全 PASS；facing/crowd/bigmove/allattack PASS；3636 files match；未推 GitHub。
+
+## 第一百一十六轮：新增攻击中重复 attack-move 回归，0.9.0.187（2026-12-22）
+
+- 新增 SimBench attackmove：攻击单位同目标 attack-move 不重置状态/目标；36 项核心 + attackmove 全 PASS。
+- 0.9.0.187 compile/UI/Startup/Render PASS；3636 files match；未推 GitHub。
+
+## 第一百一十七轮：扩大重复 attack-move 守卫，0.9.0.188（2026-12-22）
+
+- 正在攻击且目标/Resume 相同的单位，即使 AttackMove 标志被手动攻击清掉，也不会被下一轮 attack-move 改回 Moving/清路径。
+- 0.9.0.188 compile/UI/Startup/Render PASS；36 项核心 + attackmove 全 PASS；3636 files match；未推 GitHub。
+
+## 第一百一十八轮：AI 升级农场，0.9.0.189（2026-12-22）
+
+- AI 主城满级后用多余木石统一升级农场（每级 +40% 产粮）。
+- 0.9.0.189 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百一十九轮：AI 统一升级箭塔，0.9.0.190（2026-12-22）
+
+- 农场后统一升级箭塔（每级 +4 攻 +1 射程）。
+- 0.9.0.190 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十轮：AI 兵种升级门槛提前，0.9.0.191（2026-12-22）
+
+- 兵种 Lv3 门槛从 Gold 700 降到 450（资源过剩时直接放开）。
+- 0.9.0.191 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十一轮：AI 建瞭望塔补视野，0.9.0.192（2026-12-22）
+
+- 箭塔完成后 AI 若没有瞭望塔且 60木20石足够，会建一座瞭望塔扩大视野。
+- 0.9.0.192 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十二轮：AI 瞭望塔统一升级，0.9.0.193（2026-12-22）
+
+- 主城满级且木石够时，AI 用 CommandUpgradeBuildingAll 升级瞭望塔（每级 +3 视野）。
+- 0.9.0.193 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十三轮：AI 升级攒钱超时退出，0.9.0.194（2026-12-22）
+
+- 升级攒钱 30 秒仍没攒够时退出，45 秒后再尝试；避免兵营因 Lv3 高价升级长期不出兵。
+- 0.9.0.194 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十四轮：AI 阶段纳入真实进攻状态，0.9.0.195（2026-12-22）
+
+- UpdatePhase：_pushing || _allIn || s.AliveMilitary >= DesiredArmy 时判为 Assault。
+- 0.9.0.195 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十五轮：农民躲避只对新加入者下令，0.9.0.196（2026-12-22）
+
+- Defend 缩回时用 _hidingNow 对新加入躲藏的农民下令一次，不再每拍重复 CommandMove。
+- 0.9.0.196 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十六轮：重新构建 0.9.0.197，2026-12-22
+
+- 0.9.0.196 后源码仅修编译/回退，重建确保 exe 与当前源码一致；36 项核心 + attackmove 全 PASS。
+- 0.9.0.197 compile/UI/Startup/Render PASS；3636 files match；未推 GitHub。
+
+## 第一百二十七轮：农民躲避改用主城最近可通行格，0.9.0.198（2026-12-22）
+
+- Defend 躲藏目标通过 Map.NearestPassable 选取主城最近空地，再 CommandMove；主城中心作兜底。
+- 0.9.0.198 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十八轮：资源过剩时补第二座瞭望塔，0.9.0.199（2026-12-22）
+
+- 资源过剩且已有 1 座瞭望塔时补第二座瞭望塔；标准局保持 1 座。
+- 0.9.0.199 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百二十九轮：侦察发现敌方转场后刷新 LastBase，0.9.0.200（2026-12-22）
+
+- EnemyIntel.Observe：观察位置离上次 LastBase 超过 36 米时重新记录敌方主力中心，避免侦察追旧坐标。
+- 0.9.0.200 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百三十轮：侦察转场刷新情报回归，0.9.0.201（2026-12-22）
+
+- SimBench intel 新增敌方转场后 LastEnemyBase 刷新断言。
+- 0.9.0.201 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百三十一轮：A. AI 模块化拆分，0.9.0.202（2026-12-22）
+
+- SimpleAi 改为 partial class，拆出 Economy/Production/Military/Defense/Scouting 五个 partial 文件；行为不变，36 项核心 + attackmove 全 PASS。
+- 0.9.0.202 compile/UI/Startup/Render PASS；3636 files match；未推 GitHub。
+
+## 第一百三十二轮：B. AI 开局按敌方侦察切换战略分支，0.9.0.203（2026-12-22）
+
+- AdaptOpeningStrategy：侦察到敌方快攻（无兵营已有 ≥3 兵）→ 7农/25s兵营/6兵/2农场；已有兵营且 ≥4 兵 → 12农/75s兵营/4兵/3农场；每分支只触发一次。
+- 0.9.0.203 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百三十三轮：开局分支改用侦察建筑记忆，0.9.0.204（2026-12-22）
+
+- EnemyIntel 记录侦察到的敌方建筑数量和城堡位置；AdaptOpeningStrategy 只用新鲜侦察建筑记忆判断快攻/龟缩，不再扫描全图。
+- 0.9.0.204 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 开源 RTS AI 调研（2026-12-22）
+
+- 已记录 `docs/AI-开源参考与借鉴.md`：0 A.D. Petra 的模块化（经济/基地/攻击/防守/外交管理器）、战斗目标评分与反堆叠、攻击计划和长期基地管理；OpenRA 的 trait 拆分思路；Spring RTS AI 研究入口。
+- 0 A.D. Petra 可作为工程参考，但源于脚本化反应式 AI；IronCrown 后续的 A–H 优化仍需用 SimBench/tourney/micro/team match 验证，不能直接把参考实现当作“足够强”。
+
+## 第一百三十五轮：长期情报过期时主动派最快部队侦察，0.9.0.205（2026-12-22）
+
+- UpdateScouting：情报 >150 秒未更新且无侦察兵时，直接派最快的军事单位侦察，不等常规周期。
+- 0.9.0.205 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百三十六轮：C. 记录敌方主力移动方向与位置，0.9.0.206（2026-12-22）
+
+- EnemyIntel 记录敌方兵力中心变化和移动方向，较上次移动 >2m 时刷新方向/时间；Reset 清空。
+- 0.9.0.206 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百三十七轮：D. 主攻时保留最低守家队，0.9.0.207（2026-12-22）
+
+- IsHomeGuard 在主攻时保留主城附近最低 1~3 个军事单位（约 25%），避免全军出门被换家；EnemyIntel Reset 清空方向位置。
+- 0.9.0.207 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百三十八轮：D. 主攻/骚扰/守家编组与部分回防，0.9.0.208（2026-12-22）
+
+- _harassSquad 独立记录骚扰队；主攻队/补线队排除骚扰队与守家队；守家队仅在非主攻阶段补位，主攻中回防只拉 24m 内部队；PickAttackTarget 塔覆盖按建筑所属阵营查询。
+- 0.9.0.208 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百三十九轮：D. 骚扰/守家编组互斥修正，0.9.0.209（2026-12-22）
+
+- IsHomeGuard 排除骚扰队；DebugClearIntel 清空守家/骚扰编组，避免重开局残留。
+- 0.9.0.209 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十轮：D. 前线战力不足停止增援、残骚扰队撤回，0.9.0.210（2026-12-22）
+
+- ReinforceFront 主力数量不足时不送新兵；Harass 骚扰队 35 秒后人数 <2 主动撤回。
+- 0.9.0.210 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十一轮：E/F. 反堆叠集火、过剩扩兵营、动态采集偏向，0.9.0.211（2026-12-23）
+
+- E：集火目标按被远程集火人数降权（≥3/4/6 人），骑兵/弓兵威胁加权。
+- F：资源过剩时兵营目标 min(10, 3 + army/20)；PickResource 依性格与资源状态动态偏向采金/采木。
+- 0.9.0.211 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十二轮：E/F. 集火避塔 + 落后紧急补军，0.9.0.212（2026-12-23）
+
+- E：集火只命令塔覆盖外的远程单位；F：兵力落后 >15% 且场上不足时临时提高军队目标，先补兵。
+- 0.9.0.212 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十三轮：E/F 继续：自动阵型远程后排 + 紧急补军，0.9.0.213（2026-12-23）
+
+- E：自动阵型下按 Range>2 将远程兵排在阵列后部，近战在前；F：敌方战力领先 >15% 且己方人数不足时临时提高军队目标。
+- 0.9.0.213 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十四轮：G. 分矿瞭望哨、提前分矿、经济目标收益，0.9.0.214（2026-12-23）
+
+- 分矿仓库附近补瞭望塔；资源过剩且时间≥420 秒允许提前开第 2 个分矿；敌方仓库/农场目标收益 ×1.12，瞭望塔 ×0.9。
+- 0.9.0.214 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十五轮：G. 队友基地协同防守 + 瞭望塔记忆，0.9.0.215（2026-12-23）
+
+- 队友基地被入侵时，从主城附近派至多 3 名守军支援；EnemyIntel 增加瞭望塔侦察计数。
+- 0.9.0.215 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十六轮：设置「规则与数据」页显示数据存储位置，0.9.0.216（2026-12-23）
+
+- RulesPage 新增存档与数据位置段，动态显示 persistentDataPath 并列出地图/回放/音乐/缓存/截图/日志/注册表/字体来源。
+- 0.9.0.216 compile/UiLayoutCheck/Startup/Render PASS；3636 files match；未推 GitHub。
+
+## 第一百四十七轮：远程风筝（边打边退），0.9.0.217（2026-12-23）
+
+- 远程单位被敌方近战贴脸时保留目标与 Attacking 状态，向远离威胁方向移动约 3m，射程内继续按冷却攻击。
+- 0.9.0.217 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十八轮：G. 队友基地支援规模自适应 + 敌方建筑最后已知坐标，0.9.0.218（2026-12-23）
+
+- 队友基地协防人数按驻地兵力动态 3~30，邻接基地翻倍；资源过剩允许更多分矿/瞭望塔；EnemyIntel 记录农场/仓库/瞭望塔最后坐标。
+- 0.9.0.218 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百四十九轮：远程风筝寻路/侧移/多威胁改进，0.9.0.219（2026-12-23）
+
+- 风筝落点优先远离威胁 4m，不可走时依次尝试 ±35/±70/±110/180；限制 AttackMove 触发避免破坏反击测试。
+- 0.9.0.219 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百五十轮：G 收尾 + H 情报回归，0.9.0.220（2026-12-23）
+
+- 战略箭塔位（敌方来路/矿区/兵种构成）、敌方农场/仓库/瞭望塔 last-known 小地图标记、队友基地守军强度与远程支援、intel 回归测试。
+- 0.9.0.220 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百五十二轮：远程风筝多步/交替侧移/危险落点过滤，0.9.0.221-0.222（2026-12-23）
+
+- 风筝落点避开敌方远程、箭塔和瞭望塔危险区；按单位交替左右侧移，可在仍受威胁时多步重选；加入 leash 守卫避免被永久拉走。
+- 0.9.0.222 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百五十三轮：多步 A* 风筝航点，0.9.0.223（2026-12-23）
+
+- 风筝落点不可直走时使用 PathService A* 航点，最多 16 段，沿路绕障；保留侧移/危险区/leash 守卫。
+- 0.9.0.223 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百五十四轮：H 回归补全（战略塔位/敌方建筑 last-known），0.9.0.224（2026-12-23）
+
+- SimBench tower 增加战略塔位评分回归；intel 继续验证敌方农场/仓库/瞭望塔 last-known。
+- 0.9.0.224 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百五十五轮：H. 2v2/3v3 队友情报回归，0.9.0.225（2026-12-23）
+
+- SimBench teams 增加盟友基地/敌方基地归属断言；确认 2v2/3v3 团队成员情报来源正确。
+- 0.9.0.225 compile/UI/Startup/Render PASS；36 项核心 + attackmove PASS；3636 files match；未推 GitHub。
+
+## 第一百五十六轮：H. TowerTarget=0 时禁止箭塔/瞭望塔误建，0.9.0.226（2026-12-23）
+
+- Production 的所有 G-1/G 瞭望塔分支增加 TowerTarget > 0 守卫，避免激进性格 TowerTarget=0 仍建塔/瞭望塔。
+- 0.9.0.226 compile/UI/Startup/Render PASS；36 项核心 + attackmove/teams PASS；3636 files match；未推 GitHub。
+
+## 第一百五十七轮：G 战略箭塔防重复位，0.9.0.227（2026-12-23）
+
+- 战略箭塔坐标 16m 内已有己方箭塔时跳过，避免重复堆塔。
+- 0.9.0.227 compile/UI/Startup/Render PASS；36 项核心 + attackmove/teams PASS；3636 files match；未推 GitHub。
+
+## 第一百五十八轮：全局 UI 设计系统第一轮，0.9.0.228（2026-12-23）
+
+- 扩展 `UiTheme`：面板/行表面、按钮、输入框、滚动条、标题/正文/数值、投影/分隔、战报、启动页、小地图地形、世界空间血条/名字等语义 token。
+- 新增并统一使用 `StyleButtonOnDark`、`StyleInput`、`StyleScrollbar`、`StyleSoftTextShadow`、`StyleDeepTextShadow`、`StylePanelShadow`。
+- HudUI / SettingsPanel / RulesPage / TuningPanel / UiDropdown / UiInput / SplashScreen / EndPanel / Tutorial / ReplayPanel / AlertSystem / Minimap / MapEditor / SelectionSystem / UnitLabels / UiIcons 已迁移到 token。
+- 调整 Ok/Warn 满足纸底对比度；重建 TopBar / SelPanel / TuningPanel Prefab；`UiLayoutCheck` 新增主题对比度与裸色守卫。
+- 0.9.0.228 compile/UiLayoutCheck/Startup/Render PASS；36 项核心 + SimBench attackmove 等 38 模式全 PASS；build PASS；3636 files match；未推 GitHub。
+
+## 第一百五十九轮：UI 模态窗卡片/遮罩统一收尾，0.9.0.229（2026-12-23）
+
+- SettingsPanel / RulesPage / TuningPanel / ReplayPanel 统一使用 `UiTheme.Card` 纸卡片描边 + `StylePanelShadow` 投影；高密度模态统一 `WindowScrim`。
+- 0.9.0.229 compile/UiLayoutCheck（主题段 9 项对比度、37 文件 0 裸色）/Startup/Render PASS；36 项核心 + SimBench attackmove 等 38 模式 PASS；build PASS；3636 files match；未推 GitHub。
+
+## 第一百六十轮：规则页可读性与标题层级收尾，0.9.0.230（2026-12-23）
+
+- RulesPage 增加标题分隔线、表格数据行交替底色；ReplayPanel/TuningPanel 标题颜色统一到 `Heading`，Tuning 段落标题统一到 `SectionHeading`；重建参数面板 Prefab。
+- 0.9.0.230 compile/UiLayoutCheck/Startup/Render PASS；36 项核心 + SimBench attackmove 等 38 模式 PASS；build PASS；3636 files match；未推 GitHub。
+
+## 第一百六十一轮：回放页收口与战报对比度守卫，0.9.0.231（2026-12-23）
+
+- ReplayPanel 补标题分隔线并统一滚动条颜色；主题自检新增战报 6 项对比度检查（纸底 9 + 战报 6）；`StyleButtonOnDark` 补 disabledColor。
+- 0.9.0.231 compile/UiLayoutCheck/Startup/Render PASS；36 项核心 + SimBench attackmove 等 38 模式 PASS；build PASS；3636 files match；未推 GitHub。
+
+## 第一百六十二轮：资源色可读性与主题审计扩展，0.9.0.232（2026-12-23）
+
+- `UiTheme.ResourceHex` 的金/木/食色压暗到纸底 4.5:1；主题自检加入 5 项资源色对比度，合计 20 项；重建 TopBar Prefab。
+- 0.9.0.232 compile/UiLayoutCheck/Startup/Render PASS；36 项核心 + SimBench attackmove 等 38 模式 PASS；build PASS；3636 files match；未推 GitHub。
+
+## 第一百六十三轮：启动/放置 UI 收口与 Prefab 同步守卫，0.9.0.233（2026-12-23）
+
+- 启动占位背景/文字与放置预览合法/非法色改为 UiTheme token（LoadingBg/LoadingText/PlacementValid/PlacementInvalid）。
+- `UiLayoutCheck` 主题段新增 Prefab 颜色同步检查：TopBar 资源色、TuningPanel/SelPanel 的 Ok 颜色；不一致会失败并提示重跑 Builder。
+- 0.9.0.233 compile/UiLayoutCheck/Startup/Render PASS；36 项核心 + SimBench attackmove 等 38 模式 PASS；build PASS；3636 files match；未推 GitHub。
+
+## 第一百六十四轮：AI 全军进攻到点续攻与目标锁定，0.9.0.235（2026-12-24）
+
+- **全军进攻不再停在敌城外围**：集团攻击移动的目标点落在一座敌建筑上时，单位到达阵位后继续攻击它（`AssaultTargetId`，`TryStartAssault` 负责从阵位/待命转攻击）；目标被拆后清标记。修复大阵型外圈阵位超出 12m 索敌圈、到点就 `Idle` 的问题。
+- **重复命令不重排**：同目标、同类型的集团命令重复到达时，正在移动/交战的单位保留 Goal/Resume/航点/朝向，只给新/空闲单位补阵位（`HasGroupOrder` + `LastGroup*`；Stop/Gather/ResumeBuild/Build 清标记）。
+- **AI 方向稳定**：`PickAttackTarget` 加 25% 迟滞 + 30 秒锁定；`ReinforceFront` 跟着 `_raidTargetId` 走；`PickFocusTarget` 加 25% 迟滞 + 8 秒锁定；目标死亡/丢失立即换。新增 `attacktarget` / `focustarget` 探针。
+- **探针**：新增 `replayallattack`；`allattack` 加入 200 人大阵型回归（30 秒后 200/200 攻击主城、0 个 AttackMove+Idle）；`attackmove` 加入“中途加新兵后重下同目标”场景，20 个活跃单位 Goal/Resume/航点回退/朝向翻转/状态变化均为 0。
+- 回放 20261223-160404 的最后一次全军进攻（2230.4s）：修复后的模拟中目标主城（HP 2161）在 5 秒内被摧毁；目标消失后的待命按探针规则不计停滞。当前模拟与 0.9.0.216 录制时已不一致，不能当作纯 A/B；阵位停滞由上面的 200 人回归直接钉住。
+- 0.9.0.235 compile/UiLayoutCheck/Startup/Render PASS；36 项核心 + attackmove/attacktarget/focustarget/facing 共 40 模式 PASS；build PASS；3636 files match；未推 GitHub。
+- 注：本构建同时包含并行会话工作区里的寻路/路径改动（由该会话另行记录）。
+
+## 第一百六十五轮：路径卡住分支收尾与寻路预算诊断，0.9.0.236（2026-12-24）
+
+- 三项路径改动（重复集团命令保留 Moving 作战单位的航点；`Map.Version` 变化时只给作战单位保留仍通的旧航点；撞墙滑动必须真实换格）在 0.9.0.235 已由并行会话带入。0.9.0.236 保留并定范围：农民仍按旧逻辑清路径，避免 AI 经济/分矿/队伍对战探针漂移。
+- 新增 `World.PathBuilds / PathBudgetBlocked / PathNodeBlocked` 诊断计数，`replaystuck` 输出按 `PlayerCount` 分槽，并增加 `pathfix` A–D、`stucktrace` 以及相邻敌我/AttackMove 分类。
+- 范围 A/B（合并 AI 后）：只作战单位 71 episodes（旧 6 槽）/11.7s，43 模式全过；所有单位 47 但 `expand` FAIL；受威胁农民 59/6.1s（最新 15 槽 34,993/133.7s）但 `teammatch` 3v3 2400s 超时；寻路预算 48→96 让旧 6 槽 71→85（bigmove 3.95ms），均未采纳。
+- 旧 6 槽回放 `20261218-115327`：71 episodes / 最长 11.7s；寻路 45,744 成功、请求上限挡 2,639、节点上限 91；每槽 0/28/3/18/11/11。
+- 最新 15 槽回放 `20261223-160404`：31,983 episodes / 最长 179.8s；寻路 2,182,955 成功、请求上限挡 41,720,643、节点上限 0。瓶颈已是 48/tick 寻路请求预算整局饱和，下一步应做公平调度/backoff/减少重发，或按玩家数评估预算；不能靠直接扩预算冲数字。
+- `crowd` 45/48、最长卡住 0.00s、平均 0.04ms；`bigmove 10000 120` 平均 4.15ms、峰值 90.33ms、≤8m 4313/5000（86%）。
+- 0.9.0.236 compile/UiLayoutCheck/Startup/Render PASS；43 个 SimBench 模式全部 exit 0；build PASS；清日志/Burst 后 3636 files match；未推 GitHub。未完成项与完整数据见 `docs/交接-路径卡住清零.md` §7。
+
+## 第一百六十六轮：寻路请求上限按槽位缩放，0.9.0.237（2026-12-24）
+
+- 最新 15 槽回放实际是 `sideCounts 3 6 6`（3 边、15 槽，含玩家），不是标准 6 槽 3v3；0.9.0.236 在 48/tick 下被挡住 41,720,643 次，整局饱和。
+- 改为 `World.PathBudgetLimit = max(48, PlayerCount * 8)`：2~6 槽保持 48，15 槽=120，18 槽=144；节点上限 `262144` 暂不缩放。`replaystuck` 增加可选 `maxSeconds` 与 World.Tick 平均/峰值输出。
+- 同一 15 槽回放前 600s、单独运行的 A/B：48→120 时 episodes 11,267→693；请求上限挡住 14,151,968→663,564；节点上限 0→382；World.Tick 平均 24.85→18.58ms、峰值 660.11→509.69ms。
+- 完整 15 槽（120）：14,929 episodes / 最长 331.5s（0.9.0.236 为 31,983 / 179.8s）；总数降约 53%，但最长饥饿个案变差，且 331.5/177.4/156.8s 都在槽 0；轨迹分叉，不是纯 A/B。
+- 6 槽旧回放 `20261218-115327` 不变：71 episodes / 最长 11.7s；调用 45,744；请求上限挡 2,639；节点 91；World.Tick 平均 0.98ms、峰值 51.77ms。
+- 验证：43 个 SimBench 模式全部 exit 0；crowd 45/48、最长 0.00s；bigmove 平均 4.01ms、峰值 90.91ms、≤8m 86%；compile/UiLayoutCheck/Startup/Render PASS；build PASS；清日志/Burst 后 3636 files match；未推 GitHub。
+- 仍未解决：15 槽请求上限整局饱和（14.6M 次被挡）、节点上限开始出现；下一步做公平/轮转寻路调度或 backoff，而不是继续线性扩预算。完整数据见 `docs/交接-路径卡住清零.md` §8。
+
+## 第一百六十七轮：路径请求 FIFO 公平队列，0.9.0.238（2026-12-24）
+
+- 按调研先做请求调度：Moving 单位因预算拿不到路径时进入 FIFO 队列（`Unit.PathQueued` + `World._pathWaiters`），`UpdateUnits` 开头先用确定性预算服务队首；队列中的单位不再按 Units 列表顺序每 0.25s 重试，新请求不能插队。预算仍是请求数 + 展开节点数，不用真实时间，保持回放确定性。
+- 6 槽旧回放 `20261218-115327`：71→**45 episodes** / 最长 11.7→**6.0s**；队列最大 144、服务 979、平均等待 0.1s、最长 0.2s；World.Tick 平均 0.98→1.97ms。
+- 15 槽回放前 600s（120/tick，单独运行）：693→**510**；队列最大 131、服务 30,646、平均等待 0.1s、最长 0.2s；World.Tick 平均 18.58→31.62ms、节点上限挡住 382→9,724。
+- 完整 15 槽：14,929→**1,344 episodes** / 最长 331.5→**30.6s**；但该局在 2071s 已 GameOver（0.9.0.237 跑到 2287s），不是同时长对比；按模拟秒归一 0.65 vs 6.53 episodes/s。寻路调用 4,256,684；请求上限挡住 2,240,002；节点上限 10,771。
+- 43 个 SimBench 模式全部 exit 0（41 个有 PASS 行；`tower` 无 PASS 行；`replayallattack` exit 0 无 PASS/FAIL——对局 2071s 已结束，2095s 后的分析窗口没有实际执行的全军进攻事件）；crowd 45/48、最长 0.00s；bigmove 平均 4.70ms、峰值 122.81ms、≤8m 86%。
+- 0.9.0.238 compile/UiLayoutCheck/Startup/Render PASS；build PASS；清日志/Burst 后 3636 files match；未推 GitHub。
+- 调研依据（Game AI Pro 17/23、0 A.D. 论坛、Godot 论坛：请求队列 + 固定预算、短/长双队列、流场共享路径、公平调度）与剩余问题（30.6s 等路径丢失/人群个案、节点上限、路径丢失/流场共享）见 `docs/交接-路径卡住清零.md` §9。
+
+## 第一百六十八轮：全军进攻按军队重心选目标 + 持续进攻开关，0.9.0.239（2026-12-24）
+
+- **目标选择修复**：`CommandAllAttack` 不再用 `DistTo(0,0)`（地图原点）给敌城排序，改为按**己方全军当前重心**选最近的敌主城；没有敌主城再退到最近敌建筑。并列保持建筑列表顺序，回放确定性不变。新增 `World.DebugAllAttackTarget`，回放探针与 `SimBench` 共用同一套。
+- **默认 G 不变**：`CommandAllAttack(team)` 仍是单次进攻，只打一座；如果此时持续进攻开着，先清持续状态，再按默认打一座（HUD 提示“持续进攻已停止”）。
+- **持续进攻是显式开关，默认关闭**：底栏训练行与“全军进攻”之间新增「持续进攻 / 自动续攻」按钮。开启时锁定当前目标；目标活着期间绝不重选，沿用 0.9.0.235 的目标锁定语义，并且这里不做周期性评分重选，所以不存在 25%/30s 迟滞需要触发的窗口。目标被拆后，按当前全军重心自动锁下一座并继续 attack-move；兵打光、敌方目标全拆或玩家取消时结束。
+- **取消规则**：玩家新的 Move / AttackMove / Attack / Stop / Gather / Build / ResumeBuild / 全军撤退 / 默认 G 会立即取消持续状态（当前这一仗照常继续，只停止后续自动换城）；训练、升级、卖资源不取消。AI 阶段（`_aiPhase`）的指令不会误取消；回放里玩家指令从 `Execute` 进入时同样取消，保持确定性。
+- **回放**：新增命令类型 `AllAttackSustained=17`、`AllAttackSustainedStop=18`（只增不改），`Execute` 支持；自动换城不额外录像。按钮状态每 0.1s 从 `World.IsAllAttackSustained` 刷新；未新增可重绑热键，键位页仍是 18 个动作。
+- **探针**：新增 `sustainedattack`。覆盖：原点近/军队近两座敌城时选军队近的（30.4m vs 12.5m）；默认 G 不续攻；持续模式目标活着不换城；手动目标死亡与真实 6 兵拆城（4.7s）都会自动换下一座；敌城全灭后自动结束；Move/AttackMove/Attack/Stop/Gather/Retreat/G 全部取消；停止按钮/指令生效。
+- **验证**：compile / UiLayoutCheck / Startup / Render PASS；UiLayoutCheck 可点按钮 25 个、死按钮 0，主题段 37 个 UI 文件 0 裸色；SimBench 36 项核心 + `attackmove` / `attacktarget` / `focustarget` / `facing` / `pathfix` / `teams` / `sustainedattack` 共 43 个模式/参数组合全部 exit 0（另跑 `farm` / `warehouse` / `raid` / `scale` 等非核心模式也通过；`micro` 与 `replayai` 未计入）；build 0.9.0.239；清日志/Burst 后 **3636 files match**；未推 GitHub。
+- **界面**：新按钮沿用 `UiTheme` 语义色（未写裸 `new Color`），HUD 运行时生成，没有新增/重烘 Prefab。按钮激活时文字变「停止续攻」、底色加深一档。

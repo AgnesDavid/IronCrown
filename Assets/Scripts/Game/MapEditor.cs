@@ -84,8 +84,8 @@ namespace IronCrown.Game
         private readonly List<Brush> _brushOrder = new List<Brush>(12);
         private readonly List<Image> _unitImages = new List<Image>(5);
         private readonly List<TextMeshProUGUI> _unitTexts = new List<TextMeshProUGUI>(5);
-        private readonly List<Image> _buildingImages = new List<Image>(7);
-        private readonly List<TextMeshProUGUI> _buildingTexts = new List<TextMeshProUGUI>(7);
+        private readonly List<Image> _buildingImages = new List<Image>(8);
+        private readonly List<TextMeshProUGUI> _buildingTexts = new List<TextMeshProUGUI>(8);
         private readonly List<Image> _sideImages = new List<Image>(3);
         private readonly List<GameObject> _sideGos = new List<GameObject>(3);
         private readonly List<GameObject> _baseLabelGos = new List<GameObject>(18);
@@ -113,7 +113,7 @@ namespace IronCrown.Game
         private bool _movePressActive, _movePressWasPick;
         private int _movePressX, _movePressY;
         private readonly HashSet<int> _selectedIds = new HashSet<int>();
-        private readonly List<Image> _selectMarkers = new List<Image>(64);
+        private readonly List<Image> _selectMarkers = new List<Image>(512);
         private GameObject _selectBoxGo;
         private RectTransform _selectBoxRt;
         private bool _selectDragging, _selectMoved;
@@ -122,7 +122,7 @@ namespace IronCrown.Game
         private TextMeshProUGUI _selCountText;
         private GameObject _deleteSelectedGo;
         public int UnitPlaceIndex;
-        /// <summary>0 是主城（由主城位负责），建筑笔刷只循环 1..6。</summary>
+        /// <summary>0 是主城（由主城位负责），建筑笔刷只循环 1..7。</summary>
         public int BuildingPlaceIndex = 1;
         private GameObject _baseCButtonGo;
         private TMP_InputField _nameField;
@@ -577,9 +577,9 @@ namespace IronCrown.Game
             int m = 0;
             Color[] colors =
             {
-                new Color(0.25f, 0.48f, 0.88f, 0.96f),
-                new Color(0.82f, 0.28f, 0.22f, 0.96f),
-                new Color(0.55f, 0.30f, 0.78f, 0.96f),
+                UiTheme.OverlayTeamPlayer,
+                UiTheme.OverlayTeamFoe,
+                UiTheme.OverlayTeamFoe2,
             };
             for (int s = 0; s < sides && m < _baseLabelGos.Count; s++)
             {
@@ -721,7 +721,7 @@ namespace IronCrown.Game
                     {
                         var team = _world.TeamAtSide(BaseSide,
                             Mathf.Clamp(BaseIndex, 1, BaseSideCount(BaseSide)) - 1);
-                        var type = (BuildingType)Mathf.Clamp(BuildingPlaceIndex, 1, 6);
+                        var type = (BuildingType)Mathf.Clamp(BuildingPlaceIndex, 1, 7);
                         if (_world.PlaceScenarioBuilding(team, type, cx, cy) != null) _unsaved = true;
                     }
                     break;
@@ -1030,14 +1030,14 @@ namespace IronCrown.Game
                 SelectBrush(Brush.UnitPlace);
             }, _unitImages, _unitTexts, 80f, 84f);
 
-            var buildingNames = new string[7];
-            for (int i = 0; i < 7; i++) buildingNames[i] = Defs.Building((BuildingType)i).Name;
+            var buildingNames = new string[8];
+            for (int i = 0; i < 8; i++) buildingNames[i] = Defs.Building((BuildingType)i).Name;
             BuildOptionRow(bar.transform, buildingNames, -182f, t =>
             {
                 if (t == 0) SelectMainCity();
                 else
                 {
-                    BuildingPlaceIndex = Mathf.Clamp(t, 1, 6);
+                    BuildingPlaceIndex = Mathf.Clamp(t, 1, 7);
                     SelectBrush(Brush.BuildingPlace);
                 }
             }, _buildingImages, _buildingTexts, 72f, 76f);
@@ -1171,7 +1171,8 @@ namespace IronCrown.Game
             _moveMarkerGo.SetActive(false);
 
             // 和 WorldOverlay 同容量：框选几百个单位时也要全部有光圈，不再只画前 64 个
-            for (int i = 0; i < 512; i++)
+            int ringCap = Mathf.Clamp(SimTuning.UiSelectionRingCap, 64, 2048);
+            for (int i = 0; i < ringCap; i++)
             {
                 var sm = new GameObject("SelectMarker" + i, typeof(RectTransform), typeof(Image));
                 sm.transform.SetParent(root, false);
@@ -1183,7 +1184,7 @@ namespace IronCrown.Game
                 srt.sizeDelta = new Vector2(56f, 56f);
                 var simg = sm.GetComponent<Image>();
                 simg.sprite = UiIcons.Ring;
-                simg.color = new Color(0.48f, 1f, 0.62f, 0.96f);
+                simg.color = UiTheme.OverlaySelect;
                 simg.raycastTarget = false;
                 sm.SetActive(false);
                 _selectMarkers.Add(simg);

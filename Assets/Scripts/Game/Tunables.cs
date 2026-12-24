@@ -133,7 +133,11 @@ namespace IronCrown.Game
         public const int IdUpgradeCastlePop = 95;
         public const int IdUpgradeOtherPop = 96;
 
-        public const int Count = 97;
+        // ---- 2026-12-22：界面显示上限（兵营面板列表 / 选择光圈）----
+        public const int IdBarracksListCap = 97;
+        public const int IdSelectionRingCap = 98;
+
+        public const int Count = 99;
 
         public static readonly string[] Labels =
         {
@@ -160,6 +164,7 @@ namespace IronCrown.Game
             "建筑生命/级", "升级木基础", "升级木递增", "升级石基础", "升级石递增",
             "农场产粮/级", "训练加速/级", "箭塔攻击/级", "箭塔射程/级",
             "主城人口/级", "其他人口/级",
+            "兵营面板上限", "选择光圈上限",
         };
 
         public static readonly float[] Min =
@@ -185,6 +190,7 @@ namespace IronCrown.Game
             0, 0, 0, 0, 0,
             0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0,
+            4, 64,
         };
 
         public static readonly float[] Max =
@@ -213,6 +219,7 @@ namespace IronCrown.Game
             5, 5, 100, 100000, 100000,
             5, 100000, 100000, 100000, 100000,
             5, 0.5f, 1000, 50, 1000, 1000,
+            128, 2048,
         };
 
         public static readonly float[] Step =
@@ -238,6 +245,7 @@ namespace IronCrown.Game
             0.01f, 0.01f, 1, 50, 50,
             0.01f, 10, 10, 10, 10,
             0.05f, 0.05f, 0.5f, 0.5f, 1, 1,
+            4, 64,
         };
 
         public static readonly bool[] IsInt =
@@ -252,6 +260,7 @@ namespace IronCrown.Game
             false, true, true, true, true, true, false, false, false, false,
             false, false, false, true, true, true, false, true, true, true,
             true, false, false, false, false, true, true,
+            true, true,
         };
 
         public static readonly float[] Value = new float[Count];
@@ -362,6 +371,8 @@ namespace IronCrown.Game
             () => SimTuning.TowerRangePerLevel,
             () => SimTuning.CastlePopPerLevel,
             () => SimTuning.OtherPopPerLevel,
+            () => SimTuning.UiBarracksListCap,
+            () => SimTuning.UiSelectionRingCap,
         };
 
         private static readonly Action<float>[] Setters =
@@ -463,6 +474,8 @@ namespace IronCrown.Game
             v => SimTuning.TowerRangePerLevel = v,
             v => SimTuning.CastlePopPerLevel = Mathf.RoundToInt(v),
             v => SimTuning.OtherPopPerLevel = Mathf.RoundToInt(v),
+            v => SimTuning.UiBarracksListCap = Mathf.RoundToInt(v),
+            v => SimTuning.UiSelectionRingCap = Mathf.RoundToInt(v),
         };
 
         public static void Load()

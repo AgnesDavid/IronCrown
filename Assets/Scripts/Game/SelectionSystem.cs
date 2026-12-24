@@ -449,9 +449,9 @@ namespace IronCrown.Game
                     float h = Mathf.Abs(to.y - from.y);
 
                     var old = GUI.color;
-                    GUI.color = new Color(0.35f, 1f, 0.55f, 0.15f);
+                    GUI.color = UiTheme.WorldSelectFill;
                     GUI.DrawTexture(new Rect(x, y, w, h), _white);
-                    GUI.color = new Color(0.35f, 1f, 0.55f, 0.8f);
+                    GUI.color = UiTheme.WorldSelectLine;
                     GUI.DrawTexture(new Rect(x, y, w, 1f), _white);
                     GUI.DrawTexture(new Rect(x, y + h - 1f, w, 1f), _white);
                     GUI.DrawTexture(new Rect(x, y, 1f, h), _white);

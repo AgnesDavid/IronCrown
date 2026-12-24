@@ -64,10 +64,10 @@ namespace IronCrown.Game
         public static readonly Color Gold = new Color(0.690f, 0.486f, 0.118f, 1f);
 
         /// <summary>成功/满血/可造。</summary>
-        public static readonly Color Ok = new Color(0.247f, 0.416f, 0.173f, 1f);
+        public static readonly Color Ok = new Color(0.235f, 0.396f, 0.165f, 1f);
 
         /// <summary>警告/将满/中等血量。</summary>
-        public static readonly Color Warn = new Color(0.561f, 0.353f, 0.047f, 1f);
+        public static readonly Color Warn = new Color(0.510f, 0.320f, 0.042f, 1f);
 
         /// <summary>危险/残血/不可造。</summary>
         public static readonly Color Bad = new Color(0.592f, 0.196f, 0.122f, 1f);
@@ -86,11 +86,151 @@ namespace IronCrown.Game
         /// <summary>模态遮罩：整个界面唯一允许的纯黑（不透明度 0.55）。</summary>
         public static readonly Color Scrim = new Color(0f, 0f, 0f, 0.55f);
 
+        /// <summary>设置/规则这类高信息密度模态窗的遮罩，比普通模态再压暗一档。</summary>
+        public static readonly Color WindowScrim = new Color(0f, 0f, 0f, 0.62f);
+
+        // ---------------- 表面 / 行 ----------------
+
+        /// <summary>模态窗主体：接近不透明的纸色。</summary>
+        public static readonly Color PanelFill = A(Paper, 0.99f);
+
+        /// <summary>设置行 / 模式条的普通底色。比主纸略暗，避免整块面板像一张白纸。</summary>
+        public static readonly Color RowSurface = new Color(0.875f, 0.820f, 0.675f, 0.95f);
+
+        /// <summary>隔行/强调行的底色。</summary>
+        public static readonly Color RowSurfaceAlt = new Color(0.845f, 0.785f, 0.640f, 0.95f);
+
+        /// <summary>下拉列表、卡片内页等浮起表面。</summary>
+        public static readonly Color SurfaceRaised = new Color(0.905f, 0.860f, 0.725f, 0.99f);
+
+        /// <summary>下拉行未选中底色：极淡的暖墨。</summary>
+        public static readonly Color RowTint = new Color(0.10f, 0.07f, 0.03f, 0.05f);
+
+        /// <summary>下拉当前项底色。</summary>
+        public static readonly Color RowSelected = new Color(0.62f, 0.44f, 0.20f, 0.95f);
+
+        /// <summary>滚动条槽 / 滑块。</summary>
+        public static readonly Color ScrollTrack = new Color(0.72f, 0.66f, 0.50f, 0.85f);
+        public static readonly Color ScrollHandle = new Color(0.55f, 0.39f, 0.16f, 1f);
+
+        // ---------------- 组件 ----------------
+
+        /// <summary>设置底部“规则与数据 / 自定义参数”按钮的暖纸色。</summary>
+        public static readonly Color ButtonNeutral = new Color(0.800f, 0.720f, 0.560f, 1f);
+        /// <summary>“恢复默认”这类次级按钮。</summary>
+        public static readonly Color ButtonMuted = new Color(0.760f, 0.690f, 0.540f, 1f);
+        /// <summary>“关闭”这类最弱按钮。</summary>
+        public static readonly Color ButtonQuiet = new Color(0.720f, 0.620f, 0.420f, 1f);
+
+        /// <summary>输入框聚焦时的纸色。</summary>
+        public static readonly Color InputFocusBg = new Color(0.995f, 0.965f, 0.870f, 1f);
+        /// <summary>输入框光标 / 选区。</summary>
+        public static readonly Color Caret = new Color(0.45f, 0.26f, 0.06f, 1f);
+        public static readonly Color Selection = new Color(0.72f, 0.55f, 0.26f, 0.35f);
+
+        /// <summary>标题、副标题、正文强标签、数值和箭头。</summary>
+        public static readonly Color Heading = new Color(0.34f, 0.19f, 0.05f, 1f);
+        public static readonly Color Subheading = new Color(0.45f, 0.35f, 0.20f, 1f);
+        public static readonly Color SectionHeading = new Color(0.42f, 0.27f, 0.10f, 1f);
+        public static readonly Color BodyStrong = new Color(0.20f, 0.14f, 0.07f, 1f);
+        public static readonly Color ValueText = new Color(0.40f, 0.22f, 0.04f, 1f);
+        public static readonly Color SubtleText = new Color(0.45f, 0.35f, 0.20f, 0.95f);
+        public static readonly Color Chevron = new Color(0.45f, 0.35f, 0.22f, 1f);
+        public static readonly Color DirtyValue = new Color(0.72f, 0.36f, 0.04f, 1f);
+
+        /// <summary>面板投影 / 文字投影 / 分隔线。</summary>
+        public static readonly Color ShadowPanel = new Color(0f, 0f, 0f, 0.65f);
+        public static readonly Color ShadowDeep = new Color(0f, 0f, 0f, 0.80f);
+        public static readonly Color ShadowSoft = new Color(0.42f, 0.33f, 0.18f, 0.30f);
+        public static readonly Color Divider = new Color(0.50f, 0.33f, 0.12f, 0.45f);
+        public static readonly Color DividerSoft = new Color(0.50f, 0.33f, 0.12f, 0.35f);
+        public static readonly Color DividerInk = new Color(0.42f, 0.36f, 0.26f, 0.45f);
+        public static readonly Color SectionMark = new Color(0.50f, 0.33f, 0.12f, 0.95f);
+
+        // ---------------- 战报（结算页专用深色视觉） ----------------
+
+        public static readonly Color ResultBg = new Color(0.055f, 0.066f, 0.085f, 0.985f);
+        public static readonly Color ResultCard = new Color(0.105f, 0.125f, 0.160f, 0.98f);
+        public static readonly Color ResultLine = new Color(1f, 1f, 1f, 0.10f);
+        public static readonly Color ResultText = new Color(0.95f, 0.93f, 0.86f, 1f);
+        public static readonly Color ResultMuted = new Color(0.65f, 0.69f, 0.75f, 1f);
+        public static readonly Color ResultGold = new Color(0.95f, 0.77f, 0.38f, 1f);
+        public static readonly Color ResultWin = new Color(0.96f, 0.79f, 0.40f, 1f);
+        public static readonly Color ResultLose = new Color(0.84f, 0.37f, 0.31f, 1f);
+        public static readonly Color ResultDraw = new Color(0.66f, 0.69f, 0.73f, 1f);
+        public static readonly Color ResultHeadBand = new Color(1f, 1f, 1f, 0.06f);
+        public static readonly Color ResultRowEven = new Color(1f, 1f, 1f, 0.055f);
+        public static readonly Color ResultRowOdd = new Color(1f, 1f, 1f, 0.018f);
+        public static readonly Color ResultQuit = new Color(0.23f, 0.11f, 0.13f, 1f);
+        public static readonly Color ResultInk = new Color(0.07f, 0.075f, 0.09f, 1f);
+        public static readonly Color ResultShadow = new Color(0f, 0f, 0f, 0.55f);
+
+        // ---------------- 启动页美术专用 ----------------
+
+        public static readonly Color SplashGreen = new Color(0.52f, 0.90f, 0.35f, 1f);
+        public static readonly Color SplashGreenEdge = new Color(0.06f, 0.16f, 0.08f, 0.92f);
+        public static readonly Color SplashGoldEdge = new Color(0.98f, 0.90f, 0.45f, 0.55f);
+        public static readonly Color SplashRose = new Color(0.56f, 0.18f, 0.32f, 1f);
+        public static readonly Color SplashRule = new Color(0.95f, 0.82f, 0.48f, 0.50f);
+        public static readonly Color SplashFallback = new Color(0.10f, 0.12f, 0.16f, 1f);
+        public static readonly Color SplashButtonStart = new Color(0.34f, 0.54f, 0.33f, 0.97f);
+        public static readonly Color SplashButton = new Color(0.90f, 0.85f, 0.72f, 0.96f);
+        public static readonly Color SplashButtonQuiet = new Color(0.86f, 0.80f, 0.66f, 0.96f);
+        public static readonly Color SplashButtonHint = new Color(0.93f, 0.89f, 0.78f, 0.96f);
+        /// <summary>启动页出现前的遮底与“载入中”文字，避免白闪。</summary>
+        public static readonly Color LoadingBg = new Color(0.10f, 0.12f, 0.10f, 1f);
+        public static readonly Color LoadingText = new Color(0.85f, 0.78f, 0.60f, 1f);
+
+        // ---------------- 世界内覆盖层 ----------------
+
+        /// <summary>地图编辑器的选中环和多选框，亮绿是为了在草地/雪地上都可见。</summary>
+        public static readonly Color OverlaySelect = new Color(0.48f, 1f, 0.62f, 0.96f);
+        public static readonly Color WorldSelectFill = new Color(0.35f, 1f, 0.55f, 0.15f);
+        public static readonly Color WorldSelectLine = new Color(0.35f, 1f, 0.55f, 0.80f);
+        public static readonly Color PlacementValid = new Color(0.35f, 1f, 0.55f, 0.32f);
+        public static readonly Color PlacementInvalid = new Color(1f, 0.35f, 0.30f, 0.32f);
+        public static readonly Color OverlayTeamPlayer = new Color(0.25f, 0.48f, 0.88f, 0.96f);
+        public static readonly Color OverlayTeamFoe = new Color(0.82f, 0.28f, 0.22f, 0.96f);
+        public static readonly Color OverlayTeamFoe2 = new Color(0.55f, 0.30f, 0.78f, 0.96f);
+
+        // ---------------- 小地图地形（地图表现，不属于纸/墨界面） ----------------
+
+        public static readonly Color MapGrass = new Color(0.42f, 0.50f, 0.32f);
+        public static readonly Color MapMountain = new Color(0.45f, 0.42f, 0.36f);
+        public static readonly Color MapWater = new Color(0.30f, 0.42f, 0.52f);
+        public static readonly Color MapForest = new Color(0.28f, 0.40f, 0.26f);
+        public static readonly Color MapMarsh = new Color(0.48f, 0.44f, 0.32f);
+        public static readonly Color MapRoad = new Color(0.62f, 0.57f, 0.44f);
+
+        // ---------------- 世界空间血条/名字（3D 地形底，必须亮字 + 深投影） ----------------
+
+        public static readonly Color WorldNamePlayer = new Color(0.78f, 0.90f, 1.00f, 0.95f);
+        public static readonly Color WorldNameEnemy = new Color(1.00f, 0.74f, 0.70f, 0.95f);
+        public static readonly Color WorldNameEnemy2 = new Color(0.86f, 0.76f, 1.00f, 0.95f);
+        public static readonly Color WorldBarBack = new Color(0.04f, 0.05f, 0.07f, 0.80f);
+        public static readonly Color WorldHpInk = new Color(1f, 1f, 1f, 0.95f);
+        public static readonly Color WorldHpOk = new Color(0.35f, 0.82f, 0.40f, 0.95f);
+        public static readonly Color WorldHpWarn = new Color(0.92f, 0.72f, 0.28f, 0.95f);
+        public static readonly Color WorldHpBad = new Color(0.90f, 0.32f, 0.28f, 0.95f);
+        public static readonly Color WorldResGold = new Color(1.00f, 0.86f, 0.35f, 1f);
+        public static readonly Color WorldResWood = new Color(0.55f, 0.90f, 0.50f, 1f);
+        public static readonly Color WorldResOther = new Color(0.80f, 0.83f, 0.88f, 1f);
+        public static readonly Color WorldTextShadow = new Color(0f, 0f, 0f, 0.90f);
+
+        // ---------------- 字号（只做语义档位，不强制每个面板都用整数档） ----------------
+
+        public const int FontTitle = 30;
+        public const int FontSection = 15;
+        public const int FontBody = 17;
+        public const int FontValue = 16;
+        public const int FontCaption = 14;
+        public const int FontTiny = 12;
+
         /// <summary>
         /// 资源图标色（富文本用）。纸底上必须压暗，否则亮金/亮绿在米色纸上糊成一片。
         /// 顺序：金 / 木 / 食 / 石 / 人，和 `TopBar.Glyphs` 一致。
         /// </summary>
-        public static readonly string[] ResourceHex = { "#8A6A16", "#3F6B2B", "#96501B", "#4F5460", "#2F5580" };
+        public static readonly string[] ResourceHex = { "#72550D", "#355D23", "#844515", "#4F5460", "#2F5580" };
 
         // ---------------- 工具 ----------------
 
@@ -165,6 +305,64 @@ namespace IronCrown.Game
             c.disabledColor = new Color(0.78f, 0.76f, 0.72f, 0.55f);
             c.fadeDuration = 0.06f;
             btn.colors = c;
+        }
+
+        /// <summary>
+        /// 深色 / 美术底上的按钮过渡：那里需要用提亮来判断悬停与按下；
+        /// 纸底按钮不要用它，否则会亮成一块白斑（见 StyleButton 的说明）。
+        /// </summary>
+        public static void StyleButtonOnDark(Button btn)
+        {
+            if (btn == null) return;
+            var c = btn.colors;
+            c.normalColor = Color.white;
+            c.highlightedColor = new Color(1.35f, 1.35f, 1.40f, 1f);
+            c.pressedColor = new Color(1.60f, 1.60f, 1.70f, 1f);
+            c.selectedColor = Color.white;
+            c.disabledColor = new Color(0.68f, 0.68f, 0.68f, 0.50f);
+            c.fadeDuration = 0.06f;
+            btn.colors = c;
+        }
+
+        /// <summary>统一的输入框交互色：光标、选区、占位提示。</summary>
+        public static void StyleInput(TMP_InputField input)
+        {
+            if (input == null) return;
+            input.customCaretColor = true;
+            input.caretColor = Caret;
+            input.selectionColor = Selection;
+            if (input.placeholder != null) input.placeholder.color = InkFaint;
+        }
+
+        /// <summary>统一的滚动条槽 / 滑块颜色。</summary>
+        public static void StyleScrollbar(Image track, Image handle)
+        {
+            if (track != null) track.color = ScrollTrack;
+            if (handle != null) handle.color = ScrollHandle;
+        }
+
+        /// <summary>纸底上的暖色软投影：替代纯黑硬影，避免字在纸面上像沾了脏点。</summary>
+        public static void StyleSoftTextShadow(Shadow shadow)
+        {
+            if (shadow == null) return;
+            shadow.effectColor = ShadowSoft;
+            shadow.effectDistance = new Vector2(0.6f, -0.8f);
+        }
+
+        /// <summary>深色战报 / 美术底上的干净投影。</summary>
+        public static void StyleDeepTextShadow(Shadow shadow, float x = 1f, float y = -1f)
+        {
+            if (shadow == null) return;
+            shadow.effectColor = ShadowDeep;
+            shadow.effectDistance = new Vector2(x, y);
+        }
+
+        /// <summary>模态窗体的投影：统一方向与浓度。</summary>
+        public static void StylePanelShadow(Shadow shadow, float y = -6f)
+        {
+            if (shadow == null) return;
+            shadow.effectColor = ShadowPanel;
+            shadow.effectDistance = new Vector2(0f, y);
         }
 
         /// <summary>纸底上的深墨文字：顺手把 TMP 的白色描边/阴影关掉（白字影在纸上像脏点）。</summary>

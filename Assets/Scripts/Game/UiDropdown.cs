@@ -23,13 +23,6 @@ namespace IronCrown.Game
         private const float MinWidth = 180f;
         private const int MaxVisibleRows = 10;
 
-        // 羊皮纸配色（2026-12-11 玩家要求）：下拉是设置面板的一部分，不能还是原来那套深蓝。
-        private static readonly Color ListBg = new Color(0.905f, 0.860f, 0.725f, 0.99f);
-        private static readonly Color RowBg = new Color(0.10f, 0.07f, 0.03f, 0.05f);
-        private static readonly Color RowCur = new Color(0.62f, 0.44f, 0.20f, 0.95f);
-        private static readonly Color Ink = new Color(0.20f, 0.14f, 0.07f, 1f);
-        private static readonly Color Mark = new Color(0.20f, 0.42f, 0.22f, 1f);
-
         private static Font _font;
         private static GameObject _canvasGo;
         private static RectTransform _canvasRt;
@@ -72,7 +65,7 @@ namespace IronCrown.Game
             Stretch((RectTransform)blocker.transform);
 
             var img = blocker.GetComponent<Image>();
-            img.color = new Color(0f, 0f, 0f, 0.001f);
+            img.color = Color.clear;
             img.raycastTarget = true;
 
             var btn = blocker.AddComponent<Button>();
@@ -92,7 +85,7 @@ namespace IronCrown.Game
             var listImg = list.GetComponent<Image>();
             listImg.sprite = HudUI.RoundedSprite;
             listImg.type = Image.Type.Sliced;
-            listImg.color = ListBg;
+            listImg.color = UiTheme.SurfaceRaised;
             listImg.raycastTarget = true;
 
             var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D), typeof(Image));
@@ -103,7 +96,7 @@ namespace IronCrown.Game
             _viewport.offsetMin = new Vector2(6f, PadY);
             _viewport.offsetMax = new Vector2(-22f, -PadY);
             var vImg = viewport.GetComponent<Image>();
-            vImg.color = new Color(0f, 0f, 0f, 0f);
+            vImg.color = Color.clear;
             vImg.raycastTarget = true;
 
             var content = new GameObject("Content", typeof(RectTransform));
@@ -135,7 +128,7 @@ namespace IronCrown.Game
             var track = barGo.GetComponent<Image>();
             track.sprite = HudUI.RoundedSprite;
             track.type = Image.Type.Sliced;
-            track.color = new Color(0.72f, 0.66f, 0.50f, 0.85f);
+            track.color = UiTheme.ScrollTrack;
             track.raycastTarget = true;
 
             var slide = new GameObject("Sliding Area", typeof(RectTransform));
@@ -156,7 +149,7 @@ namespace IronCrown.Game
             var handleImg = handle.GetComponent<Image>();
             handleImg.sprite = HudUI.RoundedSprite;
             handleImg.type = Image.Type.Sliced;
-            handleImg.color = new Color(0.55f, 0.39f, 0.16f, 1f);
+            handleImg.color = UiTheme.ScrollHandle;
 
             _scrollbar = barGo.GetComponent<Scrollbar>();
             _scrollbar.direction = Scrollbar.Direction.BottomToTop;
@@ -254,17 +247,12 @@ namespace IronCrown.Game
                 var img = row.GetComponent<Image>();
                 img.sprite = HudUI.RoundedSprite;
                 img.type = Image.Type.Sliced;
-                img.color = idx == current ? RowCur : RowBg;
+                img.color = idx == current ? UiTheme.RowSelected : UiTheme.RowTint;
                 img.raycastTarget = true;
 
                 var btn = row.AddComponent<Button>();
                 btn.targetGraphic = img;
-                var colors = btn.colors;
-                colors.normalColor = Color.white;
-                colors.highlightedColor = new Color(1.25f, 1.25f, 1.30f, 1f);
-                colors.pressedColor = new Color(1.45f, 1.45f, 1.50f, 1f);
-                colors.fadeDuration = 0.04f;
-                btn.colors = colors;
+                UiTheme.StyleButton(btn);
                 btn.onClick.AddListener(() =>
                 {
                     var pick = onPick;
@@ -273,12 +261,12 @@ namespace IronCrown.Game
                     if (pick != null) pick(picked);
                 });
 
-                MakeLabel(row.transform, options[idx], 15, Ink, TextAnchor.MiddleLeft,
+                MakeLabel(row.transform, options[idx], UiTheme.FontSection, UiTheme.Ink, TextAnchor.MiddleLeft,
                     new Vector2(12f, 0f), new Vector2(-12f, 0f));
 
                 if (idx != current) continue;
 
-                var mark = MakeLabel(row.transform, "", 14, Mark, TextAnchor.MiddleRight,
+                var mark = MakeLabel(row.transform, "", UiTheme.FontCaption, UiTheme.Ok, TextAnchor.MiddleRight,
                     new Vector2(12f, 0f), new Vector2(-10f, 0f));
                 mark.raycastTarget = false;
             }

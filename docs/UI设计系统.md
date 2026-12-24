@@ -1,0 +1,210 @@
+# IronCrown 全局 UI 设计系统
+
+> 基准版本：0.9.0.233。UI 的唯一色值与组件入口是 `Assets/Scripts/Game/UiTheme.cs`。
+> 自检入口：`IronCrown.EditorTools.UiLayoutCheck.Run`（包含“主题”段：对比度 + UI 裸色守卫）。
+
+## 1. 设计原则
+
+1. **羊皮纸与暖墨**：纸只用暖色（R ≥ G > B），墨只用暖黑；纸底写 Ink 系深字，不在纸上写亮色。
+2. **一屏只让一件事最亮**：标题用 `Heading`，次要说明用 `Subheading/InkSoft`，当前选中用 `Accent` 或 `RowSelected`。
+3. **状态色只做语义**：`Ok / Warn / Bad / Info` 只表达状态；不是装饰色。它们在纸底上的对比度必须 ≥ 4.5。
+4. **层级靠纸的深浅，而不是粗黑边**：纸、按钮、行、下拉列表分别用 `Paper/PaperDeep/RowSurface/SurfaceRaised`。
+5. **交互反馈统一**：纸底按钮走 `UiTheme.StyleButton`，深色/美术底按钮走 `StyleButtonOnDark`；输入框走 `StyleInput`；滚动条走 `ScrollbarTrack/Handle`。
+6. **新增 UI 不允许再写裸 `new Color(...)`**。渲染、特效、相机、地形/世界空间着色属于例外，列在文末豁免表。
+
+## 2. 色板 token
+
+### 2.1 纸 / 墨 / 语义
+
+| Token | 用途 |
+|---|---|
+| `PaperLight` | 输入框、悬停内页、最亮纸面 |
+| `Paper` | 主纸色 |
+| `PaperDeep` | 按钮常态、条带 |
+| `PaperShade` | 按下、分隔、槽底 |
+| `Edge / EdgeSoft` | 深褐描边 / 细分隔 |
+| `Ink` | 正文墨色 |
+| `InkSoft` | 次要文字、说明、时间 |
+| `InkFaint` | 占位、禁用、最弱提示 |
+| `InkOnDark` | 只用于 3D 场景/美术底上的亮字 |
+| `Accent` | 标题强调、选中、进度填充 |
+| `Gold` | 高亮、金币强调 |
+| `Ok / Warn / Bad / Info` | 语义状态（已按纸底 4.5:1 调整） |
+
+### 2.2 表面 / 组件
+
+| Token | 用途 |
+|---|---|
+| `PanelFill` | 模态窗纸面（接近不透明） |
+| `RowSurface / RowSurfaceAlt` | 设置行、隔行、模式条 |
+| `SurfaceRaised` | 下拉列表、浮起卡片 |
+| `RowTint / RowSelected` | 下拉未选中 / 当前项 |
+| `ScrollTrack / ScrollHandle` | 所有滚动条 |
+| `ButtonNeutral / ButtonMuted / ButtonQuiet` | 底部主/次/弱按钮 |
+| `InputFocusBg / Caret / Selection` | 输入框聚焦与选区 |
+| `Heading / Subheading / SectionHeading / BodyStrong / ValueText` | 文字角色 |
+| `ShadowPanel / ShadowDeep / ShadowSoft / ResultShadow` | 面板投影 / 3D 深影 / 纸底软影 / 战报影 |
+| `Divider / DividerSoft / DividerInk / SectionMark` | 标题线、页脚线、行内分隔、段落标记 |
+
+### 2.3 特殊变体
+
+- **战报结算**：`ResultBg / ResultCard / ResultLine / ResultText / ResultMuted / ResultGold / ResultWin / ResultLose / ResultDraw / ResultHeadBand / ResultRowEven / ResultRowOdd / ResultQuit / ResultInk`。结算页是深色仪式感页面，与战场内羊皮纸 HUD 拉开层级。
+- **启动页**：`SplashGreen / SplashGreenEdge / SplashGoldEdge / SplashRose / SplashRule / SplashFallback / SplashButtonStart / SplashButton / SplashButtonQuiet / SplashButtonHint`。启动页按钮叠在美术图上，按钮反馈用提亮（`StyleButtonOnDark`）。
+- **启动占位/放置预览**：`LoadingBg / LoadingText`、`PlacementValid / PlacementInvalid`。
+- **地图/世界**：`MapGrass/Mountain/Water/Forest/Marsh/Road`、`WorldName* / WorldBarBack / WorldHp* / WorldRes* / WorldTextShadow`、`OverlaySelect / WorldSelectFill / WorldSelectLine`。这些颜色为了可读性可以比纸面色更亮，集中放在主题里但不参与纸底对比度规则。
+
+## 3. 字号与间距
+
+语义档位（`UiTheme.Font*`）：
+
+| 档位 | 值 | 场景 |
+|---|---:|---|
+| `FontTitle` | 30 | 设置/规则/回放标题 |
+| `FontSection` | 15 | 段落标题、下拉行、说明 |
+| `FontBody` | 17 | 设置行名、正文按钮 |
+| `FontValue` | 16 | 数值 |
+| `FontCaption` | 14 | 副标题、注释 |
+| `FontTiny` | 12 | 状态角标 |
+
+现有面板有各自的固定高/宽约束（例如设置行 42 高、按键格 380 宽）。**改字号前先看 `UiLayoutCheck` 的文本超框结果**；不要把“统一”理解成把每个文本都改成同一格。
+
+间距约定：
+
+- 面板内边距 18 px（参数面板 18/20）。
+- 设置行高 42，行间 6；每页最多 12 项。
+- 按钮高度：底部 44，主菜单 52~74，列表行 32。
+- 圆角统一由 `Assets/Resources/UI/rounded.png` 提供（border 14），不在代码里按分辨率画圆角。
+- 模态窗体底部至少留 20 px 余量；设置页/参数页/规则页都要能被 `UiLayoutCheck` 量出“最低点 vs 窗体底”。
+
+## 4. 组件规范
+
+### 4.1 面板 / 卡片
+
+- 纸卡片/描边：`UiTheme.Card(img, alpha)`（模态窗统一使用；设置/规则/参数/回放/结算均在用）。
+- 模态：全屏 `UiTheme.Scrim` 或 `WindowScrim`（高密度面板用 0.62），窗体 `raycastTarget = true`。
+- 面板投影：`UiTheme.StylePanelShadow(shadow, y)`。
+- 面板标题：`MakeText(..., UiTheme.FontTitle, ...)` + `UiTheme.Heading`；副标题 `Subheading`；段落标题 `SectionHeading`。
+- 规则/说明类长表格：表头用 `A(Edge, 0.12)`，数据行隔行用 `RowTint`，并保留 1px 标题分隔线，避免长文本读串行。
+
+### 4.2 按钮
+
+```csharp
+var img = go.GetComponent<Image>();
+img.color = UiTheme.ButtonNeutral; // 或 PaperDeep / RowSurface
+var btn = go.GetComponent<Button>();
+btn.targetGraphic = img;
+UiTheme.StyleButton(btn);
+```
+
+- 纸底按钮一律 `StyleButton`：常态不变、悬停微亮、按下压深。
+- 深色/美术底按钮用 `StyleButtonOnDark`：悬停、按下提亮。
+- 每个可点按钮必须有 `onClick` 回调；`raycastTarget = true`。
+- 不要只改颜色来假装“可点”；视觉反馈必须通过 `Button.colors`。
+
+### 4.3 输入框
+
+`UiInput.Create(...)` 或 `TMP_InputField` 必须调用 `UiTheme.StyleInput(field)`：
+
+- 光标 `Caret`，选区 `Selection`，占位 `InkFaint`。
+- 输入框底色 `PaperLight`，聚焦时由调用方换成 `InputFocusBg`（参数面板/倍速框已有焦点切换）。
+- 不要给文字节点再挂 `Image`；一个 GameObject 只能有一个 Graphic。
+
+### 4.4 下拉 / 行
+
+- 列表表面 `UiTheme.SurfaceRaised`，未选中行 `RowTint`，当前行 `RowSelected`。
+- 行按钮 `UiTheme.StyleButton`；当前项右侧对勾用 `Ok`。
+- 新的下拉一律 `UiDropdown.Show(...)`，不要手写“点一下切下一档”。
+- 列表超过 10 项时使用滚动列表；滚动条颜色由 `ScrollTrack/ScrollHandle` 控制。
+
+### 4.5 标签页 / 行
+
+- 设置三页：当前页底色 `UiTheme.Tinted(UiTheme.Accent, 0.42f)` + 粗体；其余 `PaperDeep`。
+- 参数面板四页：当前页 `InputFocusBg`，其余 `PaperDeep`。
+- 设置行：普通 `RowSurface`，隔行 `RowSurfaceAlt`；行名 `BodyStrong`，值 `ValueText`，展开箭头 `Chevron`。
+- 行内所有可点区域必须有 `Button`；行背景和文字配色不要单独硬写。
+
+### 4.6 滚动条
+
+`ScrollRect.verticalScrollbar` 的 track/handle：
+
+```csharp
+track.color = UiTheme.ScrollTrack;
+handle.color = UiTheme.ScrollHandle;
+```
+
+规则页右侧滚动条、HUD 训练列表、UiDropdown 共用同一套颜色。
+
+### 4.7 战报（结算）
+
+- 使用 `Result*` 系列；不要复用纸底 `Paper/Ink` 的对比度假设。
+- 表单头带 `ResultHeadBand`，隔行 `ResultRowEven/Odd`；按钮按背景亮度算文字颜色：亮底用 `ResultInk`，暗底用 `ResultText`。
+- 主操作“再来一局”用 `ResultGold`；退出用 `ResultQuit`。
+
+### 4.8 世界空间
+
+- 单位头顶/血条/资源名用 `World*` token；文字加 `WorldTextShadow` 深影。
+- 地图编辑器选中环用 `OverlaySelect` / `WorldSelectFill/Line`。
+- 小地图地形色用 `Map*` token（小地图是地图表现，不是纸面 UI）。
+
+## 5. 代码规则与豁免
+
+### 5.1 规则
+
+- 新 UI 代码只允许引用 `UiTheme`；颜色、阴影、输入框、滚动条、按钮过渡不要再写裸 `new Color(...)`。
+- 改了 `UiTheme` 的具体数值后，如果有 prefab 烘了颜色（`TopBar.prefab / SelPanel.prefab / TuningPanel.prefab`），**重跑对应 Builder**：
+  - `IronCrown.EditorTools.TopBarPrefabBuilder.Build`
+  - `IronCrown.EditorTools.SelPanelPrefabBuilder.Build`
+  - `IronCrown.EditorTools.TuningPrefabBuilder.Build`
+- 改布局/字号后必须跑 `UiLayoutCheck`；改结构后重跑对应 Builder。
+
+### 5.2 自检
+
+`UiLayoutCheck.Run` 的“主题”段会：
+
+1. 检查 `Ink / InkSoft / Heading / BodyStrong / ValueText / Ok / Warn / Bad / Info` 在 `Paper` 上的对比度 ≥ 4.5，战报 `ResultText / ResultMuted / ResultGold / ResultWin / ResultLose / ResultDraw` 在 `ResultBg` 上的对比度 ≥ 4.5，以及 5 个资源富文本色在 Paper 上的对比度 ≥ 4.5（合计 20 项）；
+2. 扫描 `Assets/Scripts/Game/*.cs` 中非豁免文件的源码，出现 `new Color(` 就失败并打印前 8 处行号。
+3. 检查 `TopBar.prefab` 含当前 `ResourceHex`，`TuningPanel.prefab / SelPanel.prefab` 的 Ok 色与 token 一致；不一致会提示重跑 Builder。
+
+### 5.3 豁免文件
+
+这些文件承担渲染/特效/相机/世界空间着色，不属于纸面 UI 色板，允许局部写 `new Color(...)`：
+
+- `UiTheme.cs`（色板定义本身）
+- `ArrowFx.cs`（箭矢/特效）
+- `BattleBootstrap.cs`（场景/地形/批次渲染）
+- `CameraRig.cs`（相机）
+- `HdBuildings.cs`、`HdUnits.cs`、`HdVatRenderer.cs`（高清渲染）
+- `ParticleFx.cs`（粒子）
+
+如果新增了“纯渲染/特效”文件，把它加入 `Assets/Editor/UiLayoutCheck.cs` 的 `ThemePass` 豁免表，并在本文件末尾登记。
+
+## 6. 文件入口
+
+| 文件 | 职责 |
+|---|---|
+| `Assets/Scripts/Game/UiTheme.cs` | 唯一色板 + 按钮/输入框/滚动条/阴影/卡片工具 |
+| `Assets/Scripts/Game/HudUI.cs` | HUD、顶栏绘制、训练面板、命令条、选择反馈 |
+| `Assets/Scripts/Game/SettingsPanel.cs` | 设置三页 + 引擎/窗口/地图/键位 |
+| `Assets/Scripts/Game/RulesPage.cs` | 规则与数据滚动页 |
+| `Assets/Scripts/Game/TuningPanel.cs` | 自定义参数四页 |
+| `Assets/Scripts/Game/UiDropdown.cs` | 统一滚动下拉 |
+| `Assets/Scripts/Game/SplashScreen.cs` | 启动页（美术底） |
+| `Assets/Scripts/Game/EndPanel.cs` | 结算深色战报 |
+| `Assets/Scripts/Game/Tutorial.cs` / `ReplayPanel.cs` / `AiInfoPanel.cs` / `MapEditor.cs` / `Minimap.cs` | 各自面板与覆盖层 |
+| `Assets/Resources/UI/*.prefab` | 顶栏/选中面板/参数面板结构（见 Builder） |
+| `Assets/Editor/UiLayoutCheck.cs` | 布局、交互、字形、主题审计 |
+
+## 7. 验证命令
+
+```powershell
+$dst = 'D:\unity\UnityProjects\IronCrown'
+$exe = 'D:\unity\Editer\2022.3.62t10\Editor\Tuanjie.exe'
+# 编译
+$p = Start-Process $exe -WindowStyle Hidden -ArgumentList '-batchmode','-nographics','-quit','-projectPath',$dst,'-logFile',"$dst\Build\audit-compile.log" -PassThru
+$p.WaitForExit()
+# UI + 主题自检（不要加 -quit）
+$p = Start-Process $exe -WindowStyle Hidden -ArgumentList '-batchmode','-nographics','-projectPath',$dst,'-logFile',"$dst\Build\audit-ui.log",'-executeMethod','IronCrown.EditorTools.UiLayoutCheck.Run' -PassThru
+$p.WaitForExit()
+```
+
+只拦当前工程 `Build\IronCrown.exe` 或 `Tuanjie.exe`；`D:\finger-empire\Build\IronCrown.exe` 是玩家副本，不阻塞。

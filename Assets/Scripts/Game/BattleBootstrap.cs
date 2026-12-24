@@ -334,7 +334,7 @@ namespace IronCrown.Game
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
             var img = bg.GetComponent<Image>();
-            img.color = new Color(0.10f, 0.12f, 0.10f);
+            img.color = UiTheme.LoadingBg;
             img.raycastTarget = true;
 
             var textGo = new GameObject("Loading", typeof(RectTransform));
@@ -348,7 +348,7 @@ namespace IronCrown.Game
             t.font = UiFont.Asset;
             t.fontSize = 20;
             t.alignment = TMPro.TextAlignmentOptions.Center;
-            t.color = new Color(0.85f, 0.78f, 0.60f);
+            t.color = UiTheme.LoadingText;
             t.text = "载入中…";
             t.raycastTarget = false;
             _startupText = t;
@@ -562,6 +562,7 @@ namespace IronCrown.Game
             _hud.OnSelectOnScreen = SelectArmyOnScreen;
             _hud.OnCycleLabels = CycleLabels;
             _hud.OnAllAttack = AllArmyAttack;
+            _hud.OnAllAttackSustained = ToggleAllArmyAttackSustained;
             _hud.OnAllRetreat = AllArmyRetreat;
             _hud.OnOpenEditor = ToggleMapEditor;
             _hud.OnSellFood = () => SellResource(true);
@@ -1190,11 +1191,8 @@ namespace IronCrown.Game
             if (_terrainMats != null && GameSettings.TerrainLook != 2)
             {
                 Vector2 scroll = new Vector2(Time.time * 0.017f, Time.time * 0.011f);
-                for (int k = 0; k < 3; k++)
-                {
-                    var wm = _terrainMats[(int)IronCrown.Sim.Terrain.Water * 3 + k];
-                    if (wm != null) wm.mainTextureOffset = scroll;
-                }
+                var wm = _terrainMats[(int)IronCrown.Sim.Terrain.Water];
+                if (wm != null) wm.mainTextureOffset = scroll;
             }
 
             // F4 必须能在参数面板打开时把面板关上；否则 modal 把自己锁死。
@@ -1478,18 +1476,19 @@ namespace IronCrown.Game
                 float h = Mathf.Lerp(0.35f, full, Mathf.Clamp01(b.Progress));
 
                 var center = new Vector3(b.X, h * 0.5f, b.Z);
-                Vector3 bodyScale = _shapes != null ? _shapes.BuildBodyScale[(int)b.Type] : Vector3.one;
-                Add(BuildingBodyBatch(side, b.Type), center,
+                int art = BuildingArtType(b.Type);
+                Vector3 bodyScale = _shapes != null ? _shapes.BuildBodyScale[art] : Vector3.one;
+                Add(BuildingBodyBatch(side, (BuildingType)art), center,
                     new Vector3(size * bodyScale.x, h * bodyScale.y, size * bodyScale.z));
 
                 // 附加件（塔楼 / 屋顶 / 垛口 / 圆顶）：**建好了才出现**，
                 // 这样"半成品是个矮方块、完工时长出屋顶"本身就是一个进度提示。
-                if (_shapes != null && _shapes.BuildPart[(int)b.Type] != null && b.Progress >= 1f)
+                if (_shapes != null && _shapes.BuildPart[art] != null && b.Progress >= 1f)
                 {
                     Vector3 ppos, pscale;
                     Quaternion prot;
-                    if (ShapeLayout.BuildingPart(b.Type, center, h, size, out ppos, out pscale, out prot))
-                        Add(BuildingPartBatch(side, b.Type), ppos, pscale, prot);
+                    if (ShapeLayout.BuildingPart((BuildingType)art, center, h, size, out ppos, out pscale, out prot))
+                        Add(BuildingPartBatch(side, (BuildingType)art), ppos, pscale, prot);
                 }
             }
 
@@ -1510,8 +1509,9 @@ namespace IronCrown.Game
                     float full = BuildingVisualHeight(db.Type);
                     float h = full * (1f - 0.85f * ee);
                     var center = new Vector3(db.X, h * 0.5f, db.Z);
-                    Vector3 bodyScale = _shapes != null ? _shapes.BuildBodyScale[(int)db.Type] : Vector3.one;
-                    Add(BuildingBodyBatch(side, db.Type), center,
+                    int dart = BuildingArtType(db.Type);
+                    Vector3 bodyScale = _shapes != null ? _shapes.BuildBodyScale[dart] : Vector3.one;
+                    Add(BuildingBodyBatch(side, (BuildingType)dart), center,
                         new Vector3(size * (1f + 0.12f * ee) * bodyScale.x, h * bodyScale.y,
                                     size * (1f + 0.12f * ee) * bodyScale.z));
                 }
@@ -1572,7 +1572,9 @@ namespace IronCrown.Game
                 // 大图降低草丛密度：256 图如果仍按一半草地撒，约 3.3 万丛，
                 // 2026-12-19 实机 FPS 掉到 6。128 以下保持原密度，192 起逐级稀疏，
                 // 但草仍会分布到全图（不是按扫描顺序截断）。
-                int grassMask = gsize <= 128 ? 1 : (gsize <= 192 ? 3 : 7);
+                // 2026-12-22 性能优化：草是透明面片，实机 256 图曾掉到 6 FPS。
+                // 所有地图再稀疏一档（约减半）；草仍铺满全图，只是更疏，远处更不显眼。
+                int grassMask = gsize <= 128 ? 3 : (gsize <= 192 ? 7 : 15);
                 // 再按镜头视野裁掉屏幕外的草：RenderBatches 每帧重建，相机移动后草会跟上。
                 // 不裁的话，即使 256 图已经降了密度，全图 8~9 千丛仍然全部提交。
                 float grassCullR = float.MaxValue;
@@ -1580,7 +1582,7 @@ namespace IronCrown.Game
                 {
                     float hw = _rig.Zoom * Mathf.Max(0.1f, _cam.aspect);
                     float hz = _rig.Zoom / Mathf.Max(0.2f, Mathf.Sin(_rig.pitch * Mathf.Deg2Rad));
-                    grassCullR = Mathf.Sqrt(hw * hw + hz * hz) + 6f;
+                    grassCullR = Mathf.Min(48f, Mathf.Sqrt(hw * hw + hz * hz) + 6f);
                 }
                 for (int gy = 0; gy < gsize; gy++)
                 {
@@ -1681,9 +1683,16 @@ namespace IronCrown.Game
                 case BuildingType.House: return 1.5f;
                 case BuildingType.Farm: return 0.5f;
                 case BuildingType.Tower: return 3.8f;
+                case BuildingType.Watchtower: return 3.2f;
                 case BuildingType.Wall: return 2.0f;
                 default: return 1.5f;
             }
+        }
+
+        /// <summary>瞭望塔复用箭塔的批次/模型槽，但用更矮的视觉高度和 1×1 占地。</summary>
+        private static int BuildingArtType(BuildingType type)
+        {
+            return type == BuildingType.Watchtower ? (int)BuildingType.Tower : (int)type;
         }
 
         /// <summary>
@@ -1706,7 +1715,7 @@ namespace IronCrown.Game
             BuildingFootprint.CenterWorld(_world.Map, type, gx, gy, out wx, out wz);
 
             _ghostBlock.SetVector("_Color",
-                valid ? new Color(0.35f, 1f, 0.55f, 0.32f) : new Color(1f, 0.35f, 0.30f, 0.32f));
+                valid ? UiTheme.PlacementValid : UiTheme.PlacementInvalid);
 
             var m = Matrix4x4.TRS(new Vector3(wx, h * 0.5f, wz), Quaternion.identity,
                 new Vector3(def.Footprint, h, def.Footprint));
@@ -1888,6 +1897,23 @@ namespace IronCrown.Game
             for (int i = 0; i < verts.Count; i++) colors.Add(Color.white);
             AddShoreBanks(map, tris[6 * Tones], verts, normals, uvs, colors);
 
+            // 2026-12-22：把 3 个色阶合并为 1 个 submesh/材质，明暗改由顶点色传递。
+            // 贴图模式原本 18 个材质 + 18 次 draw call；玩家实测切纯色后 FPS 7→100+，
+            // 材质/贴图切换是最可疑的开销。这里先降到 6 个地形材质（青草仍独立）。
+            float[] toneK = oldLook ? new[] { 0.88f, 1.00f, 1.10f } : new[] { 0.95f, 1.00f, 1.05f };
+            var merged = new List<int>[6];
+            for (int i = 0; i < 6; i++)
+            {
+                merged[i] = new List<int>(cellCount * 6);
+                for (int k = 0; k < Tones; k++)
+                {
+                    var src = tris[i * Tones + k];
+                    var toneColor = new Color(toneK[k], toneK[k], toneK[k], 1f);
+                    for (int n = 0; n < src.Count; n++) colors[src[n]] = toneColor;
+                    merged[i].AddRange(src);
+                }
+            }
+
             var mesh = _terrainMesh;
             if (mesh == null)
             {
@@ -1908,7 +1934,8 @@ namespace IronCrown.Game
             // （Poly Haven，Tools/PolyHaven/fetch_tex.ps1 抓下来并缩到 512）。
             Color[] baseColors = new Color[6]
             {
-                new Color(0.30f, 0.42f, 0.24f),
+                // 2026-12-22：纯色地形草地再浅一点，避免偏暗的墨绿。
+                new Color(0.48f, 0.62f, 0.35f),
                 new Color(0.32f, 0.31f, 0.30f),
                 new Color(0.25f, 0.52f, 0.68f),
                 new Color(0.15f, 0.28f, 0.15f),
@@ -1942,11 +1969,9 @@ namespace IronCrown.Game
                     Debug.LogWarning("[地形] 缺 Textures/" + groundTexNames[i] + "，该地形退回纯色");
             }
 
-            // 三个色阶的亮度系数：旧样式沿用 -12%/+10%（2×2 成块那套），
-            // 新样式压到 ±5%，只为打破大片纯色、不再制造方格
-            float[] toneK = oldLook ? new[] { 0.88f, 1.00f, 1.10f } : new[] { 0.95f, 1.00f, 1.05f };
-
             var shader = FindLitShader();
+            Shader terrainShader = Resources.Load<Shader>("Shaders/IronCrownTerrain");
+            if (terrainShader == null) terrainShader = shader;
             Shader waterShader = oldLook ? null : Resources.Load<Shader>("Shaders/IronCrownWater");
             Shader shoreShader = Resources.Load<Shader>("Shaders/IronCrownShore");
 
@@ -1960,44 +1985,43 @@ namespace IronCrown.Game
             }
 
             var materials = _terrainMats;
-            if (materials == null || materials.Length != 6 * Tones + 1)
+            if (materials == null || materials.Length != 7)
             {
-                materials = new Material[6 * Tones + 1];
+                if (materials != null)
+                    for (int i = 0; i < materials.Length; i++)
+                        if (materials[i] != null) Destroy(materials[i]);
+                materials = new Material[7];
                 _terrainMats = materials;
             }
-            mesh.subMeshCount = 6 * Tones + 1;
+            mesh.subMeshCount = 7;
             for (int i = 0; i < 6; i++)
             {
-                for (int k = 0; k < Tones; k++)
-                {
-                    int m = i * Tones + k;
-                    mesh.SetTriangles(tris[m], m);
+                mesh.SetTriangles(merged[i], i);
 
-                    // 旧样式：所有地形都回到"基色 × 灰度细节图"；新样式才用扫描贴图。
-                    bool water = i == (int)IronCrown.Sim.Terrain.Water;
-                    Texture2D tex = oldLook ? _groundDetail : (_groundTex != null ? _groundTex[i] : null);
-                    if (water && tex == null && oldLook) tex = _groundDetail;
-                    Color c = (oldLook || water ? baseColors[i] : texTint[i]) * toneK[k];
-                    c.a = 1f;
-                    // 材质只在第一次建；颜色/贴图是常量，重建时重复赋值不产生新对象
-                    Shader useShader = water && waterShader != null ? waterShader : shader;
-                    if (materials[m] == null || materials[m].shader != useShader)
-                    {
-                        if (materials[m] != null) Destroy(materials[m]);
-                        materials[m] = new Material(useShader);
-                    }
-                    materials[m].color = c;
-                    if (tex != null)
-                    {
-                        materials[m].mainTexture = tex;
-                        materials[m].mainTextureScale = Vector2.one;
-                    }
-                    // 切回旧样式时把水面的滚动偏移归零，否则会接着上次的相位
-                    if (oldLook) materials[m].mainTextureOffset = Vector2.zero;
+                // 旧样式：所有地形都回到"基色 × 灰度细节图"；新样式才用扫描贴图。
+                bool water = i == (int)IronCrown.Sim.Terrain.Water;
+                Texture2D tex = oldLook ? _groundDetail : (_groundTex != null ? _groundTex[i] : null);
+                if (water && tex == null && oldLook) tex = _groundDetail;
+                Color c = (oldLook || water ? baseColors[i] : texTint[i]);
+                c.a = 1f;
+                // 材质只在第一次建；颜色/贴图是常量，重建时重复赋值不产生新对象
+                Shader useShader = water && waterShader != null ? waterShader : terrainShader;
+                if (materials[i] == null || materials[i].shader != useShader)
+                {
+                    if (materials[i] != null) Destroy(materials[i]);
+                    materials[i] = new Material(useShader);
                 }
+                materials[i].color = c;
+                if (tex != null)
+                {
+                    materials[i].mainTexture = tex;
+                    materials[i].mainTextureScale = Vector2.one;
+                }
+                // 切回旧样式时把水面的滚动偏移归零，否则会接着上次的相位
+                if (oldLook) materials[i].mainTextureOffset = Vector2.zero;
             }
-            mesh.SetTriangles(tris[6 * Tones], 6 * Tones);
-            int shoreSlot = 6 * Tones;
+            mesh.SetTriangles(tris[6 * Tones], 6);
+            int shoreSlot = 6;
             Shader shoreMatShader = shoreShader != null ? shoreShader : shader;
             if (materials[shoreSlot] == null || materials[shoreSlot].shader != shoreMatShader)
             {
@@ -2653,15 +2677,21 @@ namespace IronCrown.Game
         /// 原来固定用 `NearestBuilding(..., 0, 0)`，也就是"离地图原点最近"的那座。
         /// 多兵营的时候第二座永远空转，玩家造了等于白造（2026-12-05 玩家报告）。
         /// </summary>
-        private Building PickBarracks()
+        private Building PickBarracks(UnitType type = UnitType.Soldier)
         {
             Building best = null;
+            int selId = _selection != null ? _selection.SelectedBuildingId : -1;
             for (int i = 0; i < _world.Buildings.Count; i++)
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive || b.Team != Team.Player) continue;
                 if (b.Type != BuildingType.Barracks || !b.Complete) continue;
 
+                if (b.Id == selId && b.Queue.Count < Defs.QueueCapacity)
+                {
+                    best = b;
+                    break;
+                }
                 if (best == null) { best = b; continue; }
                 if (b.Queue.Count < best.Queue.Count) best = b;
                 else if (b.Queue.Count == best.Queue.Count && b.Id < best.Id) best = b;
@@ -2675,7 +2705,7 @@ namespace IronCrown.Game
 
             Building b = type == UnitType.Peasant
                 ? _world.NearestBuilding(Team.Player, BuildingType.Castle, 0f, 0f)
-                : PickBarracks();
+                : PickBarracks(type);
             if (b == null) return;
 
             // 点了没反应是最容易让人以为"游戏坏了"的，所以每种失败都给一句人话。
@@ -3142,8 +3172,36 @@ namespace IronCrown.Game
         {
             if (_world == null || _world.GameOver || _replay != null) return;
 
+            bool hadSustained = _world.IsAllAttackSustained(Team.Player);
             int n = _world.CommandAllAttack(Team.Player);
             if (n == 0 && _hud != null) _hud.FlashMessage("没有可出击的部队");
+            else if (hadSustained && _hud != null)
+                _hud.FlashMessage("持续进攻已停止：G 只打当前一座主城");
+        }
+
+        /// <summary>
+        /// 持续进攻开关：只在玩家点按钮时开启；开启后由 World 在目标被拆时自动换城。
+        /// 再点一次只取消“自动换城”，当前目标照常打完，不撤军。
+        /// </summary>
+        private void ToggleAllArmyAttackSustained()
+        {
+            if (_world == null || _world.GameOver || _replay != null) return;
+
+            if (_world.IsAllAttackSustained(Team.Player))
+            {
+                _world.CommandAllAttackSustainedStop(Team.Player);
+                if (_hud != null) _hud.FlashMessage("持续进攻：已停止自动换城");
+                return;
+            }
+
+            int n = _world.CommandAllAttackSustained(Team.Player);
+            if (n == 0)
+            {
+                if (_hud != null) _hud.FlashMessage("没有可出击的部队或目标");
+                return;
+            }
+            if (_hud != null)
+                _hud.FlashMessage("持续进攻：拆完当前目标自动打下一座；再点按钮或下新指令取消");
         }
 
         /// <summary>全军撤退：所有作战单位回主城集结（被偷家、推不动、想先补兵时用）。</summary>

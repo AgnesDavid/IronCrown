@@ -58,19 +58,20 @@ namespace IronCrown.Game
         // ---- 配色 ----
         // 2026-12-12 收敛到 UiTheme：这里不再自己写数值，只留"这一块用什么角色"。
         // 参数面板是第一个改成羊皮纸的界面，现在它和 HUD / 设置 / 地图编辑器 / 回放共用同一套纸与墨。
-        private static readonly Color WindowBg = UiTheme.Paper;
-        private static readonly Color DimBg = UiTheme.Scrim;
+        private static readonly Color DimBg = UiTheme.WindowScrim;
         private static readonly Color Ink = UiTheme.Ink;
         private static readonly Color Muted = UiTheme.InkSoft;
-        private static readonly Color SectionInk = UiTheme.Accent;
+        private static readonly Color SectionInk = UiTheme.SectionHeading;
         private static readonly Color ValueInk = UiTheme.Ink;
-        private static readonly Color ValueDirty = new Color(0.72f, 0.36f, 0.04f, 1f);   // 改过的值用焦糖色标出来
-        private static readonly Color Band = UiTheme.A(UiTheme.Ink, 0.06f);
+        private static readonly Color ValueDirty = UiTheme.DirtyValue;   // 改过的值用焦糖色标出来
+        private static readonly Color Band = UiTheme.A(UiTheme.Ink, 0.09f);
         private static readonly Color Rule = UiTheme.A(UiTheme.Ink, 0.14f);
         private static readonly Color Accent = UiTheme.Accent;
         private static readonly Color StepBg = UiTheme.PaperDeep;
         private static readonly Color ValueBg = UiTheme.Paper;
-        private static readonly Color ValueFocusBg = new Color(0.995f, 0.965f, 0.870f, 1f);
+        private static readonly Color RowBgLight = UiTheme.A(UiTheme.Ink, 0.025f);
+        private static readonly Color RowBgDeep = UiTheme.A(UiTheme.Ink, 0.11f);
+        private static readonly Color ValueFocusBg = UiTheme.InputFocusBg;
         private static readonly Color ResetBg = UiTheme.PaperShade;
         private static readonly Color ApplyBg = UiTheme.Tinted(UiTheme.Ok, 0.75f);
         private static readonly Color CloseBg = UiTheme.PaperDeep;
@@ -206,6 +207,8 @@ namespace IronCrown.Game
         private readonly TMP_InputField[] _valueInputs = new TMP_InputField[Tunables.Count];
         private readonly TextMeshProUGUI[] _tableTexts = new TextMeshProUGUI[Tunables.Count];
         private readonly TMP_InputField[] _tableInputs = new TMP_InputField[Tunables.Count];
+        private readonly Image[] _cellBoxes = new Image[Tunables.Count];
+        private readonly Image[] _cellRows = new Image[Tunables.Count];
 
         /// <summary>游戏速度那一行的控件。它不进 Tunables（那是 Sim 的参数），所以单独存三件。</summary>
         private TextMeshProUGUI _speedText;
@@ -295,14 +298,11 @@ namespace IronCrown.Game
             wrt.anchoredPosition = Vector2.zero;
 
             var winImg = win.AddComponent<Image>();
-            winImg.sprite = HudUI.RoundedSprite;
-            winImg.type = Image.Type.Sliced;
-            winImg.color = WindowBg;
+            UiTheme.Card(winImg, 1f);
             winImg.raycastTarget = true;
 
             var shadow = win.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.55f);
-            shadow.effectDistance = new Vector2(0f, -6f);
+            UiTheme.StylePanelShadow(shadow, -6f);
 
             var v = win.AddComponent<VerticalLayoutGroup>();
             v.padding = new RectOffset((int)PadX, (int)PadX, 20, 18);
@@ -337,7 +337,7 @@ namespace IronCrown.Game
             accentImg.raycastTarget = false;
             Size(accent, 4f, 22f);
 
-            var title = MakeText(header.transform, "Title", "自定义参数", 22, FontStyles.Bold, Ink,
+            var title = MakeText(header.transform, "Title", "自定义参数", 22, FontStyles.Bold, UiTheme.Heading,
                 TextAnchor.MiddleLeft, font);
             var tle = title.gameObject.AddComponent<LayoutElement>();
             tle.flexibleWidth = 1f;
@@ -407,7 +407,7 @@ namespace IronCrown.Game
 
             Size(MakeButton(footer.transform, "Reset", "恢复默认", ResetBg, Ink, 15, font), 150f, 34f);
             Size(MakeButton(footer.transform, "Apply", "应用并重开", ApplyBg,
-                new Color(0.85f, 0.96f, 0.89f, 1f), 15, font), 190f, 34f);
+                UiTheme.Ok, 15, font), 190f, 34f);
             Size(MakeButton(footer.transform, "CloseAll", "关  闭", CloseBg, Ink, 15, font), 120f, 34f);
         }
 
@@ -487,7 +487,7 @@ namespace IronCrown.Game
             var title = MakeText(page.transform, "Title", "基础参数（点击数值可直接输入）", 16,
                 FontStyles.Bold, Ink, TextAnchor.MiddleLeft, font);
             Size(title.gameObject, -1f, 30f);
-            string[] catNames = { "开局", "采集", "AI 开局", "AI 策略", "规则", "治疗" };
+            string[] catNames = { "开局", "采集", "AI 开局", "AI 策略", "规则", "治疗", "界面" };
             int[][] ids =
             {
                 new[] { Tunables.IdStartGold, Tunables.IdStartWood, Tunables.IdStartFood, Tunables.IdStartStone,
@@ -499,6 +499,7 @@ namespace IronCrown.Game
                         Tunables.IdAiTowerTarget, Tunables.IdAiScoutInterval },
                 new[] { Tunables.IdQueueCap, Tunables.IdPeace },
                 new[] { Tunables.IdHealCostScale, Tunables.IdCastleHealRate, Tunables.IdCastleHealRadius },
+                new[] { Tunables.IdBarracksListCap, Tunables.IdSelectionRingCap },
             };
             for (int g = 0; g < ids.Length; g++)
             {
@@ -521,7 +522,8 @@ namespace IronCrown.Game
         {
             var row = MakeNode(parent, "BaseVal." + category);
             var img = row.AddComponent<Image>();
-            img.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            img.color = RowBgLight;
+            img.raycastTarget = false;
             img.raycastTarget = false;
             var h = row.AddComponent<HorizontalLayoutGroup>();
             h.padding = new RectOffset(14, 10, 0, 0);
@@ -531,7 +533,7 @@ namespace IronCrown.Game
             h.childControlHeight = true;
             h.childForceExpandWidth = false;
             h.childForceExpandHeight = false;
-            Size(row, -1f, 34f);
+            Size(row, -1f, 38f);
 
             var blank = MakeNode(row.transform, "Name");
             Size(blank, 130f, 26f);
@@ -552,17 +554,42 @@ namespace IronCrown.Game
             var title = MakeText(page.transform, "Title", "升级参数（点击数值可直接输入）", 16,
                 FontStyles.Bold, Ink, TextAnchor.MiddleLeft, font);
             Size(title.gameObject, -1f, 30f);
-            BuildTableHeader(page.transform, new[] { "分类", "升级项", "数值" },
-                new[] { 130f, 420f, 180f }, font);
-            int row = 0;
+            string[] catNames = { "兵种升级", "建筑升级", "其他升级" };
+            float[][] groupWidths =
+            {
+                new[] { 130f, 136f, 136f, 136f, 136f, 136f },
+                new[] { 130f, 136f, 136f, 136f, 136f, 136f },
+                new[] { 130f, 136f, 136f, 136f, 136f, 136f, 136f },
+            };
             for (int g = 0; g < UpgradeGroups.Length; g++)
             {
-                for (int k = 0; k < UpgradeGroups[g].Length; k++)
-                {
-                    BuildUpTableRow(page.transform, UpgradeGroupNames[g],
-                        UpgradeGroups[g][k], row % 2 == 1, font);
-                    row++;
-                }
+                var ids = UpgradeGroups[g];
+                var head = new string[ids.Length + 1];
+                head[0] = catNames[g];
+                for (int k = 0; k < ids.Length; k++)
+                    head[k + 1] = Tunables.Labels[ids[k]];
+                BuildTableHeader(page.transform, head, groupWidths[g], font);
+
+                var valRow = MakeNode(page.transform, "UpVal." + catNames[g]);
+                var rowImg = valRow.AddComponent<Image>();
+            rowImg.color = RowBgLight;
+                rowImg.raycastTarget = false;
+                var rh = valRow.AddComponent<HorizontalLayoutGroup>();
+                rh.padding = new RectOffset(14, 10, 0, 0);
+                rh.spacing = 6f;
+                rh.childAlignment = TextAnchor.MiddleLeft;
+                rh.childControlWidth = true;
+                rh.childControlHeight = true;
+                rh.childForceExpandWidth = false;
+                rh.childForceExpandHeight = false;
+                Size(valRow, -1f, 38f);
+
+                var blank = MakeNode(valRow.transform, "Name");
+                Size(blank, 130f, 26f);
+                for (int k = 0; k < ids.Length; k++)
+                    MakeTableCell(valRow.transform, ids[k], 136f, font);
+
+                if (g < UpgradeGroups.Length - 1) MakeGap(page.transform, "GapUp", 12f);
             }
             return page;
         }
@@ -585,7 +612,7 @@ namespace IronCrown.Game
             for (int i = 0; i < names.Length; i++)
             {
                 var t = MakeText(head.transform, "H" + i, names[i], 14, FontStyles.Bold, Ink,
-                    TextAnchor.MiddleLeft, font);
+                    i == 0 ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter, font);
                 Size(t.gameObject, widths[i], 26f);
             }
         }
@@ -595,7 +622,7 @@ namespace IronCrown.Game
         {
             var row = MakeNode(parent, "ProdRow." + unitName);
             var img = row.AddComponent<Image>();
-            img.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            img.color = RowBgLight;
             img.raycastTarget = false;
             var h = row.AddComponent<HorizontalLayoutGroup>();
             h.padding = new RectOffset(14, 10, 0, 0);
@@ -605,7 +632,7 @@ namespace IronCrown.Game
             h.childControlHeight = true;
             h.childForceExpandWidth = false;
             h.childForceExpandHeight = false;
-            Size(row, -1f, 34f);
+            Size(row, -1f, 38f);
 
             var name = MakeText(row.transform, "Name", unitName, 15, FontStyles.Bold, Ink,
                 TextAnchor.MiddleLeft, font);
@@ -618,7 +645,7 @@ namespace IronCrown.Game
         {
             var row = MakeNode(parent, "UpRow." + Tunables.Labels[id]);
             var img = row.AddComponent<Image>();
-            img.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            img.color = RowBgLight;
             img.raycastTarget = false;
             var h = row.AddComponent<HorizontalLayoutGroup>();
             h.padding = new RectOffset(14, 10, 0, 0);
@@ -628,7 +655,7 @@ namespace IronCrown.Game
             h.childControlHeight = true;
             h.childForceExpandWidth = false;
             h.childForceExpandHeight = false;
-            Size(row, -1f, 30f);
+            Size(row, -1f, 38f);
 
             var cat = MakeText(row.transform, "Category", category, 13, FontStyles.Normal, Muted,
                 TextAnchor.MiddleLeft, font);
@@ -639,17 +666,23 @@ namespace IronCrown.Game
             MakeTableCell(row.transform, id, 180f, font);
         }
 
+        private void SetBoxBase(Image box, bool band)
+        {
+            if (box == null) return;
+            box.color = RowBgLight;
+        }
+
         private static void MakeTableCell(Transform parent, int id, float width, Font font)
         {
             var cell = MakeNode(parent, "Cell." + id);
             var img = cell.AddComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = ValueBg;
+            img.color = RowBgLight;
             img.raycastTarget = true;
-            Size(cell, width, 25f);
+            Size(cell, width, 30f);
             var t = MakeText(cell.transform, "Value", "", 15, FontStyles.Normal, ValueInk,
-                TextAnchor.MiddleRight, font);
+                TextAnchor.MiddleCenter, font);
             Stretch((RectTransform)t.transform);
             var trt = (RectTransform)t.transform;
             trt.offsetMin = new Vector2(6f, 0f);
@@ -734,10 +767,10 @@ namespace IronCrown.Game
             box.type = Image.Type.Sliced;
             box.color = ValueBg;
             box.raycastTarget = true;
-            Size(boxGo, ValueW, StepH);
+            Size(boxGo, ValueW, 30f);
 
             var value = MakeText(boxGo.transform, "Value", "1.00", 16, FontStyles.Bold, ValueInk,
-                TextAnchor.MiddleRight, font);
+                TextAnchor.MiddleCenter, font);
             Stretch(value.rectTransform);
             value.rectTransform.offsetMin = new Vector2(7f, 0f);
             value.rectTransform.offsetMax = new Vector2(-7f, 0f);
@@ -847,7 +880,7 @@ namespace IronCrown.Game
 
             // 隔行底色：长列表里眼睛不会串行
             var bg = row.AddComponent<Image>();
-            bg.color = band ? Band : new Color(1f, 1f, 1f, 0f);
+            bg.color = band ? Band : Color.clear;
             bg.raycastTarget = false;
 
             var h = row.AddComponent<HorizontalLayoutGroup>();
@@ -887,10 +920,10 @@ namespace IronCrown.Game
             box.type = Image.Type.Sliced;
             box.color = ValueBg;
             box.raycastTarget = true;       // 要能点进来打字
-            Size(boxGo, ValueW, StepH);
+            Size(boxGo, ValueW, 30f);
 
             var value = MakeText(boxGo.transform, "Value", "0", 16, FontStyles.Bold, ValueInk,
-                TextAnchor.MiddleRight, font);
+                TextAnchor.MiddleCenter, font);
             Stretch(value.rectTransform);
             // 左右各留 7 px：数字贴边看起来像被裁掉
             value.rectTransform.offsetMin = new Vector2(7f, 0f);
@@ -953,7 +986,7 @@ namespace IronCrown.Game
             _pageBaseTableTab = baseTableTab != null ? baseTableTab.GetComponent<Image>() : null;
             _pageUnitTableTab = unitTableTab != null ? unitTableTab.GetComponent<Image>() : null;
             _pageProdTableTab = prodTableTab != null ? prodTableTab.GetComponent<Image>() : null;
-            _pageUpTableTab = upTableTab != null ? upTableTab.GetComponent<Image>() : null;
+                _pageUpTableTab = upTableTab != null ? upTableTab.GetComponent<Image>() : null;
             WireButton(baseTableTab, () => ShowPage(0));
             WireButton(unitTableTab, () => ShowPage(1));
             WireButton(prodTableTab, () => ShowPage(2));
@@ -1020,6 +1053,10 @@ namespace IronCrown.Game
                 if (value == null) continue;
                 var text = value.GetComponent<TextMeshProUGUI>();
                 var box = cell.GetComponent<Image>();
+                _cellBoxes[id] = box;
+                var rowImg = cell.parent != null ? cell.parent.GetComponent<Image>() : null;
+                _cellRows[id] = rowImg;
+                SetBoxBase(box, _cellRows[id] != null && _cellRows[id].color.g < 0.5f);
                 var input = MakeNumberInput(text, box);
                 if (input == null) continue;
                 _tableTexts[id] = text;
@@ -1036,7 +1073,7 @@ namespace IronCrown.Game
                 _speedText = value != null ? value.GetComponent<TextMeshProUGUI>() : null;
                 _speedBox = value != null && value.parent != null ? value.parent.GetComponent<Image>() : null;
 
-                _speedInput = MakeNumberInput(_speedText, _speedBox);
+                _speedInput = MakeNumberInput(_speedText, _speedBox, false);
                 if (_speedInput != null)
                 {
                     _speedInput.onEndEdit.AddListener(CommitSpeed);
@@ -1074,7 +1111,7 @@ namespace IronCrown.Game
         /// 把一个数值文本变成"能打字的输入框"。所有参数行和游戏速度行走的都是这一段，
         /// 体验才会一致：只收数字/小数点、聚焦时框变亮、回车或失焦提交。
         /// </summary>
-        private static TMP_InputField MakeNumberInput(TextMeshProUGUI text, Image box)
+        private TMP_InputField MakeNumberInput(TextMeshProUGUI text, Image box, bool usePaperBase = true)
         {
             if (text == null) return null;
             text.raycastTarget = true;
@@ -1091,14 +1128,15 @@ namespace IronCrown.Game
             input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
             input.caretWidth = 2;
             input.customCaretColor = true;
-            input.caretColor = new Color(0.45f, 0.26f, 0.06f);
-            input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
+            UiTheme.StyleInput(input);
 
             // 聚焦时数值框亮起来：这是"现在可以打字"的唯一直观提示
             if (box != null)
             {
-                input.onSelect.AddListener(_ => box.color = ValueFocusBg);
-                input.onDeselect.AddListener(_ => box.color = ValueBg);
+                Color baseColor = box.color;
+                Color focusColor = Color.Lerp(baseColor, ValueFocusBg, 0.42f);
+                input.onSelect.AddListener(_ => box.color = focusColor);
+                input.onDeselect.AddListener(_ => box.color = baseColor);
             }
 
             return input;
@@ -1295,12 +1333,7 @@ namespace IronCrown.Game
 
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.20f, 1.20f, 1.24f, 1f);
-            colors.pressedColor = new Color(1.40f, 1.40f, 1.46f, 1f);
-            colors.fadeDuration = 0.05f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);
 
             var t = MakeText(go.transform, "Label", label, fontSize, FontStyles.Bold, ink,
                 TextAnchor.MiddleCenter, font);

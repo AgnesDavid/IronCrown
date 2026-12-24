@@ -531,7 +531,7 @@ namespace IronCrown.Game
                     float dy = y - c;
                     float r = Mathf.Sqrt(dx * dx + dy * dy);
                     float a = Mathf.Clamp01((outer - r) / 2.5f) * Mathf.Clamp01((r - inner) / 2.5f);
-                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                    tex.SetPixel(x, y, UiTheme.A(Color.white, a));
                 }
             }
             tex.Apply();
@@ -639,8 +639,7 @@ namespace IronCrown.Game
             t.overflowMode = TextOverflowModes.Overflow;
 
             var sh = go.GetComponent<Shadow>();
-            sh.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
-            sh.effectDistance = new Vector2(0.6f, -0.8f);
+            UiTheme.StyleSoftTextShadow(sh);
 
             return t;
         }

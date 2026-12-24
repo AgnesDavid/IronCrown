@@ -58,15 +58,15 @@ namespace IronCrown.Game
         };
 
         // 结算页专用的“战报”深色视觉：与游戏内羊皮纸 HUD 拉开层级，像一局结束后的仪式感页面。
-        private static readonly Color DarkBg = new Color(0.055f, 0.066f, 0.085f, 0.985f);
-        private static readonly Color DarkCard = new Color(0.105f, 0.125f, 0.160f, 0.98f);
-        private static readonly Color DarkLine = new Color(1f, 1f, 1f, 0.10f);
-        private static readonly Color LightText = new Color(0.95f, 0.93f, 0.86f, 1f);
-        private static readonly Color MutedText = new Color(0.65f, 0.69f, 0.75f, 1f);
-        private static readonly Color GoldText = new Color(0.95f, 0.77f, 0.38f, 1f);
-        private static readonly Color WinColor = new Color(0.96f, 0.79f, 0.40f, 1f);
-        private static readonly Color LoseColor = new Color(0.84f, 0.37f, 0.31f, 1f);
-        private static readonly Color DrawColor = new Color(0.66f, 0.69f, 0.73f, 1f);
+        private static readonly Color DarkBg = UiTheme.ResultBg;
+        private static readonly Color DarkCard = UiTheme.ResultCard;
+        private static readonly Color DarkLine = UiTheme.ResultLine;
+        private static readonly Color LightText = UiTheme.ResultText;
+        private static readonly Color MutedText = UiTheme.ResultMuted;
+        private static readonly Color GoldText = UiTheme.ResultGold;
+        private static readonly Color WinColor = UiTheme.ResultWin;
+        private static readonly Color LoseColor = UiTheme.ResultLose;
+        private static readonly Color DrawColor = UiTheme.ResultDraw;
 
         public void Init(Font font)
         {
@@ -466,7 +466,7 @@ namespace IronCrown.Game
             UiTheme.Card(pimg, 0.99f);   // 纸卡片：圆角 + 纸色 + 深褐描边（模态窗体近乎不透明）
             pimg.color = DarkBg;
             var pOutline = pimg.GetComponent<Outline>();
-            if (pOutline != null) pOutline.effectColor = new Color(0.95f, 0.77f, 0.38f, 0.35f);
+            if (pOutline != null) pOutline.effectColor = UiTheme.A(UiTheme.ResultGold, 0.35f);
             pimg.raycastTarget = true;
 
             // 顶部色条：胜/负/平一眼定位；比整块变色克制。
@@ -664,7 +664,7 @@ namespace IronCrown.Game
             hbrt.pivot = new Vector2(0.5f, 0.5f);
             hbrt.anchoredPosition = new Vector2(0f, 64f);
             hbrt.sizeDelta = new Vector2(1240f, 32f);
-            headBand.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.06f);
+            headBand.GetComponent<Image>().color = UiTheme.ResultHeadBand;
             headBand.GetComponent<Image>().raycastTarget = false;
 
             for (int i = 0; i < RowNames.Length; i++)
@@ -678,9 +678,7 @@ namespace IronCrown.Game
                 brt.anchoredPosition = new Vector2(0f, 32f - i * 34f);
                 brt.sizeDelta = new Vector2(1240f, 30f);
                 var bimg = band.GetComponent<Image>();
-                bimg.color = i % 2 == 0
-                    ? new Color(1f, 1f, 1f, 0.055f)
-                    : new Color(1f, 1f, 1f, 0.018f);
+                bimg.color = i % 2 == 0 ? UiTheme.ResultRowEven : UiTheme.ResultRowOdd;
                 bimg.raycastTarget = false;
             }
 
@@ -738,7 +736,7 @@ namespace IronCrown.Game
                 });
 
             MakeButton(panel.transform, "退出", new Vector2(285f, -320f), new Vector2(180f, 52f),
-                new Color(0.23f, 0.11f, 0.13f, 1f), 19, () =>
+                UiTheme.ResultQuit, 19, () =>
                 {
                     if (OnQuit != null) OnQuit();
                 });
@@ -773,7 +771,7 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var sh = go.GetComponent<Shadow>();
-            sh.effectColor = new Color(0f, 0f, 0f, 0.55f);   // 深色战报上给一点干净的黑影
+            sh.effectColor = UiTheme.ResultShadow;   // 深色战报上给一点干净的黑影
             sh.effectDistance = new Vector2(1f, -1f);
             return t;
         }
@@ -816,7 +814,7 @@ namespace IronCrown.Game
             t.text = label;
             t.alignment = TextAlignmentOptions.Center;
             float lum = color.r * 0.2126f + color.g * 0.7152f + color.b * 0.0722f;
-            t.color = lum > 0.55f ? new Color(0.07f, 0.075f, 0.09f, 1f) : LightText;
+            t.color = lum > 0.55f ? UiTheme.ResultInk : LightText;
             t.raycastTarget = false;
 
             return go;

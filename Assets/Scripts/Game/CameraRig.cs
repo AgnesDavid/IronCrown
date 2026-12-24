@@ -92,7 +92,9 @@ namespace IronCrown.Game
             {
                 HandleRotate();
                 HandlePan();
-                HandleZoom();
+                // 2026-12-22：鼠标在 UI 上滚动时不要缩放地图。
+                // 兵营列表/回放列表/设置面板都需要滚轮；以前滚列表会连带把镜头拉远/拉近。
+                if (!PointerOverUi()) HandleZoom();
                 HandleTilt();
             }
 
@@ -237,6 +239,12 @@ namespace IronCrown.Game
 
             var field = go.GetComponent<TMPro.TMP_InputField>();
             return field != null && field.isFocused;
+        }
+
+        private static bool PointerOverUi()
+        {
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            return es != null && es.IsPointerOverGameObject();
         }
 
         private void MoveFocus(float dx, float dz)

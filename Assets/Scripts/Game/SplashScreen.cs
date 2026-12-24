@@ -73,7 +73,7 @@ namespace IronCrown.Game
 
             _art = bgGo.GetComponent<RawImage>();
             _art.texture = _tex;
-            _art.color = _tex != null ? Color.white : new Color(0.10f, 0.12f, 0.16f);
+            _art.color = _tex != null ? Color.white : UiTheme.SplashFallback;
             _art.raycastTarget = true;
             Fit();
 
@@ -81,25 +81,50 @@ namespace IronCrown.Game
             // 玩家明确要求"美术别被我压掉"：整屏遮罩和中段渐暗带都撤了。
             // 文字的可读性靠三件事撑住：字够大、颜色够亮、每个字都带 2px 黑投影（见 MakeText）。
 
-            // ---- 标题区 ----
-            var title = MakeText(root, "IronCrown", 96, new Vector2(0f, 232f), new Vector2(1600f, 116f), font);
-            title.fontStyle = FontStyles.Bold;
-            title.color = new Color(0.99f, 0.96f, 0.89f);
-            title.gameObject.name = "Title";
+            // ---- 左上角标题区（2026-12-21 玩家要求）----
+            // 两张图文放左上角，格式/颜色照参考图；IronCrown + 配置摘要保留在下面。
+            var valGo = MakeCornerText(root, "VeniTitle", "Veni, Vidi, Vici:", 46, font,
+                UiTheme.SplashGreen, FontStyles.Italic);
+            MoveCorner(valGo.rectTransform, new Vector2(86f, -80f), new Vector2(760f, 62f), font);
+            // 亮绿字压在亮云上时，暖金外沿对比不够：给绿字单独加一圈深墨绿底边，
+            // 仍保留 Shadow，避免“Vici”末端和云糊在一起。
+            AddCrispEdge(valGo, UiTheme.SplashGreenEdge, 2.8f);
+            AddEdge(valGo, UiTheme.SplashGoldEdge, 1.2f);
 
+            var riseGo = MakeCornerText(root, "RiseTitle", "Rise of my Empire", 42, font,
+                UiTheme.SplashRose, FontStyles.Italic);
+            MoveCorner(riseGo.rectTransform, new Vector2(86f, -148f), new Vector2(820f, 58f), font);
+            AddEdge(riseGo, UiTheme.SplashGoldEdge, 2f);
+            // 分隔线原来 -212 掉进身前云海，和背景融在一起；挪到第二行正下方 6px。
+            MakeCornerRule(root, "TitleEdge", new Vector2(86f, -216f), 760f,
+                UiTheme.SplashRule);
+
+            var title = MakeCornerText(root, "Title", "IronCrown", 46, font,
+                UiTheme.InkOnDark, FontStyles.Bold);
+            // IronCrown 回到原先的居中标题位置（玩家要求：删掉或恢复原位，保留原位）
+            title.alignment = TextAlignmentOptions.Center;
+            title.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            title.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            title.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            title.rectTransform.anchoredPosition = new Vector2(0f, 232f);
+            title.rectTransform.sizeDelta = new Vector2(1600f, 116f);
+            title.fontSize = 96f;
             MakeRule(root, new Vector2(0f, 170f), 300f);
 
-            // ---- 本局配置：占的原来是"农民采集 · 造房屯兵…"那句推广语的位置 ----
-            // 一句顶两句：玩家一眼看到"这局到底会怎么开"，比一句口号有用。
-            // 没有压暗层了，所以这行靠"加粗 + 高亮 + 硬投影"顶住背后的天空和城堡。
-            _summary = MakeText(root, "", 20, new Vector2(0f, 138f), new Vector2(1600f, 30f), font);
-            _summary.fontStyle = FontStyles.Bold;
-            _summary.color = new Color(0.97f, 0.97f, 0.94f, 0.99f);
-            _summary.gameObject.name = "Summary";
+            // 本局配置放到标题下方，保持左上角信息块；不再占屏幕中央。
+            var summary = MakeCornerText(root, "Summary", "", 15, font,
+                UiTheme.InkOnDark, FontStyles.Bold);
+            _summary = summary;
+            _summary.alignment = TextAlignmentOptions.Center;
+            _summary.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            _summary.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            _summary.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            _summary.rectTransform.anchoredPosition = new Vector2(0f, 166f);
+            _summary.rectTransform.sizeDelta = new Vector2(1600f, 30f);
 
             // ---- 按钮区：三行同宽 420，左边缘对齐成一条竖线 ----
             MakeButton(root, "开 始 游 戏", new Vector2(0f, 62f), new Vector2(420f, 74f), font,
-                new Color(0.34f, 0.54f, 0.33f, 0.97f), 30, () =>
+                UiTheme.SplashButtonStart, 30, () =>
                 {
                     if (OnStart != null) OnStart();
                     Close();
@@ -108,38 +133,38 @@ namespace IronCrown.Game
             // 一行三个：设置 / 回放 / 地图编辑。总宽 3×132 + 2×12 = 420，和上下两行对齐。
             // 对局设置已经收进「设置」页，主菜单不再重复放一个「对局」按钮（2026-12-17 玩家要求）。
             MakeButton(root, "设  置", new Vector2(-144f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.90f, 0.85f, 0.72f, 0.96f), 18, () =>
+                UiTheme.SplashButton, 18, () =>
                 {
                     if (OnOpenSettings != null) OnOpenSettings();
-                }, new Color(0.22f, 0.15f, 0.08f));
+                }, UiTheme.Ink);
 
             MakeButton(root, "回  放", new Vector2(0f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.90f, 0.85f, 0.72f, 0.96f), 18, () =>
+                UiTheme.SplashButton, 18, () =>
                 {
                     if (OnOpenReplays != null) OnOpenReplays();
-                }, new Color(0.22f, 0.15f, 0.08f));
+                }, UiTheme.Ink);
 
             MakeButton(root, "地图编辑", new Vector2(144f, -18f), new Vector2(132f, 56f), font,
-                new Color(0.90f, 0.85f, 0.72f, 0.96f), 16, () =>
+                UiTheme.SplashButton, 16, () =>
                 {
                     if (OnOpenEditor != null) OnOpenEditor();
                     Close();
-                }, new Color(0.22f, 0.15f, 0.08f));
+                }, UiTheme.Ink);
 
-            MakeButton(root, "退  出", new Vector2(0f, -100f), new Vector2(420f, 52f), font,
-                new Color(0.86f, 0.80f, 0.66f, 0.96f), 22, () =>
+            MakeButton(root, "退  出", new Vector2(0f, -152f), new Vector2(420f, 52f), font,
+                UiTheme.SplashButtonQuiet, 22, () =>
                 {
                     if (OnQuit != null) OnQuit();
-                }, new Color(0.26f, 0.16f, 0.08f));
+                }, UiTheme.Ink);
 
             // 教程入口：做成一条"细条"，不跟上面四行抢视觉重量。
             // 第一次玩的人会去找"怎么玩"，所以它必须在主菜单看得见。
-            MakeButton(root, "第一次玩？点这里走一遍教程（约 1 分钟）", new Vector2(0f, -152f), new Vector2(420f, 34f), font,
-                new Color(0.93f, 0.89f, 0.78f, 0.96f), 16, () =>
+            MakeButton(root, "第一次玩？点这里走一遍教程（约 1 分钟）", new Vector2(0f, -100f), new Vector2(420f, 34f), font,
+                UiTheme.SplashButtonHint, 16, () =>
                 {
                     if (OnStartTutorial != null) OnStartTutorial();
                     Close();
-                }, new Color(0.30f, 0.20f, 0.09f));
+                }, UiTheme.Ink);
 
             // 底部原来还有一行快捷键提示和版本号 —— 玩家说"压在亮背景上根本看不见，也没必要"，
             // 撤掉。快捷键在设置里能查，版本号进游戏后没有信息价值。
@@ -327,7 +352,7 @@ namespace IronCrown.Game
             rt.sizeDelta = new Vector2(width, 2f);
 
             var img = go.GetComponent<Image>();
-            img.color = new Color(0.78f, 0.66f, 0.42f, 0.55f);
+            img.color = UiTheme.SplashRule;
             img.raycastTarget = false;
         }
 
@@ -353,10 +378,79 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
-            shadow.effectDistance = new Vector2(2f, -2f);
+            UiTheme.StyleDeepTextShadow(shadow, 2f, -2f);
 
             return t;
+        }
+
+        private static TextMeshProUGUI MakeCornerText(Transform parent, string name, string content, int size,
+                                                      Font font, Color color, FontStyles style)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = content;
+            t.color = color;
+            t.fontStyle = style;
+            t.alignment = TextAlignmentOptions.TopLeft;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false;
+            t.overflowMode = TextOverflowModes.Overflow;
+            var shadow = go.GetComponent<Shadow>();
+            UiTheme.StyleDeepTextShadow(shadow, 2f, -2f);
+            return t;
+        }
+
+        private static void MoveCorner(RectTransform rt, Vector2 pos, Vector2 size, Font font)
+        {
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+        }
+
+        private static void AddEdge(TextMeshProUGUI text, Color color, float distance)
+        {
+            if (text == null) return;
+            var edge = text.gameObject.AddComponent<Outline>();
+            edge.effectColor = color;
+            edge.effectDistance = new Vector2(distance, -distance);
+        }
+
+        private static void AddCrispEdge(TextMeshProUGUI text, Color color, float distance)
+        {
+            // 单个 Outline 只会向右下偏移，这里补一个反方向的深色边，让绿色字的
+            // 四边都有底线，尤其避免 "Vici" 最後的細笔画落在雲上不清。
+            if (text == null) return;
+            var a = text.gameObject.AddComponent<Outline>();
+            a.effectColor = color;
+            a.effectDistance = new Vector2(distance, -distance);
+            var b = text.gameObject.AddComponent<Outline>();
+            b.effectColor = color;
+            b.effectDistance = new Vector2(-distance, distance);
+        }
+
+        private static void MakeCornerRule(Transform parent, string name, Vector2 pos, float width, Color color)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = new Vector2(width, 2f);
+            var img = go.GetComponent<Image>();
+            img.color = color;
+            img.raycastTarget = false;
         }
 
         private static void MakeButton(Transform parent, string label, Vector2 pos, Vector2 size, Font font,
@@ -380,13 +474,7 @@ namespace IronCrown.Game
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
-
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.35f, 1.35f, 1.40f, 1f);
-            colors.pressedColor = new Color(1.6f, 1.6f, 1.7f, 1f);
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButtonOnDark(btn);
             btn.onClick.AddListener(() => onClick());
 
             var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -402,7 +490,7 @@ namespace IronCrown.Game
             t.fontSize = fontSize;
             t.text = label;
             t.alignment = TextAlignmentOptions.Center;
-            t.color = textColor ?? new Color(0.95f, 0.93f, 0.86f);
+            t.color = textColor ?? UiTheme.InkOnDark;
             t.raycastTarget = false;
         }
     }

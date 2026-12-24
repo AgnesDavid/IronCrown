@@ -31,11 +31,11 @@ namespace IronCrown.Game
         private const float BarWidth = 68f;
         private const float BarHeight = 9f;
 
-        private static readonly Color NamePlayer = new Color(0.78f, 0.90f, 1.00f, 0.95f);
-        private static readonly Color NameEnemy = new Color(1.00f, 0.74f, 0.70f, 0.95f);
-        private static readonly Color NameEnemy2 = new Color(0.86f, 0.76f, 1.00f, 0.95f);
-        private static readonly Color BarBack = new Color(0.04f, 0.05f, 0.07f, 0.80f);
-        private static readonly Color HpInk = new Color(1f, 1f, 1f, 0.95f);
+        private static readonly Color NamePlayer = UiTheme.WorldNamePlayer;
+        private static readonly Color NameEnemy = UiTheme.WorldNameEnemy;
+        private static readonly Color NameEnemy2 = UiTheme.WorldNameEnemy2;
+        private static readonly Color BarBack = UiTheme.WorldBarBack;
+        private static readonly Color HpInk = UiTheme.WorldHpInk;
 
         private World _world;
 
@@ -227,9 +227,9 @@ namespace IronCrown.Game
         {
             switch (kind)
             {
-                case ResType.Gold: return new Color(1.00f, 0.86f, 0.35f, 1f);
-                case ResType.Wood: return new Color(0.55f, 0.90f, 0.50f, 1f);
-                default: return new Color(0.80f, 0.83f, 0.88f, 1f);
+                case ResType.Gold: return UiTheme.WorldResGold;
+                case ResType.Wood: return UiTheme.WorldResWood;
+                default: return UiTheme.WorldResOther;
             }
         }
 
@@ -302,8 +302,8 @@ namespace IronCrown.Game
             float ratio = maxHp > 0.01f ? Mathf.Clamp01(hp / maxHp) : 0f;
             label.BarFill.fillAmount = ratio;
             label.BarFill.color = ratio > 0.55f
-                ? new Color(0.35f, 0.82f, 0.40f, 0.95f)
-                : (ratio > 0.28f ? new Color(0.92f, 0.72f, 0.28f, 0.95f) : new Color(0.90f, 0.32f, 0.28f, 0.95f));
+                ? UiTheme.WorldHpOk
+                : (ratio > 0.28f ? UiTheme.WorldHpWarn : UiTheme.WorldHpBad);
 
             // 血量文字只有受伤/治疗时才变，别每帧都重建
             string hpText = Mathf.CeilToInt(hp) + " / " + Mathf.CeilToInt(maxHp);
@@ -411,7 +411,7 @@ namespace IronCrown.Game
             t.raycastTarget = false;
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.9f);
+            shadow.effectColor = UiTheme.WorldTextShadow;
             shadow.effectDistance = new Vector2(1f, -1f);
 
             return t;

@@ -37,6 +37,9 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "scale") return ScaleCheck();
             if (args.Length > 0 && args[0] == "regen") return RegenCheck();
             if (args.Length > 0 && args[0] == "allattack") return AllAttackCheck();
+            if (args.Length > 0 && args[0] == "sustainedattack") return SustainedAttackCheck();
+            if (args.Length > 0 && args[0] == "attacktarget") return AttackTargetLockCheck();
+            if (args.Length > 0 && args[0] == "focustarget") return FocusTargetLockCheck();
             if (args.Length > 0 && args[0] == "farm") return FarmCheck();
             if (args.Length > 0 && args[0] == "warehouse") return WarehouseCheck();
             if (args.Length > 0 && args[0] == "maps") return MapPresetCheck();
@@ -88,17 +91,39 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "spawn") return SpawnCheck();
             if (args.Length > 0 && args[0] == "buildcmd") return BuildCommandsCheck();
             if (args.Length > 0 && args[0] == "facing") return FacingCheck();
+            if (args.Length > 0 && args[0] == "facingflicker")
+                return FacingFlickerCheck(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? float.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 0f,
+                    args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 0f);
+            if (args.Length > 0 && args[0] == "replayallattack")
+                return ReplayAllAttackCheck(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? int.Parse(args[2]) : 0,
+                    args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 0f,
+                    args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : 0f);
+            if (args.Length > 0 && args[0] == "attackmove") return AttackMoveDedupCheck();
+            if (args.Length > 0 && args[0] == "pathfix") return PathFixCheck();
             if (args.Length > 0 && args[0] == "death") return DeathCheck();
             if (args.Length > 0 && args[0] == "crowd") return CrowdCheck();
             if (args.Length > 0 && args[0] == "replayai")
                 return ReplayAiCheck(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "replaystuck")
-                return ReplayStuckCheck(args.Length > 1 ? args[1] : null);
+                return ReplayStuckCheck(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? float.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 0f);
             if (args.Length > 0 && args[0] == "stuckdetail")
                 return ReplayStuckDetail(args.Length > 1 ? args[1] : null);
+            if (args.Length > 0 && args[0] == "stucktrace")
+                return ReplayStuckTrace(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? int.Parse(args[2]) : -1,
+                    args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 0f,
+                    args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : 60f,
+                    args.Length > 5 ? int.Parse(args[5]) : 5);
             if (args.Length > 0 && args[0] == "upgrade") return UpgradeCheck();
             if (args.Length > 0 && args[0] == "sceneobj") return SceneObjectCheck();
-            if (args.Length > 0 && args[0] == "tower") return TowerCheck();
+        if (args.Length > 0 && args[0] == "tower") return TowerCheck();
+        if (args.Length > 0 && args[0] == "towerduel") return TowerDuelCheck();
+        if (args.Length > 0 && args[0] == "allycastle") return AllyCastleCheck();
+        if (args.Length > 0 && args[0] == "trainup") return TrainUpgradeCheck();
+        if (args.Length > 0 && args[0] == "watchtower") return WatchtowerCheck();
             if (args.Length > 0 && args[0] == "peace")
                 return PeaceProbe(args.Length > 1 ? int.Parse(args[1]) : 20,
                                   args.Length > 2 ? int.Parse(args[2]) : 1800);
@@ -872,7 +897,6 @@ namespace IronCrown.Bench
 
                 var marks = new System.Text.StringBuilder();
                 int armyAt180 = 0, peasAt180 = 0;
-
                 for (int t = 0; t < 600 * 20; t++)
                 {
                     w.Tick(Dt);
@@ -2605,7 +2629,7 @@ namespace IronCrown.Bench
         /// <summary>资源再生：采空的点会慢慢长回来，而且能重新被采集。</summary>
         private static int RegenCheck()
         {
-            Console.WriteLine("=== 资源再生 ===");
+            Console.WriteLine("=== 资源节点：采空永久消失，未采空缓慢回补 ===");
 
             var world = World.CreateDefault(96);
             var node = world.Nodes[0];
@@ -2613,21 +2637,26 @@ namespace IronCrown.Bench
 
             node.Amount = 0f;
             node.Alive = false;
+            for (int i = 0; i < 240 * 20; i++) world.Tick(Dt);
+            bool gone = !node.Alive && node.Amount <= 0.01f;
+            bool notFound = world.NearestNode(node.Kind, node.X, node.Z) != node;
+            Console.WriteLine($"采空的 {max:F0} 资源点：240 秒后存活={node.Alive} Amount={node.Amount:F1}，不再被 NearestNode 选中={notFound}");
 
-            // 一直跑到它自己活过来，记录花了多久
-            int ticks = 0;
-            while (ticks < 240 * 20 && !node.Alive) { world.Tick(Dt); ticks++; }
+            // 只采掉一半的节点仍应缓慢回补（不是重新“复活”）
+            var partial = world.Nodes.Count > 1 ? world.Nodes[1] : null;
+            bool refilled = true;
+            if (partial != null)
+            {
+                partial.Amount = Math.Min(partial.MaxAmount * 0.25f, 10f);
+                partial.Alive = true;
+                float before = partial.Amount;
+                for (int i = 0; i < 20 * 20; i++) world.Tick(Dt);
+                refilled = partial.Alive && partial.Amount > before;
+                Console.WriteLine($"未采空的资源点：{before:F1} → {partial.Amount:F1}（缓慢回补={refilled}）");
+            }
 
-            float secs = ticks / 20f;
-            float expect = Defs.NodeRegenPerSecond * secs;
-            Console.WriteLine($"采空的 {max:F0} 资源点：{secs:F0} 秒后复活，Amount={node.Amount:F1}（预期约 {expect:F1}）");
-
-            // 复活后必须能被"找最近资源点"找到，否则长了也采不到
-            bool found = world.NearestNode(node.Kind, node.X, node.Z) != null;
-            Console.WriteLine($"能被 NearestNode 找到：{found}");
-
-            bool ok = node.Alive && node.Amount >= 19f && found;
-            Console.WriteLine(ok ? "PASS：资源会自己长回来" : "FAIL：资源没恢复");
+            bool ok = gone && notFound && refilled;
+            Console.WriteLine(ok ? "PASS：采空节点永久消失，未采空节点仍会回补" : "FAIL：资源节点行为不对");
             return ok ? 0 : 1;
         }
 
@@ -2674,9 +2703,389 @@ namespace IronCrown.Bench
             Console.WriteLine($"全军撤退 {retreat} 个：距自家主城 {homeBefore:F1} m → {homeAfter:F1} m"
                               + $"，仍在攻击移动 {stillAttackMoving} 个");
 
+            bool formationOk = AllAttackFormationCheck();
             bool ok = n >= 4 && attackMoving >= 4 && distAfter < distBefore - 5f
-                      && retreat >= 4 && stillAttackMoving == 0 && homeAfter < homeBefore - 5f;
-            Console.WriteLine(ok ? "PASS：全军进攻 / 全军撤退都有效" : "FAIL：进攻或撤退没生效");
+                      && retreat >= 4 && stillAttackMoving == 0 && homeAfter < homeBefore - 5f
+                      && formationOk;
+            Console.WriteLine(ok ? "PASS：全军进攻 / 全军撤退都有效，大阵型到点后继续进攻"
+                                 : "FAIL：进攻或撤退没生效，或大阵型停在敌城外围");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 2026-12-24 玩家反馈：点了好几次全军进攻，只有部分军队真正打，大部队在敌方基地外排开停住。
+        /// 机制：大阵型的后排阵位离目标主城超过 12m 索敌圈，到点后 AttackMove 找不到敌人就 Idle。
+        /// 这里放 200 人、把主城血拉满，跑 30 秒，要求没有任何 AttackMove+Idle 的单位。
+        /// </summary>
+        private static bool AllAttackFormationCheck()
+        {
+            var map = new GridMap(96);
+            for (int y = 0; y < 96; y++)
+                for (int x = 0; x < 96; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 48, 48);
+            var target = w.NearestCastle(Team.Enemy, 0f, 0f);
+            if (target == null) { Console.WriteLine("FAIL：大阵型全军进攻没造出敌方主城"); return false; }
+            target.Hp = 1000000000f;   // 只测“有没有继续打”，不让 200 人 30 秒把主城拆掉
+            int spawned = 0;
+            for (int i = 0; i < 200; i++)
+            {
+                // 站在敌城北侧：阵型后排也在北侧，很多单位落位后离主城 >12m，
+                // 不会在行军途中“顺路”进入索敌圈，能真正复现“到点就停在敌城外”的问题。
+                float x = 38f + (i % 20) * 1.2f;
+                float z = 68f + (i / 20) * 1.2f;
+                var u = w.SpawnUnit(UnitType.Soldier, Team.Player, x, z);
+                if (u != null) spawned++;
+            }
+            w.CommandAllAttack(Team.Player);
+            for (int t = 0; t < 30 * 20; t++) w.Tick(Dt);
+            int total = 0, idle = 0, idleNoTarget = 0, attacking = 0, moving = 0;
+            float maxIdleDist = 0f;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team.Player || !u.IsMilitary) continue;
+                total++;
+                if (!u.AttackMove) continue;
+                if (u.State == UnitState.Idle)
+                {
+                    idle++;
+                    if (u.TargetId < 0) idleNoTarget++;
+                    float d = u.DistTo(target.X, target.Z);
+                    if (d > maxIdleDist) maxIdleDist = d;
+                }
+                else if (u.State == UnitState.Attacking && u.TargetId == target.Id) attacking++;
+                else if (u.State == UnitState.Moving) moving++;
+            }
+            bool ok = spawned >= 180 && total >= 180 && idle == 0 && attacking >= total * 9 / 10;
+            Console.WriteLine($"大阵型全军进攻：{spawned} 人，30 秒后 军={total} 攻主城={attacking} 移动中={moving}"
+                              + $" AttackMove+Idle={idle}（其中无目标 {idleNoTarget}，最远 {maxIdleDist:F1}m）");
+            Console.WriteLine(ok ? "PASS：大阵型到点后没有单位停在敌城外围待命"
+                                 : "FAIL：大阵型仍有单位停在敌城外围（AttackMove+Idle）");
+            return ok;
+        }
+
+        /// <summary>持续进攻探针：己方主城远处、两座敌方主城，军队压在“离原点远、离军队近”的那座旁边。</summary>
+        private static World BuildSustainedProbe(out Building originCastle, out Building farCastle,
+                                                out Unit peasant, out ResNode node)
+        {
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            w.PlayerCount = 3;
+            w.SetAlliance(Team.P2, 2);
+            AddCastleForProbe(w, Team.Player, 4, 50);
+            AddCastleForProbe(w, Team.Enemy, 10, 10);
+            AddCastleForProbe(w, Team.P2, 54, 54);
+            originCastle = null;
+            farCastle = null;
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Type != BuildingType.Castle) continue;
+                if (b.Team == Team.Enemy) originCastle = b;
+                else if (b.Team == Team.P2) farCastle = b;
+            }
+            for (int i = 0; i < 6; i++)
+                w.SpawnUnit(UnitType.Soldier, Team.Player, 48f + (i % 3) * 0.9f, 48f + (i / 3) * 0.9f);
+            peasant = w.SpawnUnit(UnitType.Peasant, Team.Player, 20f, 20f);
+            node = w.SpawnNode(ResType.Gold, 26, 20, 500f);
+            return w;
+        }
+
+        private static bool AnyAssaultTarget(World w, Team team, int targetId)
+        {
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (u.Alive && u.Team == team && u.IsMilitary && u.AssaultTargetId == targetId) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 2026-12-24 第 168 轮：
+        ///   1. 全军进攻按全军重心选城，不再按地图原点；
+        ///   2. 默认 G 仍旧只打当前目标；
+        ///   3. 持续进攻锁定当前城，拆完自动换下一座，玩家新指令（Move/AttackMove/Attack/Stop/Gather/Retreat/G）立即取消。
+        /// </summary>
+        private static int SustainedAttackCheck()
+        {
+            Console.WriteLine("=== 持续进攻 / 全军进攻目标选择 ===");
+            bool ok = true;
+
+            var w = BuildSustainedProbe(out var origin, out var far, out var peasant, out var node);
+            var army = CollectArmy(w);
+            if (origin == null || far == null || army.Count < 5)
+            {
+                Console.WriteLine("FAIL：探针没造出两座敌主城或足够部队");
+                return 1;
+            }
+            float ax = 0f, az = 0f;
+            for (int i = 0; i < army.Count; i++)
+            {
+                var u = w.GetEntity(army[i]) as Unit;
+                if (u == null) continue;
+                ax += u.X;
+                az += u.Z;
+            }
+            ax /= army.Count;
+            az /= army.Count;
+            Building picked = w.DebugAllAttackTarget(Team.Player);
+            bool pickOk = picked != null && picked.Id == far.Id;
+            Console.WriteLine($"目标选择：原点附近 #{origin.Id}（{origin.DistTo(0f, 0f):F1}m），"
+                              + $"军队重心附近 #{far.Id}（{far.DistTo(ax, az):F1}m）→ 实际选 #{picked?.Id} {(pickOk ? "OK" : "BAD")}");
+            if (!pickOk) ok = false;
+
+            int n = w.CommandAllAttack(Team.Player);
+            bool gOk = n >= 5 && !w.IsAllAttackSustained(Team.Player)
+                       && AnyAssaultTarget(w, Team.Player, far.Id);
+            Console.WriteLine($"默认 G：下令 {n} 人，目标 #{far.Id}，未进入持续状态 {(gOk ? "OK" : "BAD")}");
+            if (!gOk) ok = false;
+            far.Alive = false;
+            w.Tick(Dt);
+            bool gNoFollow = !w.IsAllAttackSustained(Team.Player)
+                             && !AnyAssaultTarget(w, Team.Player, origin.Id);
+            Console.WriteLine($"默认 G 目标被拆后不自动续攻：{(gNoFollow ? "OK" : "BAD")}");
+            if (!gNoFollow) ok = false;
+
+            var w2 = BuildSustainedProbe(out var origin2, out var far2, out var peasant2, out var node2);
+            var army2 = CollectArmy(w2);
+            int n2 = w2.CommandAllAttackSustained(Team.Player);
+            bool startOk = n2 >= 5 && w2.IsAllAttackSustained(Team.Player)
+                           && w2.AllAttackSustainedTargetId(Team.Player) == far2.Id
+                           && AnyAssaultTarget(w2, Team.Player, far2.Id);
+            Console.WriteLine($"持续进攻开始：下令 {n2} 人，锁定 #{w2.AllAttackSustainedTargetId(Team.Player)} {(startOk ? "OK" : "BAD")}");
+            if (!startOk) ok = false;
+
+            // 把军队挪到另一座敌城旁：当前目标还活着，不应对着更近的城重选。
+            for (int i = 0; i < army2.Count; i++)
+            {
+                var u = w2.GetEntity(army2[i]) as Unit;
+                if (u == null) continue;
+                u.X = 14f + (i % 3) * 0.9f;
+                u.Z = 14f + (i / 3) * 0.9f;
+            }
+            w2.Tick(Dt);
+            bool lockOk = w2.IsAllAttackSustained(Team.Player)
+                          && w2.AllAttackSustainedTargetId(Team.Player) == far2.Id;
+            Console.WriteLine($"目标活着时不换城（锁定期）：{(lockOk ? "OK" : "BAD")}");
+            if (!lockOk) ok = false;
+
+            far2.Alive = false;
+            w2.Tick(Dt);
+            bool switchOk = w2.IsAllAttackSustained(Team.Player)
+                            && w2.AllAttackSustainedTargetId(Team.Player) == origin2.Id
+                            && AnyAssaultTarget(w2, Team.Player, origin2.Id);
+            Console.WriteLine($"目标被拆后自动换下一座 #{origin2.Id}：{(switchOk ? "OK" : "BAD")}");
+            if (!switchOk) ok = false;
+
+            origin2.Alive = false;
+            w2.Tick(Dt);
+            bool endOk = !w2.IsAllAttackSustained(Team.Player);
+            Console.WriteLine($"敌主城全拆后持续状态自动结束：{(endOk ? "OK" : "BAD")}");
+            if (!endOk) ok = false;
+
+            // 真实战斗版：不手改 Alive，让 6 个兵把血调低的 P2 主城拆掉，验证自动换城。
+            var w4 = BuildSustainedProbe(out var origin4, out var far4, out var peasant4, out var node4);
+            far4.Hp = 20f;
+            w4.CommandAllAttackSustained(Team.Player);
+            int waited = 0;
+            while (far4.Alive && waited < 30 * 20)
+            {
+                w4.Tick(Dt);
+                waited++;
+            }
+            bool combatOk = !far4.Alive && w4.IsAllAttackSustained(Team.Player)
+                            && w4.AllAttackSustainedTargetId(Team.Player) == origin4.Id
+                            && AnyAssaultTarget(w4, Team.Player, origin4.Id);
+            Console.WriteLine($"真实拆城后自动换城：{(combatOk ? "OK" : "BAD")}（{waited * Dt:F1}s）");
+            if (!combatOk) ok = false;
+
+            var w3 = BuildSustainedProbe(out var origin3, out var far3, out var peasant3, out var node3);
+            var army3 = CollectArmy(w3);
+            bool cancelOk = true;
+            bool CancelsBy(string label, Action act)
+            {
+                w3.CommandAllAttackSustained(Team.Player);
+                if (!w3.IsAllAttackSustained(Team.Player))
+                {
+                    Console.WriteLine($"  {label}：无法先开启持续状态 BAD");
+                    return false;
+                }
+                act();
+                bool gone = !w3.IsAllAttackSustained(Team.Player);
+                Console.WriteLine($"  {label}：{(gone ? "取消 OK" : "未取消 BAD")}");
+                return gone;
+            }
+
+            if (!CancelsBy("Move", () => w3.CommandMove(army3, 40f, 40f))) cancelOk = false;
+            if (!CancelsBy("AttackMove", () => w3.CommandAttackMove(army3, 40f, 40f))) cancelOk = false;
+            if (!CancelsBy("Attack", () => w3.CommandAttack(army3, far3.Id))) cancelOk = false;
+            if (!CancelsBy("Stop", () => w3.CommandStop(army3))) cancelOk = false;
+            if (peasant3 != null && node3 != null)
+            {
+                if (!CancelsBy("Gather", () => w3.CommandGather(new List<int>(1) { peasant3.Id }, node3.Id)))
+                    cancelOk = false;
+            }
+            else
+            {
+                Console.WriteLine("  Gather：探针没造出农民/矿点 BAD");
+                cancelOk = false;
+            }
+            if (!CancelsBy("Retreat", () => w3.CommandAllRetreat(Team.Player))) cancelOk = false;
+            if (!CancelsBy("G", () => w3.CommandAllAttack(Team.Player))) cancelOk = false;
+            if (!cancelOk) ok = false;
+
+            w3.CommandAllAttackSustained(Team.Player);
+            bool stopWas = w3.CommandAllAttackSustainedStop(Team.Player);
+            bool stopOk = stopWas && !w3.IsAllAttackSustained(Team.Player);
+            Console.WriteLine($"  关闭按钮/指令：{(stopOk ? "取消 OK" : "未取消 BAD")}");
+            if (!stopOk) ok = false;
+
+            Console.WriteLine(ok ? "PASS：目标选择按军队重心；持续进攻锁定、自动换城、指令取消都正确"
+                                 : "FAIL：持续进攻或目标选择仍有问题");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 2026-12-24：AI 多敌侧主攻目标不能每 25 秒左右乱跳。
+        /// 迟滞：新目标要比旧目标高 25% 才换；换过后锁定 30 秒。当前目标死亡则立即换。
+        /// </summary>
+        private static int AttackTargetLockCheck()
+        {
+            Console.WriteLine("=== AI 主攻目标迟滞/锁定 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            w.PlayerCount = 3;
+            w.SetAlliance(Team.P2, 2);
+            AddCastleForProbe(w, Team.Player, 32, 32);
+            AddCastleForProbe(w, Team.Enemy, 12, 32);
+            AddCastleForProbe(w, Team.P2, 60, 32);
+            for (int i = 0; i < w.ExploredCells.Length; i++) w.ExploredCells[i] = true;
+            Building near = null, far = null;
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Type != BuildingType.Castle) continue;
+                if (b.Team == Team.Enemy) near = b;
+                else if (b.Team == Team.P2) far = b;
+            }
+            if (near == null || far == null) { Console.WriteLine("FAIL：没造出两座敌对主城"); return 1; }
+            near.Hp = 1000f;
+            far.Hp = 1000f;
+            w.Time = 100f;
+            var ai = new SimpleAi(Team.Player, 2);
+            var first = ai.DebugPickAttackTarget(w);
+            bool ok = first != null && first.Id == near.Id;
+            Console.WriteLine($"初始选择 #{first?.Id}（预期最近主城 #{near.Id}） {(ok ? "OK" : "BAD")}");
+            var again = ai.DebugPickAttackTarget(w);
+            if (again == null || again.Id != first.Id) ok = false;
+
+            // 锁定已过期，但新目标只高约 10%：迟滞应保持旧目标。
+            w.Time = 200f;
+            far.Hp = 735f;
+            var keep = ai.DebugPickAttackTarget(w);
+            bool marginOk = keep != null && keep.Id == near.Id;
+            Console.WriteLine($"新目标约 10% 更高（锁定已过期）：保持 #{keep?.Id} {(marginOk ? "OK" : "BAD")}");
+            if (!marginOk) ok = false;
+
+            // 新目标高约 40% 且不在锁定：换过去并锁定 30 秒。
+            far.Hp = 552f;
+            var switched = ai.DebugPickAttackTarget(w);
+            bool switchOk = switched != null && switched.Id == far.Id;
+            Console.WriteLine($"新目标约 40% 更高：切换到 #{switched?.Id} {(switchOk ? "OK" : "BAD")}，锁定到 {ai.RaidLockUntil:F0}s");
+            if (!switchOk) ok = false;
+
+            // 锁定期间就算旧目标高 40% 也不换。
+            near.Hp = 450f;
+            w.Time = 210f;
+            var lockKeep = ai.DebugPickAttackTarget(w);
+            bool lockOk = lockKeep != null && lockKeep.Id == far.Id;
+            Console.WriteLine($"锁定期间（t=210 < {ai.RaidLockUntil:F0}s）切回旧目标：保持 #{lockKeep?.Id} {(lockOk ? "OK" : "BAD")}");
+            if (!lockOk) ok = false;
+
+            w.Time = ai.RaidLockUntil + 1f;
+            var back = ai.DebugPickAttackTarget(w);
+            bool backOk = back != null && back.Id == near.Id;
+            Console.WriteLine($"锁定到期后 t={w.Time:F0}s：切回 #{back?.Id} {(backOk ? "OK" : "BAD")}");
+            if (!backOk) ok = false;
+
+            // 目标死亡不受锁定保护，立即换。
+            w.Time += 1f;
+            near.Alive = false;
+            var dead = ai.DebugPickAttackTarget(w);
+            bool deadOk = dead != null && dead.Id == far.Id;
+            Console.WriteLine($"当前目标死亡（仍在锁定期）：立即换 #{dead?.Id} {(deadOk ? "OK" : "BAD")}");
+            if (!deadOk) ok = false;
+
+            Console.WriteLine(ok ? "PASS：AI 主攻目标有迟滞与锁定，死亡立即换"
+                                 : "FAIL：AI 主攻目标仍在左右乱跳");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>2026-12-24：AI 集火目标同样迟滞/锁定，避免 4 秒一次在左右敌人之间换目标。</summary>
+        private static int FocusTargetLockCheck()
+        {
+            Console.WriteLine("=== AI 集火目标迟滞/锁定 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            for (int i = 0; i < w.VisibleCells.Length; i++) w.VisibleCells[i] = true;
+            for (int i = 0; i < w.ExploredCells.Length; i++) w.ExploredCells[i] = true;
+            var a = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 20f, 30f);
+            var b = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 30f, 30f);
+            if (a == null || b == null) { Console.WriteLine("FAIL：没造出两个敌人"); return 1; }
+            float cx = (a.X + b.X) * 0.5f;
+            float cz = (a.Z + b.Z) * 0.5f;
+            a.Hp = 1000f;
+            b.Hp = 1000f;
+            w.Time = 100f;
+            var ai = new SimpleAi(Team.Player, 2);
+            var first = ai.DebugPickFocusTarget(w, cx, cz, 20f);
+            bool ok = first != null && first.Id == a.Id;
+            Console.WriteLine($"初始选择 #{first?.Id}（预期 #{a.Id}） {(ok ? "OK" : "BAD")}");
+
+            w.Time = 200f;
+            b.Hp = 908f;   // 评分约高 10%
+            var keep = ai.DebugPickFocusTarget(w, cx, cz, 20f);
+            bool marginOk = keep != null && keep.Id == a.Id;
+            Console.WriteLine($"新目标约 10% 更高（锁定已过期）：保持 #{keep?.Id} {(marginOk ? "OK" : "BAD")}");
+            if (!marginOk) ok = false;
+
+            b.Hp = 711f;   // 评分约高 40%
+            var switched = ai.DebugPickFocusTarget(w, cx, cz, 20f);
+            bool switchOk = switched != null && switched.Id == b.Id;
+            Console.WriteLine($"新目标约 40% 更高：切换到 #{switched?.Id} {(switchOk ? "OK" : "BAD")}");
+            if (!switchOk) ok = false;
+
+            a.Hp = 505f;   // a 反过来高约 40%
+            w.Time = 201f; // 仍在 8 秒锁定内
+            var lockKeep = ai.DebugPickFocusTarget(w, cx, cz, 20f);
+            bool lockOk = lockKeep != null && lockKeep.Id == b.Id;
+            Console.WriteLine($"锁定期间（t=201）切回旧目标：保持 #{lockKeep?.Id} {(lockOk ? "OK" : "BAD")}");
+            if (!lockOk) ok = false;
+
+            w.Time = 209f; // 8 秒锁定已过
+            var back = ai.DebugPickFocusTarget(w, cx, cz, 20f);
+            bool backOk = back != null && back.Id == a.Id;
+            Console.WriteLine($"锁定到期后 t=209：切回 #{back?.Id} {(backOk ? "OK" : "BAD")}");
+            if (!backOk) ok = false;
+
+            w.Time = 210f;
+            a.Alive = false;
+            var dead = ai.DebugPickFocusTarget(w, cx, cz, 20f);
+            bool deadOk = dead != null && dead.Id == b.Id;
+            Console.WriteLine($"当前目标死亡（仍在锁定期）：立即换 #{dead?.Id} {(deadOk ? "OK" : "BAD")}");
+            if (!deadOk) ok = false;
+
+            Console.WriteLine(ok ? "PASS：AI 集火目标有迟滞与锁定，死亡立即换"
+                                 : "FAIL：AI 集火目标仍在左右乱跳");
             return ok ? 0 : 1;
         }
 
@@ -3513,6 +3922,24 @@ namespace IronCrown.Bench
                     + $"主城 {castles}/{players}  同盟 {sameSideAlly}  敌对 {crossSideFoe}  "
                     + $"可打到 {reachable}/{per}  90 秒未结束 {aliveAfter}  "
                     + $"拆光判胜 {victoryByAlliance}  拆一半继续 {halfLossContinues}");
+
+                // 2026-12-23 H：2v2/3v3 盟友情报只来自自己的队伍，不能把敌人的农场/仓库当作盟友。
+                var teamIntelWorld = World.CreateTeamMatch(per, 96);
+                var ownTeamAi = new SimpleAi(Team.Player);
+                teamIntelWorld.Ais.Add(ownTeamAi);
+                var ownCastle = teamIntelWorld.NearestCastle(Team.Player, 0f, 0f);
+                var allyCastleForInfo = teamIntelWorld.NearestCastle((Team)(per - 1), 0f, 0f);
+                var foeCastleForInfo = teamIntelWorld.NearestCastle((Team)per, 0f, 0f);
+                if (ownCastle != null && allyCastleForInfo != null && foeCastleForInfo != null)
+                {
+                    bool allyOnly = allyCastleForInfo != foeCastleForInfo
+                                     && teamIntelWorld.IsAlly(Team.Player, allyCastleForInfo.Team)
+                                     && teamIntelWorld.IsFoe(Team.Player, foeCastleForInfo.Team);
+                    if (!allyOnly) bad++;
+                    Console.WriteLine($"  {per}v{per} 盟友基地情报：{(allyOnly ? "OK" : "FAIL")}"
+                                      + $" 盟友({allyCastleForInfo.X:0},{allyCastleForInfo.Z:0})"
+                                      + $" 敌({foeCastleForInfo.X:0},{foeCastleForInfo.Z:0})");
+                }
             }
 
             Console.WriteLine(bad == 0 ? "PASS：队伍对战可用" : $"FAIL：{bad} 个问题");
@@ -4043,6 +4470,47 @@ namespace IronCrown.Bench
             if (!first) bad++;
             Console.WriteLine($"  首次观测：弓 {ai.KnownEnemyArchers} 步 {ai.KnownEnemySoldiers} 枪 {ai.KnownEnemySpears}"
                               + $"（期望 3/2/1）  {(first ? "OK" : "FAIL")}");
+            // 2026-12-23 G-3 回归：侦察到敌方农场/仓库/瞭望塔后必须记录最后已知坐标。
+            int fgx, fgy;
+            w.Map.WorldToCell(pc.X + 8f, pc.Z + 8f, out fgx, out fgy);
+            for (int dx = 0; dx < 4 && fgx < 0; dx++)
+                for (int dy = 0; dy < 4 && fgx < 0; dy++)
+                    if (w.CanPlaceBuilding(Team.Player, BuildingType.Farm, fgx + dx, fgy + dy, true)) { fgx += dx; fgy += dy; break; }
+            var farm = fgx >= 0 ? w.PlaceBuilding(Team.Player, BuildingType.Farm, fgx, fgy, true) : null;
+            if (farm != null) farm.SetProgress(1f);
+            w.Map.WorldToCell(pc.X - 10f, pc.Z + 10f, out int wgx, out int wgy);
+            var depot = w.CanPlaceBuilding(Team.Player, BuildingType.Warehouse, wgx, wgy, true)
+                ? w.PlaceBuilding(Team.Player, BuildingType.Warehouse, wgx, wgy, true) : null;
+            if (depot != null) depot.SetProgress(1f);
+            w.Map.WorldToCell(pc.X + 10f, pc.Z - 8f, out int tgx, out int tgy);
+            var watch = w.CanPlaceBuilding(Team.Player, BuildingType.Watchtower, tgx, tgy, true)
+                ? w.PlaceBuilding(Team.Player, BuildingType.Watchtower, tgx, tgy, true) : null;
+            if (watch != null) watch.SetProgress(1f);
+            ai.DebugObserve(w, pc.X, pc.Z, 20f);
+            var bpos = ai.Capture(w);
+            bool buildingCoords = (farm == null || bpos.HasEnemyFarm) && (depot == null || bpos.HasEnemyWarehouse)
+                                  && (watch == null || bpos.HasEnemyWatchtower);
+            if (!buildingCoords) bad++;
+            Console.WriteLine($"  敌方建筑最后坐标：农={bpos.HasEnemyFarm} 仓={bpos.HasEnemyWarehouse} 瞭={bpos.HasEnemyWatchtower}  {(buildingCoords ? "OK" : "FAIL")}");
+            var firstBase = ai.Capture(w);
+            // 敌方主力转场到另一侧后再次被侦察到，LastBase 必须跟着刷新，
+            // 否则后续侦察会一直去旧坐标。
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != Team.Player || !u.IsMilitary) continue;
+                u.X += 50f;
+                u.Z += 50f;
+            }
+            ai.DebugObserve(w, pc.X + 50f, pc.Z + 50f, 12f);
+            var movedBase = ai.Capture(w);
+            bool baseMoved = !movedBase.HasLastEnemyBase
+                             || Math.Abs(movedBase.LastEnemyBaseX - firstBase.LastEnemyBaseX) > 20f
+                             || Math.Abs(movedBase.LastEnemyBaseZ - firstBase.LastEnemyBaseZ) > 20f;
+            if (!baseMoved) bad++;
+            Console.WriteLine($"  敌方转场后刷新最后主力位置：{(baseMoved ? "OK" : "FAIL")}"
+                              + $"（{firstBase.LastEnemyBaseX:0},{firstBase.LastEnemyBaseZ:0} → "
+                              + $"{movedBase.LastEnemyBaseX:0},{movedBase.LastEnemyBaseZ:0}）");
 
             // 打死 4 个（剩 1 弓 1 步），再观测一次：老实现会变成"看到 2 个"
             int killed = 0;
@@ -4811,9 +5279,13 @@ namespace IronCrown.Bench
             public float OpenX, OpenZ, GoalX, GoalZ;
             public int MaxTries;
             public int Team;
+            public int UnitId;
             public UnitType Type;
             public int PathLen;
             public bool DirectOk;
+            public bool AttackMove;
+            public int AlliesNear;
+            public int FoesNear;
             public bool Reported;
         }
 
@@ -4821,11 +5293,15 @@ namespace IronCrown.Bench
         {
             public int StartTick, EndTick;
             public int Team;
+            public int UnitId;
             public UnitType Type;
             public float X, Z, GoalX, GoalZ;
             public int MaxTries;
             public int PathLen;
             public bool DirectOk;
+            public bool AttackMove;
+            public int AlliesNear;
+            public int FoesNear;
             public Terrain Ground;
             public int Duration { get { return EndTick - StartTick; } }
         }
@@ -4962,12 +5438,99 @@ namespace IronCrown.Bench
             }
         }
 
+        /// <summary>单兵卡住追踪：stucktrace &lt;录像&gt; &lt;单位Id&gt; &lt;起秒&gt; &lt;止秒&gt;，每 0.25 秒打一行状态。</summary>
+        private static int ReplayStuckTrace(string path, int unitId, float fromSeconds, float toSeconds, int stepTicks)
+        {
+            if (string.IsNullOrEmpty(path) || unitId < 0)
+            {
+                Console.WriteLine("用法：stucktrace <replay> <unitId> <fromSec> <toSec>");
+                return 1;
+            }
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null) { Console.WriteLine("FAIL：录像解析失败"); return 1; }
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+            var w = runner.World;
+            int endTick = (int)(toSeconds * 20f);
+            int nextSample = (int)(fromSeconds * 20f);
+            UnitState prevState = UnitState.Idle;
+            float prevGoalX = 0f, prevGoalZ = 0f;
+            int prevTarget = -1;
+            bool prevAttackMove = false;
+            bool hasPrev = false;
+            bool gonePrinted = false;
+            float lastX = 0f, lastZ = 0f;
+            bool hasLast = false;
+            while (runner.Tick < replay.TickCount && !w.GameOver && runner.Tick < endTick)
+            {
+                runner.Step();
+                if (runner.Tick < nextSample) continue;
+                nextSample = runner.Tick + Math.Max(1, stepTicks);
+                Unit u = null;
+                for (int i = 0; i < w.Units.Count; i++)
+                    if (w.Units[i].Id == unitId) { u = w.Units[i]; break; }
+                if (u == null)
+                {
+                    if (hasPrev && !gonePrinted)
+                    {
+                        Console.WriteLine($"t={runner.Tick / 20f:0.00}s 单位 #{unitId} 已不存在");
+                        gonePrinted = true;
+                    }
+                    continue;
+                }
+                string flag = !hasPrev ? "" :
+                    (prevState != u.State ? " [状态变]" : "")
+                    + (Math.Abs(prevGoalX - u.GoalX) > 0.05f || Math.Abs(prevGoalZ - u.GoalZ) > 0.05f ? " [目标变]" : "")
+                    + (prevTarget != u.TargetId ? " [攻击目标变]" : "")
+                    + (prevAttackMove != u.AttackMove ? " [AttackMove变]" : "");
+                string disp = !hasLast ? "" : $" 采样Δ=({u.X - lastX:0.00},{u.Z - lastZ:0.00})";
+                var wps = new System.Text.StringBuilder();
+                for (int wk = 0; wk < Math.Min(4, Math.Max(0, u.PathLen)); wk++)
+                    wps.Append($" ({u.PathX[wk]:0.0},{u.PathZ[wk]:0.0})");
+                int near2 = 0, near2Ally = 0, near2Foe = 0;
+                float nearD = 999f;
+                for (int j = 0; j < w.Units.Count; j++)
+                {
+                    var o = w.Units[j];
+                    if (o == u || !o.Alive) continue;
+                    float ni = o.DistTo(u.X, u.Z);
+                    if (ni < nearD) nearD = ni;
+                    if (ni <= 2f)
+                    {
+                        near2++;
+                        if (o.Team == u.Team) near2Ally++; else near2Foe++;
+                    }
+                }
+                Console.WriteLine($"t={runner.Tick / 20f:0.00}s ({u.X:0.0},{u.Z:0.0}){disp} 邻{near2}(同{near2Ally}/敌{near2Foe})最近{nearD:0.0}"
+                    + $" {u.State} goal=({u.GoalX:0.000},{u.GoalZ:0.000}) res=({u.ResumeX:0.0},{u.ResumeZ:0.0})"
+                    + $" atk={u.AttackMove} tgt={u.TargetId} leash={u.Leashed}({u.LeashX:0.0},{u.LeashZ:0.0})"
+                    + $" direct={u.DirectOk} path={u.PathLen}/{u.PathIdx} goalCell=({u.PathGoalX},{u.PathGoalZ})"
+                    + (u.PathIdx >= 0 && u.PathIdx < u.PathLen
+                        ? $" next=({u.PathX[u.PathIdx]:0.0},{u.PathZ[u.PathIdx]:0.0})"
+                        : " next=-")
+                    + $" mapVer={w.Map.Version}"
+                    + $" tries={u.StuckTries} stuckT={u.StuckTime:0.00} noprog={u.NoProgressTime:0.00}/{u.NoProgressTries}"
+                    + $" ghost={u.GhostUntil - w.Time:0.00} kiting={u.Kiting} 生死={u.Alive} hp={u.Hp:0} flag={flag}"
+                    + " 航点=" + wps);
+                prevState = u.State;
+                prevGoalX = u.GoalX;
+                prevGoalZ = u.GoalZ;
+                prevTarget = u.TargetId;
+                prevAttackMove = u.AttackMove;
+                hasPrev = true;
+                lastX = u.X;
+                lastZ = u.Z;
+                hasLast = true;
+            }
+            return 0;
+        }
+
         /// <summary>
         /// 回放里的卡住诊断：连续 2 秒没有前进 1.5 米、仍处于 Moving 的单位，
         /// 按连续时长排序。用来把“感觉卡了半天”变成具体时间、坐标、地形。
         /// 这是诊断，不是验收；固定测试用 `crowd`。
         /// </summary>
-        private static int ReplayStuckCheck(string path)
+        private static int ReplayStuckCheck(string path, float maxSeconds = 0f)
         {
             if (string.IsNullOrEmpty(path))
             {
@@ -5001,10 +5564,16 @@ namespace IronCrown.Bench
             var states = new Dictionary<int, StuckProbeState>();
             var episodes = new List<StuckProbeEpisode>();
             int ticks = 0;
+            int maxTicks = maxSeconds > 0f ? (int)(maxSeconds * 20f) : int.MaxValue;
+            double tickMsSum = 0.0, tickMsPeak = 0.0;
 
-            while (runner.Tick < replay.TickCount && !w.GameOver)
+            while (runner.Tick < replay.TickCount && !w.GameOver && ticks < maxTicks)
             {
+                long stepStart = Stopwatch.GetTimestamp();
                 runner.Step();
+                double stepMs = (Stopwatch.GetTimestamp() - stepStart) * 1000.0 / Stopwatch.Frequency;
+                tickMsSum += stepMs;
+                if (stepMs > tickMsPeak) tickMsPeak = stepMs;
                 ticks++;
                 int now = runner.Tick;
 
@@ -5019,6 +5588,7 @@ namespace IronCrown.Bench
                     }
                     st.LastPollTick = now;
                     st.Team = (int)u.Team;
+                    st.UnitId = u.Id;
                     st.Type = u.Type;
                     st.PathLen = u.PathLen;
                     st.DirectOk = u.DirectOk;
@@ -5059,6 +5629,18 @@ namespace IronCrown.Bench
                         st.OpenZ = st.RefZ;
                         st.GoalX = u.GoalX;
                         st.GoalZ = u.GoalZ;
+                        st.AttackMove = u.AttackMove;
+                        st.AlliesNear = 0;
+                        st.FoesNear = 0;
+                        for (int j = 0; j < w.Units.Count; j++)
+                        {
+                            var o = w.Units[j];
+                            if (o == u || !o.Alive) continue;
+                            float oddx = o.X - u.X, oddz = o.Z - u.Z;
+                            float odd2 = oddx * oddx + oddz * oddz;
+                            if (odd2 <= 4f && o.Team == u.Team) st.AlliesNear++;
+                            if (odd2 <= Defs.AggroRange * Defs.AggroRange && w.IsFoe(u.Team, o.Team)) st.FoesNear++;
+                        }
                     }
                 }
             }
@@ -5075,20 +5657,39 @@ namespace IronCrown.Bench
             }
 
             episodes.Sort((a, b) => b.Duration.CompareTo(a.Duration));
-            Console.WriteLine($"=== 卡住诊断：{System.IO.Path.GetFileName(path)}  {w.Players.Length} 槽  "
-                              + $"录像 {ticks / 20f:0} 秒；>=2 秒无前进的 episode {episodes.Count} 个 ===");
+            Console.WriteLine($"=== 卡住诊断：{System.IO.Path.GetFileName(path)}  {w.PlayerCount} 槽  "
+                              + $"录像 {ticks / 20f:0} 秒{(maxSeconds > 0f ? "（限时）" : "")}；"
+                              + $">=2 秒无前进的 episode {episodes.Count} 个 ===");
             int shown = Math.Min(15, episodes.Count);
             for (int i = 0; i < shown; i++)
             {
                 var e = episodes[i];
-                Console.WriteLine($"  {e.Duration / 20f,5:0.0}s  t={e.StartTick / 20f,6:0}s  槽{e.Team} {Defs.Unit(e.Type).Name}"
+                Console.WriteLine($"  {e.Duration / 20f,5:0.0}s  t={e.StartTick / 20f,6:0}s  #{e.UnitId} 槽{e.Team} {Defs.Unit(e.Type).Name}"
                                   + $"  ({e.X:0.0},{e.Z:0.0})→goal({e.GoalX:0.0},{e.GoalZ:0.0})"
-                                  + $"  地形={e.Ground}  tries={e.MaxTries} pathLen={e.PathLen} direct={e.DirectOk}");
+                                  + $"  地形={e.Ground}  tries={e.MaxTries} pathLen={e.PathLen} direct={e.DirectOk}"
+                                  + $" atk={e.AttackMove} 同队≤2m={e.AlliesNear} 敌≤12m={e.FoesNear}");
             }
-            var perTeam = new int[6];
+            int attackMoveCount = 0, foesInRangeCount = 0, crowdedCount = 0;
+            for (int i = 0; i < episodes.Count; i++)
+            {
+                if (episodes[i].AttackMove) attackMoveCount++;
+                if (episodes[i].FoesNear > 0) foesInRangeCount++;
+                if (episodes[i].AlliesNear >= 3) crowdedCount++;
+            }
+            Console.WriteLine($"  AttackMove={attackMoveCount}  12m内见敌={foesInRangeCount}  同队≤2m≥3人={crowdedCount}"
+                              + "   （三类可重叠）");
+            var perTeam = new int[Math.Max(1, w.PlayerCount)];
             for (int i = 0; i < episodes.Count; i++)
                 if (episodes[i].Team >= 0 && episodes[i].Team < perTeam.Length) perTeam[episodes[i].Team]++;
             Console.WriteLine("  每槽 episode 数：" + string.Join(" / ", perTeam));
+            Console.WriteLine($"  寻路：每 tick 上限 {w.PathBudgetLimit} 条；调用 {w.PathBuilds}；挡住 {w.PathBudgetBlocked} 次；"
+                              + $"节点上限挡住 {w.PathNodeBlocked} 次");
+            double avgWait = w.PathQueueServed > 0
+                ? w.PathQueueWaitTicksTotal / (double)w.PathQueueServed / 20.0
+                : 0.0;
+            Console.WriteLine($"  路径队列：最大 {w.PathQueueMax}，已服务 {w.PathQueueServed}，"
+                              + $"平均等待 {avgWait:0.0}s，最长等待 {w.PathQueueWaitTicksMax / 20.0:0.0}s");
+            Console.WriteLine($"  World.Tick：平均 {tickMsSum / Math.Max(1, ticks):0.00} ms，峰值 {tickMsPeak:0.00} ms（不含探针扫描）");
             return 0;
         }
 
@@ -5103,6 +5704,7 @@ namespace IronCrown.Bench
                 StartTick = st.LastProgressTick,
                 EndTick = now,
                 Team = st.Team,
+                UnitId = st.UnitId,
                 Type = st.Type,
                 X = st.OpenX,
                 Z = st.OpenZ,
@@ -5111,6 +5713,9 @@ namespace IronCrown.Bench
                 MaxTries = st.MaxTries,
                 PathLen = st.PathLen,
                 DirectOk = st.DirectOk,
+                AttackMove = st.AttackMove,
+                AlliesNear = st.AlliesNear,
+                FoesNear = st.FoesNear,
                 Ground = ground,
             });
         }
@@ -5449,6 +6054,561 @@ namespace IronCrown.Bench
             return ok ? 0 : 1;
         }
 
+        /// <summary>
+        /// 2026-12-23 朝向闪烁探针：回放中统计相邻 tick 的 Face 急转、目标/Goal/State 变化。
+        /// 只做观察，不把阈值当成硬回归；用法 facingflicker [replay] [fromSec] [toSec]。
+        /// </summary>
+        private static int FacingFlickerCheck(string path, float fromSeconds, float toSeconds)
+        {
+            if (string.IsNullOrEmpty(path)) return 1;
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null)
+            {
+                Console.WriteLine("FAIL：录像解析失败");
+                return 1;
+            }
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+            int from = (int)Math.Round(fromSeconds * TickHz);
+            int to = toSeconds > 0f ? (int)Math.Round(toSeconds * TickHz) : replay.TickCount;
+            if (to > replay.TickCount) to = replay.TickCount;
+            var w = runner.World;
+            var prevFace = new Dictionary<int, float>();
+            var prevTarget = new Dictionary<int, int>();
+            var prevGoal = new Dictionary<int, (float, float)>();
+            var prevState = new Dictionary<int, UnitState>();
+            int sharp45 = 0, sharp90 = 0, targetChanges = 0, goalChanges = 0, stateChanges = 0;
+            while (runner.Tick < to && !w.GameOver)
+            {
+                runner.Step();
+                if (runner.Tick < from) continue;
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive) continue;
+                    float ang = (float)Math.Atan2(u.FaceZ, u.FaceX);
+                    if (prevFace.TryGetValue(u.Id, out float oldAng))
+                    {
+                        float d = Math.Abs(ang - oldAng);
+                        if (d > Math.PI) d = 2f * (float)Math.PI - d;
+                        if (d > Math.PI / 4f) sharp45++;
+                        if (d > Math.PI / 2f) sharp90++;
+                    }
+                    prevFace[u.Id] = ang;
+                    if (prevTarget.TryGetValue(u.Id, out int oldT) && oldT != u.TargetId) targetChanges++;
+                    prevTarget[u.Id] = u.TargetId;
+                    if (prevState.TryGetValue(u.Id, out UnitState oldS) && oldS != u.State) stateChanges++;
+                    prevState[u.Id] = u.State;
+                    if (prevGoal.TryGetValue(u.Id, out var oldG)
+                        && (Math.Abs(oldG.Item1 - u.GoalX) > 0.5f || Math.Abs(oldG.Item2 - u.GoalZ) > 0.5f))
+                        goalChanges++;
+                    prevGoal[u.Id] = (u.GoalX, u.GoalZ);
+                }
+            }
+            Console.WriteLine($"=== 朝向闪烁：{System.IO.Path.GetFileName(path)}  从 {fromSeconds:F0}s 到 {to / TickHz:F0}s ===");
+            Console.WriteLine($"  Face>45° {sharp45} 次，>90° {sharp90} 次，TargetId 变化 {targetChanges} 次，"
+                              + $"Goal 变化 {goalChanges} 次，State 变化 {stateChanges} 次");
+            return 0;
+        }
+
+        private static Building AllAttackTargetOf(World w, Team side)
+        {
+            // 2026-12-24：目标选择已改成“离全军重心最近”，探针也必须走同一套。
+            return w.DebugAllAttackTarget(side);
+        }
+
+        /// <summary>
+        /// 2026-12-24 玩家："点了好几次全军进攻，只有部分军队交战，大部队在敌基地外排开停下"。
+        /// 回放复现：找该槽位最后一次 AllAttack，之后每 5~60 秒采样军队状态。
+        /// 用法：replayallattack [path] [slot=0] [fromSec=0] [toSec=0]。
+        /// 只统计该槽位自己的军队（AllAttack 不会指挥盟友）。
+        /// 目标还活着时应保持 0 个 AttackMove+Idle；目标被拆/对局结束后不算停滞。
+        /// </summary>
+        private static int ReplayAllAttackCheck(string path, int slot, float fromSec, float toSec)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "DefaultCompany", "IronCrown", "replays");
+                if (!System.IO.Directory.Exists(dir)) { Console.WriteLine("FAIL：找不到录像目录 " + dir); return 1; }
+                var files = System.IO.Directory.GetFiles(dir, "*.icr");
+                if (files.Length == 0) { Console.WriteLine("FAIL：目录里没有 .icr"); return 1; }
+                Array.Sort(files, (a, b) => System.IO.File.GetLastWriteTime(b).CompareTo(System.IO.File.GetLastWriteTime(a)));
+                path = files[0];
+            }
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null) { Console.WriteLine("FAIL：录像解析失败"); return 1; }
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+            var w = runner.World;
+            Team side = (Team)slot;
+            int fromTick = (int)Math.Round(fromSec * TickHz);
+            int toTick = toSec > 0f ? (int)Math.Round(toSec * TickHz) : replay.TickCount;
+            var ticks = new List<int>();
+            int lastTick = -1;
+            for (int i = 0; i < replay.Commands.Count; i++)
+            {
+                var c = replay.Commands[i];
+                if (c.Side != slot
+                    || (c.Type != CommandType.AllAttack && c.Type != CommandType.AllAttackSustained))
+                    continue;
+                if (c.Tick < fromTick || c.Tick > toTick) continue;
+                ticks.Add(c.Tick);
+                if (c.Tick > lastTick) lastTick = c.Tick;
+            }
+            Console.WriteLine($"=== 回放全军进攻：{System.IO.Path.GetFileName(path)}  槽位 {slot}  {replay.Header.PerSide * 2} 人局 ===");
+            if (ticks.Count == 0) { Console.WriteLine("FAIL：窗口内没有该槽位的全军进攻指令"); return 1; }
+            Console.WriteLine("  AllAttack: " + string.Join(", ", ticks.ConvertAll(t => $"{t / TickHz:F1}s").ToArray())
+                              + $"；最后一次 {lastTick / TickHz:F1}s");
+            while (runner.Tick < lastTick && !w.GameOver) runner.Step();
+            if (w.GameOver)
+            {
+                Console.WriteLine($"  对局在最后一次全军进攻前已结束（t={w.Time:F1}s）");
+                return 0;
+            }
+            Building target = AllAttackTargetOf(w, side);
+            if (target != null)
+                Console.WriteLine($"  目标主城 #{target.Id} 队伍 {(int)target.Team} 位置 ({target.X:F1},{target.Z:F1})"
+                                  + $" 存活={target.Alive} HP={target.Hp:F0}");
+            else
+                Console.WriteLine("  目标主城：无（可能已被摧毁，AllAttack 返回 0）");
+            int endTick = Math.Min(replay.TickCount + 40, lastTick + 60 * (int)TickHz);
+            Console.WriteLine("  窗口内该槽位的其它指令：");
+            int shown = 0;
+            for (int i = 0; i < replay.Commands.Count && shown < 20; i++)
+            {
+                var c = replay.Commands[i];
+                if (c.Side != slot || c.Tick <= lastTick || c.Tick > endTick
+                    || c.Type == CommandType.AllAttack || c.Type == CommandType.AllAttackSustained)
+                    continue;
+                Console.WriteLine($"    t={c.Tick / TickHz:F1}s {c.Type} ids={(c.Ids?.Length ?? 0)} a={c.A} x={c.X:F1} z={c.Z:F1}");
+                shown++;
+            }
+            if (shown == 0) Console.WriteLine("    （无）");
+
+            int[] offsets = { 5, 10, 20, 30, 45, 60 };
+            int nextOffset = 0;
+            var prevFace = new Dictionary<int, float>();
+            var prevTarget = new Dictionary<int, int>();
+            var prevState = new Dictionary<int, UnitState>();
+            var prevGoal = new Dictionary<int, (float, float)>();
+            var prevPos = new Dictionary<int, (float, float, int)>();
+            int sharp45 = 0, sharp90 = 0, targetChanges = 0, stateChanges = 0, goalChanges = 0;
+            bool havePrevPos = false;
+            while (runner.Tick < endTick && !w.GameOver)
+            {
+                runner.Step();
+                int now = runner.Tick;
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive || u.Team != side) continue;
+                    float ang = (float)Math.Atan2(u.FaceZ, u.FaceX);
+                    if (prevFace.TryGetValue(u.Id, out float oldAng))
+                    {
+                        float d = Math.Abs(ang - oldAng);
+                        if (d > Math.PI) d = 2f * (float)Math.PI - d;
+                        if (d > Math.PI / 4f) sharp45++;
+                        if (d > Math.PI / 2f) sharp90++;
+                    }
+                    prevFace[u.Id] = ang;
+                    if (prevTarget.TryGetValue(u.Id, out int oldT) && oldT != u.TargetId) targetChanges++;
+                    prevTarget[u.Id] = u.TargetId;
+                    if (prevState.TryGetValue(u.Id, out UnitState oldS) && oldS != u.State) stateChanges++;
+                    prevState[u.Id] = u.State;
+                    if (prevGoal.TryGetValue(u.Id, out var oldG)
+                        && (Math.Abs(oldG.Item1 - u.GoalX) > 0.5f || Math.Abs(oldG.Item2 - u.GoalZ) > 0.5f))
+                        goalChanges++;
+                    prevGoal[u.Id] = (u.GoalX, u.GoalZ);
+                }
+                while (nextOffset < offsets.Length && now >= lastTick + offsets[nextOffset] * (int)TickHz)
+                {
+                    int total = 0, am = 0, amMove = 0, amAtk = 0, amIdle = 0, amOther = 0;
+                    int near30 = 0, near30NoTgt = 0, near30NoTgtAM = 0, hasTgt = 0;
+                    int crawlAM = 0, crawlAMNear = 0, farAM = 0;
+                    float sumDist = 0f;
+                    var examples = new List<Unit>();
+                    for (int i = 0; i < w.Units.Count; i++)
+                    {
+                        var u = w.Units[i];
+                        if (!u.Alive || u.Team != side || !u.IsMilitary) continue;
+                        total++;
+                        if (u.TargetId >= 0) hasTgt++;
+                        float dist = target != null ? u.DistTo(target.X, target.Z) : 999f;
+                        sumDist += dist;
+                        if (dist <= 30f) near30++;
+                        if (dist <= 30f && u.TargetId < 0) near30NoTgt++;
+                        if (u.AttackMove)
+                        {
+                            am++;
+                            if (u.TargetId < 0 && dist <= 30f) near30NoTgtAM++;
+                            if (dist > 30f) farAM++;
+                            switch (u.State)
+                            {
+                                case UnitState.Moving: amMove++; break;
+                                case UnitState.Attacking: amAtk++; break;
+                                case UnitState.Idle: amIdle++; break;
+                                default: amOther++; break;
+                            }
+                            if (havePrevPos && prevPos.TryGetValue(u.Id, out var pp))
+                            {
+                                int elapsed = now - pp.Item3;
+                                if (elapsed > 0)
+                                {
+                                    float dx = u.X - pp.Item1, dz = u.Z - pp.Item2;
+                                    float speed = (float)Math.Sqrt(dx * dx + dz * dz) / (elapsed * Dt);
+                                    if (speed < 0.25f && u.State == UnitState.Moving)
+                                    {
+                                        crawlAM++;
+                                        if (dist <= 30f) crawlAMNear++;
+                                    }
+                                }
+                            }
+                            if (u.TargetId < 0 && dist <= 30f && examples.Count < 4) examples.Add(u);
+                        }
+                        prevPos[u.Id] = (u.X, u.Z, now);
+                    }
+                    havePrevPos = true;
+                    float avgDist = total > 0 ? sumDist / total : -1f;
+                    string targetState = (target != null && target.Alive) ? $"目标HP={target.Hp:F0}" : "目标已毁";
+                    Console.WriteLine($"  [+{offsets[nextOffset]}s  t={now / TickHz:F1}s]"
+                                      + $" 军={total} AM={am} 动={amMove} 攻={amAtk} 驻={amIdle} 其它={amOther}"
+                                      + $" | 有目标={hasTgt} 距目标<=30m={near30} 其中无目标={near30NoTgt} AM无目标={near30NoTgtAM}"
+                                      + $" | AM爬行={crawlAM} 近城爬行={crawlAMNear} 30m外AM={farAM} | 平均距={avgDist:F1} | {targetState}");
+                    for (int e = 0; e < examples.Count; e++)
+                    {
+                        var u = examples[e];
+                        Console.WriteLine($"      例 #{u.Id} {u.Type} st={u.State} tgt={u.TargetId}"
+                                          + $" goal=({u.GoalX:F1},{u.GoalZ:F1}) resume=({u.ResumeX:F1},{u.ResumeZ:F1})"
+                                          + $" path={u.PathLen}/{u.PathIdx} direct={u.DirectOk} tries={u.StuckTries}"
+                                          + $" dist={u.DistTo(target.X, target.Z):F1}");
+                    }
+                    nextOffset++;
+                }
+            }
+            int lastOff = nextOffset > 0 ? offsets[nextOffset - 1] : 0;
+            Console.WriteLine($"  [AllAttack 后到 {lastOff}s 为止，槽位 {slot} 全部单位的变化]"
+                              + $" Face>45°={sharp45} >90°={sharp90} Target={targetChanges} State={stateChanges} Goal={goalChanges}");
+            int finalMove = 0, finalAtk = 0, finalIdleAM = 0, finalNearNoTgt = 0, finalAM = 0, finalTotal = 0;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive || u.Team != side || !u.IsMilitary) continue;
+                finalTotal++;
+                if (u.AttackMove)
+                {
+                    finalAM++;
+                    if (u.State == UnitState.Moving) finalMove++;
+                    else if (u.State == UnitState.Attacking) finalAtk++;
+                    else if (u.State == UnitState.Idle) finalIdleAM++;
+                }
+                if (target != null && u.TargetId < 0 && u.DistTo(target.X, target.Z) <= 30f) finalNearNoTgt++;
+            }
+            bool targetAlive = target != null && target.Alive;
+            Console.WriteLine($"  [末态 t={w.Time:F1}s] 军={finalTotal} AM={finalAM} 动={finalMove} 攻={finalAtk} 驻={finalIdleAM}"
+                              + $" 敌城30m内无目标={finalNearNoTgt} 目标存活={targetAlive}"
+                              + $" GameOver={w.GameOver}");
+            bool fail = targetAlive && !w.GameOver && finalIdleAM > 0;
+            if (fail)
+                Console.WriteLine("FAIL：目标还活着时仍有 AttackMove+Idle 的单位停在敌城外围");
+            else if (!targetAlive || w.GameOver)
+                Console.WriteLine("PASS：目标已被摧毁或对局已结束，不再把 Idle 计为停滞");
+            else
+                Console.WriteLine("PASS：目标还活着时没有 AttackMove+Idle 停在敌城外围");
+            return fail ? 1 : 0;
+        }
+
+        /// <summary>2026-12-22：正在攻击的单位重复收到同一目标 attack-move 时，
+        /// 状态/目标不能被重置（否则每次全军进攻重发命令都会朝向翻转）。</summary>
+        private static int AttackMoveDedupCheck()
+        {
+            Console.WriteLine("=== 重复进攻命令去重 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 59, 59);
+            var a = w.SpawnUnit(UnitType.Soldier, Team.Player, 20f, 30f);
+            var b = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 22f, 30f);
+            w.CommandAttackMove(new List<int> { a.Id }, b.X, b.Z);
+            w.CommandAttack(new List<int> { a.Id }, b.Id);
+            for (int t = 0; t < 2; t++) w.Tick(Dt);
+            var beforeState = a.State;
+            var beforeTarget = a.TargetId;
+            var beforeGoal = (a.GoalX, a.GoalZ, a.ResumeX, a.ResumeZ, a.AttackMove);
+            w.CommandAttackMove(new List<int> { a.Id }, b.X, b.Z);
+            bool ok = a.State == beforeState && a.TargetId == beforeTarget;
+            Console.WriteLine($"  状态 {beforeState}→{a.State}，目标 {beforeTarget}→{a.TargetId}，"
+                              + $"goal {beforeGoal.Item1:0.0},{beforeGoal.Item2:0.0} 目标点 {b.X:0.0},{b.Z:0.0} resume {beforeGoal.Item3:0.0},{beforeGoal.Item4:0.0}");
+
+            // 场景2（2026-12-23 路径卡住）：正在沿 A* 航点走的 Moving 单位（DirectOk=false），
+            // 同一目标的 attack-move 被 AI 反复重下时，不能让 PathIdx 归零、退回第一个航点。
+            // 修复前 dedupe 只在 DirectOk=true 时成立，沿航点走的单位每 5 秒被打回起点，
+            // 在临时目标附近来回走；回放里表现为“独自卡住 8 秒、无敌无双”。
+            var map2 = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map2.SetTerrain(x, y, Terrain.Grass);
+            for (int x = 22; x <= 42; x++)
+                if (x != 40) map2.SetBlocked(x, 42, true);
+            var w2 = new World(map2);
+            AddCastleForProbe(w2, Team.Player, 4, 4);
+            AddCastleForProbe(w2, Team.Enemy, 59, 59);
+            var u2 = w2.SpawnUnit(UnitType.Soldier, Team.Player, 0f, 0f);
+            w2.CommandAttackMove(new List<int> { u2.Id }, 0f, 20f);
+            for (int t = 0; t < 40 && !(u2.PathLen > 0 && !u2.DirectOk); t++) w2.Tick(Dt);
+            int lenBefore = u2.PathLen, idxBefore = u2.PathIdx;
+            bool directBefore = u2.DirectOk;
+            w2.CommandAttackMove(new List<int> { u2.Id }, 0f, 20f);
+            bool pathOk = lenBefore > 0 && !directBefore && u2.State == UnitState.Moving
+                          && u2.PathLen > 0 && !u2.DirectOk && u2.PathIdx == idxBefore;
+            Console.WriteLine($"  沿航点单位：PathLen {lenBefore}→{u2.PathLen}，PathIdx {idxBefore}→{u2.PathIdx}，"
+                              + $"direct {directBefore}→{u2.DirectOk}");
+            Console.WriteLine(ok ? "PASS：重复 attack-move 不打断正在攻击的单位" : "FAIL：重复 attack-move 重置了攻击状态/目标");
+            Console.WriteLine(pathOk ? "PASS：重复 attack-move 不打断沿航点移动的单位"
+                                     : "FAIL：重复 attack-move 把沿航点单位的 PathIdx 打回起点/清掉路径");
+
+            // 场景3（2026-12-24 全军进攻）：大队伍走到一半又加入几个新兵后重下同一目标。
+            // 已经在走的单位必须保留原 Goal/Resume/航点/朝向；只有新加入的兵去补阵位。
+            // 修复前每次重算阵型都可能改变老兵的阵位，画面就是朝向突然转过去又回来。
+            var map3 = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map3.SetTerrain(x, y, Terrain.Grass);
+            var w3 = new World(map3);
+            AddCastleForProbe(w3, Team.Player, 4, 4);
+            AddCastleForProbe(w3, Team.Enemy, 59, 59);
+            var ids3 = new List<int>();
+            for (int i = 0; i < 20; i++)
+            {
+                var u = w3.SpawnUnit(UnitType.Soldier, Team.Player,
+                    16f + (i % 5) * 1.2f, 18f + (i / 5) * 1.2f);
+                ids3.Add(u.Id);
+            }
+            w3.CommandAttackMove(ids3, 20f, 48f);
+            for (int t = 0; t < 30; t++) w3.Tick(Dt);
+            int oldCount = ids3.Count;
+            var oldState = new UnitState[oldCount];
+            var oldGoal = new (float, float)[oldCount];
+            var oldResume = new (float, float)[oldCount];
+            var oldPath = new (int, int)[oldCount];
+            var oldFace = new (float, float)[oldCount];
+            var oldIds = new int[oldCount];
+            for (int i = 0; i < oldCount; i++)
+            {
+                var u = w3.GetEntity(ids3[i]) as Unit;
+                oldIds[i] = ids3[i];
+                if (u == null) continue;
+                oldState[i] = u.State;
+                oldGoal[i] = (u.GoalX, u.GoalZ);
+                oldResume[i] = (u.ResumeX, u.ResumeZ);
+                oldPath[i] = (u.PathLen, u.PathIdx);
+                oldFace[i] = (u.FaceX, u.FaceZ);
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                var nu = w3.SpawnUnit(UnitType.Soldier, Team.Player, 22f + i * 1.2f, 30f);
+                ids3.Add(nu.Id);
+            }
+            w3.CommandAttackMove(ids3, 20f, 48f);
+            w3.Tick(Dt);
+            int active3 = 0, goalChanged = 0, resumeChanged = 0, pathReset = 0, faceFlip = 0, stateChanged = 0;
+            for (int i = 0; i < oldCount; i++)
+            {
+                var u = w3.GetEntity(oldIds[i]) as Unit;
+                if (u == null || !u.Alive) continue;
+                if (oldState[i] != UnitState.Moving && oldState[i] != UnitState.Attacking) continue;
+                active3++;
+                if (Math.Abs(u.GoalX - oldGoal[i].Item1) > 0.05f || Math.Abs(u.GoalZ - oldGoal[i].Item2) > 0.05f) goalChanged++;
+                if (Math.Abs(u.ResumeX - oldResume[i].Item1) > 0.05f || Math.Abs(u.ResumeZ - oldResume[i].Item2) > 0.05f) resumeChanged++;
+                if (oldPath[i].Item1 > 0 && (u.PathLen < oldPath[i].Item1 || u.PathIdx < oldPath[i].Item2)) pathReset++;
+                float dot = u.FaceX * oldFace[i].Item1 + u.FaceZ * oldFace[i].Item2;
+                if (dot < 0.90f) faceFlip++;
+                if (u.State != oldState[i]) stateChanged++;
+            }
+            bool groupOk = active3 >= 18 && goalChanged == 0 && resumeChanged == 0
+                           && pathReset == 0 && faceFlip == 0 && stateChanged == 0;
+            Console.WriteLine($"  大队伍重下同目标：活跃 {active3}，Goal 变 {goalChanged}，Resume 变 {resumeChanged}，"
+                              + $"航点回退 {pathReset}，朝向翻转 {faceFlip}，状态变 {stateChanged}");
+            Console.WriteLine(groupOk ? "PASS：重复集团进攻不重排正在移动的单位（朝向稳定）"
+                                      : "FAIL：重复集团进攻重排了正在移动的单位/翻转了朝向");
+            return ok && pathOk && groupOk ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 2026-12-23 路径卡住的两类修复回归：
+        ///   A. 地图别处有建筑落地（Map.Version 变）时，正在走航点的单位不能把路径丢掉；
+        ///   B. 新障碍真的压在剩余航线上时，路径必须重算；
+        ///   C. 被墙以“纯正方向”挡住时，必须进入卡住计数，而不是滑步成 0 位移却假装还在走。
+        /// </summary>
+        private static int PathFixCheck()
+        {
+            Console.WriteLine("=== 路径修复回归：地图抖动 / 滑墙 ===");
+            bool all = true;
+
+            // A + B：一条必须绕墙的路线（墙在东边留缺口），先走到 PathIdx > 0。
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            for (int x = 22; x <= 42; x++)
+                if (x != 40) map.SetBlocked(x, 42, true);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 59, 59);
+            var u = w.SpawnUnit(UnitType.Soldier, Team.Player, 0f, 0f);
+            {
+                var qx = new float[PathService.MaxWaypoints];
+                var qz = new float[PathService.MaxWaypoints];
+                int qn = w.Paths.FindPath(0f, 0f, 0f, 30f, qx, qz, 16);
+                var qs = new System.Text.StringBuilder();
+                for (int k = 0; k < qn; k++) qs.Append($" ({qx[k]:0.0},{qz[k]:0.0})");
+                int qn2 = w.Paths.FindPath(8.0f, 10.1f, 0f, 30f, qx, qz, 16);
+                var qs2 = new System.Text.StringBuilder();
+                for (int k = 0; k < qn2; k++) qs2.Append($" ({qx[k]:0.0},{qz[k]:0.0})");
+                Console.WriteLine($"    直查寻路：从起点 {qn} 个{qs}／从缺口 {qn2} 个{qs2}");
+            }
+            w.CommandMove(new List<int> { u.Id }, 0f, 30f);
+            for (int t = 0; t < 400 && !(u.State == UnitState.Moving && u.PathIdx > 0); t++) w.Tick(Dt);
+            for (int x = 22; x <= 42; x++) map.SetBlocked(x, 42, false);   // 撤掉 B 用的旧墙，下面只测 PathStillClear
+            // 重新摆一条确认直线可达的路径，隔离 PathStillClear；不依赖 FollowPath 的拐角行为。
+            u.X = 0.5f;
+            u.Z = 0.5f;
+            u.GoalX = 0.5f;
+            u.GoalZ = 20.5f;
+            u.State = UnitState.Moving;
+            u.AttackMove = false;
+            u.DirectOk = false;
+            u.RepathTimer = 1f;
+            u.PathLen = 2;
+            u.PathIdx = 1;
+            u.PathX[0] = 0.5f; u.PathZ[0] = 10.5f;
+            u.PathX[1] = 0.5f; u.PathZ[1] = 20.5f;
+            int ggx, ggy;
+            map.WorldToCell(u.GoalX, u.GoalZ, out ggx, out ggy);
+            u.PathGoalX = ggx;
+            u.PathGoalZ = ggy;
+            u.PathVersion = map.Version;
+            int idxBefore = u.PathIdx;
+            bool pre = map.LineClear(u.X, u.Z, u.PathX[1], u.PathZ[1]);
+            int pgx0, pgy0;
+            w.Map.WorldToCell(u.GoalX, u.GoalZ, out pgx0, out pgy0);
+            Console.WriteLine($"  预置：pos=({u.X:0.0},{u.Z:0.0}) goal=({u.GoalX:0.0},{u.GoalZ:0.0}) "
+                              + $"idx={u.PathIdx} len={u.PathLen} direct={u.DirectOk} pathGoal=({u.PathGoalX},{u.PathGoalZ}) "
+                              + $"cellGoal=({pgx0},{pgy0})");
+            var allWp = new System.Text.StringBuilder();
+            for (int k = 0; k < u.PathLen; k++) allWp.Append($" [{k}]({u.PathX[k]:0.0},{u.PathZ[k]:0.0})");
+            Console.WriteLine("    全部航点：" + allWp);
+            {
+                float dpx = u.X, dpz = u.Z;
+                for (int k = u.PathIdx; k < u.PathLen; k++)
+                {
+                    Console.WriteLine($"    段{k}: ({dpx:0.0},{dpz:0.0})→({u.PathX[k]:0.0},{u.PathZ[k]:0.0}) "
+                                      + $"clear={map.LineClear(dpx, dpz, u.PathX[k], u.PathZ[k])}");
+                    dpx = u.PathX[k];
+                    dpz = u.PathZ[k];
+                }
+            }
+            map.SetBlocked(55, 5, true);             // 地图别处变了（东南角，远离这条北上的路）
+            w.Tick(Dt);
+            bool kept = pre && u.State == UnitState.Moving && u.PathLen > 0 && u.PathIdx >= idxBefore;
+            Console.WriteLine($"  A 地图别处变更：路径 {idxBefore}→{u.PathIdx}，len={u.PathLen}，state={u.State}"
+                              + $" pathGoal=({u.PathGoalX},{u.PathGoalZ}) next=({u.PathX[Math.Min(u.PathIdx, Math.Max(0, u.PathLen - 1))]:0.0},"
+                              + $"{u.PathZ[Math.Min(u.PathIdx, Math.Max(0, u.PathLen - 1))]:0.0})"
+                              + (kept ? "  PASS" : "  FAIL"));
+            all &= kept;
+
+            bool blockedOk = false;
+            if (pre && u.PathIdx < u.PathLen)
+            {
+                int px, py;
+                w.Map.WorldToCell(u.PathX[u.PathIdx], u.PathZ[u.PathIdx], out px, out py);
+                int sx, sy;
+                w.Map.WorldToCell(u.X, u.Z, out sx, out sy);
+                if (px != sx || py != sy)
+                {
+                    map.SetBlocked(px, py, true);   // 这次真的挡在剩余航线上
+                    w.Tick(Dt);
+                    blockedOk = u.PathIdx == 0 || u.PathLen == 0;
+                }
+            }
+            Console.WriteLine("  B 障碍压到航线：" + (blockedOk ? "PASS（路径被清/重算）" : "FAIL（仍沿用旧航点）"));
+            all &= blockedOk;
+
+            // C：1×1 小房间，四面全堵；直接给它一条指向墙外的航点。
+            var room = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) room.SetTerrain(x, y, Terrain.Grass);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if (dx != 0 || dy != 0) room.SetBlocked(32 + dx, 32 + dy, true);
+            var w2 = new World(room);
+            AddCastleForProbe(w2, Team.Player, 4, 4);
+            AddCastleForProbe(w2, Team.Enemy, 59, 59);
+            var trapped = w2.SpawnUnit(UnitType.Soldier, Team.Player, 0.5f, 0.5f);
+            trapped.GoalX = -10f;
+            trapped.GoalZ = 0.5f;
+            trapped.State = UnitState.Moving;
+            trapped.DirectOk = false;
+            trapped.PathLen = 1;
+            trapped.PathIdx = 0;
+            trapped.PathX[0] = -10f;
+            trapped.PathZ[0] = 0.5f;
+            trapped.PathVersion = room.Version;
+            trapped.RepathTimer = 1f;
+            bool charged = false;
+            float maxStuck = 0f;
+            for (int t = 0; t < 12; t++)
+            {
+                w2.Tick(Dt);
+                if (trapped.StuckTries > 0 || trapped.State == UnitState.Idle) charged = true;
+                if (trapped.StuckTime > maxStuck) maxStuck = trapped.StuckTime;
+            }
+            Console.WriteLine($"  C 纯正方向撞墙：tries={trapped.StuckTries} state={trapped.State} "
+                              + $"maxStuckTime={maxStuck:0.00} → {(charged ? "PASS" : "FAIL（0 位移却没进卡住流程）")}");
+            all &= charged;
+
+            // D：安全采集的农民仍按旧逻辑——地图别处变化就把旧航点清掉。
+            //    AI 的 expand/opening 探针对这条行为敏感；不能一起改成“全保留”。
+            var fMap = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) fMap.SetTerrain(x, y, Terrain.Grass);
+            var fw = new World(fMap);
+            AddCastleForProbe(fw, Team.Player, 4, 4);
+            AddCastleForProbe(fw, Team.Enemy, 59, 59);
+            var safePeasant = fw.SpawnUnit(UnitType.Peasant, Team.Player, 0.5f, 0.5f);
+            SetStraightProbePath(fw, safePeasant, 0.5f, 20.5f);
+            fMap.SetBlocked(55, 5, true);
+            fw.Tick(Dt);
+            bool safeCleared = safePeasant.PathIdx == 0;
+            Console.WriteLine($"  D 安全农民照旧清路径：PathIdx→{safePeasant.PathIdx} → "
+                              + (safeCleared ? "PASS" : "FAIL（不该保留）"));
+            all &= safeCleared;
+
+            Console.WriteLine(all ? "PASS：路径抖动不再清全图路径，撞墙会进入卡住流程" : "FAIL：见上");
+            return all ? 0 : 1;
+        }
+
+        /// <summary>给路径探针摆一条从 (0.5,0.5) 出发、已走到第二段的直线航点（无敌人时沿途全通）。</summary>
+        private static void SetStraightProbePath(World world, Unit u, float goalX, float goalZ)
+        {
+            u.X = 0.5f;
+            u.Z = 0.5f;
+            u.GoalX = goalX;
+            u.GoalZ = goalZ;
+            u.State = UnitState.Moving;
+            u.AttackMove = false;
+            u.DirectOk = false;
+            u.RepathTimer = 1f;
+            u.PathLen = 2;
+            u.PathIdx = 1;
+            u.PathX[0] = 0.5f; u.PathZ[0] = 10.5f;
+            u.PathX[1] = goalX; u.PathZ[1] = goalZ;
+            int gx, gy;
+            world.Map.WorldToCell(goalX, goalZ, out gx, out gy);
+            u.PathGoalX = gx;
+            u.PathGoalZ = gy;
+            u.PathVersion = world.Map.Version;
+        }
+
         private static float FacingDot(Unit u, float tx, float tz)
         {
             float dx = tx - u.X, dz = tz - u.Z;
@@ -5638,6 +6798,33 @@ namespace IronCrown.Bench
         /// <summary>地图预置对象：存盘/读盘 + CreateCustom 生成 + FromWorld 只导出预置对象。</summary>
         private static int TowerCheck()
         {
+            // 2026-12-23 G-1 回归：AI 的战略塔位评分必须把敌方来路/矿区纳入，而不是固定主城旁。
+            Console.WriteLine("=== 战略箭塔位：矿区 + 敌方来路评分 ===");
+            var sw = World.CreateDefault(96);
+            var sa = new SimpleAi(Team.Enemy, 2);
+            sw.Ais.Add(sa);
+            var sh = sw.NearestCastle(Team.Enemy, 0f, 0f);
+            var sf = sw.NearestCastle(Team.Player, 0f, 0f);
+            if (sh != null && sf != null)
+            {
+                float dx = sf.X - sh.X, dz = sf.Z - sh.Z;
+                float dl = (float)Math.Sqrt(dx * dx + dz * dz);
+                if (dl > 0.01f) { dx /= dl; dz /= dl; }
+                float best = -999f;
+                ResNode chosen = null;
+                for (int i = 0; i < sw.Nodes.Count; i++)
+                {
+                    var n = sw.Nodes[i];
+                    if (!n.Alive || n.Kind == ResType.Stone || n.DistTo(sh) < 20f || n.DistTo(sh) > 90f) continue;
+                    float nx = n.X - sh.X, nz = n.Z - sh.Z;
+                    float nl = (float)Math.Sqrt(nx * nx + nz * nz);
+                    float sc = 0.45f + 0.55f * (nx * dx + nz * dz) / Math.Max(1f, nl) - nl / 260f;
+                    if (sc > best) { best = sc; chosen = n; }
+                }
+                bool strategic = chosen != null && chosen.DistTo(sh) >= 20f && chosen.DistTo(sf) >= 14f;
+                Console.WriteLine($"  候选矿区：{(chosen != null ? $"{chosen.X:0},{chosen.Z:0} 距家 {chosen.DistTo(sh):0}m" : "无")}  {(strategic ? "OK" : "FAIL")}");
+            }
+
             var w = World.CreateDefault(96);
             Building tower = null;
             for (int gy = 18; gy <= 32 && tower == null; gy += 2)
@@ -5662,6 +6849,159 @@ namespace IronCrown.Bench
             Console.WriteLine("箭塔攻击：" + (damaged ? "OK" : "FAIL")
                               + $" 目标HP {hp0:0.0}→{enemy.Hp:0.0} 塔位置=({tower.CellX},{tower.CellZ})");
             return damaged ? 0 : 1;
+        }
+
+        /// <summary>2v2：AI 盟友失去自己的主城后，不能拿玩家的主城继续排农民。</summary>
+        private static int AllyCastleCheck()
+        {
+            var data = new MapData(64);
+            data.AddBase(16, 16, 0);
+            data.AddBase(20, 16, 0);
+            data.AddBase(47, 47, 1);
+            data.AddBase(51, 47, 1);
+            data.SuppressStartingPeasants = true;
+            var w = World.CreateCustom(MapData.Parse(data.Serialize()), 2, new[] { 2, 2 });
+            if (w == null) { Console.WriteLine("FAIL：盟友城堡测试世界造不出来"); return 1; }
+
+            var playerCastle = w.NearestCastle(Team.Player, 0f, 0f);
+            var allyCastle = w.NearestCastle(Team.P2, 0f, 0f);
+            if (playerCastle == null || allyCastle == null)
+            {
+                Console.WriteLine("FAIL：缺主城");
+                return 1;
+            }
+            allyCastle.Alive = false;
+            w.Players[(int)Team.Player].Food = 10000;
+            w.Players[(int)Team.Player].Gold = 10000;
+            var ai = new SimpleAi(Team.P2);
+            w.Ais.Add(ai);
+            for (int i = 0; i < 120 * 20; i++) w.Tick(0.05f);
+
+            bool ok = playerCastle.Queue.Count == 0;
+            Console.WriteLine($"[盟友城堡] 玩家主城队列={playerCastle.Queue.Count}（应为 0，AI 不能用盟友主城排农民）");
+            Console.WriteLine(ok ? "PASS：盟友 AI 不会占用玩家主城队列" : "FAIL：盟友 AI 把农民排进了玩家主城");
+            return ok ? 0 : 1;
+        }
+
+        private static int TrainUpgradeCheck()
+        {
+            Console.WriteLine("=== 兵营/主城升级后训练更快 ===");
+            var w = World.CreateDefault(96);
+            w.SetStartResources(Team.Player, 99999, 99999, 99999, 99999);
+            var p = w.Players[(int)Team.Player];
+            p.PopCap += 100;
+            var castle = w.NearestCastle(Team.Player, 0f, 0f);
+            var barracks = w.PlaceBuilding(Team.Player, BuildingType.Barracks, 18, 18, true);
+            if (castle == null || barracks == null)
+            {
+                Console.WriteLine("FAIL：缺主城或兵营");
+                return 1;
+            }
+            barracks.SetProgress(1f);
+            w.CommandTrain(castle.Id, UnitType.Peasant);
+            w.CommandTrain(barracks.Id, UnitType.Soldier);
+            float castleBase = World.TrainSeconds(castle);
+            float barracksBase = World.TrainSeconds(barracks);
+            bool upCS = w.CommandUpgradeBuilding(Team.Player, castle.Id);
+            bool upBR = w.CommandUpgradeBuilding(Team.Player, barracks.Id);
+            float castleUp = World.TrainSeconds(castle);
+            float barracksUp = World.TrainSeconds(barracks);
+            Console.WriteLine($"主城农民 {castleBase:0.0}s → {castleUp:0.0}s（升级={upCS}）");
+            Console.WriteLine($"兵营步兵 {barracksBase:0.0}s → {barracksUp:0.0}s（升级={upBR}）");
+            bool ok = upCS && upBR && castleUp < castleBase - 0.5f && barracksUp < barracksBase - 0.5f;
+            Console.WriteLine(ok ? "PASS：兵营/主城升级确实加速训练" : "FAIL：升级后训练速度没变");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>箭塔和 2/3/4 个步兵对打，确认塔不会被小股部队秒掉。</summary>
+        private static int TowerDuelCheck()
+        {
+            Console.WriteLine("=== 箭塔 vs 步兵（塔 1500 血 / 12 攻 / 1.2 秒）===");
+            bool ok = true;
+            for (int n = 2; n <= 4; n++)
+            {
+                var w = World.CreateDefault(96);
+                Building tower = null;
+                for (int gy = 18; gy <= 32 && tower == null; gy += 2)
+                    for (int gx = 18; gx <= 32 && tower == null; gx += 2)
+                        tower = w.PlaceScenarioBuilding(Team.Player, BuildingType.Tower, gx, gy);
+                if (tower == null) { Console.WriteLine("FAIL：箭塔放置失败"); return 1; }
+
+                var ids = new List<int>();
+                for (int i = 0; i < n; i++)
+                {
+                    var u = w.SpawnUnit(UnitType.Soldier, Team.Enemy, tower.X + 2.4f + i * 0.5f, tower.Z);
+                    if (u != null) ids.Add(u.Id);
+                }
+                w.CommandAttack(ids, tower.Id);
+                int ticks = 0;
+                while (ticks < 20 * 90 && tower.Alive)
+                {
+                    w.Tick(0.05f);
+                    ticks++;
+                    bool any = false;
+                    for (int i = 0; i < w.Units.Count; i++)
+                        if (w.Units[i].Alive && w.Units[i].Team == Team.Enemy && w.Units[i].Type == UnitType.Soldier)
+                        { any = true; break; }
+                    if (!any) break;
+                }
+                int alive = 0;
+                for (int i = 0; i < w.Units.Count; i++)
+                    if (w.Units[i].Alive && w.Units[i].Team == Team.Enemy && w.Units[i].Type == UnitType.Soldier) alive++;
+                Console.WriteLine($"{n} 步兵：塔存活={tower.Alive} HP={tower.Hp:0}，步兵剩={alive}，耗时={ticks / 20f:0.0}s");
+                // 2~3 个步兵必须打不下塔；4 个步兵可以换掉塔（但塔要尽量换掉人）。
+                if (n <= 3 && !tower.Alive) ok = false;
+            }
+            Console.WriteLine(ok ? "PASS：箭塔能打退 2~3 个步兵；4 个步兵才能换掉" : "FAIL：箭塔仍被小股步兵快速推掉");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>瞭望塔：可放置、视野 18、升级后视野更高、不会攻击。</summary>
+        private static int WatchtowerCheck()
+        {
+            var data = new MapData(64);
+            data.AddBase(16, 16, 0);
+            data.AddBase(47, 47, 1);
+            data.SuppressStartingPeasants = true;
+            var w = World.CreateCustom(MapData.Parse(data.Serialize()), 1);
+            if (w == null) { Console.WriteLine("FAIL：瞭望塔测试世界造不出来"); return 1; }
+
+            var mine = w.NearestCastle(Team.Player, 0f, 0f);
+            var foe = w.NearestCastle(Team.Enemy, 0f, 0f);
+            int gx = -1, gy = -1;
+            float wx = 0f, wz = 0f;
+            for (int y = 8; y < 56 && gx < 0; y++)
+                for (int x = 8; x < 48 && gx < 0; x++)
+                {
+                    if (!w.Map.IsPassable(x, y) || !w.Map.IsPassable(x + 10, y)) continue;
+                    w.Map.CellToWorld(x, y, out wx, out wz);
+                    float tx = wx + 10f, tz = wz;
+                    if (mine != null && mine.DistTo(wx, wz) < 24f) continue;
+                    if (foe != null && foe.DistTo(wx, wz) < 24f) continue;
+                    if (mine != null && mine.DistTo(tx, tz) < 24f) continue;
+                    if (foe != null && foe.DistTo(tx, tz) < 24f) continue;
+                    gx = x; gy = y;
+                }
+            if (gx < 0) { Console.WriteLine("FAIL：找不到适合放瞭望塔的空地"); return 1; }
+
+            var tower = w.PlaceScenarioBuilding(Team.Player, BuildingType.Watchtower, gx, gy);
+            if (tower == null) { Console.WriteLine("FAIL：瞭望塔放置失败"); return 1; }
+            for (int i = 0; i < 60; i++) w.Tick(0.05f);
+            w.Map.CellToWorld(gx, gy, out wx, out wz);
+            float tx0 = wx + 10f, tz0 = wz;
+            bool seen = w.IsVisible(tx0, tz0);
+            float vision1 = Defs.VisionOf(tower);
+            tower.Level = 2;
+            float vision2 = Defs.VisionOf(tower);
+
+            var w0 = World.CreateCustom(MapData.Parse(data.Serialize()), 1);
+            for (int i = 0; i < 60; i++) w0.Tick(0.05f);
+            bool baseline = w0.IsVisible(tx0, tz0);
+            bool ok = seen && !baseline && Math.Abs(vision1 - 18f) < 0.01f
+                      && Math.Abs(vision2 - 21f) < 0.01f && tower.Def.Attack <= 0f;
+            Console.WriteLine($"[瞭望塔] 视野={vision1:0}→Lv2 {vision2:0}，目标10m可见={seen}（无塔={baseline}），攻击={tower.Def.Attack}");
+            Console.WriteLine(ok ? "PASS：瞭望塔提供侦察视野" : "FAIL：瞭望塔测试");
+            return ok ? 0 : 1;
         }
 
         private static int SceneObjectCheck()

@@ -22,7 +22,7 @@ namespace IronCrown.Sim
         public const int MaxPlayersPerSide = 6;
     }
     public enum UnitType { Peasant = 0, Soldier = 1, Archer = 2, Spearman = 3, Cavalry = 4 }
-    public enum BuildingType { Castle = 0, Barracks = 1, House = 2, Farm = 3, Tower = 4, Wall = 5, Warehouse = 6 }
+    public enum BuildingType { Castle = 0, Barracks = 1, House = 2, Farm = 3, Tower = 4, Wall = 5, Warehouse = 6, Watchtower = 7 }
     public enum ResType { Gold = 0, Wood = 1, Stone = 2 }
 
     public enum UnitState
@@ -252,7 +252,10 @@ namespace IronCrown.Sim
             // 0.7 时两块农场就够养活整支军队，食物永远是溢出资源；0.35 又太慢（实测打成僵局）。
             // 0.5 大约是"一个半农民的口粮"，食物仍然宽裕但不再免费。
             new BuildingDef { Name = "农场", CostWood = 60,  CostStone = 0,  Hp = 300f,  Size = 2, Footprint = 2, BuildTime = 15f, PopCap = 0,  FoodRate = 0f, Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 7f },
-            new BuildingDef { Name = "箭塔", CostWood = 100, CostStone = 60, Hp = 600f,  Size = 1, Footprint = 2, BuildTime = 18f, PopCap = 0,  FoodRate = 0f,   Range = 7f, Attack = 6f, Cooldown = 1.5f, Vision = 10f },
+            // 2026-12-22 再次按 AoE2 参考调高：Watch Tower 约 1020 血、Guard Tower 约 1500 血；
+            // 本作士兵攻速/攻击远高于 AoE2，600 血会被 2~3 个兵秒掉，因此采用 1500 血、
+            // 12 攻 / 1.2 秒，配合弓/农 ×1.25、骑兵 ×1.10 的箭塔克制。
+            new BuildingDef { Name = "箭塔", CostWood = 100, CostStone = 60, Hp = 1500f,  Size = 1, Footprint = 2, BuildTime = 18f, PopCap = 0,  FoodRate = 0f,   Range = 7f, Attack = 12f, Cooldown = 1.2f, Vision = 10f },
             // 城墙：一格一段，很便宜、很快，作用是**挡路**而不是输出。
             //
             // 2026-12-04 第一版：15 木 / 600 血 → **10 木 / 500 血 / 2 秒**。
@@ -272,7 +275,23 @@ namespace IronCrown.Sim
             // 仓库：既是**投放点**（农民就近交货，少跑路），也是**采集光环**（附近 12 米内 +25% 速度）。
             // 只做投放点的话在这张图上几乎没用 —— 矿离主城只有 3~9 米，路上本来就没几秒。
             new BuildingDef { Name = "仓库", CostWood = 60,  CostStone = 0,  Hp = 300f,  Size = 1, Footprint = 2, BuildTime = 12f, PopCap = 0,  FoodRate = 0f,   Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 6f },
+            // 2026-12-22 玩家提议新增"瞭望塔"：不攻击，便宜，专门买视野。
+            // 1×1 占地、350 血；Lv1 视野 18，每级 +3（升级只加血和视野，不提供人口）。
+            new BuildingDef { Name = "瞭望塔", CostWood = 60, CostStone = 20, Hp = 350f, Size = 1, Footprint = 1, BuildTime = 10f, PopCap = 0, FoodRate = 0f, Range = 0f, Attack = 0f, Cooldown = 1f, Vision = 18f },
         };
+
+        /// <summary>瞭望塔每级额外视野（米）。</summary>
+        public const float WatchtowerVisionPerLevel = 3f;
+
+        /// <summary>建筑的当前有效视野（含瞭望塔等级加成）。</summary>
+        public static float VisionOf(Building b)
+        {
+            if (b == null) return 0f;
+            float v = b.Def.Vision;
+            if (b.Type == BuildingType.Watchtower)
+                v += Math.Max(0, b.Level - 1) * WatchtowerVisionPerLevel;
+            return v;
+        }
 
         /// <summary>
         /// 取某种兵的定义。生命/攻击/移速会被参数面板的覆盖值替换，

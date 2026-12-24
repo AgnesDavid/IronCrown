@@ -60,9 +60,7 @@ namespace IronCrown.Game
             field.lineType = TMP_InputField.LineType.SingleLine;
             field.characterLimit = maxChars;
             field.caretWidth = 2;
-            field.customCaretColor = true;
-            field.caretColor = new Color(0.45f, 0.26f, 0.06f);
-            field.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
+            UiTheme.StyleInput(field);
             field.text = initial;
 
             if (onChanged != null) field.onValueChanged.AddListener(v => onChanged(v));

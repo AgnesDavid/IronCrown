@@ -6,6 +6,7 @@ Shader "IronCrown/Water"
         _MainTex ("Detail", 2D) = "white" {}
         _WaveScale ("Wave Scale", Float) = 0.85
         _WaveSpeed ("Wave Speed", Float) = 0.55
+        _WaveHeight ("Wave Height", Float) = 0.055
         _Glossiness ("Smoothness", Range(0, 1)) = 0.82
         _Metallic ("Metallic", Range(0, 1)) = 0.0
     }
@@ -14,13 +15,14 @@ Shader "IronCrown/Water"
         Tags { "RenderType"="Opaque" "Queue"="Geometry" }
         LOD 200
         CGPROGRAM
-        #pragma surface surf Standard fullforwardshadows addshadow
+        #pragma surface surf Standard fullforwardshadows addshadow vertex:vert
         #pragma target 3.0
 
         sampler2D _MainTex;
         fixed4 _Color;
         half _WaveScale;
         half _WaveSpeed;
+        half _WaveHeight;
         half _Glossiness;
         half _Metallic;
 
@@ -30,6 +32,15 @@ Shader "IronCrown/Water"
             float3 worldPos;
             float3 viewDir;
         };
+
+        void vert (inout appdata_full v)
+        {
+            float3 w = mul(unity_ObjectToWorld, float4(v.vertex.xyz, 1.0)).xyz;
+            float t = _Time.y * _WaveSpeed;
+            float wave = sin(w.x * 1.25 + t * 1.15 + sin(w.z * 0.75 + t * 0.45))
+                       + 0.55 * sin(w.z * 1.85 - w.x * 0.45 - t * 0.85);
+            v.vertex.y += wave * _WaveHeight;
+        }
 
         void surf (Input IN, inout SurfaceOutputStandard o)
         {

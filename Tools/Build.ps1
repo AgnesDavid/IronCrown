@@ -20,8 +20,21 @@ $root = Split-Path -Parent $here
 if ([string]::IsNullOrEmpty($Project)) { $Project = $root }
 
 if (-not (Test-Path $Unity)) { throw "editor not found: $Unity" }
-if (Get-Process IronCrown -ErrorAction SilentlyContinue) {
-    throw "IronCrown.exe is running - close it first (the build cannot overwrite a locked exe)"
+
+# Only a process using THIS project blocks the build. A copy running elsewhere
+# (for example D:\finger-empire\Build\IronCrown.exe) does not lock Build\IronCrown.exe.
+$projectFull = [IO.Path]::GetFullPath($Project).TrimEnd('\')
+$buildPrefix = (Join-Path $projectFull 'Build') + '\'
+$locked = Get-Process IronCrown -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -and $_.Path.StartsWith($buildPrefix, [StringComparison]::OrdinalIgnoreCase)
+}
+if ($locked) {
+    throw "this project's IronCrown.exe is running - close it first (the build cannot overwrite a locked exe)"
+}
+$editors = Get-CimInstance Win32_Process -Filter "Name = 'Tuanjie.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($projectFull, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+if ($editors) {
+    throw "Tuanjie is using this project - close that editor first"
 }
 
 Write-Output "[1/3] building..."

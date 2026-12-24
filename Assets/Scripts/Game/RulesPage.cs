@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using IronCrown.Sim;
 using TMPro;
@@ -64,7 +65,7 @@ namespace IronCrown.Game
             drt.anchorMin = Vector2.zero; drt.anchorMax = Vector2.one;
             drt.offsetMin = Vector2.zero; drt.offsetMax = Vector2.zero;
             var dimImg = dim.GetComponent<Image>();
-            dimImg.color = UiTheme.Scrim;
+            dimImg.color = UiTheme.WindowScrim;
             dimImg.raycastTarget = true;
 
             var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
@@ -76,20 +77,33 @@ namespace IronCrown.Game
             prt.sizeDelta = new Vector2(1160f, 820f);
 
             var pimg = panel.GetComponent<Image>();
-            pimg.sprite = HudUI.RoundedSprite;
-            pimg.type = Image.Type.Sliced;
-            pimg.color = UiTheme.Paper;
+            UiTheme.Card(pimg, 0.99f);
             pimg.raycastTarget = true;
+            var pshadow = panel.AddComponent<Shadow>();
+            UiTheme.StylePanelShadow(pshadow, -8f);
 
-            MakeText(panel.transform, "规则与数据", 30, new Vector2(0f, 370f), new Vector2(600f, 44f), true);
+            MakeText(panel.transform, "规则与数据", UiTheme.FontTitle, new Vector2(0f, 370f),
+                new Vector2(600f, 44f), true).color = UiTheme.Heading;
             MakeText(panel.transform,
                 "数值直接来自代码里的 Defs / SimTuning（参数面板改过的值也会体现在这里）。",
-                15, new Vector2(0f, 336f), new Vector2(Width, 26f), false).color = UiTheme.InkSoft;
+                UiTheme.FontSection, new Vector2(0f, 336f), new Vector2(Width, 26f), false).color = UiTheme.Subheading;
+
+            var headRule = new GameObject("HeadRule", typeof(RectTransform), typeof(Image));
+            headRule.transform.SetParent(panel.transform, false);
+            var hrRt = headRule.GetComponent<RectTransform>();
+            hrRt.anchorMin = new Vector2(0.5f, 0.5f);
+            hrRt.anchorMax = new Vector2(0.5f, 0.5f);
+            hrRt.pivot = new Vector2(0.5f, 0.5f);
+            hrRt.anchoredPosition = new Vector2(0f, 314f);
+            hrRt.sizeDelta = new Vector2(Width, 1f);
+            var hrImg = headRule.GetComponent<Image>();
+            hrImg.color = UiTheme.Divider;
+            hrImg.raycastTarget = false;
 
             var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D), typeof(Image));
             viewport.transform.SetParent(panel.transform, false);
             var vImg = viewport.GetComponent<Image>();
-            vImg.color = new Color(0f, 0f, 0f, 0f);
+            vImg.color = Color.clear;
             vImg.raycastTarget = true;
 
             var vrt = viewport.GetComponent<RectTransform>();
@@ -131,7 +145,7 @@ namespace IronCrown.Game
             var track = barGo.GetComponent<Image>();
             track.sprite = HudUI.RoundedSprite;
             track.type = Image.Type.Sliced;
-            track.color = UiTheme.A(UiTheme.PaperShade, 0.85f);
+            track.color = UiTheme.ScrollTrack;
             track.raycastTarget = true;
 
             var slide = new GameObject("Sliding Area", typeof(RectTransform));
@@ -152,7 +166,7 @@ namespace IronCrown.Game
             var handleImg = handle.GetComponent<Image>();
             handleImg.sprite = HudUI.RoundedSprite;
             handleImg.type = Image.Type.Sliced;
-            handleImg.color = UiTheme.Accent;
+            handleImg.color = UiTheme.ScrollHandle;
 
             var bar = barGo.GetComponent<Scrollbar>();
             bar.direction = Scrollbar.Direction.BottomToTop;
@@ -189,6 +203,7 @@ namespace IronCrown.Game
                 BuildingRows());
             y = AddProse(y, ProseB());
             y = AddProse(y, ProseHotkeys());
+            y = AddProse(y, ProseStorage());
 
             _content.sizeDelta = new Vector2(0f, Mathf.Max(580f, y + 24f));
             if (_scroll != null) _scroll.verticalNormalizedPosition = 1f;
@@ -281,11 +296,30 @@ namespace IronCrown.Game
             sb.Append("  指挥：右键 = 移动/攻击/采集；").Append(K(GameAction.AllAttack))
               .Append(" 全军进攻；").Append(K(GameAction.AllRetreat)).Append(" 全军撤退；左键放置建筑\n");
             sb.Append("  放置/训练：Shift+左键连续放置；右键或 ").Append(K(GameAction.Cancel))
-              .Append(" 取消放置；Shift+点击训练按钮一次排 5 个\n");
+              .Append(" 取消放置；Shift+点击训练按钮一次排 5 个；Shift+1..9 分别排 5..45 个\n");
             sb.Append("  面板：").Append(K(GameAction.Pause)).Append(" 暂停/继续；")
               .Append(K(GameAction.ToggleLabels)).Append(" 血条文字；F3 AI 情报；F4 自定义参数；")
               .Append("F9 地图编辑器；F12 截图；").Append(K(GameAction.Cancel)).Append(" 关闭面板/取消\n");
             sb.Append("  回放：1 / 2 / 3 切换 1× / 2× / 4×；").Append(K(GameAction.Cancel)).Append(" 退出回放\n");
+            return sb.ToString();
+        }
+
+        /// <summary>2026-12-23：玩家反馈要能在设置里看到数据与存档位置。</summary>
+        private static string ProseStorage()
+        {
+            string app = Application.persistentDataPath;
+            var sb = new StringBuilder(1200);
+            sb.Append("<b>八、存档与数据位置</b>\n");
+            sb.Append("  应用数据目录（本机）：").Append(app).Append('\n');
+            sb.Append("  自定义地图：").Append(Path.Combine(app, "custom_maps")).Append("\\mapN.txt\n");
+            sb.Append("  回放：").Append(Path.Combine(app, "replays")).Append("\\*.icr（最多 60 份）\n");
+            sb.Append("  外部音乐：").Append(Path.Combine(app, "Music")).Append("\\ 或 游戏 exe 同级 Music\\（mp3/ogg/wav）\n");
+            sb.Append("  合成音乐缓存：").Append(Path.Combine(app, "bgm_v1.pcm")).Append("（可删，自动重建）\n");
+            sb.Append("  截图：").Append(Path.Combine(app, "Screenshots")).Append("\\\n");
+            sb.Append("  日志：").Append(Path.Combine(app, "Player.log")).Append(" / Player-prev.log\n");
+            sb.Append("  设置/参数/键位：PlayerPrefs（Windows 注册表 HKCU\\Software\\DefaultCompany\\IronCrown）\n");
+            sb.Append("  字体资产：打包在 release 的 Resources/TMP/Kaiti SDF；旧 uGUI 字体取系统字体\n");
+            sb.Append("  release 不带玩家自定义地图、回放、外部音乐和个人设置。\n");
             return sb.ToString();
         }
 
@@ -314,13 +348,14 @@ namespace IronCrown.Game
 
         private static List<string[]> BuildingRows()
         {
-            var rows = new List<string[]>(7);
-            for (int i = 0; i < 7; i++)
+            var rows = new List<string[]>(Defs.Buildings.Length);
+            for (int i = 0; i < Defs.Buildings.Length; i++)
             {
                 var d = Defs.Building((BuildingType)i);
                 string fn;
                 if (d.FoodRate > 0f) fn = "产粮 " + d.FoodRate.ToString("0.0") + "/秒";
                 else if (d.Attack > 0f) fn = "攻击 " + d.Attack.ToString("0") + " · 射程 " + d.Range.ToString("0.0");
+                else if ((BuildingType)i == BuildingType.Watchtower) fn = "视野 " + d.Vision.ToString("0") + "（+3/级）";
                 else if (d.PopCap > 0) fn = "人口 +" + d.PopCap;
                 else fn = "—";
                 rows.Add(new[]
@@ -357,13 +392,13 @@ namespace IronCrown.Game
             y += 30f;
             for (int i = 0; i < rows.Count; i++)
             {
-                AddRow(y, rows[i], widths, false);
+                AddRow(y, rows[i], widths, false, i % 2 == 1);
                 y += 26f;
             }
             return y + 16f;
         }
 
-        private static void AddRow(float y, string[] cells, int[] widths, bool header)
+        private static void AddRow(float y, string[] cells, int[] widths, bool header, bool band = false)
         {
             var rowGo = new GameObject("RuleRow", typeof(RectTransform));
             rowGo.transform.SetParent(_content, false);
@@ -374,10 +409,10 @@ namespace IronCrown.Game
             rt.anchoredPosition = new Vector2(0f, -y);
             rt.sizeDelta = new Vector2(Width, header ? 30f : 26f);
 
-            if (header)
+            if (header || band)
             {
                 var bg = rowGo.AddComponent<Image>();
-                bg.color = UiTheme.A(UiTheme.Edge, 0.12f);
+                bg.color = header ? UiTheme.A(UiTheme.Edge, 0.12f) : UiTheme.RowTint;
                 bg.raycastTarget = false;
             }
 

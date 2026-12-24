@@ -43,7 +43,7 @@ namespace IronCrown.Game
                     {
                         float d = halfW - Mathf.Abs(x - cx);
                         float a = Mathf.Clamp01(d + 0.5f);
-                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                        tex.SetPixel(x, y, UiTheme.A(Color.white, a));
                     }
                 }
 
@@ -76,7 +76,7 @@ namespace IronCrown.Game
                     {
                         float d = radius - Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c));
                         float a = Mathf.Clamp01(d + 0.5f);
-                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                        tex.SetPixel(x, y, UiTheme.A(Color.white, a));
                     }
                 }
 
@@ -111,7 +111,7 @@ namespace IronCrown.Game
                         float dist = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c));
                         float a = Mathf.Clamp01(dist - inner + 0.5f)
                                 * Mathf.Clamp01(outer - dist + 0.5f);
-                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                        tex.SetPixel(x, y, UiTheme.A(Color.white, a));
                     }
                 }
 
@@ -147,7 +147,7 @@ namespace IronCrown.Game
                         bool inHead = y >= 28 && y <= 60
                                       && Mathf.Abs(x - 32) <= (60 - y) * 0.62f;
                         bool inStem = y >= 6 && y <= 30 && Mathf.Abs(x - 32) <= 3.2f;
-                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, inHead || inStem ? 1f : 0f));
+                        tex.SetPixel(x, y, UiTheme.A(Color.white, inHead || inStem ? 1f : 0f));
                     }
                 }
 

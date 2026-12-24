@@ -28,6 +28,10 @@ namespace IronCrown.Sim
         UpgradeBuildingAll = 15,
         /// <summary>玩家主动拆除自己的一座建筑（按已投入资源退一半）。</summary>
         DemolishBuilding = 16,
+        /// <summary>持续进攻：默认全军进攻的延续版，拆完当前目标后自动打下一座（0.9.0.239）。</summary>
+        AllAttackSustained = 17,
+        /// <summary>停止持续进攻：不撤军，只停止后续自动换城。</summary>
+        AllAttackSustainedStop = 18,
     }
 
     /// <summary>
@@ -44,7 +48,7 @@ namespace IronCrown.Sim
     ///   Train                    A = 建筑 id, B = 兵种
     ///   UpgradeUnit              A = 兵种（Side 是升级方）
     ///   UpgradeBuilding          A = 建筑 id（Side 是升级方）
-    ///   AllAttack / AllRetreat   Side
+    ///   AllAttack / AllAttackSustained / AllAttackSustainedStop / AllRetreat   Side
     ///   SellFood / SellWood      A = 数量（Side 是卖的一方）
     /// </summary>
     public struct SimCommand

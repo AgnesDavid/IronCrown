@@ -139,6 +139,12 @@ namespace IronCrown.Sim
         /// true = 按阵位排成横队；false = 所有人直接冲向目标点，靠分离自然散开。</summary>
         public static bool AutoFormation = true;
 
+        /// <summary>界面显示用：兵营训练面板最多列多少座兵营（自定义参数可调）。</summary>
+        public static int UiBarracksListCap = 64;
+
+        /// <summary>界面显示用：战斗/地图编辑器一次最多画多少个选择光圈（自定义参数可调）。</summary>
+        public static int UiSelectionRingCap = 512;
+
         // ---- 升级（2026-12-18 玩家要求“自定义参数把升级参数也加进来”）----
         /// <summary>每级单位攻击倍率（0.20 = +20%）、生命倍率、护甲绝对值。</summary>
         public static float UnitAttackPerLevel = 0.2f;
@@ -158,7 +164,7 @@ namespace IronCrown.Sim
 
         public static float FarmFoodPerLevel = 0.4f;
         public static float BuildingTrainSpeedPerLevel = 0.15f;
-        public static float TowerAttackPerLevel = 3f;
+        public static float TowerAttackPerLevel = 4f;
         public static float TowerRangePerLevel = 1f;
         public static int CastlePopPerLevel = 10;
         public static int OtherPopPerLevel = 4;
@@ -214,10 +220,12 @@ namespace IronCrown.Sim
             BuildingUpgradeStoneStep = 40;
             FarmFoodPerLevel = 0.4f;
             BuildingTrainSpeedPerLevel = 0.15f;
-            TowerAttackPerLevel = 3f;
+            TowerAttackPerLevel = 4f;
             TowerRangePerLevel = 1f;
             CastlePopPerLevel = 10;
             OtherPopPerLevel = 4;
+            UiBarracksListCap = 64;
+            UiSelectionRingCap = 512;
 
             CastleHealRate = 2.5f;
             CastleHealRadius = 9f;

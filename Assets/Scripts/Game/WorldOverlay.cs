@@ -11,14 +11,14 @@ namespace IronCrown.Game
     /// </summary>
     public sealed class WorldOverlay : MonoBehaviour
     {
-        private const int Capacity = 512;
+        private int _capacity = 512;
 
         private Mesh _quad;
         private Material _ringMat;
         private MaterialPropertyBlock _block;
 
-        private readonly Matrix4x4[] _ringM = new Matrix4x4[Capacity];
-        private readonly Vector4[] _ringC = new Vector4[Capacity];
+        private Matrix4x4[] _ringM;
+        private Vector4[] _ringC;
 
         private Camera _cam;
         private bool _ready;
@@ -27,6 +27,9 @@ namespace IronCrown.Game
         {
             _cam = cam;
             _block = new MaterialPropertyBlock();
+            _capacity = Mathf.Clamp(SimTuning.UiSelectionRingCap, 64, 2048);
+            _ringM = new Matrix4x4[_capacity];
+            _ringC = new Vector4[_capacity];
 
             _quad = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
             if (_quad == null)
@@ -56,7 +59,7 @@ namespace IronCrown.Game
 
             int ringCount = 0;
 
-            for (int i = 0; i < world.Units.Count && ringCount < Capacity; i++)
+            for (int i = 0; i < world.Units.Count && ringCount < _capacity; i++)
             {
                 var u = world.Units[i];
                 if (!u.Alive) continue;

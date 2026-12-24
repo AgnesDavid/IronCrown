@@ -47,6 +47,10 @@ namespace IronCrown.Game
         }
 
         private readonly List<Row> _rows = new List<Row>(16);
+        private Slider _volumeSlider;
+        private TMP_InputField _volumeInput;
+        private TextMeshProUGUI _volumePercent;
+        private bool _volumeSync;
 
         // ---- 对局设置：方数 / 每方人数 / 每方 AI 难度 ----
         private const float ModeLabelW = 100f;
@@ -303,7 +307,7 @@ namespace IronCrown.Game
             dimRt.offsetMin = Vector2.zero;
             dimRt.offsetMax = Vector2.zero;
             var dimImg = dim.GetComponent<Image>();
-            dimImg.color = new Color(0f, 0f, 0f, 0.62f);
+            dimImg.color = UiTheme.WindowScrim;
             dimImg.raycastTarget = true;
 
             // 面板：分页 + 两列/三列配平（2026-12-15 玩家要求重排）。
@@ -320,23 +324,20 @@ namespace IronCrown.Game
             prt.pivot = new Vector2(0.5f, 0.5f);
             prt.sizeDelta = new Vector2(1320f, 660f);
             var pimg = panel.GetComponent<Image>();
-            pimg.sprite = HudUI.RoundedSprite;
-            pimg.type = Image.Type.Sliced;
-            pimg.color = new Color(0.885f, 0.835f, 0.695f, 0.99f);
+            UiTheme.Card(pimg, 0.99f);
             pimg.raycastTarget = true;
 
             // 窗体投影：深色底上不加投影，面板和背景糊成一片
             var pshadow = panel.AddComponent<Shadow>();
-            pshadow.effectColor = new Color(0f, 0f, 0f, 0.65f);
-            pshadow.effectDistance = new Vector2(0f, -8f);
+            UiTheme.StylePanelShadow(pshadow, -8f);
 
             var title = MakeText(panel.transform, "设  置", 30, new Vector2(0f, 292f), new Vector2(600f, 44f));
             title.fontStyle = FontStyles.Bold;
-            title.color = new Color(0.34f, 0.19f, 0.05f);   // 羊皮纸底上用深棕，替代原来的暖金
+            title.color = UiTheme.Heading;
 
             var sub = MakeText(panel.transform, "点一行展开选项　·　Esc 关闭",
                 14, new Vector2(0f, 260f), new Vector2(900f, 24f));
-            sub.color = new Color(0.45f, 0.35f, 0.20f);
+            sub.color = UiTheme.Subheading;
 
             // 标题下的分隔线（金色，短，只做视觉分界）
             var headRule = new GameObject("HeadRule", typeof(RectTransform), typeof(Image));
@@ -347,7 +348,7 @@ namespace IronCrown.Game
             hrRt.pivot = new Vector2(0.5f, 0.5f);
             hrRt.anchoredPosition = new Vector2(0f, 242f);
             hrRt.sizeDelta = new Vector2(1250f, 1f);
-            headRule.GetComponent<Image>().color = new Color(0.50f, 0.33f, 0.12f, 0.45f);
+            headRule.GetComponent<Image>().color = UiTheme.Divider;
             headRule.GetComponent<Image>().raycastTarget = false;
 
             // 分页按钮（点一下切换整页；不再把所有内容挤在一张纸上）。
@@ -388,9 +389,7 @@ namespace IronCrown.Game
             SectionHeader(_pages[0].transform, -col, 162f, w, "音频 / 显示");
             SectionHeader(_pages[0].transform, col, 162f, w, "外观 / 系统");
             float ay = y0;
-            AddRow(_pages[0].transform, "音量", -col, ay, w, () => VolNames,
-                () => Mathf.Clamp(Mathf.RoundToInt(GameSettings.Volume * 5f), 0, 5),
-                i => GameSettings.Volume = i / 5f); ay -= step;
+            BuildVolumeRow(_pages[0].transform, -col, ay, w); ay -= step;
             AddRow(_pages[0].transform, "音乐", -col, ay, w, () => GameSettings.MusicModeNames,
                 () => Mathf.Clamp(GameSettings.MusicMode, 0, GameSettings.MusicModeNames.Length - 1),
                 i => GameSettings.MusicMode = i); ay -= step;
@@ -489,7 +488,7 @@ namespace IronCrown.Game
                 "1v1 / 2v2 / 3v3 用所选内置/自定义地图；其他人数 / 三方可用自动平衡图，或选编辑器存的自定义地图",
                 13, new Vector2(0f, -182f), new Vector2(1160f, 22f));
             modeHint.alignment = TextAlignmentOptions.Center;
-            modeHint.color = new Color(0.45f, 0.35f, 0.20f, 0.95f);
+            modeHint.color = UiTheme.SubtleText;
 
             // ---- 第 3 页：按键重绑定（三列 × 6 行，每格 380 宽）----
             const float keyW = 380f;
@@ -525,12 +524,12 @@ namespace IronCrown.Game
             // 底部仍保留「规则与数据」按钮看完整版。
             var fixedKeys = MakeText(_pages[2].transform,
                 "固定组合：Shift+左键 加选 / 连续放置　·　Shift+按住方向键或 WASD 加速平移　·　"
-                + "Shift+点训练按钮一次排 5 个　·　Ctrl+1-9 存编队\n"
+                + "Shift+点训练按钮一次排 5 个（Shift+1..9 排 5..45 个）　·　Ctrl+1-9 存编队\n"
                 + "F3 AI 情报　F4 自定义参数　F9 地图编辑　F12 截图　1/2/3 倍速　鼠标中键拖动　"
                 + "·　完整说明见「规则与数据」",
                 11, new Vector2(0f, -177f), new Vector2(1250f, 26f));
             fixedKeys.alignment = TextAlignmentOptions.Center;
-            fixedKeys.color = new Color(0.45f, 0.35f, 0.20f, 0.95f);
+            fixedKeys.color = UiTheme.SubtleText;
 
             // ---- 底部：分隔线 + 四个按钮 ----
             var footRule = new GameObject("FootRule", typeof(RectTransform), typeof(Image));
@@ -541,12 +540,12 @@ namespace IronCrown.Game
             frRt.pivot = new Vector2(0.5f, 0.5f);
             frRt.anchoredPosition = new Vector2(0f, -198f);
             frRt.sizeDelta = new Vector2(1250f, 1f);
-            footRule.GetComponent<Image>().color = new Color(0.50f, 0.33f, 0.12f, 0.35f);
+            footRule.GetComponent<Image>().color = UiTheme.DividerSoft;
             footRule.GetComponent<Image>().raycastTarget = false;
 
             // 2026-12-12：新增「规则与数据」页（从 Defs/SimTuning 现算，不手抄数值）
             MakeButton(panel.transform, "规则与数据", new Vector2(-281f, -234f), new Vector2(180f, 44f),
-                new Color(0.800f, 0.720f, 0.560f), 17, () =>
+                UiTheme.ButtonNeutral, 17, () =>
                 {
                     // 父级用**设置面板的 Canvas 根**，不要挂到窗体 RectTransform 上：
                     // 挂窗体时页面会跟着窗体的缩放/锚点走，出现过"点了没反应"（其实是画到屏幕外）。
@@ -555,13 +554,13 @@ namespace IronCrown.Game
                 });
 
             MakeButton(panel.transform, "自定义参数", new Vector2(-77f, -234f), new Vector2(200f, 44f),
-                new Color(0.800f, 0.720f, 0.560f), 17, () =>
+                UiTheme.ButtonNeutral, 17, () =>
                 {
                     if (OnOpenTuning != null) OnOpenTuning();
                 });
 
             MakeButton(panel.transform, "恢复默认", new Vector2(122f, -234f), new Vector2(170f, 44f),
-                new Color(0.760f, 0.690f, 0.540f), 17, () =>
+                UiTheme.ButtonMuted, 17, () =>
                 {
                     GameSettings.ResetToDefaults();
                     // 2026-12-13：设置里的"恢复默认"是**全局**的 —— 自定义参数（36 项）也一起回厂，
@@ -575,9 +574,162 @@ namespace IronCrown.Game
             // 只留「关闭」：它和「回主菜单」做的事在玩家眼里是一样的（都是退出这层面板），
             // 两个并排反而让人以为"关闭"是关设置、"回主菜单"是关游戏。
             MakeButton(panel.transform, "关  闭", new Vector2(296f, -234f), new Vector2(150f, 44f),
-                new Color(0.720f, 0.620f, 0.420f), 17, () => SetOpen(false));
+                UiTheme.ButtonQuiet, 17, () => SetOpen(false));
 
             ShowTab(0);
+        }
+
+        /// <summary>音量专用行：滑杆 + 右侧百分比输入框（可直接打字或拖动）。</summary>
+        private void BuildVolumeRow(Transform panel, float x, float y, float w)
+        {
+            var go = new GameObject("VolumeRow", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(panel, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = new Vector2(x, y);
+            rt.sizeDelta = new Vector2(w, 42f);
+            var bg = go.GetComponent<Image>();
+            bg.sprite = HudUI.RoundedSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = UiTheme.RowSurface;
+            bg.raycastTarget = false;
+
+            var label = MakeText(go.transform, "音量", 17, new Vector2(-w * 0.5f + 64f, 0f), new Vector2(110f, 30f));
+            label.alignment = TextAlignmentOptions.MidlineLeft;
+            label.color = UiTheme.BodyStrong;
+
+            // 滑杆
+            var sliderGo = new GameObject("VolumeSlider", typeof(RectTransform), typeof(Slider));
+            sliderGo.transform.SetParent(go.transform, false);
+            var srt = (RectTransform)sliderGo.transform;
+            srt.anchorMin = new Vector2(0.5f, 0.5f);
+            srt.anchorMax = new Vector2(0.5f, 0.5f);
+            srt.pivot = new Vector2(0.5f, 0.5f);
+            srt.anchoredPosition = new Vector2(-30f, 0f);
+            srt.sizeDelta = new Vector2(250f, 28f);
+
+            var track = new GameObject("Background", typeof(RectTransform), typeof(Image));
+            track.transform.SetParent(sliderGo.transform, false);
+            var trt = (RectTransform)track.transform;
+            trt.anchorMin = new Vector2(0f, 0.28f);
+            trt.anchorMax = new Vector2(1f, 0.72f);
+            trt.offsetMin = Vector2.zero;
+            trt.offsetMax = Vector2.zero;
+            var timg = track.GetComponent<Image>();
+            timg.sprite = HudUI.RoundedSprite;
+            timg.type = Image.Type.Sliced;
+            timg.color = UiTheme.PaperShade;
+            timg.raycastTarget = false;
+
+            var fillArea = new GameObject("Fill Area", typeof(RectTransform));
+            fillArea.transform.SetParent(sliderGo.transform, false);
+            var fart = (RectTransform)fillArea.transform;
+            fart.anchorMin = new Vector2(0f, 0.28f);
+            fart.anchorMax = new Vector2(1f, 0.72f);
+            fart.offsetMin = new Vector2(4f, 0f);
+            fart.offsetMax = new Vector2(-4f, 0f);
+            var fill = new GameObject("Fill", typeof(RectTransform), typeof(Image));
+            fill.transform.SetParent(fillArea.transform, false);
+            var frt = (RectTransform)fill.transform;
+            frt.anchorMin = Vector2.zero;
+            frt.anchorMax = Vector2.one;
+            frt.offsetMin = Vector2.zero;
+            frt.offsetMax = Vector2.zero;
+            var fimg = fill.GetComponent<Image>();
+            fimg.sprite = HudUI.RoundedSprite;
+            fimg.type = Image.Type.Sliced;
+            fimg.color = UiTheme.Accent;
+            fimg.raycastTarget = false;
+
+            var handleArea = new GameObject("Handle Slide Area", typeof(RectTransform));
+            handleArea.transform.SetParent(sliderGo.transform, false);
+            var hart = (RectTransform)handleArea.transform;
+            hart.anchorMin = Vector2.zero;
+            hart.anchorMax = Vector2.one;
+            hart.offsetMin = new Vector2(8f, 0f);
+            hart.offsetMax = new Vector2(-8f, 0f);
+            var handle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handle.transform.SetParent(handleArea.transform, false);
+            var hrt = (RectTransform)handle.transform;
+            // 2026-12-23：Slider 会把柄的 Y 锚点强行拉到 0~1，柄高 = 滑杆高(28) + sizeDelta.y。
+            // 旧值 (22,22) 实际渲染成 22×50 的长椭圆，比轨道高出两倍多。要 16×16 的圆钮，
+            // Y 必须填 16-28=-12；只改 X 不会变矮。
+            hrt.sizeDelta = new Vector2(16f, -12f);
+            var himg = handle.GetComponent<Image>();
+            himg.sprite = HudUI.RoundedSprite;
+            himg.type = Image.Type.Sliced;
+            himg.color = UiTheme.PaperLight;
+            himg.raycastTarget = true;
+
+            _volumeSlider = sliderGo.GetComponent<Slider>();
+            _volumeSlider.fillRect = frt;
+            _volumeSlider.handleRect = hrt;
+            _volumeSlider.targetGraphic = himg;
+            _volumeSlider.direction = Slider.Direction.LeftToRight;
+            _volumeSlider.minValue = 0f;
+            _volumeSlider.maxValue = 100f;
+            _volumeSlider.wholeNumbers = true;
+            _volumeSlider.value = Mathf.RoundToInt(GameSettings.Volume * 100f);
+            _volumeSlider.onValueChanged.AddListener(v =>
+            {
+                if (_volumeSync) return;
+                GameSettings.Volume = Mathf.Clamp01(v / 100f);
+                SyncVolumeText();
+                ApplyAll();
+            });
+
+            // 右侧：百分比数字可直接输入
+            _volumeInput = UiInput.Create(go.transform, _font, new Vector2(0f, 0f), new Vector2(66f, 30f),
+                "0-100", Mathf.RoundToInt(GameSettings.Volume * 100f).ToString(), 3,
+                v =>
+                {
+                    if (_volumeSync) return;
+                    int n;
+                    if (!int.TryParse(v, out n)) return;
+                    n = Mathf.Clamp(n, 0, 100);
+                    GameSettings.Volume = n / 100f;
+                    _volumeSync = true;
+                    _volumeSlider.value = n;
+                    _volumeSync = false;
+                    SyncVolumeText();
+                    ApplyAll();
+                });
+            var irt = (RectTransform)_volumeInput.transform;
+            irt.anchorMin = new Vector2(1f, 0.5f);
+            irt.anchorMax = new Vector2(1f, 0.5f);
+            irt.pivot = new Vector2(1f, 0.5f);
+            irt.anchoredPosition = new Vector2(-34f, 0f);
+            irt.sizeDelta = new Vector2(66f, 30f);
+            _volumeInput.onEndEdit.AddListener(v =>
+            {
+                int n;
+                if (!int.TryParse(v, out n)) n = Mathf.RoundToInt(GameSettings.Volume * 100f);
+                n = Mathf.Clamp(n, 0, 100);
+                _volumeSync = true;
+                _volumeSlider.value = n;
+                _volumeSync = false;
+                GameSettings.Volume = n / 100f;
+                SyncVolumeText();
+                ApplyAll();
+            });
+            _volumePercent = MakeText(go.transform, "%", 17, new Vector2(w * 0.5f - 22f, 0f),
+                new Vector2(24f, 30f));
+            _volumePercent.alignment = TextAlignmentOptions.MidlineLeft;
+            _volumePercent.color = UiTheme.ValueText;
+            SyncVolumeText();
+        }
+
+        private void SyncVolumeText()
+        {
+            int n = Mathf.Clamp(Mathf.RoundToInt(GameSettings.Volume * 100f), 0, 100);
+            _volumeSync = true;
+            if (_volumeSlider != null && Mathf.Abs(_volumeSlider.value - n) > 0.01f)
+                _volumeSlider.value = n;
+            if (_volumeInput != null && !_volumeInput.isFocused && _volumeInput.text != n.ToString())
+                _volumeInput.text = n.ToString();
+            _volumeSync = false;
         }
 
         /// <summary>
@@ -602,31 +754,25 @@ namespace IronCrown.Game
             var img = go.GetComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = band ? new Color(0.845f, 0.785f, 0.640f, 0.95f)
-                             : new Color(0.875f, 0.820f, 0.675f, 0.95f);
+            img.color = band ? UiTheme.RowSurfaceAlt : UiTheme.RowSurface;
             img.raycastTarget = true;
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.30f, 1.22f, 1.08f, 1f);
-            colors.pressedColor = new Color(1.50f, 1.38f, 1.18f, 1f);
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);
 
             // 名称（左）
             float nameW = w - 18f - 200f;
             var label = MakeText(go.transform, name, 17, new Vector2(-w * 0.5f + 18f + nameW * 0.5f, 0f),
                 new Vector2(nameW, 30f));
             label.alignment = TextAlignmentOptions.MidlineLeft;
-            label.color = new Color(0.20f, 0.14f, 0.07f);
+            label.color = UiTheme.BodyStrong;
 
             // 当前值（右对齐，留出展开标记的位置）
             var value = MakeText(go.transform, "", 16, new Vector2(w * 0.5f - 34f - 70f, 0f),
                 new Vector2(140f, 28f));
             value.alignment = TextAlignmentOptions.MidlineRight;
-            value.color = new Color(0.40f, 0.22f, 0.04f);
+            value.color = UiTheme.ValueText;
 
             // 展开标记：用 Image 画的实心三角（字体里连 ▼ 都没有，见 UiIcons 的说明）。
             // 点开下拉时转 180° 变成"收起"的 ▲，收起时转回来。
@@ -642,7 +788,7 @@ namespace IronCrown.Game
 
             var chevImg = chevGo.GetComponent<Image>();
             chevImg.sprite = UiIcons.TriangleDown;
-            chevImg.color = new Color(0.45f, 0.35f, 0.22f);
+            chevImg.color = UiTheme.Chevron;
             chevImg.raycastTarget = false;
             _chevrons.Add(chevRt);
 
@@ -724,13 +870,13 @@ namespace IronCrown.Game
             var img = go.GetComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
             img.type = Image.Type.Sliced;
-            img.color = new Color(0.875f, 0.820f, 0.675f, 0.95f);
+            img.color = UiTheme.RowSurface;
             img.raycastTarget = false;
 
             var label = MakeText(go.transform, name, 17,
                 new Vector2(-w * 0.5f + 18f + ModeLabelW * 0.5f, 0f), new Vector2(ModeLabelW, 30f));
             label.alignment = TextAlignmentOptions.MidlineLeft;
-            label.color = new Color(0.20f, 0.14f, 0.07f);
+            label.color = UiTheme.BodyStrong;
             return rt;
         }
 
@@ -847,14 +993,14 @@ namespace IronCrown.Game
             brt.anchoredPosition = new Vector2(x - w * 0.5f + 2f, y);
             brt.sizeDelta = new Vector2(3f, 15f);
             var bimg = bar.GetComponent<Image>();
-            bimg.color = new Color(0.50f, 0.33f, 0.12f, 0.95f);
+            bimg.color = UiTheme.SectionMark;
             bimg.raycastTarget = false;
 
             var t = MakeText(panel.transform, title, 15, new Vector2(x - w * 0.5f + 16f + 60f, y),
                 new Vector2(120f, 22f));
             t.alignment = TextAlignmentOptions.MidlineLeft;
             t.fontStyle = FontStyles.Bold;
-            t.color = new Color(0.42f, 0.27f, 0.10f);
+            t.color = UiTheme.SectionHeading;
 
             var line = new GameObject("SecLine." + title, typeof(RectTransform), typeof(Image));
             line.transform.SetParent(panel, false);
@@ -865,7 +1011,7 @@ namespace IronCrown.Game
             lrt.anchoredPosition = new Vector2(x + w * 0.5f - (w - 160f) * 0.5f, y - 1f);
             lrt.sizeDelta = new Vector2(w - 160f, 1f);
             var limg = line.GetComponent<Image>();
-            limg.color = new Color(0.42f, 0.36f, 0.26f, 0.45f);
+            limg.color = UiTheme.DividerInk;
             limg.raycastTarget = false;
         }
 
@@ -893,6 +1039,7 @@ namespace IronCrown.Game
 
             RefreshMatchRows();
             RefreshKeys();
+            SyncVolumeText();
         }
 
         private void RefreshKeys()
@@ -979,8 +1126,7 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
-            shadow.effectDistance = new Vector2(1f, -1f);
+            UiTheme.StyleSoftTextShadow(shadow);
 
             return t;
         }
@@ -1005,13 +1151,7 @@ namespace IronCrown.Game
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
-
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.5f, 1.5f, 1.6f, 1f);
-            colors.pressedColor = new Color(1.9f, 1.9f, 2.0f, 1f);
-            colors.fadeDuration = 0.06f;
-            btn.colors = colors;
+            UiTheme.StyleButton(btn);
 
             if (onClick != null) btn.onClick.AddListener(() => onClick());
 
@@ -1028,7 +1168,7 @@ namespace IronCrown.Game
             t.fontSize = fontSize;
             t.text = label;
             t.alignment = TextAlignmentOptions.Left;
-            t.color = new Color(0.20f, 0.14f, 0.07f);
+            t.color = UiTheme.BodyStrong;
             t.raycastTarget = false;
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 

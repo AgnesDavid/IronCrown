@@ -144,7 +144,7 @@ namespace IronCrown.Game
             dimRt.offsetMin = Vector2.zero;
             dimRt.offsetMax = Vector2.zero;
             var dimImg = dim.GetComponent<Image>();
-            dimImg.color = UiTheme.Scrim;
+            dimImg.color = UiTheme.WindowScrim;
             dimImg.raycastTarget = true;
 
             var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
@@ -155,18 +155,30 @@ namespace IronCrown.Game
             prt.pivot = new Vector2(0.5f, 0.5f);
             prt.sizeDelta = new Vector2(980f, 680f);
             var pimg = panel.GetComponent<Image>();
-            pimg.sprite = HudUI.RoundedSprite;
-            pimg.type = Image.Type.Sliced;
-            pimg.color = UiTheme.Paper;          // 2026-12-12：整块面板改成羊皮纸
+            UiTheme.Card(pimg, 0.99f);
             pimg.raycastTarget = true;
+            var pshadow = panel.AddComponent<Shadow>();
+            UiTheme.StylePanelShadow(pshadow, -8f);
 
             var title = MakeText(panel.transform, "回  放", 34, new Vector2(0f, 292f), new Vector2(600f, 48f));
             title.fontStyle = FontStyles.Bold;
-            title.color = UiTheme.Ink;
+            title.color = UiTheme.Heading;
 
             MakeText(panel.transform, "每局打完自动存一份（设置里可关）。点一行重看，右侧「删」删这一份。", 18,
                      new Vector2(0f, 252f), new Vector2(860f, 30f))
                 .color = UiTheme.InkSoft;
+
+            var headRule = new GameObject("HeadRule", typeof(RectTransform), typeof(Image));
+            headRule.transform.SetParent(panel.transform, false);
+            var hrRt = headRule.GetComponent<RectTransform>();
+            hrRt.anchorMin = new Vector2(0.5f, 0.5f);
+            hrRt.anchorMax = new Vector2(0.5f, 0.5f);
+            hrRt.pivot = new Vector2(0.5f, 0.5f);
+            hrRt.anchoredPosition = new Vector2(0f, 226f);
+            hrRt.sizeDelta = new Vector2(880f, 1f);
+            var hrImg = headRule.GetComponent<Image>();
+            hrImg.color = UiTheme.Divider;
+            hrImg.raycastTarget = false;
 
             // 滚动列表：一屏 8 行，最多 60 份。行对象一次性建好（避免每次刷新
             // Destroy/Instantiate），刷新时只切显隐和高度。
@@ -179,7 +191,7 @@ namespace IronCrown.Game
             _viewport.anchoredPosition = new Vector2(0f, -4f);
             _viewport.sizeDelta = new Vector2(880f, VisibleRows * RowPitch);
             var viewImg = viewportGo.GetComponent<Image>();
-            viewImg.color = new Color(0f, 0f, 0f, 0f);
+            viewImg.color = Color.clear;
             viewImg.raycastTarget = true;
 
             _scroll = viewportGo.AddComponent<ScrollRect>();
@@ -210,7 +222,7 @@ namespace IronCrown.Game
             var track = barGo.GetComponent<Image>();
             track.sprite = HudUI.RoundedSprite;
             track.type = Image.Type.Sliced;
-            track.color = UiTheme.A(UiTheme.PaperShade, 0.85f);
+            track.color = UiTheme.ScrollTrack;
             track.raycastTarget = true;
 
             var slide = new GameObject("Sliding Area", typeof(RectTransform));
@@ -231,7 +243,7 @@ namespace IronCrown.Game
             var handleImg = handle.GetComponent<Image>();
             handleImg.sprite = HudUI.RoundedSprite;
             handleImg.type = Image.Type.Sliced;
-            handleImg.color = UiTheme.Accent;
+            handleImg.color = UiTheme.ScrollHandle;
 
             var bar = barGo.GetComponent<Scrollbar>();
             bar.direction = Scrollbar.Direction.BottomToTop;
@@ -311,8 +323,7 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
-            shadow.effectDistance = new Vector2(0.6f, -0.8f);
+            UiTheme.StyleSoftTextShadow(shadow);
 
             return t;
         }

@@ -56,6 +56,10 @@ namespace IronCrown.Game
 
         private TextMeshProUGUI _attackLabel;
         private Button _attackButton;
+        private TextMeshProUGUI _sustainedAttackLabel;
+        private Button _sustainedAttackButton;
+        private Image _sustainedAttackImg;
+        private bool _sustainedAttackShown;
         private TextMeshProUGUI _retreatLabel;
         private Button _retreatButton;
         private TextMeshProUGUI _sellFoodLabel;
@@ -87,20 +91,35 @@ namespace IronCrown.Game
         private float _speedValue = 1f;
         private RectTransform _root;
 
-        // 训练进度面板
+        // 训练进度面板：主城（农民）与兵营（军事单位）分成两块，互不抢占。
         private GameObject _trainPanel;
+        private GameObject _castleTrainPanel;
+        private TextMeshProUGUI _castleTrainTitle;
+        private TextMeshProUGUI _castleTrainTime;
+        private TextMeshProUGUI _castleTrainQueue;
+        private Image _castleTrainBar;
         private TextMeshProUGUI _trainTitle;
         private TextMeshProUGUI _trainTimeText;
         private TextMeshProUGUI _trainQueueText;
         private Image _trainBarFill;
+        private RectTransform _trainBarBgRt;
+        private RectTransform _trainQueueRt;
+        private RectTransform _trainPanelRt;
+        private RectTransform _trainListRt;
+        private RectTransform _trainListContentRt;
+        private ScrollRect _trainListScroll;
+        private Scrollbar _trainListBar;
+        private GameObject _trainToggle;
+        private bool _trainHidden;
+        private int _trainListLastRows = -1;
 
         // "其他生产"那一行：主面板只显示一座建筑，其余有队列的建筑缩成小按钮，
         // 点一下切过去。不这样做的话，一旦主城在造农民，兵营里正在造的兵就从面板上"消失"
         // （玩家 2026-12-05 报告：训练农民时看不到士兵）。
         private GameObject _trainOthersRow;
-        private readonly List<Button> _trainOtherButtons = new List<Button>(4);
-        private readonly List<TextMeshProUGUI> _trainOtherLabels = new List<TextMeshProUGUI>(4);
-        private readonly List<int> _trainOtherIds = new List<int>(4);
+        private readonly List<Button> _trainOtherButtons = new List<Button>(32);
+        private readonly List<TextMeshProUGUI> _trainOtherLabels = new List<TextMeshProUGUI>(32);
+        private readonly List<int> _trainOtherIds = new List<int>(32);
 
         // 选中面板（替代原来的一行"已选 3"）+ 放置提示
         private GameObject _selPanel;
@@ -182,6 +201,8 @@ namespace IronCrown.Game
         public Action OnCycleLabels;
         public Action OnOpenSettings;
         public Action OnAllAttack;
+        /// <summary>持续进攻开关：开启后拆完当前目标自动打下一座；再点一次或下新指令取消。</summary>
+        public Action OnAllAttackSustained;
         /// <summary>全军撤退：所有作战单位回主城附近（被偷家/打不动时用）。</summary>
         public Action OnAllRetreat;
         public Action OnOpenEditor;
@@ -639,7 +660,21 @@ namespace IronCrown.Game
         private static void TrainWithBatch(UnitType type, Action<UnitType> onTrain)
         {
             if (onTrain == null) return;
-            int n = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) ? 5 : 1;
+            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            int n = 1;
+            if (shift)
+            {
+                n = 5;
+                // Shift+1..9：一次排 5..45 个，Shift 单独点击仍是 5 个。
+                for (int k = 1; k <= 9; k++)
+                {
+                    if (Input.GetKey(KeyCode.Alpha0 + k) || Input.GetKey(KeyCode.Keypad0 + k))
+                    {
+                        n = k * 5;
+                        break;
+                    }
+                }
+            }
             for (int i = 0; i < n; i++) onTrain(type);
         }
 
@@ -682,7 +717,7 @@ namespace IronCrown.Game
             var builds = new[]
             {
                 BuildingType.Barracks, BuildingType.House, BuildingType.Farm,
-                BuildingType.Tower, BuildingType.Warehouse,
+                BuildingType.Tower, BuildingType.Watchtower, BuildingType.Warehouse,
             };
 
             x = 78f;
@@ -740,6 +775,16 @@ namespace IronCrown.Game
             // （玩家截图里"下面两行的按钮叠在一起"就是它）。
             // 2026-12-12：「升级」按钮搬进选中面板（点开建筑就能看到），命令条这一格不再创建按钮。
 
+            // 持续进攻：默认关闭，点一下才开启；拆完当前目标自动换下一座。
+            // 放在训练行空出来的间隔里，不挤已有的进攻/撤退/市场按钮；默认 G 仍是单次进攻。
+            _sustainedAttackLabel = MakeButton(_root, "持续进攻\n自动续攻", new Vector2(970f, 148f), new Vector2(118f, h), () =>
+            {
+                if (OnAllAttackSustained != null) OnAllAttackSustained();
+            });
+            _sustainedAttackButton = _sustainedAttackLabel.GetComponentInParent<Button>();
+            _sustainedAttackImg = _sustainedAttackLabel.GetComponentInParent<Image>();
+            if (_sustainedAttackImg != null) _sustainedAttackImg.color = UiTheme.Tinted(UiTheme.Ok, 0.26f);
+
             // 全军进攻：不用先框选，一键把所有作战单位派去打对方主城。
             // 和"全军(R) + 右键点主城"是同一个效果，但少两步操作，被偷家时也不用先找兵。
             _attackLabel = MakeButton(_root, "全军进攻\nG", new Vector2(1096f, 148f), new Vector2(120f, h), () =>
@@ -787,7 +832,7 @@ namespace IronCrown.Game
             // 2026-12-13：上一版这行写全 "+20% 攻 · +15% 生命 · +2 护甲"，150 宽的列放不下、
 // 挤到相邻按钮上。现在只留最短的两项，护甲在规则页里查。
             MakeSectionLabel("部队升级\n<size=10><color=" + UiTheme.Hex(UiTheme.InkSoft) + ">+20%攻 +15%血</color></size>",
-                new Vector2(-16f, -118f), TextAnchor.UpperCenter, true, 17, 150f);
+                new Vector2(-16f, -70f), TextAnchor.UpperCenter, true, 17, 150f);
 
             for (int i = 1; i < 5; i++)
             {
@@ -796,7 +841,7 @@ namespace IronCrown.Game
                 // 按钮 206 → 150 宽，右边缘从 -24 挪到 -16
                 var text = MakeButtonTopRight(_root,
                     Defs.Unit(t).Name + " Lv1",
-                    new Vector2(-16f, -178f - (idx - 1) * 70f),
+                    new Vector2(-16f, -120f - (idx - 1) * 70f),
                     new Vector2(150f, 62f),
                     () => onUpgradeUnit(t));
                 _upgradeButtons.Add(new CommandButton
@@ -930,9 +975,7 @@ namespace IronCrown.Game
             input.characterLimit = 6;
             input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
             input.caretWidth = 2;
-            input.customCaretColor = true;
-            input.caretColor = new Color(0.45f, 0.26f, 0.06f);
-            input.selectionColor = new Color(0.72f, 0.55f, 0.26f, 0.35f);
+            UiTheme.StyleInput(input);
             input.text = _speedValue.ToString("0.##");
             input.onEndEdit.AddListener(CommitSpeedEdit);
 
@@ -1158,6 +1201,24 @@ namespace IronCrown.Game
                 var target = ok ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
                 if (_retreatLabel.color != target) _retreatLabel.color = target;
             }
+
+            bool sustained = _world.IsAllAttackSustained(Team.Player);
+            if (_sustainedAttackLabel != null && _sustainedAttackShown != sustained)
+            {
+                _sustainedAttackShown = sustained;
+                _sustainedAttackLabel.text = sustained ? "持续进攻\n停止续攻" : "持续进攻\n自动续攻";
+                if (_sustainedAttackImg != null)
+                    _sustainedAttackImg.color = UiTheme.Tinted(UiTheme.Ok, sustained ? 0.42f : 0.26f);
+            }
+            // 自动续攻进行中即使兵暂时打光也保留可点，让玩家能手动关掉这个开关。
+            bool sustainedOk = ok || sustained;
+            if (_sustainedAttackButton != null && _sustainedAttackButton.interactable != sustainedOk)
+                _sustainedAttackButton.interactable = sustainedOk;
+            if (_sustainedAttackLabel != null)
+            {
+                var target = sustainedOk ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
+                if (_sustainedAttackLabel.color != target) _sustainedAttackLabel.color = target;
+            }
         }
 
         private static void SetEnabled(CommandButton b, bool enabled)
@@ -1268,10 +1329,16 @@ namespace IronCrown.Game
         {
             switch (t)
             {
-                case BuildingType.Castle: return "血量 +50%，人口上限 +10";
+                case BuildingType.Castle:
+                    return "血量 +50%，人口上限 +10，训练 -"
+                           + (SimTuning.BuildingTrainSpeedPerLevel * 100f).ToString("0") + "%";
                 case BuildingType.House: return "血量 +50%，人口上限 +4";
                 case BuildingType.Farm: return "血量 +50%，产粮 +40%";
-                case BuildingType.Tower: return "血量 +50%，攻击 +3，射程 +1";
+                case BuildingType.Tower: return "血量 +50%，攻击 +4，射程 +1";
+                case BuildingType.Watchtower: return "血量 +50%，视野 +3";
+                case BuildingType.Barracks:
+                    return "血量 +50%，训练 -"
+                           + (SimTuning.BuildingTrainSpeedPerLevel * 100f).ToString("0") + "%";
                 default: return "血量 +50%";
             }
         }
@@ -1438,7 +1505,7 @@ namespace IronCrown.Game
                 case BuildingType.Tower:
                     stats = "攻击 " + Mathf.RoundToInt(b.Def.Attack + SimTuning.TowerAttackPerLevel * (b.Level - 1))
                           + "   射程 " + (b.Def.Range + SimTuning.TowerRangePerLevel * (b.Level - 1)).ToString("0.0")
-                          + "   视野 " + b.Def.Vision.ToString("0");
+                          + "   视野 " + Defs.VisionOf(b).ToString("0");
                     break;
                 case BuildingType.Farm:
                     {
@@ -1451,24 +1518,27 @@ namespace IronCrown.Game
                               + "   打工农民 " + workers + " / " + Defs.FarmWorkerSlots;
                         if (over > 0)
                             stats += "（超 " + over + " 人，每人只算一半）";
-                        stats += "   视野 " + b.Def.Vision.ToString("0");
+                        stats += "   视野 " + Defs.VisionOf(b).ToString("0");
                     }
                     break;
                 case BuildingType.Castle:
                     stats = "人口上限 +" + b.Def.PopCap
                           + "   产粮 +" + b.Def.FoodRate.ToString("0.00")
-                          + " / 秒   视野 " + b.Def.Vision.ToString("0");
+                          + " / 秒   视野 " + Defs.VisionOf(b).ToString("0");
                     break;
                 case BuildingType.Wall:
-                    stats = "只挡路，不攻击   视野 " + b.Def.Vision.ToString("0");
+                    stats = "只挡路，不攻击   视野 " + Defs.VisionOf(b).ToString("0");
                     break;
                 case BuildingType.Warehouse:
                     stats = "农民交货点   采集光环 +" + (Defs.WarehouseGatherBonus * 100f).ToString("0")
                           + "%（" + Defs.WarehouseBonusRadius.ToString("0") + " 米内）";
                     break;
+                case BuildingType.Watchtower:
+                    stats = "侦察视野 " + Defs.VisionOf(b).ToString("0") + "   不攻击";
+                    break;
                 default:
                     stats = "可训练 " + (b.Type == BuildingType.Barracks ? "步兵 弓兵 长枪兵 骑兵" : "—")
-                          + "   视野 " + b.Def.Vision.ToString("0");
+                          + "   视野 " + Defs.VisionOf(b).ToString("0");
                     break;
             }
             _selStats.text = stats;
@@ -1637,10 +1707,12 @@ namespace IronCrown.Game
             rt.pivot = new Vector2(1f, 0f);
             // 原来在 (-246, 52)：那块区域正好是"重开 / 全军 / 屏幕内 / 文字"那排按钮，
             // 一出兵就把按钮盖住了（无窗口自检量出来的）。挪到小地图正上方，谁都不挡。
-            rt.anchoredPosition = new Vector2(-20f, 262f);
-            // 128 → 160：底下多了一行"其他生产"。加行必须同时重算高度，
-            // 否则最后一行会被面板底边裁掉（设置面板 13 行那次的老坑）。
-            rt.sizeDelta = new Vector2(420f, 160f);
+            // 训练面板放到右侧按钮列左边，避开长枪兵/骑兵升级按钮。
+            // 玩家明确要求：兵营/主城两个生产面板都贴屏幕最右边。
+            // 面板从顶部 382 往下展开，升级列从 y≈330 以下开始，不挡；角色不再需要留 180px 边距。
+            rt.anchoredPosition = new Vector2(-12f, 382f);
+            rt.sizeDelta = new Vector2(304f, 120f);
+            _trainPanelRt = rt;
 
             var bg = go.GetComponent<Image>();
             bg.sprite = RoundedSprite;
@@ -1649,22 +1721,25 @@ namespace IronCrown.Game
             bg.raycastTarget = false;
 
             _trainTitle = MakeText(go.transform, "", 16, TextAnchor.UpperLeft,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(240f, 24f));
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(300f, 24f));
             _trainTitle.color = Ink;
 
             _trainTimeText = MakeText(go.transform, "", 15, TextAnchor.UpperRight,
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -12f), new Vector2(180f, 24f));
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-44f, -12f), new Vector2(140f, 24f));
             _trainTimeText.color = InkDim;
+            MakeButtonTopRight(go.transform, "×", new Vector2(-8f, -8f), new Vector2(26f, 26f),
+                () => SetTrainingPanelsHidden(true));
 
             // 进度条：底板 + 填充（Filled 模式改 fillAmount 就行）
             var barBg = new GameObject("BarBg", typeof(RectTransform), typeof(Image));
             barBg.transform.SetParent(go.transform, false);
             var brt = barBg.GetComponent<RectTransform>();
-            brt.anchorMin = new Vector2(0f, 0f);
-            brt.anchorMax = new Vector2(0f, 0f);
-            brt.pivot = new Vector2(0f, 0f);
-            brt.anchoredPosition = new Vector2(16f, 74f);
-            brt.sizeDelta = new Vector2(388f, 16f);
+            _trainBarBgRt = brt;
+            brt.anchorMin = new Vector2(0f, 1f);
+            brt.anchorMax = new Vector2(0f, 1f);
+            brt.pivot = new Vector2(0f, 1f);
+            brt.anchoredPosition = new Vector2(16f, -44f);
+            brt.sizeDelta = new Vector2(272f, 12f);
             var bbg = barBg.GetComponent<Image>();
             bbg.sprite = RoundedSprite;
             bbg.type = Image.Type.Sliced;
@@ -1688,32 +1763,100 @@ namespace IronCrown.Game
             _trainBarFill.raycastTarget = false;
             _trainBarFill.fillAmount = 0f;
 
-            _trainQueueText = MakeText(go.transform, "", 14, TextAnchor.LowerLeft,
-                new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16f, 44f), new Vector2(388f, 24f));
+            _trainQueueText = MakeText(go.transform, "", 14, TextAnchor.UpperLeft,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -62f), new Vector2(272f, 22f));
             _trainQueueText.color = InkDim;
+            _trainQueueRt = (RectTransform)_trainQueueText.transform;
 
-            // ---- "其他生产"：最多 4 个小按钮，点一下切到那座建筑 ----
+            // ---- 兵营列表：3 列、可滚动；上限由自定义参数「兵营面板上限」控制 ----
+            var listGo = new GameObject("TrainList", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
+            listGo.transform.SetParent(go.transform, false);
+            var listRt = listGo.GetComponent<RectTransform>();
+            listRt.anchorMin = new Vector2(0f, 1f);
+            listRt.anchorMax = new Vector2(0f, 1f);
+            listRt.pivot = new Vector2(0f, 1f);
+            listRt.anchoredPosition = new Vector2(16f, -90f);
+            listRt.sizeDelta = new Vector2(264f, 25f);
+            _trainListRt = listRt;
+            var listImg = listGo.GetComponent<Image>();
+            listImg.color = Color.clear;
+            listImg.raycastTarget = true;
+
             var rowGo = new GameObject("TrainOthers", typeof(RectTransform));
-            rowGo.transform.SetParent(go.transform, false);
+            rowGo.transform.SetParent(listGo.transform, false);
             var rowRt = rowGo.GetComponent<RectTransform>();
-            rowRt.anchorMin = new Vector2(0f, 0f);
-            rowRt.anchorMax = new Vector2(1f, 0f);
-            rowRt.pivot = new Vector2(0.5f, 0f);
-            rowRt.offsetMin = new Vector2(16f, 12f);
-            rowRt.offsetMax = new Vector2(-16f, 38f);
+            rowRt.anchorMin = new Vector2(0f, 1f);
+            rowRt.anchorMax = new Vector2(0f, 1f);
+            rowRt.pivot = new Vector2(0f, 1f);
+            rowRt.anchoredPosition = Vector2.zero;
+            rowRt.sizeDelta = new Vector2(264f, 25f);
             _trainOthersRow = rowGo;
+            _trainListContentRt = rowRt;
 
-            for (int i = 0; i < 4; i++)
+            _trainListScroll = listGo.AddComponent<ScrollRect>();
+            _trainListScroll.viewport = listRt;
+            _trainListScroll.content = rowRt;
+            _trainListScroll.horizontal = false;
+            _trainListScroll.vertical = true;
+            _trainListScroll.movementType = ScrollRect.MovementType.Clamped;
+            _trainListScroll.scrollSensitivity = 36f;
+            _trainListScroll.inertia = false;
+
+            var barGo = new GameObject("TrainScrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            barGo.transform.SetParent(go.transform, false);
+            var barRt = (RectTransform)barGo.transform;
+            barRt.anchorMin = new Vector2(1f, 1f);
+            barRt.anchorMax = new Vector2(1f, 1f);
+            barRt.pivot = new Vector2(1f, 1f);
+            barRt.anchoredPosition = new Vector2(-6f, -90f);
+            barRt.sizeDelta = new Vector2(10f, 25f);
+            var track = barGo.GetComponent<Image>();
+            track.sprite = RoundedSprite;
+            track.type = Image.Type.Sliced;
+            track.color = UiTheme.ScrollTrack;
+            track.raycastTarget = true;
+
+            var slide = new GameObject("Sliding Area", typeof(RectTransform));
+            slide.transform.SetParent(barGo.transform, false);
+            var slideRt = (RectTransform)slide.transform;
+            slideRt.anchorMin = Vector2.zero;
+            slideRt.anchorMax = Vector2.one;
+            slideRt.offsetMin = new Vector2(2f, 2f);
+            slideRt.offsetMax = new Vector2(-2f, -2f);
+
+            var handle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handle.transform.SetParent(slide.transform, false);
+            var handleRt = (RectTransform)handle.transform;
+            handleRt.anchorMin = Vector2.zero;
+            handleRt.anchorMax = new Vector2(1f, 0.25f);
+            handleRt.offsetMin = Vector2.zero;
+            handleRt.offsetMax = Vector2.zero;
+            var handleImg = handle.GetComponent<Image>();
+            handleImg.sprite = RoundedSprite;
+            handleImg.type = Image.Type.Sliced;
+            handleImg.color = UiTheme.ScrollHandle;
+
+            _trainListBar = barGo.GetComponent<Scrollbar>();
+            _trainListBar.direction = Scrollbar.Direction.BottomToTop;
+            _trainListBar.handleRect = handleRt;
+            _trainListBar.targetGraphic = handleImg;
+            _trainListBar.value = 1f;
+            _trainListScroll.verticalScrollbar = _trainListBar;
+            _trainListScroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+            _trainListScroll.verticalScrollbarSpacing = 0f;
+
+            int cap = Mathf.Clamp(SimTuning.UiBarracksListCap, 4, 256);
+            for (int i = 0; i < cap; i++)
             {
                 var chip = new GameObject("Other" + i, typeof(RectTransform), typeof(Image), typeof(Button));
                 chip.transform.SetParent(rowGo.transform, false);
 
                 var crt = chip.GetComponent<RectTransform>();
-                crt.anchorMin = new Vector2(0f, 0.5f);
-                crt.anchorMax = new Vector2(0f, 0.5f);
-                crt.pivot = new Vector2(0f, 0.5f);
-                crt.anchoredPosition = new Vector2(i * 98f, 0f);
-                crt.sizeDelta = new Vector2(94f, 24f);
+                crt.anchorMin = new Vector2(0f, 1f);
+                crt.anchorMax = new Vector2(0f, 1f);
+                crt.pivot = new Vector2(0f, 1f);
+                crt.anchoredPosition = new Vector2((i % 2) * 132f, -(i / 2) * 25f);
+                crt.sizeDelta = new Vector2(126f, 22f);
 
                 var cimg = chip.GetComponent<Image>();
                 cimg.sprite = RoundedSprite;
@@ -1722,12 +1865,13 @@ namespace IronCrown.Game
                 cimg.raycastTarget = true;
 
                 var btn = chip.GetComponent<Button>();
+                UiTheme.StyleButton(btn);
                 btn.targetGraphic = cimg;
                 int slot = i;
                 btn.onClick.AddListener(() => OnTrainOtherClicked(slot));
 
                 // 一个物体只能有一个 Graphic：底板是 Image，文字必须是子物体（这个坑踩过）
-                var label = MakeText(chip.transform, "", 13, TextAnchor.MiddleCenter,
+                var label = MakeText(chip.transform, "", 12, TextAnchor.MiddleCenter,
                     Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
                 label.color = Ink;
                 label.raycastTarget = false;
@@ -1739,9 +1883,85 @@ namespace IronCrown.Game
 
             go.SetActive(false);
             _trainPanel = go;
+            var toggleLabel = MakeButtonTopRight(_root, "训练面板", new Vector2(-20f, -76f),
+                new Vector2(110f, 28f), () => SetTrainingPanelsHidden(false));
+            _trainToggle = toggleLabel.transform.parent.gameObject;
+            _trainToggle.SetActive(false);
+            BuildCastleTrainPanel();
         }
 
-        /// <summary>找正在生产的己方建筑：优先选中的那个，否则取第一个有队列的。</summary>
+        /// <summary>
+        /// 主城农民训练面板：和兵营面板分开，避免主城造农民时军事训练进度被挤走。
+        /// 只显示主城队列；没有主城队列时隐藏，不占 HUD 空间。
+        /// </summary>
+        private void BuildCastleTrainPanel()
+        {
+            var go = new GameObject("CastleTrainPanel", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(_root, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = new Vector2(-12f, 262f);
+            rt.sizeDelta = new Vector2(304f, 112f);
+
+            var bg = go.GetComponent<Image>();
+            bg.sprite = RoundedSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = Panel;
+            bg.raycastTarget = false;
+
+            var title = MakeText(go.transform, "", 16, TextAnchor.UpperLeft,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(280f, 24f));
+            title.color = Ink;
+            var time = MakeText(go.transform, "", 15, TextAnchor.UpperRight,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-44f, -12f), new Vector2(140f, 24f));
+            time.color = InkDim;
+            MakeButtonTopRight(go.transform, "×", new Vector2(-8f, -8f), new Vector2(26f, 26f),
+                () => SetTrainingPanelsHidden(true));
+
+            var barBg = new GameObject("BarBg", typeof(RectTransform), typeof(Image));
+            barBg.transform.SetParent(go.transform, false);
+            var brt = barBg.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 0f);
+            brt.anchorMax = new Vector2(0f, 0f);
+            brt.pivot = new Vector2(0f, 0f);
+            brt.anchoredPosition = new Vector2(16f, 48f);
+            brt.sizeDelta = new Vector2(272f, 14f);
+            var bbg = barBg.GetComponent<Image>();
+            bbg.sprite = RoundedSprite;
+            bbg.type = Image.Type.Sliced;
+            bbg.color = UiTheme.A(UiTheme.Ink, 0.16f);
+            bbg.raycastTarget = false;
+            var fillGo = new GameObject("BarFill", typeof(RectTransform), typeof(Image));
+            fillGo.transform.SetParent(barBg.transform, false);
+            var frt = fillGo.GetComponent<RectTransform>();
+            frt.anchorMin = Vector2.zero;
+            frt.anchorMax = Vector2.one;
+            frt.offsetMin = Vector2.zero;
+            frt.offsetMax = Vector2.zero;
+            var fill = fillGo.GetComponent<Image>();
+            fill.sprite = RoundedSprite;
+            fill.type = Image.Type.Filled;
+            fill.fillMethod = Image.FillMethod.Horizontal;
+            fill.fillOrigin = (int)Image.OriginHorizontal.Left;
+            fill.color = UiTheme.Ok;
+            fill.raycastTarget = false;
+            fill.fillAmount = 0f;
+
+            var queue = MakeText(go.transform, "", 14, TextAnchor.LowerLeft,
+                new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16f, 14f), new Vector2(272f, 24f));
+            queue.color = InkDim;
+
+            _castleTrainPanel = go;
+            _castleTrainTitle = title;
+            _castleTrainTime = time;
+            _castleTrainQueue = queue;
+            _castleTrainBar = fill;
+            go.SetActive(false);
+        }
+
+        /// <summary>找正在生产的兵营（不含主城农民队列）：优先选中的那个兵营，否则取第一个有队列的兵营。</summary>
         private Building FindProducingBuilding()
         {
             int selId = _selection != null ? _selection.SelectedBuildingId : -1;
@@ -1751,6 +1971,22 @@ namespace IronCrown.Game
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive || b.Team != Team.Player) continue;
+                if (b.Type != BuildingType.Barracks) continue;
+                if (b.Queue.Count == 0) continue;
+                if (b.Id == selId) return b;
+                if (fallback == null) fallback = b;
+            }
+            return fallback;
+        }
+
+        private Building FindCastleTraining()
+        {
+            int selId = _selection != null ? _selection.SelectedBuildingId : -1;
+            Building fallback = null;
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive || b.Team != Team.Player || b.Type != BuildingType.Castle) continue;
                 if (b.Queue.Count == 0) continue;
                 if (b.Id == selId) return b;
                 if (fallback == null) fallback = b;
@@ -1762,6 +1998,31 @@ namespace IronCrown.Game
         {
             if (_trainPanel == null) return;
 
+            if (_trainHidden)
+            {
+                if (_trainPanel.activeSelf) _trainPanel.SetActive(false);
+                if (_castleTrainPanel != null && _castleTrainPanel.activeSelf) _castleTrainPanel.SetActive(false);
+                if (_trainToggle != null && !_trainToggle.activeSelf) _trainToggle.SetActive(true);
+                return;
+            }
+            if (_trainToggle != null && _trainToggle.activeSelf) _trainToggle.SetActive(false);
+
+            // 主城农民队列单独一块，不再和兵营抢同一块面板。
+            var castle = FindCastleTraining();
+            bool showCastle = castle != null && castle.Complete;
+            if (_castleTrainPanel != null && _castleTrainPanel.activeSelf != showCastle)
+                _castleTrainPanel.SetActive(showCastle);
+            if (showCastle)
+            {
+                var ct = castle.Queue[0];
+                float ctotal = World.TrainSeconds(castle);
+                float cprog = World.TrainProgress(castle);
+                _castleTrainTitle.text = "主城训练：" + Defs.Unit(ct).Name;
+                _castleTrainTime.text = castle.QueueTimer.ToString("0.0") + " / " + ctotal.ToString("0.0") + " 秒";
+                _castleTrainBar.fillAmount = cprog;
+                _castleTrainQueue.text = "主城队列 " + castle.Queue.Count + "/" + Defs.QueueCapacity;
+            }
+
             var b = FindProducingBuilding();
             bool show = b != null && b.Complete;
             if (_trainPanel.activeSelf != show) _trainPanel.SetActive(show);
@@ -1771,7 +2032,7 @@ namespace IronCrown.Game
             float total = World.TrainSeconds(b);
             float progress = World.TrainProgress(b);
 
-            _trainTitle.text = "训练中：" + Defs.Unit(type).Name + "（" + BuildingShortName(b) + "）";
+            _trainTitle.text = "兵营训练：" + Defs.Unit(type).Name + "（" + BuildingShortName(b) + "）";
             _trainTimeText.text = b.QueueTimer.ToString("0.0") + " / " + total.ToString("0.0") + " 秒";
             _trainBarFill.fillAmount = progress;
 
@@ -1802,6 +2063,25 @@ namespace IronCrown.Game
             _trainQueueText.text = q.ToString();
 
             UpdateTrainOthers(b.Id);
+        }
+
+        /// <summary>隐藏/恢复训练面板（玩家要求：面板可以隐藏）。</summary>
+        public bool TrainingPanelsHidden { get { return _trainHidden; } }
+
+        public void SetTrainingPanelsHidden(bool hidden)
+        {
+            _trainHidden = hidden;
+            if (hidden)
+            {
+                if (_trainPanel != null && _trainPanel.activeSelf) _trainPanel.SetActive(false);
+                if (_castleTrainPanel != null && _castleTrainPanel.activeSelf) _castleTrainPanel.SetActive(false);
+                if (_trainToggle != null && !_trainToggle.activeSelf) _trainToggle.SetActive(true);
+            }
+            else
+            {
+                if (_trainToggle != null && _trainToggle.activeSelf) _trainToggle.SetActive(false);
+                UpdateTrainingPanel();
+            }
         }
 
         /// <summary>
@@ -1836,7 +2116,8 @@ namespace IronCrown.Game
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive || b.Team != Team.Player || !b.Complete) continue;
-                if (b.Id == primaryId || b.Queue.Count == 0) continue;
+                if (b.Type != BuildingType.Barracks) continue;
+                if (b.Id == primaryId) continue;
 
                 _trainOtherIds.Add(b.Id);
 
@@ -1844,7 +2125,9 @@ namespace IronCrown.Game
                 if (!chip.activeSelf) chip.SetActive(true);
 
                 var t = _trainOtherLabels[shown];
-                t.text = BuildingShortName(b) + " " + Defs.Unit(b.Queue[0]).Name + "×" + b.Queue.Count;
+                t.text = b.Queue.Count > 0
+                    ? BuildingShortName(b) + " " + Defs.Unit(b.Queue[0]).Name + "×" + b.Queue.Count
+                    : BuildingShortName(b) + " 空闲";
 
                 shown++;
             }
@@ -1857,6 +2140,26 @@ namespace IronCrown.Game
 
             bool any = shown > 0;
             if (_trainOthersRow.activeSelf != any) _trainOthersRow.SetActive(any);
+
+            int rows = (shown + 1) / 2;
+            if (_trainListLastRows != rows)
+            {
+                _trainListLastRows = rows;
+                int visibleRows = any ? Mathf.Clamp(rows, 1, 6) : 0;
+                float listH = visibleRows * 25f;
+                if (_trainListRt != null)
+                {
+                    _trainListRt.sizeDelta = new Vector2(264f, Mathf.Max(1f, listH));
+                    if (_trainListRt.gameObject.activeSelf != any) _trainListRt.gameObject.SetActive(any);
+                }
+                if (_trainListBar != null)
+                    ((RectTransform)_trainListBar.transform).sizeDelta = new Vector2(10f, Mathf.Max(1f, listH));
+                if (_trainListContentRt != null)
+                    _trainListContentRt.sizeDelta = new Vector2(264f, Mathf.Max(1, rows) * 25f);
+                if (_trainPanelRt != null)
+                    _trainPanelRt.sizeDelta = new Vector2(304f, 90f + listH + 10f);
+                if (_trainListScroll != null) _trainListScroll.verticalNormalizedPosition = 1f;
+            }
         }
 
         /// <summary>面板上的建筑简称：主城 / 兵营1 / 兵营2 …（不用 ①②，字体子集里可能没这两个字形）。</summary>
@@ -2022,8 +2325,7 @@ namespace IronCrown.Game
             t.raycastTarget = false;   // 文字不能吃掉按钮的点击
 
             var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
-            shadow.effectDistance = new Vector2(0.6f, -0.8f);
+            UiTheme.StyleSoftTextShadow(shadow);
 
             return t;
         }
@@ -2054,8 +2356,7 @@ namespace IronCrown.Game
             var shadow = go.GetComponent<Shadow>();
             // 默认是"纸上写字"的淡暖影；压在地形上的那几条（状态行/放置提示/胜负大字）
             // 由 DarkShadow() 换成深色硬投影。
-            shadow.effectColor = new Color(0.42f, 0.33f, 0.18f, 0.30f);
-            shadow.effectDistance = new Vector2(0.6f, -0.8f);
+            UiTheme.StyleSoftTextShadow(shadow);
 
             return text;
         }
@@ -2066,7 +2367,7 @@ namespace IronCrown.Game
             if (t == null) return;
             var sh = t.GetComponent<Shadow>();
             if (sh == null) return;
-            sh.effectColor = new Color(0f, 0f, 0f, 0.80f);
+            sh.effectColor = UiTheme.ShadowDeep;
             sh.effectDistance = new Vector2(1.2f, -1.2f);
         }
 
@@ -2120,7 +2421,7 @@ namespace IronCrown.Game
                     {
                         float d = RoundedDistance(x, y, size, radius);
                         float a = Mathf.Clamp01(0.5f - d);   // 1 像素软边，九宫格拉伸后也不出锯齿
-                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                        tex.SetPixel(x, y, UiTheme.A(Color.white, a));
                     }
                 }
                 tex.Apply();

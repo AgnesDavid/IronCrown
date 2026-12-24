@@ -25,6 +25,13 @@ namespace IronCrown.Game
         /// HdBuildingCheck 会按这三个数验证。
         /// </summary>
         public static readonly float[] TowerTargetHeight = { 6.0f, 7.0f, 8.0f };
+        /// <summary>瞭望塔复用箭塔模型，但整体更矮、更小；占地仍是 1×1。</summary>
+        public static readonly float[] WatchtowerTargetHeight = { 4.0f, 4.5f, 5.0f };
+
+        private static int HdArtType(BuildingType type)
+        {
+            return type == BuildingType.Watchtower ? (int)BuildingType.Tower : (int)type;
+        }
 
         private World _world;
         private Camera _cam;
@@ -145,7 +152,7 @@ namespace IronCrown.Game
                 if (!b.Alive) continue;
                 if (!SuppressFog && GameSettings.Fog && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
 
-                int t = (int)b.Type;
+                int t = HdArtType(b.Type);
                 if (t < 0 || t >= Types) continue;
                 int lv = Mathf.Clamp(b.Level, 1, MaxLevel) - 1;
                 if (_prefab[t, lv] == null) continue;
@@ -178,11 +185,15 @@ namespace IronCrown.Game
         /// <summary>活着的建筑按等级/进度摆好位置与缩放（干净建筑与倒塌幽灵共用）。</summary>
         private void ApplyBuildingTransform(PoolItem item, Building b)
         {
-            int t = Mathf.Clamp((int)b.Type, 0, Types - 1);
+            int t = Mathf.Clamp(HdArtType(b.Type), 0, Types - 1);
             int lv = Mathf.Clamp(b.Level, 1, MaxLevel) - 1;
             float footprint = b.Def.Footprint;
             float full;
-            if (b.Type == BuildingType.Tower)
+            if (b.Type == BuildingType.Watchtower)
+            {
+                full = WatchtowerTargetHeight[Mathf.Clamp(lv, 0, WatchtowerTargetHeight.Length - 1)];
+            }
+            else if (b.Type == BuildingType.Tower)
             {
                 // 箭塔三档按目标高度等差递增；占地固定走统一 footprint（2×2），
                 // 避免视觉比阻挡大一截，单位看起来会站进塔里。
@@ -217,7 +228,7 @@ namespace IronCrown.Game
                         && _ghosts[g].BasePos.z == b.Z) { already = true; break; }
                 if (already) continue;
 
-                int t = (int)b.Type;
+                int t = HdArtType(b.Type);
                 int lv = Mathf.Clamp(b.Level, 1, MaxLevel) - 1;
                 if (t < 0 || t >= Types || _prefab[t, lv] == null) continue;
                 var item = Take(t, lv, TeamIndex(b.Team), _frame);

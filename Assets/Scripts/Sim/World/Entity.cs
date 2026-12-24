@@ -104,6 +104,7 @@ namespace IronCrown.Sim
         /// <summary>连续多少秒“状态是 Moving，但实际位置没前进”。地形卡住由 StuckTime 负责；
         /// 这里专门抓单位互相挤住的交通堵塞（拐角/山凹口常见）。</summary>
         public float NoProgressTime;
+        public float NetRefX, NetRefZ, NetRefAt;
         /// <summary>临时忽略单位间推挤到这个世界时间，让堵死的单位能从人堆里穿出去。</summary>
         public float GhostUntil;
         /// <summary>本轮连续不动时已经做过几次侧移，防止在死角里无限瞬移。</summary>
@@ -123,6 +124,24 @@ namespace IronCrown.Sim
         public bool AttackMove;
         public float ResumeX;
         public float ResumeZ;
+
+        // 2026-12-24 全军进攻：
+        //   AssaultTargetId = 集团目标点落在一座敌建筑上时，到达阵位后要继续打的建筑；
+        //   其余几个字段记住“上一次集团命令的目标点/是否攻击移动”，让重复的同目标命令
+        //   不重排阵型、不清航点，已经移动/交战的单位因此不会回退或翻转朝向。
+        public int AssaultTargetId = -1;
+        public bool HasGroupOrder;
+        public float LastGroupX;
+        public float LastGroupZ;
+        public bool LastGroupAttackMove;
+
+        // 2026-12-23：远程风筝。攻击中的弓兵被近战贴脸时，临时后退但保留目标与状态。
+        public bool Kiting;
+        public float KiteX, KiteZ;
+        public int KiteTargetId = -1;
+        public float KiteRepath;
+        public int KiteSide;
+        public float KiteSideUntil;
 
         /// <summary>
         /// 这一次交战是"被动卷入"还是"玩家点名"。被动的只许追 LeashRange 就走回去，
@@ -146,6 +165,11 @@ namespace IronCrown.Sim
 
         /// <summary>这条航点是按哪一版地图算的。地图/建筑一变就作废，不用谁记得清缓存。</summary>
         public int PathVersion;
+
+        // 2026-12-24 路径请求公平队列：PathLen=0 又拿不到每 tick 预算时进入 FIFO；
+        // 队列里的单位不再在 StepTowards 里每 0.25s 重试，等轮到时一次性算。
+        public bool PathQueued;
+        public int PathQueuedAt;
 
         public bool IsMilitary { get { return Type != UnitType.Peasant; } }
     }
