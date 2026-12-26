@@ -11,6 +11,7 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
+> **最新发布：** [IronCrown v0.9.0.257](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.257) · 发布源提交 `93576136` · 2026-12-26
 
 ## 玩法
 
@@ -5594,5 +5595,5 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **寻路末段切墙修复**：`PathService.Smooth` 旧代码最后只校验“末航点→真目标”却替换末航点，可能让“上一航点→真目标”直接切墙。新增 `pathclear` fuzz：24 张随机40×40图×120对，修复前41/2873条末段非直线，修复后0/2873。修复为查上一航点，必要时追加真目标。31个SimBench模式/组合 exit 0；300s FindPath 362,400→355,872、A*106,510→101,815（宿主负载更高，耗时非纯净收益）。
 - **否决记录**：WorkerLaneJoinRadius 12→20m 虽把无法接入 51,546→36,544，但 A* 106,510→112,484、终局行为漂移；回退12m。更多单位接上走廊会产生更多移动/请求，不是净收益。
 - **无干扰 A/B 开关**：新增 `--time-dilation on|off`、`--visual-scaler on|off`，由 `LoadSettingsForStartup` 同步到模块 Enabled；默认均开。建议干净标签测试用 `--perf-profile high --perf-mode off --time-dilation off --visual-scaler off`。
-- **验证/构建**：compile 14.7s / StartupCheck 10.1s / UiLayoutCheck 11.6s / RenderCheck 10.1s PASS；build **0.9.0.257**（Build.ps1 93s，总95.6s）；Verify **186 files match**；未推 GitHub；本轮无本会话启动 GUI（0.256 对局由用户启动）。
+- **验证/构建**：compile 14.7s / StartupCheck 10.1s / UiLayoutCheck 11.6s / RenderCheck 10.1s PASS；build **0.9.0.257**（Build.ps1 93s，总95.6s）；Verify **186 files match**；本轮无本会话启动 GUI（0.256 对局由用户启动）。0.9.0.257 已推 GitHub 发布源提交 `93576136eeabf59b28de309cc89bc5af5ce85194`，发布 [v0.9.0.257](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.257)，附件 `IronCrown-0.9.0.257-win64.zip`（76,918,419 bytes，SHA256 `B460782C43F4034A260DB28B9A5BC7D01A8E6C147228D5FE27E0CFFE27391EDF`）。
 - **边界**：干净标签A/B、真实Player worker/性能模式A/B、P4请求治理/HPA*、P3剩余、SimRuleGuard回放规则事件、Android仍未做；`D:\finger-empire\Build` 空。

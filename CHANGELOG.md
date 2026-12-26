@@ -9,13 +9,14 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
-## 0.9.0.257 (2026-12-26, 本地构建，暂不推 GitHub)
+## 0.9.0.257 (2026-12-26, 已发布 GitHub Release)
 
 - 寻路末段修复. `PathService.Smooth` 改为先校验上一航点→真目标再替换/追加末航点，避免最后一段切墙；新增 `SimBench pathclear` 固定 fuzz。修复前 41/2873 条末段非直线，修复后 0/2873；31个 SimBench 模式/组合 exit 0。300s 同录像 FindPath 362,400→355,872、A*106,510→101,815；该轮宿主负载更高，不能当纯性能收益。
 - 0.256 实机验证. 用户 0.256 会话（性能模式开、Auto→高、worker16/31、RTX5060 Laptop 独显7810MB）69条渲染统计；标签 Smart61/All5/Off3。time dilation 实测在4.3–4.5k单位附近把实速降到0.45–1.00×，FPS23–69（0.251同量级FPS3–5），代价是模拟变慢；视觉 scaler 在L0/L1/L2间切换12次，L2把标签上限压到80；标签A/B被混淆，仍缺干净对照。
 - 无干扰开关. `--time-dilation on|off`、`--visual-scaler on|off` 加进 CLI 解析并在启动同步 Enabled。建议干净标签测试：`--perf-profile high --perf-mode off --time-dilation off --visual-scaler off`。
 - 否决. WorkerLaneJoinRadius 12→20m 使无法接入51,546→36,544，但A*106,510→112,484并行为漂移；回退12m。
-- 验证/构建. compile 14.7s / StartupCheck 10.1s / UiLayoutCheck 11.6s / RenderCheck 10.1s PASS；build **0.9.0.257**（Build.ps1 93s，总95.6s）；Verify **186 files match**；未推 GitHub。
+- 验证/构建. compile 14.7s / StartupCheck 10.1s / UiLayoutCheck 11.6s / RenderCheck 10.1s PASS；build **0.9.0.257**（Build.ps1 93s，总95.6s）；Verify **186 files match**。
+- 发布. 发布源提交 `93576136eeabf59b28de309cc89bc5af5ce85194`；[Release v0.9.0.257](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.257)，附件 `IronCrown-0.9.0.257-win64.zip`（76,918,419 bytes，SHA256 `B460782C43F4034A260DB28B9A5BC7D01A8E6C147228D5FE27E0CFFE27391EDF`）。
 - 范围. 干净标签A/B、真实Player worker/性能模式A/B、P4请求治理/HPA*、P3剩余、SimRuleGuard回放规则事件、Android未做；`D:\finger-empire\Build` 空。
 
 ## 0.9.0.256 (2026-12-26, 本地构建，暂不推 GitHub)
