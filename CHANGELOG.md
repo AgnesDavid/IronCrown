@@ -9,11 +9,12 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
-## 0.9.0.299 (2026-12-26, 寻路/AI/雾保守优化，仅本地)
+## 0.9.0.299 (2026-12-26, 寻路/AI/雾保守优化，已发布 GitHub Release)
 
 - 尝试工人路径版本复用（全部/仅Building/最近交货点接共享路线）均被 grow/expand/pathfix/opening 回归否决，全部回退并记录。
 - 保留：PathService同格快路；AI Capture/Snapshot/仓库查询改索引与本地缓存；A*已闭合格提前跳过；雾建筑视野基图缓存。
 - SimBench42、StartupCheck、UiLayoutCheck PASS；0.299发布Verify186；Player启动/截图正常。性能测量因系统占用噪声大，未取得干净A/B；0.295干净基线仍在。
+- **发布**：发布源提交 `9f084de97ff9c9f2baf3f3e5a966dabda3778ead`；[Release v0.9.0.299](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.299)，附件 `IronCrown-0.9.0.299-win64.zip`（76,997,556 bytes，SHA256 `574A295163A2DCDE8FF2B682A318A457B77D6C8920E467B08EEFE221B750C7BB`）。远端 1,282 blobs，商业字体不在树中、无乱码路径；删除本地旧 `Build\IronCrown-0.9.0.126-win64.zip`。
 
 ## 0.9.0.298 (2026-12-26, 真实影子调研与阴影设置合并，仅本地)
 

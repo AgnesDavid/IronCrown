@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.257](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.257) · 发布源提交 `93576136` · 2026-12-26
-> **本地最新构建：** 0.9.0.299（未推 GitHub、未发布）
+> **最新发布：** [IronCrown v0.9.0.299](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.299) · 发布源提交 `9f084de9` · 2026-12-26
+> **本地最新构建：** 0.9.0.299（已推 GitHub、已发布）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -5846,4 +5846,5 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
   - `GridPathFinder`：已闭合格先跳过再做格代价/斜切角读取，边界判断内联；搜索顺序与结果不变。
   - `UpdateFog`：建筑不会移动，改成缓存“建筑视野基图”；根据存活建筑 id/队伍/完工/等级/坐标/视野哈希，变更时才重建，之后每次复制基图再叠加单位视野。探索格仍只增不减；状态不变但省掉每0.2s对几千座建筑的圆形 Reveal。
 - **验证**：SimBench 标准42项在每次保留改动后全 PASS（包括两次回退后的最终树）；Tuanjie 编译通过；StartupCheck、UiLayoutCheck PASS；0.299 发布构建 Verify 186 files match；0.299 Player 启动/截图正常，真实高模影子与UI都正常（[final299_shot.png](Tools/TestResults/final299_shot.png)）。
+- **发布**：0.9.0.299 已推 GitHub，发布源提交 `9f084de97ff9c9f2baf3f3e5a966dabda3778ead`，[Release v0.9.0.299](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.299)，附件 `IronCrown-0.9.0.299-win64.zip`（76,997,556 bytes，SHA256 `574A295163A2DCDE8FF2B682A318A457B77D6C8920E467B08EEFE221B750C7BB`）。远端源码树 1,282 个 blob，`STKAITI.ttf` 不在其中、无乱码路径；本地旧 `Build\IronCrown-0.9.0.126-win64.zip` 已删除，0.299 的 zip 留在 `Build\`。发布用 PAT 在对话中明文出现，发布后应撤销/重建。
 - **性能数据可信度**：本轮中途机器被其它进程占用时，同一 perfmap6 t60 从 Step/tick 2.32ms 波动到 12.54、18.55ms（全部分段等比例膨胀），不可拿来做 A/B。保留改动都没有行为变化，性能收益未拿到干净数字；0.295 的干净 A/B 继续作为最近可信基线。当前最大项仍是 A*（占 path 的大头，path 约占模拟 40%+）；下一步要么做路径缓存/分层寻路（需过 AI 回归）、要么走 Burst/IL2CPP 架构升级（无 MSVC 工具链），HUD/TMP/小地图已是小项。
