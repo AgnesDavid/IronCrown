@@ -43,6 +43,9 @@ namespace IronCrown.Sim
         // 通行性每变一次就 +1。寻路缓存 / 连通域都靠它判断"要不要重算"，
         // 而不是靠调用方记得手动 Invalidate —— 少一个能忘掉的约定。
         private int _version;
+        // 只对“可能让已有路径失效”的变化递增：新堵路、地形变化。
+        // 拆楼/开路只增加可通行格，旧路径不会因此穿墙，所以军队路径校验可跳过重扫。
+        private int _pathBlockVersion;
 
         public GridMap(int size, float cellSize = 1f)
         {
@@ -61,6 +64,9 @@ namespace IronCrown.Sim
         /// <summary>通行性版本号。建筑落地 / 拆毁时会变，缓存据此失效。</summary>
         public int Version { get { return _version; } }
 
+        /// <summary>只增不减的“路径阻碍版本”：新堵路/地形变化递增，开路不递增。</summary>
+        public int PathBlockVersion { get { return _pathBlockVersion; } }
+
         public bool InBounds(int x, int y) { return x >= 0 && y >= 0 && x < Size && y < Size; }
 
         public Terrain GetTerrain(int x, int y) { return _terrain[Index(x, y)]; }
@@ -74,6 +80,7 @@ namespace IronCrown.Sim
             _terrain[i] = t;
             _cost[i] = BaseCost(t);
             _version++;
+            _pathBlockVersion++;
         }
 
         public void SetBlocked(int x, int y, bool blocked)
@@ -82,6 +89,7 @@ namespace IronCrown.Sim
             if (_blocked[i] == blocked) return;
             _blocked[i] = blocked;
             _version++;
+            if (blocked) _pathBlockVersion++;
         }
 
         public bool IsBlocked(int x, int y) { return _blocked[Index(x, y)]; }

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using IronCrown.Sim;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -203,6 +204,12 @@ namespace IronCrown.Game
 
         private void Start()
         {
+            _drawCallsRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
+            _setPassRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
+            _batchesRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Total Batches Count");
+            _verticesRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Vertices Count");
+            if (!_drawCallsRecorder.Valid)
+                Debug.LogWarning("[Profiler] Draw Calls Count 计数器不可用；BatchAudit 将没有总绘制调用数");
             // 先画一块占位画面，把重活挪到下一帧之后。
             //
             // 为什么必须这样：Unity 要等 Start 返回才 present 第一帧，而世界/批次/地形加起来
@@ -290,7 +297,6 @@ namespace IronCrown.Game
             Tunables.Load();
             GameSettings.Load();
             PerformanceProfile.ApplyCommandLine(System.Environment.GetCommandLineArgs());
-            SimulationPacing.Enabled = PerformanceProfile.CliTimeDilation != 0;
             VisualQualityScaler.Enabled = PerformanceProfile.CliVisualScaler != 0;
             PerformanceProfile.ApplyRuntime();
         }
@@ -381,24 +387,443 @@ namespace IronCrown.Game
             string path = null;
             float delay = 6f;
             bool autostart = false;
+            string replayPath = null;
+            float labelTestAt = -1f;
+            float labelCamZoom = -1f;
+            float replayPerfAt = -1f;
+            float livePerfAt = -1f;
+            float diagPerfAt = -1f;
+            float diagPerfAt2 = -1f;
+            float measuredSeconds = -1f;
+            int measuredWindows = -1;
+            int labelRounds = -1;
 
             for (int i = 1; i < args.Length; i++)
             {
                 if (args[i] == "-autostart") autostart = true;
                 else if (i + 1 < args.Length && args[i] == "-shot") path = args[i + 1];
                 else if (i + 1 < args.Length && args[i] == "-shotdelay") float.TryParse(args[i + 1], out delay);
+                else if (i + 1 < args.Length && args[i] == "-replay") replayPath = args[i + 1];
+                else if (i + 1 < args.Length && args[i] == "-labeltest")
+                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out labelTestAt);
+                else if (i + 1 < args.Length && args[i] == "-labelcam")
+                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out labelCamZoom);
+                else if (i + 1 < args.Length && args[i] == "-replayperf")
+                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out replayPerfAt);
+                else if (i + 1 < args.Length && args[i] == "-diagperf")
+                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out diagPerfAt);
+                else if (i + 1 < args.Length && args[i] == "-diagperf2")
+                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out diagPerfAt2);
+                else if (i + 1 < args.Length && args[i] == "-liveperf")
+                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out livePerfAt);
+                else if (i + 1 < args.Length && args[i] == "-measuresec")
+                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out measuredSeconds);
+                else if (i + 1 < args.Length && args[i] == "-measurewindows")
+                    int.TryParse(args[i + 1], out measuredWindows);
+                else if (i + 1 < args.Length && args[i] == "-labelrounds")
+                    int.TryParse(args[i + 1], out labelRounds);
             }
 
-            if (autostart)
+            if (measuredSeconds >= 0.5f) _measureSeconds = measuredSeconds;
+            if (measuredWindows > 0) _measureWindows = measuredWindows;
+            if (labelRounds > 0) _labelRounds = labelRounds;
+
+            if (!string.IsNullOrEmpty(replayPath))
+            {
+                PlayReplay(replayPath);
+                if (diagPerfAt > 0f) StartCoroutine(DiagPerfRoutine(diagPerfAt, diagPerfAt2));
+                else if (labelTestAt > 0f) StartCoroutine(LabelTestRoutine(labelTestAt, labelCamZoom));
+                else if (replayPerfAt > 0f) StartCoroutine(PerfRoutine("ReplayPerf", true, replayPerfAt));
+            }
+            else if (autostart)
             {
                 // 按钮回调里是 `OnStart(); Close();`，这里照抄同样的顺序
                 _splash.Close();
                 BeginGame();
+                if (livePerfAt > 0f) StartCoroutine(PerfRoutine("LivePerf", false, livePerfAt));
             }
 
             if (string.IsNullOrEmpty(path)) return;
             _shotPath = path;
             StartCoroutine(ShotRoutine(path, delay));
+        }
+
+        /// <summary>
+        /// 测试用：自动加载回放、4×推进到目标模拟时间，暂停后按 Smart→All→Off 循环，
+        /// 每个模式跑固定墙钟窗口（-measuresec/-measurewindows）并取帧时间分布，最后正常退出。
+        /// </summary>
+        private System.Collections.IEnumerator LabelTestRoutine(float pauseAt, float labelCamZoom)
+        {
+            float waited = 0f;
+            Debug.Log(string.Format("[LabelTest] start target={0:0.0}s replay={1}",
+                pauseAt, _replay != null));
+            if (_replay == null)
+            {
+                Debug.Log("[LabelTest] replay failed to load");
+                Application.Quit();
+                yield break;
+            }
+            SetSpeed(4f);
+            while (_replay != null && _world != null && _world.Time < pauseAt
+                   && !_world.GameOver && waited < 300f)
+            {
+                waited += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            if (_replay == null)
+            {
+                Debug.Log("[LabelTest] replay ended before pause");
+                yield break;
+            }
+            if (!Paused) TogglePause();
+            if (labelCamZoom > 0f) FrameBestLabelView(labelCamZoom);
+            yield return new WaitForSecondsRealtime(1f);
+            Debug.Log(string.Format("[LabelTest] paused t={0:0.00} units={1} buildings={2} label={3} activeLabels={4} paused={5} focused={6} background={7}",
+                _world.Time, _world.Units.Count, _world.Buildings.Count, LabelModeName(),
+                _labels != null ? _labels.ActiveCount : 0, Paused,
+                Application.isFocused, Application.runInBackground));
+            int rounds = _labelRounds > 0 ? _labelRounds : 2;
+            for (int round = 0; round < rounds; round++)
+            {
+                for (int phase = 0; phase < 3; phase++)
+                {
+                    string mode = LabelModeName();
+                    Debug.Log(string.Format("[LabelTest] measure round={0} phase={1} mode={2} t={3:0.00} units={4}",
+                        round, phase, mode, _world.Time, _world.Units.Count));
+                    yield return new WaitForSecondsRealtime(0.65f);
+                    for (int w = 0; w < _measureWindows; w++)
+                        yield return MeasureWindow("label_r" + round + "_p" + phase, "paused", mode, w);
+                    CycleLabels();
+                }
+            }
+            Debug.Log("[LabelTest] done; quitting");
+            yield return new WaitForSecondsRealtime(2f);
+            Application.Quit();
+        }
+
+        /// <summary>
+        /// 测试用：在同一个进程、同一份录像上推进到目标时间，然后做
+        /// “暂停（只留渲染）→运行（按原设置）→运行（强制关闭自动时间减速）”的固定墙钟 A/B。
+        /// 第二个目标用于检查后期状态；用 -diagperf2 传入。
+        /// </summary>
+        private System.Collections.IEnumerator DiagPerfRoutine(float target1, float target2)
+        {
+            Debug.Log(string.Format("[DiagPerf] start targets={0:0.0}/{1:0.0}s replay={2} td={3}",
+                target1, target2, _replay != null, SimulationPacing.Enabled));
+            if (_replay == null)
+            {
+                Debug.Log("[DiagPerf] replay failed to load");
+                Application.Quit();
+                yield break;
+            }
+            bool initialTd = SimulationPacing.Enabled;
+            float[] targets = target2 > target1 + 0.01f
+                ? new[] { target1, target2 } : new[] { target1 };
+            for (int ti = 0; ti < targets.Length; ti++)
+            {
+                float target = targets[ti];
+                var waitSw = System.Diagnostics.Stopwatch.StartNew();
+                // 快进只看最终状态：临时关掉自动时间减速，避免 4× 被压回 1× 而拖几分钟。
+                SimulationPacing.Enabled = false;
+                SimulationPacing.Reset();
+                SetSpeed(4f);
+                while (_world != null && _world.Time < target && !_world.GameOver
+                       && waitSw.Elapsed.TotalSeconds < 600.0)
+                    yield return null;
+                SetSpeed(1f);
+                if (!Paused) TogglePause();
+                yield return new WaitForSecondsRealtime(1f);
+                Debug.Log(string.Format(
+                    "[DiagPerf] target{0} reached t={1:0.00}s units={2} buildings={3} gameOver={4} waited={5:0.0}s paused={6}",
+                    ti, _world.Time, _world.Units.Count, _world.Buildings.Count, _world.GameOver,
+                    waitSw.Elapsed.TotalSeconds, Paused));
+                for (int w = 0; w < _measureWindows; w++)
+                    yield return MeasureWindow("diag" + ti + "_paused", "paused", LabelModeName(), w);
+                if (Paused) TogglePause();
+                SimulationPacing.Enabled = initialTd;
+                SimulationPacing.Reset();
+                yield return new WaitForSecondsRealtime(0.8f);
+                for (int w = 0; w < _measureWindows; w++)
+                    yield return MeasureWindow("diag" + ti + "_running_td" + (initialTd ? "on" : "off"),
+                        "running", LabelModeName(), w);
+                if (initialTd)
+                {
+                    SimulationPacing.Enabled = false;
+                    SimulationPacing.Reset();
+                    yield return new WaitForSecondsRealtime(0.8f);
+                    for (int w = 0; w < _measureWindows; w++)
+                        yield return MeasureWindow("diag" + ti + "_running_tdoff", "running", LabelModeName(), w);
+                    SimulationPacing.Enabled = true;
+                    SimulationPacing.Reset();
+                }
+                if (Paused) TogglePause();
+                yield return new WaitForSecondsRealtime(0.5f);
+            }
+            SimulationPacing.Enabled = initialTd;
+            SimulationPacing.Reset();
+            LogRenderStatsSample();
+            Debug.Log("[DiagPerf] done; quitting");
+            yield return new WaitForSecondsRealtime(2f);
+            Application.Quit();
+        }
+
+        /// <summary>
+        /// 测试用：把镜头对到友军最密、建筑/资源标签相对较少的视野，避免 Smart 与 All 都顶到160上限。
+        /// 只在暂停的标签测试里调用，不影响正常游戏。
+        /// </summary>
+        private void FrameBestLabelView(float zoom)
+        {
+            if (_rig == null || _world == null || _cam == null) return;
+            float halfW = zoom * Mathf.Max(1f, _cam.aspect);
+            float pitch = Mathf.Max(10f, _rig.pitch) * Mathf.Deg2Rad;
+            float halfD = zoom / Mathf.Max(0.2f, Mathf.Sin(pitch));
+            int limit = Mathf.Min(160, VisualQualityScaler.LabelBudget);
+            bool fog = GameSettings.Fog;
+            float bestScore = float.NegativeInfinity;
+            float bestX = 0f, bestZ = 0f;
+            int bestAll = 0, bestSmart = 0, bestFriendly = 0, bestBuildings = 0, bestNodes = 0;
+
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                var anchor = _world.Units[i];
+                if (!anchor.Alive || !_world.IsAlly(Team.Player, anchor.Team)) continue;
+                float cx = anchor.X, cz = anchor.Z;
+                int friendly = 0, visibleUnits = 0, hurtVisible = 0, buildings = 0, nodes = 0;
+                for (int u = 0; u < _world.Units.Count; u++)
+                {
+                    var unit = _world.Units[u];
+                    if (!unit.Alive || Mathf.Abs(unit.X - cx) > halfW || Mathf.Abs(unit.Z - cz) > halfD) continue;
+                    bool friendlyUnit = _world.IsAlly(Team.Player, unit.Team);
+                    if (!friendlyUnit && fog && !_world.IsVisible(unit.X, unit.Z)) continue;
+                    visibleUnits++;
+                    if (friendlyUnit) friendly++;
+                    if (unit.Hp < unit.MaxHp - 0.01f) hurtVisible++;
+                }
+                for (int b = 0; b < _world.Buildings.Count; b++)
+                {
+                    var building = _world.Buildings[b];
+                    if (!building.Alive || Mathf.Abs(building.X - cx) > halfW
+                        || Mathf.Abs(building.Z - cz) > halfD) continue;
+                    if (!_world.IsAlly(Team.Player, building.Team) && !_world.IsExplored(building.X, building.Z))
+                        continue;
+                    buildings++;
+                }
+                for (int n = 0; n < _world.Nodes.Count; n++)
+                {
+                    var node = _world.Nodes[n];
+                    if (!node.Alive || node.Amount <= 0.5f
+                        || Mathf.Abs(node.X - cx) > halfW || Mathf.Abs(node.Z - cz) > halfD) continue;
+                    if (fog && !_world.IsExplored(node.X, node.Z)) continue;
+                    nodes++;
+                }
+
+                int all = Mathf.Min(limit, buildings + nodes + visibleUnits);
+                int smart = Mathf.Min(limit, buildings + nodes + hurtVisible);
+                int gap = all - smart;
+                float score = gap * 10f + all;
+                if (smart >= limit) score -= 5000f;
+                if (all < 60) score -= (60 - all) * 20f;
+                if (score > bestScore)
+                {
+                    bestScore = score; bestX = cx; bestZ = cz; bestAll = all; bestSmart = smart;
+                    bestFriendly = friendly; bestBuildings = buildings; bestNodes = nodes;
+                }
+            }
+            _rig.FrameAt(bestX, bestZ, zoom);
+            Debug.Log(string.Format(
+                "[LabelTest] camera zoom={0:0.0} x={1:0.0} z={2:0.0} estimates all={3} smart={4} friendly={5} buildings={6} nodes={7}",
+                zoom, bestX, bestZ, bestAll, bestSmart, bestFriendly, bestBuildings, bestNodes));
+        }
+
+        /// <summary>
+        /// 测试用：不带暂停地推到目标模拟秒，再留35秒给[渲染统计]采样，随后正常退出。
+        /// replay=true 用于 worker A/B（同一录像、同一时间点）；false 用于 live 性能模式 A/B。
+        /// </summary>
+        private System.Collections.IEnumerator PerfRoutine(string tag, bool replay, float target)
+        {
+            float waited = 0f;
+            Debug.Log(string.Format("[{0}] start target={1:0.0}s replay={2} focused={3} background={4}",
+                tag, target, replay, Application.isFocused, Application.runInBackground));
+            if (replay && _replay == null)
+            {
+                Debug.Log("[" + tag + "] replay failed to load");
+                Application.Quit();
+                yield break;
+            }
+            if (!replay && _replay != null)
+            {
+                Debug.Log("[" + tag + "] live test started while a replay is active");
+                Application.Quit();
+                yield break;
+            }
+            SetSpeed(1f);
+            while (_world != null && _world.Time < target && !_world.GameOver && waited < 1200f)
+            {
+                waited += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            Debug.Log(string.Format("[{0}] reached t={1:0.00}s waited={2:0.0}s units={3} buildings={4} focused={5} background={6}",
+                tag, _world != null ? _world.Time : -1f, waited,
+                _world != null ? _world.Units.Count : 0,
+                _world != null ? _world.Buildings.Count : 0,
+                Application.isFocused, Application.runInBackground));
+            yield return new WaitForSecondsRealtime(0.65f);
+            for (int w = 0; w < _measureWindows; w++)
+                yield return MeasureWindow(tag + "_run", "running", LabelModeName(), w);
+            Debug.Log(string.Format("[{0}] done t={1:0.00}s units={2} focused={3} background={4}; quitting",
+                tag, _world != null ? _world.Time : -1f,
+                _world != null ? _world.Units.Count : 0,
+                Application.isFocused, Application.runInBackground));
+            yield return new WaitForSecondsRealtime(2f);
+            Application.Quit();
+        }
+
+        /// <summary>
+        /// 固定墙钟窗口的帧时间采样：直接测相邻 Update 的真实间隔，不依赖[渲染统计]的瞬时FPS。
+        /// 输出 start/end UTC、真实毫秒、帧数、avg/p50/p95/p99/min/max、局面和焦点/后台状态。
+        /// </summary>
+        private System.Collections.IEnumerator MeasureWindow(string tag, string state, string mode, int window)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            System.DateTime startUtc = System.DateTime.UtcNow;
+            double startRt = Time.realtimeSinceStartupAsDouble;
+            double prev = startRt;
+            double simStart = _world != null ? _world.Time : -1.0;
+            float dtSum = 0f;
+            float unscaledSum = 0f;
+            bool ftFeature = FrameTimingManager.IsFeatureEnabled();
+            double ftMainSum = 0.0, ftRenderSum = 0.0, ftGpuSum = 0.0, ftPresentSum = 0.0;
+            double ftMainMax = 0.0, ftRenderMax = 0.0, ftGpuMax = 0.0;
+            int ftCount = 0, ftMainN = 0, ftRenderN = 0, ftGpuN = 0;
+            long drawSum = 0, setPassSum = 0, batchSum = 0, vertexSum = 0;
+            int counterFrames = 0;
+            int hdDrawSum = 0, hdPartSum = 0, hdInstSum = 0;
+            PerfAudit.BeginWindow();
+            _measureDeltas.Clear();
+            while (true)
+            {
+                yield return null;
+                if (ftFeature)
+                {
+                    FrameTimingManager.CaptureFrameTimings();
+                    uint ftGot = FrameTimingManager.GetLatestTimings(1, _measureFrameTimings);
+                    if (ftGot > 0)
+                    {
+                        var ft = _measureFrameTimings[0];
+                        double ftMain = ft.cpuMainThreadFrameTime;
+                        double ftRender = ft.cpuRenderThreadFrameTime;
+                        double ftGpu = ft.gpuFrameTime;
+                        double ftPresent = ft.cpuMainThreadPresentWaitTime;
+                        ftCount++;
+                        if (ftMain > 0.0)
+                        {
+                            ftMainSum += ftMain;
+                            if (ftMain > ftMainMax) ftMainMax = ftMain;
+                            ftMainN++;
+                        }
+                        if (ftRender > 0.0)
+                        {
+                            ftRenderSum += ftRender;
+                            if (ftRender > ftRenderMax) ftRenderMax = ftRender;
+                            ftRenderN++;
+                        }
+                        if (ftGpu > 0.0)
+                        {
+                            ftGpuSum += ftGpu;
+                            if (ftGpu > ftGpuMax) ftGpuMax = ftGpu;
+                            ftGpuN++;
+                        }
+                        ftPresentSum += ftPresent;
+                    }
+                }
+                if (_drawCallsRecorder.Valid) drawSum += _drawCallsRecorder.LastValue;
+                if (_setPassRecorder.Valid) setPassSum += _setPassRecorder.LastValue;
+                if (_batchesRecorder.Valid) batchSum += _batchesRecorder.LastValue;
+                if (_verticesRecorder.Valid) vertexSum += _verticesRecorder.LastValue;
+                if (_hdBuildings != null)
+                {
+                    hdDrawSum += _hdBuildings.LastDrawCalls;
+                    hdPartSum += _hdBuildings.LastPartInstances;
+                    hdInstSum += _hdBuildings.LiveCount;
+                }
+                counterFrames++;
+                double now = Time.realtimeSinceStartupAsDouble;
+                _measureDeltas.Add((float)((now - prev) * 1000.0));
+                dtSum += Time.deltaTime;
+                unscaledSum += Time.unscaledDeltaTime;
+                prev = now;
+                if (now - startRt >= _measureSeconds) break;
+            }
+            System.DateTime endUtc = System.DateTime.UtcNow;
+            float actualMs = (float)((Time.realtimeSinceStartupAsDouble - startRt) * 1000.0);
+            float sum = 0f;
+            for (int i = 0; i < _measureDeltas.Count; i++) sum += _measureDeltas[i];
+            _measureDeltas.Sort();
+            int frames = _measureDeltas.Count;
+            float avg = frames > 0 ? sum / frames : 0f;
+            float p50 = Percentile(_measureDeltas, frames, 0.50f);
+            float p95 = Percentile(_measureDeltas, frames, 0.95f);
+            float p99 = Percentile(_measureDeltas, frames, 0.99f);
+            float min = frames > 0 ? _measureDeltas[0] : 0f;
+            float max = frames > 0 ? _measureDeltas[frames - 1] : 0f;
+            double simDelta = _world != null ? _world.Time - simStart : -1.0;
+            double simRate = actualMs > 0.0 ? simDelta / (actualMs / 1000.0) : 0.0;
+            int aliveUnits = 0, aliveBuildings = 0;
+            if (_world != null)
+            {
+                for (int i = 0; i < _world.Units.Count; i++) if (_world.Units[i].Alive) aliveUnits++;
+                for (int i = 0; i < _world.Buildings.Count; i++) if (_world.Buildings[i].Alive) aliveBuildings++;
+            }
+            string perfSeg = PerfAudit.EndWindow(tag, frames);
+            Debug.Log(string.Format(inv,
+                "[Measure] tag={0} state={1} mode={2} win={3} start={4:o} end={5:o} realMs={6:0.###} wantS={7:0.##} frames={8} avg={9:0.###} p50={10:0.###} p95={11:0.###} p99={12:0.###} min={13:0.###} max={14:0.###} simT={15:0.00} units={16} buildings={17} labels={18} focusedGame={19} background={20} fullscreen={21} vatJobs={22} vatSerial={23} vatEligible={24} vatThreads={25} fpsAvg={26:0.#} screen={27}x{28} vSync={29} targetFps={30} jobWorkers={31} simDelta={32:0.###} simRate={33:0.##} dtAvg={34:0.###} unscaledAvg={35:0.###} timeScale={36:0.###} ftFeature={37} ftN={38} ftMainN={39} ftMainAvg={40:0.###} ftMainMax={41:0.###} ftRenderN={42} ftRenderAvg={43:0.###} ftRenderMax={44:0.###} ftGpuN={45} ftGpuAvg={46:0.###} ftGpuMax={47:0.###} ftPresentAvg={48:0.###}",
+                tag, state, mode, window, startUtc, endUtc, actualMs, _measureSeconds, frames,
+                avg, p50, p95, p99, min, max,
+                _world != null ? _world.Time : -1f, aliveUnits, aliveBuildings,
+                _labels != null ? _labels.ActiveCount : 0,
+                Application.isFocused, Application.runInBackground, Screen.fullScreen,
+                HdVatRenderer.JobFrames, HdVatRenderer.SerialFrames, HdVatRenderer.LastEligible,
+                HdVatRenderer.LastJobThreads,
+                actualMs > 0f ? frames * 1000f / actualMs : 0f,
+                Screen.width, Screen.height, QualitySettings.vSyncCount, Application.targetFrameRate,
+                Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount,
+                simDelta, simRate,
+                frames > 0 ? dtSum * 1000f / frames : 0f,
+                frames > 0 ? unscaledSum * 1000f / frames : 0f,
+                Time.timeScale,
+                ftFeature ? 1 : 0, ftCount, ftMainN,
+                ftMainN > 0 ? ftMainSum / ftMainN : 0.0, ftMainMax,
+                ftRenderN, ftRenderN > 0 ? ftRenderSum / ftRenderN : 0.0, ftRenderMax,
+                ftGpuN, ftGpuN > 0 ? ftGpuSum / ftGpuN : 0.0, ftGpuMax,
+                ftCount > 0 ? ftPresentSum / ftCount : 0.0));
+            Debug.Log(perfSeg);
+            if (counterFrames > 0)
+                Debug.Log(string.Format(inv,
+                    "[BatchAudit] tag={0} samples={1} drawCalls={2:0.#} setPassCalls={3:0.#} batches={4:0.#} vertices={5:0.#} hdDrawCalls={6:0.#} hdPartInstances={7:0.#} hdInstances={8:0.#}",
+                    tag, counterFrames,
+                    (double)drawSum / counterFrames,
+                    (double)setPassSum / counterFrames,
+                    (double)batchSum / counterFrames,
+                    (double)vertexSum / counterFrames,
+                    (double)hdDrawSum / counterFrames,
+                    (double)hdPartSum / counterFrames,
+                    (double)hdInstSum / counterFrames));
+        }
+
+        private static float Percentile(List<float> sorted, int frames, float p)
+        {
+            if (frames <= 0) return 0f;
+            int idx = (int)System.Math.Ceiling(p * frames) - 1;
+            if (idx < 0) idx = 0;
+            if (idx >= frames) idx = frames - 1;
+            return sorted[idx];
         }
 
         private string _shotPath;
@@ -492,6 +917,8 @@ namespace IronCrown.Game
             var rig = _cam.GetComponent<CameraRig>();
             if (rig == null) rig = _cam.gameObject.AddComponent<CameraRig>();
             _rig = rig;
+            // 项目没有后处理/HDR 合成；关掉可省一张高精度渲染目标及其 MSAA 带宽。
+            _cam.allowHDR = false;
             // 开局把镜头放在自己的基地附近（基地在左下角），别一上来就怼着地图中心
             rig.FrameAt(-mapSize * 0.36f, -mapSize * 0.33f, 16f);
 
@@ -517,6 +944,9 @@ namespace IronCrown.Game
                 fill.intensity = 0.32f;
                 fill.color = new Color(0.55f, 0.68f, 1f);
                 fill.shadows = LightShadows.None;
+                // 第二盏灯只做弱补光；如果按像素光处理，所有不透明材质都会多跑一遍 ForwardAdd，
+                // 而 glTF 建筑的 ForwardAdd 通道不支持 instancing。顶点光保留补光、去掉第二遍 pass。
+                fill.renderMode = LightRenderMode.ForceVertex;
                 fillGo.transform.rotation = Quaternion.Euler(28f, 145f, 0f);
             }
 
@@ -531,7 +961,9 @@ namespace IronCrown.Game
             RenderSettings.fogColor = new Color(0.13f, 0.16f, 0.18f);
             RenderSettings.fogDensity = 0.0035f;
 
-            QualitySettings.antiAliasing = 4;
+            // 不再强制 4× MSAA：按 QualitySettings 档位的值（当前 Ultra 为 2×）执行。
+            // 4× 是此前无条件写死的，低档和 Auto 降档也照样付全屏 MSAA 带宽。
+            QualitySettings.antiAliasing = Mathf.Clamp(QualitySettings.antiAliasing, 0, 2);
             QualitySettings.shadows = VisualQualityScaler.EffectiveShadows ? ShadowQuality.All : ShadowQuality.Disable;
             Application.targetFrameRate = 120;
         }
@@ -1184,6 +1616,7 @@ namespace IronCrown.Game
                 _pauseShown = Paused;
                 if (_hud != null) _hud.SetPaused(Paused);
             }
+            if (_minimap != null) _minimap.WorldPaused = Paused;
 
             // 每帧按设置刷新迷雾可见性 —— 但**地图编辑器打开时必须关掉**，
             // 否则这一行会把编辑器里刚关掉的迷雾又打开（表现就是"编辑器一片黑"）。
@@ -1248,6 +1681,7 @@ namespace IronCrown.Game
                 int guard = 0;
                 int maxSteps = _speed > 1.5f ? 8 : 4;
 
+                long perfSim = PerfAudit.Start();
                 UnityEngine.Profiling.Profiler.BeginSample("IronCrown.Sim.Tick");
                 float tSim = Time.realtimeSinceStartup;
                 while (_acc >= dt && guard < maxSteps)
@@ -1267,6 +1701,7 @@ namespace IronCrown.Game
                     guard++;
                 }
                 UnityEngine.Profiling.Profiler.EndSample();
+                PerfAudit.Add(PerfAudit.Sim, perfSim);
                 float simElapsedMs = (Time.realtimeSinceStartup - tSim) * 1000f;
                 frameSimMs = simElapsedMs;
                 _statSimMs += simElapsedMs;
@@ -1277,9 +1712,15 @@ namespace IronCrown.Game
                 // 事件交给音效/粒子，然后清空
                 if (_world.Events.Count > 0)
                 {
+                    long perfSfx = PerfAudit.Start();
                     if (_sfx != null) _sfx.Consume(_world);
+                    PerfAudit.Add(PerfAudit.Sfx, perfSfx);
+                    long perfFx = PerfAudit.Start();
                     if (_fx != null) _fx.Consume(_world);
+                    PerfAudit.Add(PerfAudit.Particles, perfFx);
+                    long perfArrows = PerfAudit.Start();
                     if (_arrows != null) _arrows.Consume(_world);
+                    PerfAudit.Add(PerfAudit.Arrows, perfArrows);
                     _world.Events.Clear();
                 }
             }
@@ -1293,11 +1734,16 @@ namespace IronCrown.Game
             }
 
             float alpha = Mathf.Clamp01(_acc / dt);
+            // 可见高模兵的预算：沿用「高清保护」档位（0=关闭）。只收紧可见外圈，
+            // 批次层用同一个 HdLod.Near 判断，所以降级单位不会消失、也不会双画。
+            HdLod.UpdateBudget(_world, _rig, _cam, editorViewNow, GameSettings.HdBudgetLimit);
 
             UnityEngine.Profiling.Profiler.BeginSample("IronCrown.Render");
             float tRnd = Time.realtimeSinceStartup;
             RenderStats.BeginFrame();
+            long perfRender = PerfAudit.Start();
             RenderBatches(alpha);
+            PerfAudit.Add(PerfAudit.RenderBatches, perfRender);
             if (_overlay != null) _overlay.Draw(_world, _selection);
             DrawPlacementGhost();
             UnityEngine.Profiling.Profiler.EndSample();
@@ -1343,9 +1789,20 @@ namespace IronCrown.Game
         /// <summary>窗口内累计的模拟 / 渲染耗时（ms），用来判断帧时间花在哪。</summary>
         private float _statSimMs, _statRenderMs;
         private int _statFrames;
+        private int _renderStatsLogCount;
+        // 全场景 FindObjectsOfType<Renderer> 很贵，只约每60s刷新一次统计；否则复用上次值。
+        private int _statRendererScanCountdown;
+        private int _statRendererCount, _statMaterialSlotCount, _statShadowRendererCount;
         // 视觉自适应单独按 2 秒窗采样；只统计实时帧和渲染时间，用于决定是否收紧纯视觉开销。
         private float _visTimer, _visFrameMsSum, _visSimMsSum;
         private int _visFrames;
+        private float _measureSeconds = 5f;
+        private int _measureWindows = 2;
+        private int _labelRounds = 2;
+        private readonly List<float> _measureDeltas = new List<float>(8192);
+        private readonly FrameTiming[] _measureFrameTimings = new FrameTiming[1];
+        private readonly Plane[] _batchFrustum = new Plane[6];
+        private ProfilerRecorder _drawCallsRecorder, _setPassRecorder, _batchesRecorder, _verticesRecorder;
 
         private void ResetVisualScalerSample()
         {
@@ -1367,17 +1824,33 @@ namespace IronCrown.Game
 
             // 统计真实渲染器开销：高清楼每栋 7 个材质，这些都不在 DrawMeshInstanced 的计数里，
             // 只看"批次数"会以为只有 3 个 draw call（2026-12-13 那次就是这么被误导的）。
-            int rend = 0, slots = 0, shadows = 0;
-            var all = Object.FindObjectsOfType<Renderer>();
-            for (int i = 0; i < all.Length; i++)
+            // 这个扫描会遍历每座建筑/单位的 Renderer，不能每10s做一次：60s一次即可，
+            // 中间用缓存值（诊断统计，精确到分钟不影响判断）。
+            if (_statRendererScanCountdown <= 0)
             {
-                var r = all[i];
-                if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
-                rend++;
-                var mats = r.sharedMaterials;
-                slots += mats.Length;
-                if (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) shadows++;
+                int rend = 0, slots = 0, shadows = 0;
+                var all = Object.FindObjectsOfType<Renderer>();
+                for (int i = 0; i < all.Length; i++)
+                {
+                    var r = all[i];
+                    if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    rend++;
+                    var mats = r.sharedMaterials;
+                    slots += mats.Length;
+                    if (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) shadows++;
+                }
+                _statRendererCount = rend;
+                _statMaterialSlotCount = slots;
+                _statShadowRendererCount = shadows;
+                _statRendererScanCountdown = 5;
             }
+            else
+            {
+                _statRendererScanCountdown--;
+            }
+            int rendererCount = _statRendererCount;
+            int materialSlots = _statMaterialSlotCount;
+            int shadowRenderers = _statShadowRendererCount;
 
             _statTimer = 0f;
             // 慢 tick 触发后先撤掉“立即补报”，避免持续卡顿时每帧写日志；
@@ -1389,15 +1862,23 @@ namespace IronCrown.Game
             float renAvg = _statRenderMs / frames;
             float totalMs = Time.smoothDeltaTime * 1000f;
             float otherAvg = Mathf.Max(0f, totalMs - simAvg - renAvg);
+            int peasants = 0, army = 0;
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                var u = _world.Units[i];
+                if (!u.Alive) continue;
+                if (u.Type == UnitType.Peasant) peasants++;
+                else army++;
+            }
 
             Debug.Log(string.Format(
-                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  峰值 {3:0.0} ms  模拟 {4:0.00}  渲染 {5:0.00}  其余 {6:0.00}  渲染器 {7}（材质槽 {8}，投影对象 {9}）  批次 {10}（实例 {11}）  单次 {12}  单位 {13}  建筑 {14}  高清兵 {15}  高清楼 {16}  风格 {17}/{18}  投影批次 {19}（{20}）  标签 {21}（{22} 个活跃）  末tick {23:0.0}（单 {24:0.0} 分 {25:0.0} 路 {26:0.0} AI {27:0.0} 余 {28:0.0} 前 {29:0.0} 后 {30:0.0}）  实速 {31:0.00}×（设 {32:0.##}×）  画质L{33}",
+                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  峰值 {3:0.0} ms  模拟 {4:0.00}  渲染 {5:0.00}  其余 {6:0.00}  渲染器 {7}（材质槽 {8}，投影对象 {9}）  批次 {10}（实例 {11}）  单次 {12}  单位 {13}  建筑 {14}  高清兵 {15}  高清楼 {16}  风格 {17}/{18}  投影批次 {19}（{20}）  标签 {21}（{22} 个活跃）  末tick {23:0.0}（单 {24:0.0} 分 {25:0.0} 路 {26:0.0} AI {27:0.0} 余 {28:0.0} 前 {29:0.0} 后 {30:0.0}）  实速 {31:0.00}×（设 {32:0.##}×）  画质L{33}  农民 {34}  军队 {35}  农民路径 版清 {36} / 可复用 {37}  A*实际 {38} / 原始格 {39} / 超长跳过 {40}  聚焦 {41} / 后台 {42}  高清楼批调用 {43}（部件实例 {44}）  总绘制 {45}  SetPass {46}  总批 {47}",
                 _world.Time,
                 1f / Mathf.Max(0.0001f, Time.smoothDeltaTime),
                 totalMs,
                 _statPeakMs,
                 simAvg, renAvg, otherAvg,
-                rend, slots, shadows,
+                rendererCount, materialSlots, shadowRenderers,
                 RenderStats.LastInstancedCalls, RenderStats.LastInstances, RenderStats.LastMeshCalls,
                 _world.Units.Count, _world.Buildings.Count,
                 _hdUnits != null ? _hdUnits.LiveCount : 0,
@@ -1410,7 +1891,17 @@ namespace IronCrown.Game
                 _labels != null ? _labels.ActiveCount : 0,
                 _world.LastTickMs, _world.MsUnits, _world.MsSeparate, _world.MsPath,
                 _world.MsAi, _world.MsOther, _world.MsPreMs, _world.MsPostMs,
-                SimulationPacing.EffectiveRate(_speed), _speed, VisualQualityScaler.Level));
+                SimulationPacing.EffectiveRate(_speed), _speed, VisualQualityScaler.Level,
+                peasants, army, _world.WorkerVersionClears,
+                _world.WorkerVersionReusable, _world.Paths.Searches,
+                _world.Paths.RawCacheHits, _world.Paths.RawCacheSkipsLong,
+                Application.isFocused, Application.runInBackground,
+                _hdBuildings != null ? _hdBuildings.LastDrawCalls : 0,
+                _hdBuildings != null ? _hdBuildings.LastPartInstances : 0,
+                _drawCallsRecorder.Valid ? _drawCallsRecorder.LastValue : -1,
+                _setPassRecorder.Valid ? _setPassRecorder.LastValue : -1,
+                _batchesRecorder.Valid ? _batchesRecorder.LastValue : -1));
+            _renderStatsLogCount++;
             _statPeakMs = 0f;
             _statSimMs = 0f;
             _statRenderMs = 0f;
@@ -1440,11 +1931,34 @@ namespace IronCrown.Game
             // 高清模型不直接进 shadow map（SkinnedMeshRenderer 逐只投影很贵）；
             // 开阴影时继续把它们塞进批次，只以 ShadowsOnly 画低模代理阴影。
             bool shadowProxy = VisualQualityScaler.EffectiveShadows && useInstancing && SystemInfo.supportsInstancing;
+            // 批次层是 DrawMeshInstanced，没有引擎逐实例视锥裁剪；远景低模兵和 HD 阴影代理
+            // 如果不自己裁，会把屏幕外的军队/建筑也提交给 GPU。这里用相机真实视锥裁剪。
+            bool batchCull = !editorView && _cam != null;
+            if (batchCull) GeometryUtility.CalculateFrustumPlanes(_cam, _batchFrustum);
+            // 距离预筛：在相机对角包围圆外再留10m，之后仍做精确视锥 AABB。
+            // 这一步省掉屏幕外几千个单位/建筑的迷雾查询、LOD 判断和矩阵分配。
+            bool viewCull = batchCull && _rig != null;
+            float viewR2 = 0f, viewShadowR2 = 0f;
+            if (viewCull)
+            {
+                float hw = _rig.Zoom * Mathf.Max(0.1f, _cam.aspect);
+                float hz = _rig.Zoom / Mathf.Max(0.2f, Mathf.Sin(_rig.pitch * Mathf.Deg2Rad));
+                float viewR = Mathf.Sqrt(hw * hw + hz * hz) + 10f;
+                viewR2 = viewR * viewR;
+                float shadowR = viewR + 8f;
+                viewShadowR2 = shadowR * shadowR;
+            }
 
             for (int i = 0; i < _world.Units.Count; i++)
             {
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
+                if (viewCull)
+                {
+                    float dx = u.X - _rig.FocusX;
+                    float dz = u.Z - _rig.FocusZ;
+                    if (dx * dx + dz * dz > viewR2) continue;
+                }
 
                 // 战争迷雾：看不见的敌人不渲染（迷雾**关掉**时要全都能看见）
                 if (!editorView && !FogOff && u.Team != Team.Player && !_world.IsVisible(u.X, u.Z)) continue;
@@ -1453,7 +1967,9 @@ namespace IronCrown.Game
                 bool nearHd = hdUnitView && HdLod.Near(_rig, _cam, u.X, u.Z, editorView);
                 // VAT 的兵自己投高模影子（HdVatRenderer 用 ShadowCastingMode.On），
                 // 不能再同时投一份低模胶囊代理阴影——否则既重复，又把形状糊成椭圆。
-                if (nearHd && (_hdUnits.VatActive || !shadowProxy)) continue;
+                // VAT 只有在自己还能投阴影时才独占近景单位；超过 VAT 阴影预算后，
+                // 画面仍由 VAT 画，但阴影让给下面的低模 ShadowsOnly 代理。
+                if (nearHd && ((_hdUnits.VatActive && _hdUnits.VatShadowsActive) || !shadowProxy)) continue;
                 int k = (int)u.Type;
                 bool selected = _selection != null && _selection.IsSelected(u.Id);
                 if (nearHd) selected = false;   // 代理阴影不需要按选中态拆批次
@@ -1463,6 +1979,12 @@ namespace IronCrown.Game
                 float z = Mathf.Lerp(u.PrevZ, u.Z, alpha);
                 float h = u.Def.Height * TypeHeight[k];
                 float w = u.Radius * 2f * TypeWidth[k];
+                if (!nearHd && batchCull)
+                {
+                    var ub = new Bounds(new Vector3(x, h * 0.5f, z),
+                        new Vector3(w + 2f, h + 2f, w + 2f));
+                    if (!GeometryUtility.TestPlanesAABB(_batchFrustum, ub)) continue;
+                }
                 // 程序化动画：移动时上下颠一下（没有骨骼资源时的替代方案）
                 float bob = 0f;
                 if (u.State == UnitState.Moving)
@@ -1523,9 +2045,18 @@ namespace IronCrown.Game
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive) continue;
+                if (viewCull)
+                {
+                    float dx = b.X - _rig.FocusX;
+                    float dz = b.Z - _rig.FocusZ;
+                    if (dx * dx + dz * dz > viewShadowR2) continue;
+                }
 
                 // 高清建筑档：主画面交给 HdBuildings；开阴影时仍进批次做 ShadowsOnly 阴影代理。
                 if (hdBuildView && !shadowProxy) continue;
+                // HD 投影代理同样按高清可见半径裁；20m 余量已足够覆盖楼高 8m 的短影子，
+                // 屏幕外几千栋楼的阴影代理没必要每帧提交（旧版会把全图建筑都塞进 shadow pass）。
+                if (hdBuildView && !HdLod.Near(_rig, _cam, b.X, b.Z, editorView)) continue;
                 if (!editorView && !FogOff && b.Team != Team.Player && !_world.IsVisible(b.X, b.Z)) continue;
 
                 int side = Mathf.Clamp(SideOf(b.Team), 0, 2);
@@ -1578,6 +2109,12 @@ namespace IronCrown.Game
             for (int i = 0; i < _world.Nodes.Count; i++)
             {
                 var n = _world.Nodes[i];
+                if (viewCull)
+                {
+                    float dx = n.X - _rig.FocusX;
+                    float dz = n.Z - _rig.FocusZ;
+                    if (dx * dx + dz * dz > viewShadowR2) continue;
+                }
                 bool deadNode = !n.Alive;
                 float nodeT = deadNode && n.DiedAt >= 0f
                     ? Mathf.Clamp01((_world.Time - n.DiedAt) / 0.9f) : 0f;
@@ -1642,9 +2179,22 @@ namespace IronCrown.Game
                     float hz = _rig.Zoom / Mathf.Max(0.2f, Mathf.Sin(_rig.pitch * Mathf.Deg2Rad));
                     grassCullR = Mathf.Min(48f, Mathf.Sqrt(hw * hw + hz * hz) + 6f);
                 }
-                for (int gy = 0; gy < gsize; gy++)
+                // 只扫镜头焦距±半径的方形区域；旧版每帧扫整张256×256=65,536格，
+                // 虽然后面有圆形裁剪，前面的网格循环与 GetTerrain 仍要全付。
+                int gy0 = 0, gy1 = gsize - 1, gx0 = 0, gx1 = gsize - 1;
+                if (grassCullR < 1e8f)
                 {
-                    for (int gx = 0; gx < gsize; gx++)
+                    int cellR = Mathf.CeilToInt(grassCullR) + 2;
+                    int fgx = Mathf.FloorToInt(_rig.FocusX + ghalf);
+                    int fgy = Mathf.FloorToInt(_rig.FocusZ + ghalf);
+                    gx0 = Mathf.Clamp(fgx - cellR, 0, gsize - 1);
+                    gx1 = Mathf.Clamp(fgx + cellR, 0, gsize - 1);
+                    gy0 = Mathf.Clamp(fgy - cellR, 0, gsize - 1);
+                    gy1 = Mathf.Clamp(fgy + cellR, 0, gsize - 1);
+                }
+                for (int gy = gy0; gy <= gy1; gy++)
+                {
+                    for (int gx = gx0; gx <= gx1; gx++)
                     {
                         if (map.GetTerrain(gx, gy) != IronCrown.Sim.Terrain.Grass) continue;
                         uint gh = Hash(gx, gy);
@@ -3646,6 +4196,8 @@ namespace IronCrown.Game
 
             // 实战才录；回放的世界不录（否则 Execute 会把自己再记一遍，还以为是玩家下的令）
             _world.Recorder = record ? new CommandRecorder() : null;
+            _world.RulesLocked = !record;
+            PerformanceProfile.MidMatchRuleChanger = ChangePerformanceRuleDuringMatch;
 
             if (_world.Ais.Count == 0) _world.Ais.Add(new SimpleAi(Team.Enemy, GameSettings.AiPersona));
 
@@ -3669,7 +4221,7 @@ namespace IronCrown.Game
             EnsureHdUnits();
             EnsureHdBuildings();
 
-            // 从这一刻起本局的所有 Sim 参数冻结；要改请等下一局。
+            // 从这一刻起普通 Sim 参数冻结；性能档的 AI 思考间隔是例外，会经 Rule 回放事件中途生效。
             Tunables.FreezeSim = true;
         }
 
@@ -3716,6 +4268,11 @@ namespace IronCrown.Game
         /// </summary>
         private void OnDestroy()
         {
+            PerformanceProfile.MidMatchRuleChanger = null;
+            if (_drawCallsRecorder.Valid) _drawCallsRecorder.Dispose();
+            if (_setPassRecorder.Valid) _setPassRecorder.Dispose();
+            if (_batchesRecorder.Valid) _batchesRecorder.Dispose();
+            if (_verticesRecorder.Valid) _verticesRecorder.Dispose();
             if (_terrainMesh != null) { Destroy(_terrainMesh); _terrainMesh = null; }
             if (_terrainMats != null)
             {
@@ -3723,6 +4280,11 @@ namespace IronCrown.Game
                     if (_terrainMats[i] != null) Destroy(_terrainMats[i]);
                 _terrainMats = null;
             }
+        }
+
+        private bool ChangePerformanceRuleDuringMatch(float interval)
+        {
+            return _world != null && _world.RequestAiThinkInterval(interval);
         }
 
         /// <summary>编辑器里点"试玩"：把当前编辑的地图数据变成真正的一局。</summary>

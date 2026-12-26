@@ -34,7 +34,13 @@ namespace IronCrown.Game
         private RectTransform _northGo;
         private Texture2D _tex;
         private Color32[] _pixels;
+        private Color32[] _terrainBase;
+        private World _terrainBaseWorld;
+        private bool _terrainBaseFog;
+        private float _terrainNextAt;
         private float _timer;
+        /// <summary>模拟暂停时小地图的兵力/建筑点不会变化，跳过全图重画；警报闪烁仍照常。</summary>
+        public bool WorldPaused;
 
         // 视野框的四条边
         private readonly Image[] _border = new Image[4];
@@ -204,6 +210,9 @@ namespace IronCrown.Game
             _tex.wrapMode = TextureWrapMode.Clamp;
             _tex.name = "IronCrown.Minimap";
             _pixels = new Color32[size * size];
+            _terrainBase = new Color32[size * size];
+            _terrainBaseWorld = null;
+            _terrainNextAt = 0f;
             _view.texture = _tex;
 
             Redraw();
@@ -211,16 +220,30 @@ namespace IronCrown.Game
 
         private void Update()
         {
+            long perf = PerfAudit.Start();
+            UpdateBody();
+            PerfAudit.Add(PerfAudit.Minimap, perf);
+        }
+
+        private void UpdateBody()
+        {
             if (_world == null || _tex == null) return;
 
+            long perfAlert = PerfAudit.Start();
             bool alerting = UpdateAlertGlow();
+            PerfAudit.Add(PerfAudit.MinimapAlert, perfAlert);
 
             _timer -= Time.unscaledDeltaTime;
             if (_timer <= 0f)
             {
                 // 有警报时提高重画频率，红圈才会真的"闪"起来
                 _timer = alerting ? 0.05f : RefreshInterval;
-                Redraw();
+                if (!WorldPaused || alerting)
+                {
+                    long perfRedraw = PerfAudit.Start();
+                    Redraw();
+                    PerfAudit.Add(PerfAudit.MinimapRedraw, perfRedraw);
+                }
             }
 
             if (_view != null)
@@ -234,7 +257,9 @@ namespace IronCrown.Game
                 _view.rectTransform.localScale = new Vector3(fit, fit, 1f);
             }
 
+            long perfView = PerfAudit.Start();
             UpdateViewFrame();
+            PerfAudit.Add(PerfAudit.MinimapView, perfView);
             HandleMouse();
         }
 
@@ -379,24 +404,40 @@ namespace IronCrown.Game
         {
             var map = _world.Map;
             int size = map.Size;
+            int cells = size * size;
+            if (_terrainBase == null || _terrainBase.Length != cells)
+                _terrainBase = new Color32[cells];
 
-            for (int y = 0; y < size; y++)
+            // 地形+迷雾底色是整个小地图最贵的部分（256 图 65k 格，10Hz 重算 = 每秒65万次），
+            // 但地形/探索在短时间里变化很慢。这里按 0.5~1s 刷新底色，其余每次只做一次
+            // 65k 的 Array.Copy，再叠建筑/单位/AI 点，外观几乎不变。
+            bool refreshBase = _terrainBaseWorld != _world
+                               || _terrainBaseFog != GameSettings.Fog
+                               || Time.unscaledTime >= _terrainNextAt;
+            if (refreshBase)
             {
-                int row = y * size;
-                for (int x = 0; x < size; x++)
+                _terrainBaseWorld = _world;
+                _terrainBaseFog = GameSettings.Fog;
+                _terrainNextAt = Time.unscaledTime + (GameSettings.Fog ? 0.5f : 1f);
+                for (int y = 0; y < size; y++)
                 {
-                    Color c = TerrainColor(map.GetTerrain(x, y));
-
-                    // 迷雾关掉时小地图也要整张亮起来（以前只放开了单位，地形还是一片黑）
-                    if (GameSettings.Fog)
+                    int row = y * size;
+                    for (int x = 0; x < size; x++)
                     {
-                        if (!_world.ExploredCells[row + x]) c *= 0.12f;
-                        else if (!_world.VisibleCells[row + x]) c *= 0.55f;
-                    }
+                        Color c = TerrainColor(map.GetTerrain(x, y));
 
-                    _pixels[row + x] = c;
+                        // 迷雾关掉时小地图也要整张亮起来（以前只放开了单位，地形还是一片黑）
+                        if (GameSettings.Fog)
+                        {
+                            if (!_world.ExploredCells[row + x]) c *= 0.12f;
+                            else if (!_world.VisibleCells[row + x]) c *= 0.55f;
+                        }
+
+                        _terrainBase[row + x] = c;
+                    }
                 }
             }
+            System.Array.Copy(_terrainBase, 0, _pixels, 0, cells);
 
             for (int i = 0; i < _world.Buildings.Count; i++)
             {
@@ -433,33 +474,34 @@ namespace IronCrown.Game
             }
 
             // 2026-12-23 G-3：小地图画出敌方关键建筑的最后已知位置（不依赖当前是否可见）。
+            long perfIntel = PerfAudit.Start();
             for (int i = 0; i < _world.Ais.Count; i++)
             {
                 var intel = _world.Ais[i];
                 if (intel == null || intel.Team == Team.Player || Friendly(intel.Team)) continue;
-                var snap = intel.Capture(_world);
-                if (snap.HasEnemyFarm)
+                if (intel.IntelHasEnemyFarm)
                 {
                     int cx, cy;
-                    map.WorldToCell(snap.LastEnemyFarmX, snap.LastEnemyFarmZ, out cx, out cy);
+                    map.WorldToCell(intel.IntelEnemyFarmX, intel.IntelEnemyFarmZ, out cx, out cy);
                     Plot(cx, cy, UiTheme.TeamFoe2);
                 }
-                if (snap.HasEnemyWarehouse)
+                if (intel.IntelHasEnemyWarehouse)
                 {
                     int cx, cy;
-                    map.WorldToCell(snap.LastEnemyWarehouseX, snap.LastEnemyWarehouseZ, out cx, out cy);
+                    map.WorldToCell(intel.IntelEnemyWarehouseX, intel.IntelEnemyWarehouseZ, out cx, out cy);
                     Fill(cx, cy, 1, UiTheme.TeamFoe);
                 }
-                if (snap.HasEnemyWatchtower)
+                if (intel.IntelHasEnemyWatchtower)
                 {
                     int cx, cy;
-                    map.WorldToCell(snap.LastEnemyWatchtowerX, snap.LastEnemyWatchtowerZ, out cx, out cy);
+                    map.WorldToCell(intel.IntelEnemyWatchtowerX, intel.IntelEnemyWatchtowerZ, out cx, out cy);
                     Plot(cx - 1, cy, UiTheme.Gold);
                     Plot(cx + 1, cy, UiTheme.Gold);
                     Plot(cx, cy - 1, UiTheme.Gold);
                     Plot(cx, cy + 1, UiTheme.Gold);
                 }
             }
+            PerfAudit.Add(PerfAudit.MinimapIntel, perfIntel);
 
             _tex.SetPixels32(_pixels);
             _tex.Apply(false);

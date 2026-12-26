@@ -40,6 +40,11 @@ namespace IronCrown.EditorTools
             EnsureScene();
             EnsureRuntimeShaders();
 
+            // 诊断构建开关：FrameTimingManager 的 CPU/GPU 帧时间需要 Player Settings 的 Frame Timing Stats。
+            // 只有显式设置 IRONCROWN_FRAME_TIMING=1 时才打包启用，避免把诊断开销带进正常版本。
+            PlayerSettings.enableFrameTimingStats =
+                System.Environment.GetEnvironmentVariable("IRONCROWN_FRAME_TIMING") == "1";
+
             // 窗口可拉伸：非全屏时玩家拖边缘就能改大小，界面按比例缩放（WindowFit 重算 CanvasScaler）。
             // 引擎默认是**不可**拉伸的 —— 不加这一行，窗口模式只能固定在打包时那个尺寸。
             PlayerSettings.resizableWindow = true;

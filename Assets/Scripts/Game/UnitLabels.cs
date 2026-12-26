@@ -122,6 +122,13 @@ namespace IronCrown.Game
 
         private void LateUpdate()
         {
+            long perf = PerfAudit.Start();
+            LateUpdateBody();
+            PerfAudit.Add(PerfAudit.Labels, perf);
+        }
+
+        private void LateUpdateBody()
+        {
             if (_world == null || _cam == null || _root == null) return;
             if (++_labelFrameSkip % 3 != 0) return;
 

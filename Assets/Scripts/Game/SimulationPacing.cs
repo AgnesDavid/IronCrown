@@ -13,7 +13,8 @@ namespace IronCrown.Game
     {
         public const float TargetTickHz = 20f;
         public const float CapacityHeadroom = 0.85f;
-        public const float MinDilation = 0.25f;
+        /// <summary>自动减速下限；由性能页的“减速下限”写入，默认沿用 0.255 的 25%。</summary>
+        public static float MinDilation = 0.25f;
         public const float MinTickCostMs = 0.5f;
 
         private static float _dilation = 1f;

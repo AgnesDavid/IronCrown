@@ -119,6 +119,8 @@ namespace IronCrown.EditorTools
             int oldSchema = PlayerPrefs.GetInt(schemaKey, 0);
             var bad = new List<string>();
             bool crashed = false;
+            bool oldSimEnabled = SimulationPacing.Enabled;
+            float oldSimMinDilation = SimulationPacing.MinDilation;
 
             try
             {
@@ -149,10 +151,14 @@ namespace IronCrown.EditorTools
                 GameSettings.KiteMode = 2;
                 GameSettings.ProfileIndex = PerformanceProfile.Custom;
                 GameSettings.PerformanceMode = true;
+                GameSettings.RunInBackground = false;
+                GameSettings.AutoSimThrottle = false;
+                GameSettings.SimThrottleMinIndex = 2;
                 GameSettings.RegenMode = 3;
                 GameSettings.RepairMode = 3;
                 GameSettings.RenderStyle = 2;
                 GameSettings.HdBudgetIndex = 2;
+                GameSettings.UnitShadowIndex = 2;
                 GameSettings.BuildStyle = 2;
                 GameSettings.TerrainLook = 2;
                 GameSettings.MusicMode = 4;
@@ -189,15 +195,46 @@ namespace IronCrown.EditorTools
                 SameInt(bad, "远程风筝模式", GameSettings.KiteMode, 2);
                 SameInt(bad, "性能档", GameSettings.ProfileIndex, PerformanceProfile.Custom);
                 SameBool(bad, "性能模式", GameSettings.PerformanceMode, true);
+                SameBool(bad, "最小化/失焦继续运行", GameSettings.RunInBackground, false);
+                SameBool(bad, "自动模拟减速", GameSettings.AutoSimThrottle, false);
+                SameInt(bad, "减速下限", GameSettings.SimThrottleMinIndex, 2);
                 SameInt(bad, "资源再生", GameSettings.RegenMode, 3);
                 SameInt(bad, "建筑自修", GameSettings.RepairMode, 3);
                 SameInt(bad, "小兵外观", GameSettings.RenderStyle, 2);
                 SameInt(bad, "高清保护", GameSettings.HdBudgetIndex, 2);
+                SameInt(bad, "单位阴影", GameSettings.UnitShadowIndex, 2);
+                // 设置页的“阴影”一行现在同时承担总开关和单位阴影质量。
+                bool qSavedShadows = GameSettings.Shadows;
+                int qSavedUnitShadow = GameSettings.UnitShadowIndex;
+                GameSettings.Shadows = false;
+                GameSettings.UnitShadowIndex = 1;
+                SameInt(bad, "阴影质量-关", GameSettings.ShadowQualityIndex, 0);
+                GameSettings.Shadows = true;
+                SameInt(bad, "阴影质量-混合", GameSettings.ShadowQualityIndex, 2);
+                GameSettings.ShadowQualityIndex = 3;
+                SameBool(bad, "阴影质量设低模-总开关", GameSettings.Shadows, true);
+                SameInt(bad, "阴影质量设低模-单位", GameSettings.UnitShadowIndex, 2);
+                GameSettings.ShadowQualityIndex = 0;
+                SameBool(bad, "阴影质量设关", GameSettings.Shadows, false);
+                GameSettings.Shadows = qSavedShadows;
+                GameSettings.UnitShadowIndex = qSavedUnitShadow;
                 SameInt(bad, "建筑外观", GameSettings.BuildStyle, 2);
                 SameInt(bad, "地形外观", GameSettings.TerrainLook, 2);
                 SameInt(bad, "音乐模式", GameSettings.MusicMode, 4);
                 SameInt(bad, "窗口大小", GameSettings.WindowSizeIndex, 3);
                 SameInt(bad, "界面大小", GameSettings.UiScaleIndex, 4);
+
+                // 缺省值：旧存档没这个键时应继续保持“继续运行”（默认开），
+                // 不能因为新增设置让玩家下次启动又退回失焦暂停。
+                PlayerPrefs.DeleteKey("IronCrown.Settings.RunInBackground");
+                PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottle");
+                PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottleMin");
+                PlayerPrefs.DeleteKey("IronCrown.Settings.UnitShadow");
+                BattleBootstrap.LoadSettingsForStartup();
+                SameBool(bad, "最小化/失焦继续运行默认", GameSettings.RunInBackground, true);
+                SameBool(bad, "自动模拟减速默认", GameSettings.AutoSimThrottle, true);
+                SameInt(bad, "减速下限默认", GameSettings.SimThrottleMinIndex, 1);
+                SameInt(bad, "单位阴影默认", GameSettings.UnitShadowIndex, 0);
 
                 // 旧存档迁移：MatchMode=2/AiDifficulty=2/AllyDifficulty=0 → 2 方 3v3，
                 // 蓝方难度 0、红方难度 2。
@@ -272,6 +309,8 @@ namespace IronCrown.EditorTools
                 if (hadSchema) PlayerPrefs.SetInt(schemaKey, oldSchema);
                 else PlayerPrefs.DeleteKey(schemaKey);
                 PlayerPrefs.Save();
+                SimulationPacing.Enabled = oldSimEnabled;
+                SimulationPacing.MinDilation = oldSimMinDilation;
             }
 
             if (!crashed && bad.Count == 0)
@@ -467,11 +506,17 @@ namespace IronCrown.EditorTools
             int oldTerrain = GameSettings.TerrainLook;
             ShadowQuality oldShadowQuality = QualitySettings.shadows;
             string simBefore = SimTuning.Snapshot();
+            bool oldFreeze = Tunables.FreezeSim;
+            Func<float, bool> oldChanger = PerformanceProfile.MidMatchRuleChanger;
+            bool oldAutoSimThrottle = GameSettings.AutoSimThrottle;
+            int oldSimThrottleMin = GameSettings.SimThrottleMinIndex;
+            bool oldSimEnabled = SimulationPacing.Enabled;
+            float oldSimMinDilation = SimulationPacing.MinDilation;
 
             bool tiers = false, workers = false, rules = false;
             bool customClamp = false, customFallback = false, visualPresets = false, ruleSync = false;
             bool cliOverrides = false, cliLabel = false, gpuClassify = false, pacing = false;
-            bool visualScaler = false;
+            bool visualScaler = false, ruleGuard = false, throttle = false;
             try
             {
                 tiers = PerformanceProfile.DetectTier(4, 8192) == PerformanceHardwareTier.Low
@@ -550,6 +595,25 @@ namespace IronCrown.EditorTools
                 BattleBootstrap.RestorePlayerTuning();
                 ruleSync = Mathf.Abs(SimTuning.AiThinkInterval - 1f) < 0.0001f;
 
+                // 对局中：规则变更必须经回调；回调拒绝时 SimTuning 不能被偷偷改掉。
+                Tunables.FreezeSim = true;
+                SimTuning.AiThinkInterval = 0.5f;
+                bool hookCalled = false;
+                PerformanceProfile.MidMatchRuleChanger = v =>
+                {
+                    hookCalled = Mathf.Abs(v - 1f) < 0.0001f;
+                    return SimRuleGuard.ApplyRule(SimRuleGuard.RuleAiThinkInterval, v);
+                };
+                PerformanceProfile.ApplyRuntimeRules();
+                bool hookApplied = hookCalled && Mathf.Abs(SimTuning.AiThinkInterval - 1f) < 0.0001f;
+                SimTuning.AiThinkInterval = 0.5f;
+                PerformanceProfile.MidMatchRuleChanger = v => false;
+                PerformanceProfile.ApplyRuntimeRules();
+                bool lockRejected = Mathf.Abs(SimTuning.AiThinkInterval - 0.5f) < 0.0001f;
+                ruleGuard = hookApplied && lockRejected;
+                PerformanceProfile.MidMatchRuleChanger = oldChanger;
+                Tunables.FreezeSim = oldFreeze;
+
                 PerformanceProfile.ApplyCommandLine(new[]
                 {
                     "--perf-profile", "low", "--perf-mode", "on", "--job-workers", "3"
@@ -562,7 +626,8 @@ namespace IronCrown.EditorTools
                 PerformanceProfile.ApplyCommandLine(new[]
                 {
                     "--perf-profile=high", "--perf-mode=off", "--label-mode=all",
-                    "--time-dilation=off", "--visual-scaler=off"
+                    "--time-dilation=off", "--visual-scaler=off",
+                    "--run-in-background=off"
                 });
                 ResolvedPerformanceProfile cliHigh = PerformanceProfile.ResolveCurrent();
                 cliOverrides = cliOverrides
@@ -570,10 +635,30 @@ namespace IronCrown.EditorTools
                             && !cliHigh.PerformanceMode
                             && Mathf.Abs(cliHigh.AiThinkInterval - 0.5f) < 0.0001f
                             && PerformanceProfile.CliTimeDilation == 0
-                            && PerformanceProfile.CliVisualScaler == 0;
+                            && PerformanceProfile.CliVisualScaler == 0
+                            && PerformanceProfile.CliRunInBackground == 0
+                            && !PerformanceProfile.EffectiveRunInBackground
+                            && !PerformanceProfile.EffectiveTimeDilation;
                 GameSettings.LabelMode = 0;
                 PerformanceProfile.ApplyStartupVisuals();
                 cliLabel = GameSettings.LabelMode == (int)LabelMode.All;
+
+                // 自动模拟减速：无命令行覆盖时按存档开关/下限生效，选择后立刻应用。
+                PerformanceProfile.ResetCommandLineOverrides();
+                GameSettings.AutoSimThrottle = false;
+                GameSettings.SimThrottleMinIndex = 2;
+                PerformanceProfile.ApplyRuntime();
+                bool throttleOff = !SimulationPacing.Enabled
+                                && Mathf.Abs(SimulationPacing.MinDilation - 0.5f) < 0.0001f;
+                GameSettings.AutoSimThrottle = true;
+                GameSettings.SimThrottleMinIndex = 3;
+                PerformanceProfile.ApplyRuntime();
+                bool throttleOn = SimulationPacing.Enabled
+                               && Mathf.Abs(SimulationPacing.MinDilation - 0.75f) < 0.0001f;
+                throttle = throttleOff && throttleOn;
+                GameSettings.AutoSimThrottle = oldAutoSimThrottle;
+                GameSettings.SimThrottleMinIndex = oldSimThrottleMin;
+                PerformanceProfile.ApplyRuntime();
 
                 gpuClassify = PerformanceProfile.ClassifyGpu("Intel(R) UHD Graphics 620")
                                   == GpuHardwareKind.Integrated
@@ -624,27 +709,35 @@ namespace IronCrown.EditorTools
                 GameSettings.HdBudgetIndex = oldHd;
                 GameSettings.BuildStyle = oldBuild;
                 GameSettings.TerrainLook = oldTerrain;
+                GameSettings.AutoSimThrottle = oldAutoSimThrottle;
+                GameSettings.SimThrottleMinIndex = oldSimThrottleMin;
                 PerformanceProfile.ResetCommandLineOverrides();
                 SimulationPacing.Reset();
-                SimulationPacing.Enabled = true;
+                SimulationPacing.Enabled = oldSimEnabled;
+                SimulationPacing.MinDilation = oldSimMinDilation;
                 VisualQualityScaler.Enabled = true;
                 VisualQualityScaler.Reset();
                 QualitySettings.shadows = oldShadowQuality;
                 SimTuning.Restore(simBefore);
+                PerformanceProfile.MidMatchRuleChanger = oldChanger;
+                Tunables.FreezeSim = oldFreeze;
             }
 
             if (tiers && workers && rules && customClamp && customFallback && visualPresets && ruleSync
-                && cliOverrides && cliLabel && gpuClassify && pacing && visualScaler)
-                Debug.Log("[启动自检] OK   性能档：硬件分档/worker 上限/规则解析/自定义 JSON/画面预设/回放恢复/命令行覆盖/GPU 类型识别/时间膨胀计算/视觉自适应都正常");
+                && cliOverrides && cliLabel && gpuClassify && pacing && visualScaler && ruleGuard
+                && throttle)
+                Debug.Log("[启动自检] OK   性能档：硬件分档/worker 上限/规则解析/自定义 JSON/画面预设/回放恢复/命令行覆盖/GPU 类型识别/时间膨胀计算/自动减速设置/视觉自适应/规则守卫都正常");
             else
             {
                 _fail++;
                 Debug.LogError("[启动自检] FAIL 性能档：分档=" + tiers + " worker=" + workers
                                + " 规则=" + rules + " 自定义clamp=" + customClamp
                                + " 缺项回退=" + customFallback + " 画面预设=" + visualPresets
+                               + " 规则守卫=" + ruleGuard
                                + " 回放恢复=" + ruleSync + " 命令行=" + cliOverrides
                                + " 命令行标签=" + cliLabel + " GPU=" + gpuClassify
-                               + " 时间膨胀=" + pacing + " 视觉自适应=" + visualScaler);
+                               + " 时间膨胀=" + pacing + " 自动减速设置=" + throttle
+                               + " 视觉自适应=" + visualScaler);
             }
         }
 
@@ -676,6 +769,9 @@ namespace IronCrown.EditorTools
             public int AiPersona, HealMode, KiteMode, RegenMode, RepairMode;
             public int ProfileIndex;
             public bool PerformanceMode;
+            public bool RunInBackground;
+            public bool AutoSimThrottle;
+            public int SimThrottleMinIndex;
             public int RenderStyle, BuildStyle, TerrainLook, MusicMode, WindowSizeIndex, UiScaleIndex;
             public int HdBudgetIndex;
             public float SpeedValue;
@@ -707,6 +803,9 @@ namespace IronCrown.EditorTools
                     KiteMode = GameSettings.KiteMode,
                     ProfileIndex = GameSettings.ProfileIndex,
                     PerformanceMode = GameSettings.PerformanceMode,
+                    RunInBackground = GameSettings.RunInBackground,
+                    AutoSimThrottle = GameSettings.AutoSimThrottle,
+                    SimThrottleMinIndex = GameSettings.SimThrottleMinIndex,
                     RegenMode = GameSettings.RegenMode,
                     RepairMode = GameSettings.RepairMode,
                     RenderStyle = GameSettings.RenderStyle,
@@ -747,6 +846,9 @@ namespace IronCrown.EditorTools
                 GameSettings.KiteMode = KiteMode;
                 GameSettings.ProfileIndex = ProfileIndex;
                 GameSettings.PerformanceMode = PerformanceMode;
+                GameSettings.RunInBackground = RunInBackground;
+                GameSettings.AutoSimThrottle = AutoSimThrottle;
+                GameSettings.SimThrottleMinIndex = SimThrottleMinIndex;
                 GameSettings.RegenMode = RegenMode;
                 GameSettings.RepairMode = RepairMode;
                 GameSettings.RenderStyle = RenderStyle;

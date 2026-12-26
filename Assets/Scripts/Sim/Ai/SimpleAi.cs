@@ -233,9 +233,31 @@ public sealed partial class SimpleAi
 
 		public float RallyZ;
 
-		public static Situation Capture(World w, Team team, float defenseRadius, float rallyDist = 10f)
+		public readonly float[] EnemyBySide = new float[3];
+
+		public void Reset()
 		{
-			Situation situation = new Situation();
+			Castle = null;
+			Peasants = Soldiers = Archers = Spears = Cavalry = 0;
+			TotalMilitary = AliveMilitary = Barracks = Houses = Farms = Towers = EnemyTowers = 0;
+			MyStrength = EnemyStrength = EnemyArmyStrength = 0f;
+			HomeIntruders = IntruderTotal = IntruderSoldiers = IntruderArchers = IntruderSpears = IntruderCavalry = 0;
+			IntruderStrength = HomeStrength = 0f;
+			AllyHomeIntruders = 0f;
+			NearestAllyIntruder = null;
+			AllyHomeX = AllyHomeZ = AllyDistance = AllyHomeStrength = 0f;
+			HasAllyHome = false;
+			NearestIntruder = null;
+			LastEnemyBaseX = LastEnemyBaseZ = RallyX = RallyZ = 0f;
+			HasLastEnemyBase = false;
+			EnemyBySide[0] = EnemyBySide[1] = EnemyBySide[2] = 0f;
+		}
+
+		public static Situation Capture(World w, Team team, float defenseRadius, float rallyDist = 10f,
+			Situation reuse = null)
+		{
+			Situation situation = reuse ?? new Situation();
+			situation.Reset();
 			situation.Castle = w.NearestCastle(team, 0f, 0f);
 			if (situation.Castle == null)
 			{
@@ -246,7 +268,7 @@ public sealed partial class SimpleAi
 				return situation;
 			}
 			float num = defenseRadius * defenseRadius;
-			float[] array = new float[3];
+			float[] array = situation.EnemyBySide;
 			// 2026-12-23 G：记录队友主城受到入侵，作为 2v2/3v3 协同防守依据。
 			Building allyCastle = null;
 			var allCastles = w.Castles;
@@ -272,6 +294,9 @@ public sealed partial class SimpleAi
 			situation.Towers = w.CountBuildings(team, BuildingType.Tower);
 			for (int t = 0; t < Defs.Buildings.Length; t++)
 				CountQueuedUnits(w, team, (BuildingType)t, situation);
+			int mySide = w.Alliance[(int)team];
+			float nearestIntruderD2 = float.MaxValue;
+			float nearestAllyIntruderD2 = float.MaxValue;
 			for (int k = 0; k < w.Units.Count; k++)
 			{
 				Unit unit = w.Units[k];
@@ -279,7 +304,7 @@ public sealed partial class SimpleAi
 				{
 					continue;
 				}
-				if (w.IsAlly(team, unit.Team))
+				if (w.Alliance[(int)unit.Team] == mySide)
 				{
 					situation.MyStrength += unit.Hp;
 					if (allyCastle != null && unit.Team != team && unit.IsMilitary
@@ -334,7 +359,8 @@ public sealed partial class SimpleAi
 					}
 					float num5 = unit.X - situation.Castle.X;
 					float num6 = unit.Z - situation.Castle.Z;
-					if (num5 * num5 + num6 * num6 <= num)
+					float homeD2 = num5 * num5 + num6 * num6;
+					if (homeD2 <= num)
 					{
 						situation.HomeIntruders++;
 						situation.IntruderTotal++;
@@ -354,8 +380,9 @@ public sealed partial class SimpleAi
 							break;
 						}
 						situation.IntruderStrength += unit.Hp;
-						if (situation.NearestIntruder == null || num5 * num5 + num6 * num6 < Sq(situation.NearestIntruder.X - situation.Castle.X, situation.NearestIntruder.Z - situation.Castle.Z))
+						if (homeD2 < nearestIntruderD2)
 						{
+							nearestIntruderD2 = homeD2;
 							situation.NearestIntruder = unit;
 						}
 					}
@@ -363,12 +390,15 @@ public sealed partial class SimpleAi
 					{
 						float ax = unit.X - allyCastle.X;
 						float az = unit.Z - allyCastle.Z;
-						if (ax * ax + az * az <= num)
+						float allyD2 = ax * ax + az * az;
+						if (allyD2 <= num)
 						{
 							situation.AllyHomeIntruders += unit.Hp;
-							if (situation.NearestAllyIntruder == null
-								|| ax * ax + az * az < Sq(situation.NearestAllyIntruder.X - allyCastle.X, situation.NearestAllyIntruder.Z - allyCastle.Z))
+							if (allyD2 < nearestAllyIntruderD2)
+							{
+								nearestAllyIntruderD2 = allyD2;
 								situation.NearestAllyIntruder = unit;
+							}
 						}
 					}
 				}
@@ -399,16 +429,24 @@ public sealed partial class SimpleAi
 			{
 				situation.EnemyArmyStrength = num7;
 			}
-			for (int n = 0; n < w.Buildings.Count; n++)
+			for (int btSlot = 0; btSlot < Teams.MaxSlots; btSlot++)
 			{
-				Building building2 = w.Buildings[n];
-				if (building2.Alive && w.IsFoe(team, building2.Team) && w.IsExploredTo(team, building2.X, building2.Z))
+				Team enemyTeam = (Team)btSlot;
+				if (!w.IsActive(enemyTeam) || w.IsAlly(team, enemyTeam)) continue;
+				for (int typeIndex = 0; typeIndex < Defs.Buildings.Length; typeIndex++)
 				{
-					if (building2.Type == BuildingType.Tower)
+					var list = w.BuildingsOf(enemyTeam, (BuildingType)typeIndex);
+					for (int bi = 0; bi < list.Count; bi++)
 					{
-						situation.EnemyTowers++;
+						Building building2 = list[bi];
+						if (!building2.Alive || !w.IsExploredTo(team, building2.X, building2.Z))
+							continue;
+						if (building2.Type == BuildingType.Tower)
+						{
+							situation.EnemyTowers++;
+						}
+						situation.EnemyStrength += building2.Hp * 0.25f;
 					}
-					situation.EnemyStrength += building2.Hp * 0.25f;
 				}
 			}
 			Building building3 = NearestFoeCastle(w, team, situation.Castle);
@@ -463,11 +501,6 @@ public sealed partial class SimpleAi
 					}
 				}
 			}
-		}
-
-		private static float Sq(float x, float z)
-		{
-			return x * x + z * z;
 		}
 
 		public static Building NearestFoeCastle(World w, Team team, Building mine)
@@ -852,6 +885,18 @@ public sealed partial class SimpleAi
 	private bool _scoutLost;
 
 	private readonly EnemyIntel _intel = new EnemyIntel();
+	private readonly Situation _situation = new Situation();
+
+	// 轻量情报读取：小地图只需要最后已知的几个点，不必为每个 AI 调 Capture() 再做全量扫描/字符串。
+	public bool IntelHasEnemyFarm { get { return _intel.HasEnemyFarm; } }
+	public float IntelEnemyFarmX { get { return _intel.LastEnemyFarmX; } }
+	public float IntelEnemyFarmZ { get { return _intel.LastEnemyFarmZ; } }
+	public bool IntelHasEnemyWarehouse { get { return _intel.HasEnemyWarehouse; } }
+	public float IntelEnemyWarehouseX { get { return _intel.LastEnemyWarehouseX; } }
+	public float IntelEnemyWarehouseZ { get { return _intel.LastEnemyWarehouseZ; } }
+	public bool IntelHasEnemyWatchtower { get { return _intel.HasEnemyWatchtower; } }
+	public float IntelEnemyWatchtowerX { get { return _intel.LastEnemyWatchtowerX; } }
+	public float IntelEnemyWatchtowerZ { get { return _intel.LastEnemyWatchtowerZ; } }
 
 	private readonly int _persona;
 
@@ -1344,7 +1389,7 @@ public sealed partial class SimpleAi
 		}
 		_thinkTimer = ThinkStep();
 		ThinkCount++;
-		Situation situation = Situation.Capture(w, Team, DefenseRadius, RallyDistance);
+		Situation situation = Situation.Capture(w, Team, DefenseRadius, RallyDistance, _situation);
 		if (situation.Castle == null)
 		{
 			return;
@@ -1385,6 +1430,18 @@ public sealed partial class SimpleAi
 		Military(w, situation);
 	}
 
+	private static int CountCompleteBuildings(World w, Team team, BuildingType type)
+	{
+		var list = w.BuildingsOf(team, type);
+		int count = 0;
+		for (int i = 0; i < list.Count; i++)
+		{
+			var b = list[i];
+			if (b.Alive && b.Complete) count++;
+		}
+		return count;
+	}
+
 	public Snapshot Capture(World w)
 	{
 		Snapshot result = default(Snapshot);
@@ -1422,29 +1479,10 @@ public sealed partial class SimpleAi
 		result.ArmyTarget = ArmyTargetFor(w);
 		if (w != null)
 		{
-			for (int i = 0; i < w.Buildings.Count; i++)
-			{
-				Building building = w.Buildings[i];
-				if (building.Alive && building.Team == Team && building.Complete)
-				{
-					if (building.Type == BuildingType.Barracks)
-					{
-						result.Barracks++;
-					}
-					else if (building.Type == BuildingType.House)
-					{
-						result.Houses++;
-					}
-					else if (building.Type == BuildingType.Farm)
-					{
-						result.Farms++;
-					}
-					else if (building.Type == BuildingType.Tower)
-					{
-						result.Towers++;
-					}
-				}
-			}
+			result.Barracks = CountCompleteBuildings(w, Team, BuildingType.Barracks);
+			result.Houses = CountCompleteBuildings(w, Team, BuildingType.House);
+			result.Farms = CountCompleteBuildings(w, Team, BuildingType.Farm);
+			result.Towers = CountCompleteBuildings(w, Team, BuildingType.Tower);
 			for (int j = 0; j < w.Units.Count; j++)
 			{
 				Unit unit = w.Units[j];
@@ -1521,7 +1559,7 @@ public sealed partial class SimpleAi
 	public Building DebugPickAttackTarget(World w)
 	{
 		if (w == null) return null;
-		Situation s = Situation.Capture(w, Team, DefenseRadius, RallyDistance);
+		Situation s = Situation.Capture(w, Team, DefenseRadius, RallyDistance, _situation);
 		if (s.Castle == null) return null;
 		return PickAttackTarget(w, s);
 	}
@@ -1549,6 +1587,22 @@ public sealed partial class SimpleAi
 			_focusLockUntil = w.Time + FocusTargetLockSeconds;
 		}
 		return best;
+	}
+
+	/// <summary>测试/诊断：把单位标记为撤回主城，或直接调用 AI 的攻击移动选集。</summary>
+	public void DebugMarkRetreating(int unitId)
+	{
+		_sentHome.Add(unitId);
+	}
+
+	public void DebugAttackMoveArmy(World w, float x, float z)
+	{
+		AttackMoveArmy(w, x, z);
+	}
+
+	public void DebugMoveArmy(World w, float x, float z)
+	{
+		MoveArmy(w, x, z);
 	}
 
 	public string Diag(World w)
@@ -1943,10 +1997,11 @@ public sealed partial class SimpleAi
 			return;
 		}
 		Building building3 = null;
-		for (int k = 0; k < w.Buildings.Count; k++)
+		var depots = w.BuildingsOf(Team, BuildingType.Warehouse);
+		for (int k = 0; k < depots.Count; k++)
 		{
-			Building building4 = w.Buildings[k];
-			if (building4.Alive && building4.Team == Team && building4.Type == BuildingType.Warehouse && !(building4.DistTo(resNode2) > 12f))
+			Building building4 = depots[k];
+			if (building4.Alive && !(building4.DistTo(resNode2) > 12f))
 			{
 				building3 = building4;
 				break;
@@ -2299,6 +2354,21 @@ public sealed partial class SimpleAi
 		}
 	}
 
+	/// <summary>
+	/// 这个单位是否仍在“撤回主城”里。血线恢复后顺手把过期的 _sentHome 清掉，
+	/// 这样 AI 的下一波攻击/增援能把它重新带上，不会只因为 id 还在集合里就永久落下。
+	/// </summary>
+	private bool IsRetreating(Unit u)
+	{
+		if (u == null || !_sentHome.Contains(u.Id)) return false;
+		if (u.Hp > u.MaxHp * _woundThreshold)
+		{
+			_sentHome.Remove(u.Id);
+			return false;
+		}
+		return true;
+	}
+
 	private bool CanPayHeal(PlayerState p, Unit u)
 	{
 		float num = (1f - u.Hp / Math.Max(1f, u.MaxHp)) * SimTuning.HealCostScale;
@@ -2342,7 +2412,7 @@ public sealed partial class SimpleAi
 		{
 			Unit unit = w.Units[i];
 			if (unit.Alive && unit.Team == Team && unit.IsMilitary && !IsScout(unit)
-				&& !_harassSquad.Contains(unit.Id) && !IsHomeGuard(w, unit))
+				&& !_harassSquad.Contains(unit.Id) && !IsHomeGuard(w, unit) && !IsRetreating(unit))
 			{
 				_armyIds.Add(unit.Id);
 			}
@@ -2423,6 +2493,7 @@ public sealed partial class SimpleAi
 				Unit unit = w.Units[i];
 				if (unit.Alive && unit.Team == Team && unit.IsMilitary && !IsScout(unit)
 					&& !_harassSquad.Contains(unit.Id) && !IsHomeGuard(w, unit)
+					&& !IsRetreating(unit)
 					&& !(unit.DistTo(building) > 35f) && _reinforcedIds.Add(unit.Id))
 				{
 					_armyIds.Add(unit.Id);
@@ -2658,7 +2729,19 @@ public sealed partial class SimpleAi
 		Unit result = null;
 		float num = 0f;
 		float current = 0f;
-		float num2 = radius * radius;
+        float num2 = radius * radius;
+		// 集火决策由远程单位执行，取本队第一个在役远程兵作为 viewer；只有远程兵种
+		// （目前是弓兵）的克制关系和“它是否在打我”进入评分，和风筝共用 ThreatScore。
+		Unit focusViewer = null;
+		for (int i = 0; i < w.Units.Count; i++)
+		{
+			Unit own = w.Units[i];
+			if (own.Alive && own.Team == Team && own.IsMilitary && !IsScout(own) && own.Def.Range > 2f)
+			{
+				focusViewer = own;
+				break;
+			}
+		}
 		// 2026-12-25：原来每个候选敌人都会扫一遍全部单位统计“已有多少远程集火”，
 		// 在万兵规模是 O(N²)。目标分配在一次 PickFocusTarget 内不会变，先扫一遍建表即可。
 		_focusAssigned.Clear();
@@ -2704,9 +2787,17 @@ public sealed partial class SimpleAi
 				{
 					num7 *= 1.3f;
 				}
-				// 2026-12-23 E：按兵种威胁度微调，优先打远程和骑兵。
-				if (unit.Type == UnitType.Cavalry) num7 *= 1.12f;
-				else if (unit.Type == UnitType.Archer) num7 *= 1.08f;
+				// 与风筝逃向/临时开火共用同一份兵种威胁权重；映射到集火评分的温和倍率
+				// （骑兵1.2、弓兵1.1、长枪1.05、步兵1.0、农民0.85），仍保留价值/血量/距离/反堆叠。
+				num7 *= 0.8f + 0.1f * World.ThreatWeight(unit);
+				if (focusViewer != null)
+				{
+					float baseThreat = World.ThreatWeight(unit) * 10f;
+					if (baseThreat > 0.01f)
+					{
+						num7 *= w.ThreatScore(focusViewer, unit, 0f) / baseThreat;
+					}
+				}
 				num7 *= dogpile;
 				num7 *= 1f - 0.25f * (float)Math.Sqrt(num5) / radius;
 				if (unit.Id == _focusTargetId) current = num7;
@@ -2728,7 +2819,8 @@ public sealed partial class SimpleAi
 		for (int i = 0; i < w.Units.Count; i++)
 		{
 			Unit unit = w.Units[i];
-			if (unit.Alive && unit.Team == Team && unit.IsMilitary && !IsScout(unit))
+			if (unit.Alive && unit.Team == Team && unit.IsMilitary && !IsScout(unit)
+				&& !IsRetreating(unit))
 			{
 				list.Add(unit.Id);
 			}

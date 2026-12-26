@@ -36,6 +36,9 @@ namespace IronCrown.Game
         private const string KKiteMode = "IronCrown.Settings.KiteMode";
         private const string KPerformanceProfile = "IronCrown.Settings.PerformanceProfile";
         private const string KPerformanceMode = "IronCrown.Settings.PerformanceMode";
+        private const string KRunInBackground = "IronCrown.Settings.RunInBackground";
+        private const string KSimThrottle = "IronCrown.Settings.SimThrottle";
+        private const string KSimThrottleMin = "IronCrown.Settings.SimThrottleMin";
 
         /// <summary>
         /// 自动列阵的**持久值**。以前直接拿 SimTuning.AutoFormation 当存档字段：
@@ -57,6 +60,7 @@ namespace IronCrown.Game
         private const string KRepairMode = "IronCrown.Settings.RepairMode";
     private const string KStyle = "IronCrown.Settings.RenderStyle";
     private const string KHdBudget = "IronCrown.Settings.HdBudget";
+    private const string KUnitShadow = "IronCrown.Settings.UnitShadow";
     private const string KBuildStyle = "IronCrown.Settings.BuildStyle";
     private const string KTerrain = "IronCrown.Settings.TerrainLook";
         private const string KMusicMode = "IronCrown.Settings.MusicMode";
@@ -206,6 +210,32 @@ namespace IronCrown.Game
         public static bool PerformanceMode = false;
 
         /// <summary>
+        /// 切到其他应用（窗口失去焦点或最小化）时继续运行；false = 后台停帧（旧行为）。
+        /// 玩家要求做成可自定义，且默认继续运行，方便开着游戏工作或做后台测试。
+        /// Unity 只有一个 Application.runInBackground 标志，最小化和失焦共用这一个开关。
+        /// </summary>
+        public static bool RunInBackground = true;
+
+        /// <summary>
+        /// 自动模拟减速（time dilation）：tick 成本超过预算时降低模拟 wall-clock 速度。
+        /// 默认开；高负载下比关掉更不容易让帧循环积压 tick。
+        /// </summary>
+        public static bool AutoSimThrottle = true;
+
+        /// <summary>自动模拟减速的下限，按档选择；默认 25%（与 0.255 的固定下限一致）。</summary>
+        public static readonly float[] SimThrottleMins = { 0.125f, 0.25f, 0.5f, 0.75f };
+        public static readonly string[] SimThrottleMinNames = { "12.5%", "25%", "50%", "75%" };
+        public static int SimThrottleMinIndex = 1;
+
+        public static float SimThrottleMin
+        {
+            get
+            {
+                return SimThrottleMins[Mathf.Clamp(SimThrottleMinIndex, 0, SimThrottleMins.Length - 1)];
+            }
+        }
+
+        /// <summary>
         /// 资源再生档位：0 关 / 1 慢 / 2 标准 / 3 快。
         /// 它是**倍率**，乘在「自定义参数」里的"资源再生/秒"上 —— 两边都改也不会互相覆盖。
         /// </summary>
@@ -241,15 +271,52 @@ namespace IronCrown.Game
         public static int RenderStyle = 1;
 
         /// <summary>
-        /// 高清保护：0 = 本局新建 900，1 = 1800，2 = 关闭。
+    /// 高清保护：0 = 本局新建 900 / 可见高模兵上限 900，1 = 1800，2 = 关闭。
         /// 保护计数是**本局新建高清实例**（池里跨局保留的不算），不是场上总兵力；关闭后不要再用超大高清军队长时间打。
         /// </summary>
         public static int HdBudgetIndex = 0;
-        public static readonly string[] HdBudgetNames = { "900 新实例", "1800 新实例", "关闭（涨内存）" };
+    public static readonly string[] HdBudgetNames = { "900 实例", "1800 实例", "关闭（涨内存）" };
         public static int HdBudgetLimit
         {
             get { return HdBudgetIndex <= 0 ? 900 : (HdBudgetIndex == 1 ? 1800 : 0); }
         }
+
+    /// <summary>
+    /// 近景高清兵的阴影质量：0 = 真实高模投影（默认，和最早版本一致）；
+    /// 1 = 混合（最多200个高清兵投真实影，超出改用批次低模代理）；2 = 全部低模代理（最省GPU）。
+    /// 关卡阴影总开关关闭时，这里无论选什么都不投单位阴影。
+    /// </summary>
+    public static int UnitShadowIndex = 0;
+    public static readonly string[] UnitShadowNames =
+    {
+        "真实高模", "混合 200", "低模代理",
+    };
+
+    /// <summary>设置页「阴影」一行把总开关与单位阴影质量合并，避免两个影子开关打架。</summary>
+    public static readonly string[] ShadowQualityNames =
+    {
+        "关", "真实高模", "混合 200", "低模代理",
+    };
+
+    /// <summary>0=关；1..3 = 分别对应 UnitShadowIndex 0..2。</summary>
+    public static int ShadowQualityIndex
+    {
+        get
+        {
+            if (!Shadows) return 0;
+            return 1 + Mathf.Clamp(UnitShadowIndex, 0, UnitShadowNames.Length - 1);
+        }
+        set
+        {
+            if (value <= 0)
+            {
+                Shadows = false;
+                return;
+            }
+            Shadows = true;
+            UnitShadowIndex = Mathf.Clamp(value - 1, 0, UnitShadowNames.Length - 1);
+        }
+    }
 
         /// <summary>
         /// 建筑外观（2026-12-13 精简成三档）：0 = 纯方块，1 = 写实模型+垛口，2 = 高清。
@@ -446,6 +513,10 @@ namespace IronCrown.Game
             ProfileIndex = Mathf.Clamp(PlayerPrefs.GetInt(KPerformanceProfile, PerformanceProfile.Auto),
                 PerformanceProfile.Auto, PerformanceProfile.Custom);
             PerformanceMode = PlayerPrefs.GetInt(KPerformanceMode, 0) != 0;
+            RunInBackground = PlayerPrefs.GetInt(KRunInBackground, 1) == 1;
+            AutoSimThrottle = PlayerPrefs.GetInt(KSimThrottle, 1) != 0;
+            SimThrottleMinIndex = Mathf.Clamp(PlayerPrefs.GetInt(KSimThrottleMin, 1), 0,
+                SimThrottleMins.Length - 1);
             RegenMode = Mathf.Clamp(PlayerPrefs.GetInt(KRegenMode, 2), 0, 3);
             RepairMode = Mathf.Clamp(PlayerPrefs.GetInt(KRepairMode, 0), 0, 3);
             // 旧存档里「模型」档是下标 2（已删），必须迁移，否则老玩家的档位会整体错一位
@@ -453,6 +524,7 @@ namespace IronCrown.Game
             if (schema < 2) unitStyle = IronCrown.Game.RenderStyle.MigrateLegacy(unitStyle);
             RenderStyle = IronCrown.Game.RenderStyle.Clamp(unitStyle);
             HdBudgetIndex = Mathf.Clamp(PlayerPrefs.GetInt(KHdBudget, 0), 0, HdBudgetNames.Length - 1);
+            UnitShadowIndex = Mathf.Clamp(PlayerPrefs.GetInt(KUnitShadow, 0), 0, UnitShadowNames.Length - 1);
             int terrainLook = PlayerPrefs.GetInt(KTerrain, 0);
             if (schema < 3 && PlayerPrefs.HasKey(KTerrain))
             {
@@ -505,10 +577,14 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KKiteMode, KiteMode);
             PlayerPrefs.SetInt(KPerformanceProfile, ProfileIndex);
             PlayerPrefs.SetInt(KPerformanceMode, PerformanceMode ? 1 : 0);
+            PlayerPrefs.SetInt(KRunInBackground, RunInBackground ? 1 : 0);
+            PlayerPrefs.SetInt(KSimThrottle, AutoSimThrottle ? 1 : 0);
+            PlayerPrefs.SetInt(KSimThrottleMin, SimThrottleMinIndex);
             PlayerPrefs.SetInt(KRegenMode, RegenMode);
             PlayerPrefs.SetInt(KRepairMode, RepairMode);
             PlayerPrefs.SetInt(KStyle, RenderStyle);
             PlayerPrefs.SetInt(KHdBudget, HdBudgetIndex);
+            PlayerPrefs.SetInt(KUnitShadow, UnitShadowIndex);
             PlayerPrefs.SetInt(KTerrain, TerrainLook);
             PlayerPrefs.SetInt(KBuildStyle, BuildStyle);
             PlayerPrefs.SetInt(KMusicMode, MusicMode);
@@ -543,11 +619,15 @@ namespace IronCrown.Game
             KiteMode = 1;
             ProfileIndex = PerformanceProfile.Auto;
             PerformanceMode = false;
+            RunInBackground = true;
+            AutoSimThrottle = true;
+            SimThrottleMinIndex = 1;
             Speed = 1f;          // 2026-12-13：恢复默认也要把倍速拉回 ×1（之前漏了）
             RegenMode = 2;
             RepairMode = 0;
             RenderStyle = 1;
             HdBudgetIndex = 0;
+            UnitShadowIndex = 0;
             BuildStyle = 0;
             TerrainLook = 0;
             MusicMode = 0;

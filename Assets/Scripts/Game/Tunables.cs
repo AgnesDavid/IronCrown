@@ -269,7 +269,8 @@ namespace IronCrown.Game
         /// <summary>PlayerPrefs 的键前缀。自检工具要在跑完后把玩家的值原样写回去，所以是 public。</summary>
         public const string Prefix = "IronCrown.Tune.";
         /// <summary>比赛进行中为 true：Apply/Reset 只暂存参数，不再改本局 SimTuning。
-        /// 下一局 BuildWorld 前由 BattleBootstrap 临时解冻统一应用，保证回放与本局一致。</summary>
+        /// 下一局 BuildWorld 前由 BattleBootstrap 临时解冻统一应用，保证回放与本局一致。
+        /// 例外：性能档的 AI 思考间隔走 World.RequestAiThinkInterval，作为 Rule 回放事件中途生效。</summary>
         public static bool FreezeSim;
 
         private static readonly Func<float>[] Getters =

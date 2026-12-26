@@ -20,6 +20,10 @@ namespace IronCrown.Sim
 
         private const int CacheSlots = 128;
         private const int SmoothLookahead = 96;
+        // P4：A* 原始格序列缓存。和上面 128 槽“已拉直航点”缓存分开：
+        // 命中后仍用当前起点重新拉直，且按缓存记录的展开数扣节点预算，路径/行为与重新跑 A* 一致。
+        private const int RawCacheSlots = 512;
+        private const int RawCacheCells = 256;
 
         private readonly GridMap _map;
         private readonly GridPathFinder _finder;
@@ -33,6 +37,13 @@ namespace IronCrown.Sim
         private readonly float[] _cacheX = new float[CacheSlots * MaxWaypoints];
         private readonly float[] _cacheZ = new float[CacheSlots * MaxWaypoints];
         private int _nextSlot;
+
+        private readonly long[] _rawKey = new long[RawCacheSlots];
+        private readonly int[] _rawVersion = new int[RawCacheSlots];
+        private readonly int[] _rawLen = new int[RawCacheSlots];
+        private readonly int[] _rawExpanded = new int[RawCacheSlots];
+        private readonly int[] _rawCells = new int[RawCacheSlots * RawCacheCells];
+        private int _rawNextSlot;
 
         // 统计（测试与 HUD 用，参与逻辑的地方一次都没有）
         public int Searches;
@@ -57,6 +68,13 @@ namespace IronCrown.Sim
         /// 寻路预算按它扣，而不是按真实耗时 —— 预算必须是确定的量，否则录像/帧同步会分叉。
         /// </summary>
         public int LastExpanded;
+        /// <summary>这一条请求要扣的节点预算：正常 A*=本次展开；原始格缓存命中=首次搜索时记录的展开。</summary>
+        public int LastChargedExpanded;
+        public int RawCacheHits;
+        public int RawCacheStores;
+        public int RawCacheSkipsLong;
+        /// <summary>测试/诊断开关；默认开着。关闭后与0.266行为完全一致，只用于 A/B。</summary>
+        public bool RawCacheEnabled = true;
 
         public PathService(GridMap map)
         {
@@ -112,11 +130,18 @@ namespace IronCrown.Sim
         private int FindPathCore(float sx, float sz, float gx, float gz, float[] outX, float[] outZ, int capacity)
         {
             LastExpanded = 0;
-            _regions.EnsureFresh();
+            LastChargedExpanded = 0;
 
             int startX, startY, goalX, goalY;
             _map.WorldToCell(sx, sz, out startX, out startY);
             _map.WorldToCell(gx, gz, out goalX, out goalY);
+
+            // 同格且在可通行格上：后面 SnapToPassable 不会动，区域检查也不会改变 0 的结果。
+            // 这占实际寻路调用的一大块（t60 测试同格/零长度 26,038 / 67,976），先把这条快路走掉。
+            if (startX == goalX && startY == goalY && _map.IsPassable(startX, startY))
+                return 0;
+
+            _regions.EnsureFresh();
 
             if (!SnapToPassable(ref sx, ref sz, ref startX, ref startY)) return -1;
             if (!SnapToPassable(ref gx, ref gz, ref goalX, ref goalY)) return -1;
@@ -135,18 +160,31 @@ namespace IronCrown.Sim
             int hit = FindInCache(key, outX, outZ, capacity);
             if (hit >= 0) return hit;
 
-            long astarStarted = 0L;
-            if (ProfileBreakdown) astarStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            int raw = _finder.Find(startX, startY, goalX, goalY, _raw, _raw.Length);
-            if (ProfileBreakdown)
-                AStarMs += (System.Diagnostics.Stopwatch.GetTimestamp() - astarStarted) * 1000.0
-                           / System.Diagnostics.Stopwatch.Frequency;
-            LastExpanded = _finder.LastExpanded;
-            Searches++;
-            if (raw <= 0) return -1;
+            int raw;
+            if (RawCacheEnabled && TryRawCache(key, out raw, out int rawExpanded))
+            {
+                LastChargedExpanded = rawExpanded;
+                LastExpanded = 0;
+                RawCacheHits++;
+            }
+            else
+            {
+                long astarStarted = 0L;
+                if (ProfileBreakdown) astarStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                raw = _finder.Find(startX, startY, goalX, goalY, _raw, _raw.Length);
+                if (ProfileBreakdown)
+                    AStarMs += (System.Diagnostics.Stopwatch.GetTimestamp() - astarStarted) * 1000.0
+                               / System.Diagnostics.Stopwatch.Frequency;
+                LastExpanded = _finder.LastExpanded;
+                LastChargedExpanded = LastExpanded;
+                Searches++;
+                if (raw <= 0) return -1;
 
-            RawCells += raw;
-            SearchOkCount++;
+                RawCells += raw;
+                SearchOkCount++;
+                if (RawCacheEnabled) StoreRawCache(key, raw, LastExpanded);
+            }
+            if (raw <= 0) return -1;
             long smoothStarted = 0L;
             if (ProfileBreakdown) smoothStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             int count = Smooth(sx, sz, gx, gz, raw, outX, outZ, capacity);
@@ -279,6 +317,40 @@ namespace IronCrown.Sim
                 _cacheX[baseIndex + k] = outX[k];
                 _cacheZ[baseIndex + k] = outZ[k];
             }
+        }
+
+        private bool TryRawCache(long key, out int len, out int expanded)
+        {
+            len = 0;
+            expanded = 0;
+            int version = _map.Version;
+            for (int i = 0; i < RawCacheSlots; i++)
+            {
+                if (_rawLen[i] <= 0 || _rawKey[i] != key || _rawVersion[i] != version) continue;
+                len = _rawLen[i];
+                expanded = _rawExpanded[i];
+                Array.Copy(_rawCells, i * RawCacheCells, _raw, 0, len);
+                return true;
+            }
+            return false;
+        }
+
+        private void StoreRawCache(long key, int len, int expanded)
+        {
+            if (len <= 0) return;
+            if (len > RawCacheCells)
+            {
+                RawCacheSkipsLong++;
+                return;
+            }
+            int slot = _rawNextSlot;
+            _rawNextSlot = (_rawNextSlot + 1) % RawCacheSlots;
+            _rawKey[slot] = key;
+            _rawVersion[slot] = _map.Version;
+            _rawLen[slot] = len;
+            _rawExpanded[slot] = expanded;
+            Array.Copy(_raw, 0, _rawCells, slot * RawCacheCells, len);
+            RawCacheStores++;
         }
     }
 }

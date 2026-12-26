@@ -137,6 +137,12 @@ namespace IronCrown.Sim
 
         /// <summary>农民上一次交货的建筑 Id；用于把 Gathering 的起点接到共享路线。</summary>
         public int LastDropoffId = -1;
+        /// <summary>这一趟“运回”已经选定的交货点；最近点被墙围死时改用它，避免每 tick 重新选回不可达点。</summary>
+        public int ReturnDropoffId = -1;
+        /// <summary>选交货点时的地图版本；新建筑/拆墙后重验它是否仍可达。</summary>
+        public int ReturnDropoffVersion = -1;
+        /// <summary>StepTowards 触发了“连通域拒绝”；由 Gathering/Returning 的消费者处理一次备选目标。</summary>
+        public bool PathFailed;
 
         // 2026-12-23：远程风筝。攻击中的弓兵被近战贴脸时，临时后退但保留目标与状态。
         public bool Kiting;
@@ -148,6 +154,8 @@ namespace IronCrown.Sim
         // 2026-12-25 P3：退出风筝后的短保持/重新进入迟滞，避免刚退完就立刻前压或反复切状态。
         public float KiteHoldUntil;
         public float KiteReenterAt;
+        /// <summary>本次 Kiting 里第一次“看不到近战威胁”的时间；连续 0.4s 无威胁就提前退出。</summary>
+        public float KiteNoThreatSince = -1f;
         // 2026-12-25 P3：集团 OrderId 让同一次集团命令的远程单位聚成风筝阵型；
         // 槽位编号在重算间保留，减少换位交叉。分组/方向/槽位由 World 的 tick 级 pass 计算。
         public int OrderId;
@@ -178,6 +186,8 @@ namespace IronCrown.Sim
 
         /// <summary>这条航点是按哪一版地图算的。地图/建筑一变就作废，不用谁记得清缓存。</summary>
         public int PathVersion;
+        /// <summary>写这条航点时的“只增不减路障版本”；军队仅在出现新堵路时才需要重验旧路径。</summary>
+        public int PathBlockVersion;
 
         // 2026-12-24 路径请求公平队列：PathLen=0 又拿不到每 tick 预算时进入 FIFO；
         // 队列里的单位不再在 StepTowards 里每 0.25s 重试，等轮到时一次性算。

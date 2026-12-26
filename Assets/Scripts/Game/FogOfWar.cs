@@ -76,6 +76,13 @@ namespace IronCrown.Game
 
         private void Update()
         {
+            long perf = PerfAudit.Start();
+            UpdateBody();
+            PerfAudit.Add(PerfAudit.Fog, perf);
+        }
+
+        private void UpdateBody()
+        {
             if (_world == null || _tex == null) return;
             _timer -= Time.unscaledDeltaTime;
             if (_timer > 0f) return;

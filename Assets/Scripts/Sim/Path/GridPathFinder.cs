@@ -98,9 +98,11 @@ namespace IronCrown.Sim
                         if (dx == 0 && dy == 0) continue;
                         int nx = cx + dx;
                         int ny = cy + dy;
-                        if (!_map.InBounds(nx, ny)) continue;
+                        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
 
                         int ni = ny * size + nx;
+                        // 已闭合格不会再被放宽；先跳过它，省掉寻路格代价/斜切角检查。
+                        if (_closedStamp[ni] == _currentStamp) continue;
                         float cellCost = pathCosts[ni];
                         if (cellCost >= GridMap.Impassable) continue;
 
@@ -109,8 +111,6 @@ namespace IronCrown.Sim
                             if (pathCosts[cy * size + nx] >= GridMap.Impassable) continue;
                             if (pathCosts[ny * size + cx] >= GridMap.Impassable) continue;
                         }
-
-                        if (_closedStamp[ni] == _currentStamp) continue;
 
                         float step = (dx != 0 && dy != 0) ? 1.41421356f : 1f;
                         float tentative = cg + (fromCost + cellCost) * 0.5f * step;

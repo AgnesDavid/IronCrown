@@ -176,6 +176,8 @@ namespace IronCrown.Game
         public static bool UseVat;
         private HdVatRenderer _vat;
         public bool VatActive { get { return UseVat && _vat != null && _vat.Ready; } }
+        /// <summary>当前这帧 VAT 是否在投主光阴影（超过单位预算后改由批次低模代理）。</summary>
+        public bool VatShadowsActive { get { return VatActive && _vat.ShadowsActive; } }
 
         public bool Ready { get; private set; }
         public bool BatchFallback { get { return _batchFallback; } }
@@ -485,6 +487,13 @@ namespace IronCrown.Game
 
         private void Update()
         {
+            long perf = PerfAudit.Start();
+            UpdateBody();
+            PerfAudit.Add(PerfAudit.HdUnits, perf);
+        }
+
+        private void UpdateBody()
+        {
             if (!Ready || _world == null) return;
 
             if (GameSettings.RenderStyle != RenderStyle.Hd)
@@ -496,7 +505,9 @@ namespace IronCrown.Game
             if (VatActive)
             {
                 _batchFallback = false;
+                long perfVat = PerfAudit.Start();
                 _vat.Render(_world, _cam, _rig, SuppressFog);
+                PerfAudit.Add(PerfAudit.HdVat, perfVat);
                 return;
             }
 
@@ -913,21 +924,80 @@ namespace IronCrown.Game
     /// </summary>
     public static class HdLod
     {
+        /// <summary>
+        /// 可见高模兵上限收紧后的半径；float.MaxValue 表示不限制。
+        /// 2026-12-26：之前只按镜头半径判远近，镜头一拉远，屏幕内高模兵可以涨到一千以上；
+        /// 现在超出「高清保护」实例上限时只保留最近的那批，外圈可见兵由批次低模接管。
+        /// </summary>
+        private static float _budgetRadius = float.MaxValue;
+        private static float _nextBudgetAt;
+        private static readonly List<float> _budgetDists = new List<float>(1024);
+        private static readonly Plane[] _budgetFrustum = new Plane[6];
+        public static float BudgetRadius { get { return _budgetRadius; } }
+
         public static float Radius(Camera cam, CameraRig rig)
         {
             float zoom = rig != null ? rig.Zoom : (cam != null ? cam.orthographicSize : 16f);
             // 2026-12-18 玩家截图：视野边缘的兵也被降成批次几何体，视觉上不可接受。
             // 大半径按“屏幕对角线可覆盖”给：正交高度 zoom，横向 aspect×zoom，
             // 俯角58°时地面纵深约1.18×zoom，对角线约2.2×zoom；再加20m余量覆盖旋转镜头。
-            // 因此屏幕内的兵一律走高清；此半径之外的批次只在屏幕外，不再造成可见降级。
-            // VAT 完成后会用高模实例化 LOD 重新启用可见远景切换。
+            // 默认屏幕内走高清；只有可见高清兵超过「高清保护」上限时，UpdateBudget 才会
+            // 把 _budgetRadius 收紧，外圈再交给批次低模（避免镜头拉远后上千个高模兵）。
             return Mathf.Max(24f, zoom * 2.2f + 20f);
+        }
+
+        /// <summary>
+        /// 每 0.25s 按可见（含迷雾/视锥筛选）高模候选数收紧一次距离预算。
+        /// 计数用未收紧的基础半径，避免"收紧后数量达标→下一帧放开"的来回跳。
+        /// cap 来自设置的「高清保护」；0 = 不限制。
+        /// </summary>
+        public static void UpdateBudget(World world, CameraRig rig, Camera cam, bool forceNear, int cap)
+        {
+            if (forceNear || rig == null || world == null || cap <= 0 || world.Units.Count <= cap)
+            {
+                _budgetRadius = float.MaxValue;
+                return;
+            }
+            float now = Time.unscaledTime;
+            if (now < _nextBudgetAt) return;
+            _nextBudgetAt = now + 0.25f;
+
+            float baseR = Radius(cam, rig);
+            float baseR2 = baseR * baseR;
+            bool cull = cam != null;
+            if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _budgetFrustum);
+            bool fog = GameSettings.Fog;
+            _budgetDists.Clear();
+            for (int i = 0; i < world.Units.Count; i++)
+            {
+                var u = world.Units[i];
+                if (!u.Alive) continue;
+                if (fog && u.Team != Team.Player && !world.IsVisible(u.X, u.Z)) continue;
+                float dx = u.X - rig.FocusX;
+                float dz = u.Z - rig.FocusZ;
+                float d2 = dx * dx + dz * dz;
+                if (d2 > baseR2) continue;
+                if (cull && !GeometryUtility.TestPlanesAABB(_budgetFrustum,
+                        new Bounds(new Vector3(u.X, 1.5f, u.Z), new Vector3(8f, 8f, 8f))))
+                    continue;
+                _budgetDists.Add(d2);
+            }
+
+            if (_budgetDists.Count <= cap)
+            {
+                _budgetRadius = float.MaxValue;
+                return;
+            }
+            _budgetDists.Sort();
+            float r = Mathf.Sqrt(_budgetDists[cap - 1]) + 2f;
+            _budgetRadius = Mathf.Min(baseR, r);
         }
 
         public static bool Near(CameraRig rig, Camera cam, float x, float z, bool forceNear)
         {
             if (forceNear || rig == null) return true;
             float r = Radius(cam, rig);
+            if (_budgetRadius < r) r = _budgetRadius;
             float dx = x - rig.FocusX;
             float dz = z - rig.FocusZ;
             return dx * dx + dz * dz <= r * r;

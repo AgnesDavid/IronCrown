@@ -395,9 +395,9 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "音乐", -col, ay, w, () => GameSettings.MusicModeNames,
                 () => Mathf.Clamp(GameSettings.MusicMode, 0, GameSettings.MusicModeNames.Length - 1),
                 i => GameSettings.MusicMode = i); ay -= step;
-            AddRow(_pages[0].transform, "阴影", -col, ay, w, () => OnOff,
-                () => GameSettings.Shadows ? 0 : 1,
-                i => GameSettings.Shadows = i == 0); ay -= step;
+            AddRow(_pages[0].transform, "阴影", -col, ay, w, () => GameSettings.ShadowQualityNames,
+                () => Mathf.Clamp(GameSettings.ShadowQualityIndex, 0, GameSettings.ShadowQualityNames.Length - 1),
+                i => GameSettings.ShadowQualityIndex = i); ay -= step;
             AddRow(_pages[0].transform, "小地图", -col, ay, w, () => ShowHide,
                 () => GameSettings.Minimap ? 0 : 1,
                 i => GameSettings.Minimap = i == 0); ay -= step;
@@ -538,7 +538,7 @@ namespace IronCrown.Game
             fixedKeys.color = UiTheme.SubtleText;
 
             // ---- 第 4 页：性能档 / 硬件自适应 ----
-            SectionHeader(_pages[3].transform, -col, 162f, w, "性能档");
+            SectionHeader(_pages[3].transform, -col, 162f, w, "性能档 / 后台");
             SectionHeader(_pages[3].transform, col, 162f, w, "规则 / 执行");
             ay = y0;
             AddRow(_pages[3].transform, "性能档", -col, ay, w, () => PerformanceProfile.Names,
@@ -551,26 +551,49 @@ namespace IronCrown.Game
             AddRow(_pages[3].transform, "性能模式", col, ay, w, () => PerformanceProfile.ModeNames,
                 () => GameSettings.PerformanceMode ? 1 : 0,
                 i => GameSettings.PerformanceMode = i == 1);
+            AddRow(_pages[3].transform, "最小化/失焦继续运行", -col, ay - step, w, () => OnOff,
+                () => GameSettings.RunInBackground ? 0 : 1,
+                i => GameSettings.RunInBackground = i == 0);
+            AddRow(_pages[3].transform, "自动模拟减速", col, ay - step, w, () => OnOff,
+                () => GameSettings.AutoSimThrottle ? 0 : 1,
+                i => GameSettings.AutoSimThrottle = i == 0);
+            AddRow(_pages[3].transform, "减速下限", col, ay - step * 2f, w,
+                () => GameSettings.SimThrottleMinNames,
+                () => Mathf.Clamp(GameSettings.SimThrottleMinIndex, 0,
+                    GameSettings.SimThrottleMinNames.Length - 1),
+                i => GameSettings.SimThrottleMinIndex = i);
 
             _profileSummary = MakeText(_pages[3].transform, "", 15,
-                new Vector2(0f, 54f), new Vector2(1160f, 26f));
+                new Vector2(0f, -20f), new Vector2(1160f, 26f));
             _profileSummary.alignment = TextAlignmentOptions.Center;
             _profileSummary.color = UiTheme.BodyStrong;
 
             var profileHint = MakeText(_pages[3].transform,
                 "自动：低配自动降画面/worker，不自动改规则。均衡/高档启动时保留当前画面；选档会套用该档画面预设。",
-                12, new Vector2(0f, 14f), new Vector2(1160f, 22f));
+                12, new Vector2(0f, -48f), new Vector2(1160f, 22f));
             profileHint.alignment = TextAlignmentOptions.Center;
             profileHint.color = UiTheme.SubtleText;
 
             var ruleHint = MakeText(_pages[3].transform,
                 "性能模式（默认关）：改变 AI 思考间隔并写入回放，对局中修改下一局生效；关闭时仍按 0.5s 思考。",
-                12, new Vector2(0f, -20f), new Vector2(1160f, 22f));
+                12, new Vector2(0f, -74f), new Vector2(1160f, 22f));
             ruleHint.alignment = TextAlignmentOptions.Center;
             ruleHint.color = UiTheme.SubtleText;
 
+            var runBackgroundHint = MakeText(_pages[3].transform,
+                "最小化/失焦继续运行（默认开）：最小化或切到其他应用时仍继续模拟；关闭后停帧。",
+                12, new Vector2(0f, -102f), new Vector2(1160f, 22f));
+            runBackgroundHint.alignment = TextAlignmentOptions.Center;
+            runBackgroundHint.color = UiTheme.SubtleText;
+
+            var throttleHint = MakeText(_pages[3].transform,
+                "自动模拟减速（默认开）：tick 过重时自动降低模拟速度；下限越低通常越稳，但游戏会放慢。",
+                12, new Vector2(0f, -130f), new Vector2(1160f, 22f));
+            throttleHint.alignment = TextAlignmentOptions.Center;
+            throttleHint.color = UiTheme.SubtleText;
+
             _profilePath = MakeText(_pages[3].transform, "", 12,
-                new Vector2(0f, -54f), new Vector2(1160f, 22f));
+                new Vector2(0f, -156f), new Vector2(1160f, 22f));
             _profilePath.alignment = TextAlignmentOptions.Center;
             _profilePath.color = UiTheme.SubtleText;
 
@@ -1148,7 +1171,8 @@ namespace IronCrown.Game
                 SimTuning.KiteMode = Mathf.Clamp(GameSettings.KiteMode, 0, 2);
             }
 
-            // 性能档的 worker 可随时同步；规则只在非对局中推给 Sim，下一局由 BuildWorld 统一落。
+            // 性能档的 worker 可随时同步；AI 思考间隔在单机对局中通过 World 写成 Rule 回放事件，
+            // 回放/联机锁定时只记设置、下一局 BuildWorld 再套用。
             PerformanceProfile.ApplyRuntime();
 
             // 画面风格：重建单位/建筑的网格批次（BattleBootstrap 自己判断有没有真的变）

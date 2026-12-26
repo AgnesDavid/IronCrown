@@ -32,6 +32,8 @@ namespace IronCrown.Sim
         AllAttackSustained = 17,
         /// <summary>停止持续进攻：不撤军，只停止后续自动换城。</summary>
         AllAttackSustainedStop = 18,
+        /// <summary>规则档中途变更（A=规则 id，X=新值）；只在单机对局、且已录制进回放时允许。</summary>
+        Rule = 19,
     }
 
     /// <summary>
@@ -49,6 +51,7 @@ namespace IronCrown.Sim
     ///   UpgradeUnit              A = 兵种（Side 是升级方）
     ///   UpgradeBuilding          A = 建筑 id（Side 是升级方）
     ///   AllAttack / AllAttackSustained / AllAttackSustainedStop / AllRetreat   Side
+    ///   Rule                     A = 规则 id（1=AI 思考间隔），X = 新值
     ///   SellFood / SellWood      A = 数量（Side 是卖的一方）
     /// </summary>
     public struct SimCommand

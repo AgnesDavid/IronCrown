@@ -349,8 +349,16 @@ namespace IronCrown.Game
             if (!TryGroundPoint(Input.mousePosition, out p)) return false;
 
             World.Map.WorldToCell(p.x, p.z, out gx, out gy);
-            valid = World.CanPlaceBuilding(Team.Player, _placeType, gx, gy);
+            valid = CanPlacePlayer(_placeType, gx, gy);
             return true;
+        }
+
+        /// <summary>玩家的放置合法性：在原有地图/花费判断外，不允许把建筑压在资源点上（AI 自己的选址逻辑不经过这里）。</summary>
+        private bool CanPlacePlayer(BuildingType type, int gx, int gy)
+        {
+            if (World == null) return false;
+            if (!World.CanPlaceBuilding(Team.Player, type, gx, gy)) return false;
+            return !World.FootprintHasAliveNode(gx, gy, BuildingFootprint.Cells(type));
         }
 
         /// <summary>把当前选中的 id 拷出去（小地图右键下令用）。</summary>
@@ -384,6 +392,7 @@ namespace IronCrown.Game
 
             int gx, gy;
             World.Map.WorldToCell(p.x, p.z, out gx, out gy);
+            if (!CanPlacePlayer(_placeType, gx, gy)) return;
 
             int peasantId = -1;
             {

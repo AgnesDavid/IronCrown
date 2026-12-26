@@ -103,6 +103,14 @@ namespace IronCrown.Game
         private static int _cliLabelMode = -1;
         private static int _cliTimeDilation = -1;
         private static int _cliVisualScaler = -1;
+        private static int _cliRunInBackground = -1;
+        private static int _cliUnitShadow = -1;
+
+        /// <summary>
+        /// 对局中把规则变更写进当前 World 的回调（回放/联机由 World.RulesLocked 拒绝）。
+        /// 返回 false 表示没有可用录像或状态不允许，规则保持旧值，下一局再按设置套用。
+        /// </summary>
+        public static Func<float, bool> MidMatchRuleChanger;
 
         public static string CustomFilePath
         {
@@ -133,6 +141,8 @@ namespace IronCrown.Game
         public static int CliLabelMode { get { return _cliLabelMode; } }
         public static int CliTimeDilation { get { return _cliTimeDilation; } }
         public static int CliVisualScaler { get { return _cliVisualScaler; } }
+        public static int CliRunInBackground { get { return _cliRunInBackground; } }
+        public static int CliUnitShadow { get { return _cliUnitShadow; } }
 
         public static void ResetCommandLineOverrides()
         {
@@ -142,6 +152,8 @@ namespace IronCrown.Game
             _cliLabelMode = -1;
             _cliTimeDilation = -1;
             _cliVisualScaler = -1;
+            _cliRunInBackground = -1;
+            _cliUnitShadow = -1;
         }
 
         private static bool TryProfileIndex(string value, out int index)
@@ -208,6 +220,8 @@ namespace IronCrown.Game
         /// --label-mode smart|all|off
         /// --time-dilation on|off（排障/无干扰 A/B 测试）
         /// --visual-scaler on|off（排障/无干扰 A/B 测试）
+        /// --run-in-background on|off（默认取设置；测试时可强制后台继续/失焦停帧）
+        /// --unit-shadow real|hybrid|low（默认取设置；A/B 高清/低模单位阴影）
         /// 同时支持 --key=value 和 --key value。
         /// </summary>
         public static void ApplyCommandLine(string[] args)
@@ -228,7 +242,8 @@ namespace IronCrown.Game
 
                 if (key != "--perf-profile" && key != "--perf-mode"
                     && key != "--job-workers" && key != "--label-mode"
-                    && key != "--time-dilation" && key != "--visual-scaler")
+                    && key != "--time-dilation" && key != "--visual-scaler"
+                    && key != "--run-in-background" && key != "--unit-shadow")
                     continue;
                 if (value == null && i + 1 < args.Length) value = args[++i];
                 if (value == null) continue;
@@ -258,6 +273,17 @@ namespace IronCrown.Game
                 {
                     if (TryOnOff(value, out int vs)) _cliVisualScaler = vs;
                 }
+                else if (key == "--run-in-background")
+                {
+                    if (TryOnOff(value, out int bg)) _cliRunInBackground = bg;
+                }
+                else if (key == "--unit-shadow")
+                {
+                    string v = value.Trim().ToLowerInvariant();
+                    if (v == "real" || v == "0") _cliUnitShadow = 0;
+                    else if (v == "hybrid" || v == "1") _cliUnitShadow = 1;
+                    else if (v == "low" || v == "2") _cliUnitShadow = 2;
+                }
             }
         }
 
@@ -271,7 +297,42 @@ namespace IronCrown.Game
                 parts.Add("label=" + ((LabelMode)Mathf.Clamp(_cliLabelMode, 0, 2)));
             if (_cliTimeDilation >= 0) parts.Add("timeDilation=" + ModeNames[_cliTimeDilation]);
             if (_cliVisualScaler >= 0) parts.Add("visualScaler=" + ModeNames[_cliVisualScaler]);
+            if (_cliRunInBackground >= 0)
+                parts.Add("background=" + (_cliRunInBackground != 0 ? "on" : "off"));
+            if (_cliUnitShadow >= 0)
+                parts.Add("unitShadow=" + _cliUnitShadow);
             return parts.Count == 0 ? string.Empty : string.Join(" ", parts);
+        }
+
+        /// <summary>单位阴影模式：命令行覆盖优先，否则读玩家设置。</summary>
+        public static int EffectiveUnitShadowIndex
+        {
+            get
+            {
+                return _cliUnitShadow >= 0 ? _cliUnitShadow
+                    : Mathf.Clamp(GameSettings.UnitShadowIndex, 0, GameSettings.UnitShadowNames.Length - 1);
+            }
+        }
+
+        public static bool EffectiveRunInBackground
+        {
+            get
+            {
+                return _cliRunInBackground >= 0
+                    ? _cliRunInBackground != 0
+                    : GameSettings.RunInBackground;
+            }
+        }
+
+        /// <summary>自动模拟减速是否启用；命令行 --time-dilation 优先于存档设置。</summary>
+        public static bool EffectiveTimeDilation
+        {
+            get
+            {
+                return _cliTimeDilation >= 0
+                    ? _cliTimeDilation != 0
+                    : GameSettings.AutoSimThrottle;
+            }
         }
 
         public static GpuHardwareKind ClassifyGpu(string name)
@@ -606,7 +667,33 @@ namespace IronCrown.Game
         public static void ApplyRuntime()
         {
             ApplyWorkers();
-            if (!Tunables.FreezeSim) ApplyRulesToSim();
+            ApplyRuntimeRules();
+            SimulationPacing.Enabled = EffectiveTimeDilation;
+            SimulationPacing.MinDilation = GameSettings.SimThrottleMin;
+            if (Application.isPlaying) Application.runInBackground = EffectiveRunInBackground;
+        }
+
+        /// <summary>只同步规则部分；对局中走已录制的 Rule 事件，未开局则直接套用。</summary>
+        public static void ApplyRuntimeRules()
+        {
+            if (!Tunables.FreezeSim)
+            {
+                ApplyRulesToSim();
+                return;
+            }
+
+            float wanted = ResolveCurrent().AiThinkInterval;
+            if (Mathf.Abs(wanted - SimTuning.AiThinkInterval) <= 0.0001f) return;
+
+            var changer = MidMatchRuleChanger;
+            if (changer != null && changer(wanted))
+            {
+                Debug.Log("[规则守卫] 对局中性能档规则已写入回放事件：AI 思考 "
+                          + wanted.ToString("0.##") + "s");
+                return;
+            }
+            Debug.Log("[规则守卫] 对局中规则变更未应用（无录像/回放或联机锁定），下一局生效：AI 思考 "
+                      + wanted.ToString("0.##") + "s");
         }
 
         public static string DescribeCurrent()
@@ -628,7 +715,70 @@ namespace IronCrown.Game
             Debug.Log("[性能档] " + tag + "：" + DescribeCurrent()
                       + "；GPU=" + GpuDescription()
                       + "；自定义=" + CustomFilePath
+                      + "；最小化/失焦=" + (EffectiveRunInBackground ? "继续" : "暂停")
+                      + "；自动减速=" + (EffectiveTimeDilation
+                          ? GameSettings.SimThrottleMinNames[Mathf.Clamp(GameSettings.SimThrottleMinIndex, 0,
+                              GameSettings.SimThrottleMinNames.Length - 1)]
+                          : "关")
                       + (cli.Length > 0 ? "；命令行=" + cli : string.Empty));
+        }
+    }
+
+    /// <summary>
+    /// 只给诊断窗口用的主线程分段计时。正常玩法 Enabled=false，只有一个 bool 判断的开销。
+    /// 由 MeasureWindow 在窗口开始时清零、结束时输出每帧平均毫秒数。
+    /// </summary>
+    public static class PerfAudit
+    {
+        public const int RenderBatches = 0, HdUnits = 1, HdVat = 2, HdBuildings = 3, Labels = 4,
+            Hud = 5, HudTraining = 6, Alert = 7, Minimap = 8, MinimapRedraw = 9, MinimapAlert = 10,
+            MinimapView = 11, MinimapIntel = 12, Fog = 13, Arrows = 14, Particles = 15, CameraRig = 16,
+            Sim = 17, Sfx = 18;
+
+        private static readonly string[] Names =
+        {
+            "renderBatches", "hdUnits", "hdVat", "hdBuildings", "labels", "hud", "hudTraining",
+            "alert", "minimap", "minimapRedraw", "minimapAlert", "minimapView", "minimapIntel",
+            "fog", "arrows", "particles", "cameraRig", "sim", "sfx",
+        };
+
+        private static readonly double[] _ms = new double[Names.Length];
+        public static bool Enabled;
+
+        public static void BeginWindow()
+        {
+            Enabled = true;
+            System.Array.Clear(_ms, 0, _ms.Length);
+        }
+
+        public static long Start()
+        {
+            return Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+        }
+
+        public static void Add(int seg, long start)
+        {
+            if (!Enabled || start == 0L) return;
+            _ms[seg] += (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0
+                        / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        public static string EndWindow(string tag, int frames)
+        {
+            Enabled = false;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(320);
+            sb.Append("[PerfSeg] tag=").Append(tag).Append(" frames=").Append(frames);
+            if (frames > 0)
+            {
+                double invFrames = 1.0 / frames;
+                for (int i = 0; i < Names.Length; i++)
+                {
+                    sb.Append(' ').Append(Names[i]).Append('=')
+                      .Append((_ms[i] * invFrames).ToString("0.###", inv));
+                }
+            }
+            return sb.ToString();
         }
     }
 }

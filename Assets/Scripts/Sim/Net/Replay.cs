@@ -347,6 +347,7 @@ namespace IronCrown.Sim
             if (w == null) return null;
 
             w.Recorder = null;   // 回放不录制（否则 Execute 会把自己再记一遍）
+            w.RulesLocked = true;
             return new ReplayRunner(replay, w);
         }
 

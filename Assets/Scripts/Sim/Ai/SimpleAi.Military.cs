@@ -85,7 +85,8 @@ namespace IronCrown.Sim
 				for (int i = 0; i < w.Units.Count; i++)
 				{
 					Unit unit = w.Units[i];
-					if (unit.Alive && unit.Team == Team && unit.IsMilitary && !IsScout(unit))
+					if (unit.Alive && unit.Team == Team && unit.IsMilitary && !IsScout(unit)
+						&& !IsRetreating(unit))
 					{
 						list.Add(unit.Id);
 					}

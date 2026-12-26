@@ -139,6 +139,8 @@ namespace IronCrown.Game
         private readonly int[] _selCounts = new int[5];
         private readonly List<int> _selIds = new List<int>(256);
         private readonly StringBuilder _sb = new StringBuilder(192);
+        private readonly StringBuilder _trainQueueSb = new StringBuilder(96);
+        private readonly int[] _trainQueueCounts = new int[5];
 
         private TextMeshProUGUI _placeHint;
 
@@ -1089,6 +1091,13 @@ namespace IronCrown.Game
 
         private void Update()
         {
+            long perf = PerfAudit.Start();
+            UpdateBody();
+            PerfAudit.Add(PerfAudit.Hud, perf);
+        }
+
+        private void UpdateBody()
+        {
             if (_world == null || _resAmount[0] == null) return;
 
             // 倍速输入框：Esc / 点空白处收起（2026-12-11）
@@ -1111,7 +1120,9 @@ namespace IronCrown.Game
                 UpdateSelectionPanel();
             }
 
+            long perfTrain = PerfAudit.Start();
             UpdateTrainingPanel();
+            PerfAudit.Add(PerfAudit.HudTraining, perfTrain);
 
             if (_toastTimer > 0f)
             {
@@ -2020,12 +2031,11 @@ namespace IronCrown.Game
         {
             int selId = _selection != null ? _selection.SelectedBuildingId : -1;
             Building fallback = null;
-
-            for (int i = 0; i < _world.Buildings.Count; i++)
+            var list = _world.BuildingsOf(Team.Player, BuildingType.Barracks);
+            for (int i = 0; i < list.Count; i++)
             {
-                var b = _world.Buildings[i];
-                if (!b.Alive || b.Team != Team.Player) continue;
-                if (b.Type != BuildingType.Barracks) continue;
+                var b = list[i];
+                if (!b.Alive) continue;
                 if (b.Queue.Count == 0) continue;
                 if (b.Id == selId) return b;
                 if (fallback == null) fallback = b;
@@ -2037,10 +2047,11 @@ namespace IronCrown.Game
         {
             int selId = _selection != null ? _selection.SelectedBuildingId : -1;
             Building fallback = null;
-            for (int i = 0; i < _world.Buildings.Count; i++)
+            var list = _world.BuildingsOf(Team.Player, BuildingType.Castle);
+            for (int i = 0; i < list.Count; i++)
             {
-                var b = _world.Buildings[i];
-                if (!b.Alive || b.Team != Team.Player || b.Type != BuildingType.Castle) continue;
+                var b = list[i];
+                if (!b.Alive) continue;
                 if (b.Queue.Count == 0) continue;
                 if (b.Id == selId) return b;
                 if (fallback == null) fallback = b;
@@ -2092,11 +2103,14 @@ namespace IronCrown.Game
 
             // 队列：**始终**写总数。以前只有一个在造时走 else 分支写"队列：无"，
             // 结果点了"农民"（队列里就 1 个）反而显示无，玩家以为没排上。
-            var q = new System.Text.StringBuilder("队列 ");
+            var q = _trainQueueSb;
+            q.Clear();
+            q.Append("队列 ");
             q.Append(b.Queue.Count).Append('/').Append(Defs.QueueCapacity);
             if (b.Queue.Count > 1)
             {
-                int[] counts = new int[5];
+                var counts = _trainQueueCounts;
+                System.Array.Clear(counts, 0, counts.Length);
                 for (int i = 1; i < b.Queue.Count; i++) counts[(int)b.Queue[i]]++;
 
                 q.Append("（后面 ");
@@ -2166,11 +2180,11 @@ namespace IronCrown.Game
             _trainOtherIds.Clear();
             int shown = 0;
 
-            for (int i = 0; i < _world.Buildings.Count && shown < _trainOtherButtons.Count; i++)
+            var barracks = _world.BuildingsOf(Team.Player, BuildingType.Barracks);
+            for (int i = 0; i < barracks.Count && shown < _trainOtherButtons.Count; i++)
             {
-                var b = _world.Buildings[i];
-                if (!b.Alive || b.Team != Team.Player || !b.Complete) continue;
-                if (b.Type != BuildingType.Barracks) continue;
+                var b = barracks[i];
+                if (!b.Alive || !b.Complete) continue;
                 if (b.Id == primaryId) continue;
 
                 _trainOtherIds.Add(b.Id);
@@ -2224,10 +2238,11 @@ namespace IronCrown.Game
             if (b.Type == BuildingType.Barracks)
             {
                 int n = 0;
-                for (int i = 0; i < _world.Buildings.Count; i++)
+                var list = _world.BuildingsOf(Team.Player, BuildingType.Barracks);
+                for (int i = 0; i < list.Count; i++)
                 {
-                    var x = _world.Buildings[i];
-                    if (!x.Alive || x.Team != Team.Player || x.Type != BuildingType.Barracks) continue;
+                    var x = list[i];
+                    if (!x.Alive) continue;
                     n++;
                     if (x.Id == b.Id) return "兵营" + n;
                 }

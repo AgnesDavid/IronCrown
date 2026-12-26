@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using IronCrown.Sim;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -49,15 +51,152 @@ namespace IronCrown.Game
             public float[] StateLength = new float[StateCount];
         }
 
-        private sealed class VatUnit
+        private struct VatUnitInput
         {
-            public int State = -1;
+            public int Slot;
+            public int State;
+            public int UnitId;
+            public float X, Z, PrevX, PrevZ;
+            public float FaceX, FaceZ;
+            public Vector4 Tint;
+        }
+
+        private struct VatUnitState
+        {
+            public int State;
             public float StateTime;
             public float AttackUntil;
-            public Quaternion Rot = Quaternion.identity;
-            public float LastSeen;
+            public Quaternion Rot;
             public float RowA, RowB, Blend;
-            public bool HasRows;
+            public int HasRows;
+        }
+
+        /// <summary>
+        /// 每个兵种一个 IJobParallelFor；输入已经通过距离/迷雾/视锥筛选，只做状态机和矩阵/动画行计算。
+        /// 每个兵种的输入、状态、输出都是独立 NativeArray，因此 5 个兵种可以并行跑。
+        /// </summary>
+        private struct VatTypeJob : IJobParallelFor
+        {
+            public NativeArray<VatUnitInput> Inputs;
+            public NativeArray<VatUnitState> States;
+            public NativeArray<Matrix4x4> Matrices;
+            public NativeArray<Vector4> Anims;
+            public NativeArray<Vector4> Tints;
+            public NativeArray<int> ThreadIds;
+            public int Type;
+            public float Now, Dt, GroundSpeedDt, PrefabScale, WalkRef, RunRef;
+            public float StateLen0, StateLen1, StateLen2, StateLen3, StateLen4;
+            public bool CollectThreadIds;
+
+            private float StateLength(int state)
+            {
+                switch (state)
+                {
+                    case 0: return StateLen0;
+                    case 1: return StateLen1;
+                    case 2: return StateLen2;
+                    case 3: return StateLen3;
+                    default: return StateLen4;
+                }
+            }
+
+            private float GroundSpeed(VatUnitInput input)
+            {
+                float dx = input.X - input.PrevX;
+                float dz = input.Z - input.PrevZ;
+                return (float)System.Math.Sqrt(dx * dx + dz * dz) / GroundSpeedDt;
+            }
+
+            private static float Gait(float groundSpeed, float reference)
+            {
+                if (reference <= 0.05f) return 1f;
+                return Mathf.Clamp(groundSpeed / reference, 0.02f, 100f);
+            }
+
+            public void Execute(int index)
+            {
+                VatUnitInput input = Inputs[index];
+                VatUnitState state = States[input.Slot];
+                if (state.State < 0)
+                {
+                    state = new VatUnitState
+                    {
+                        State = -1,
+                        Rot = Quaternion.identity,
+                    };
+                    var face = new Vector3(input.FaceX, 0f, input.FaceZ);
+                    if (face.sqrMagnitude > 0.0001f) state.Rot = Quaternion.LookRotation(face, Vector3.up);
+                }
+
+                bool peasant = (UnitType)Type == UnitType.Peasant;
+                UnitState motion = (UnitState)input.State;
+                float speed = 0f;
+                float playback = 1f;
+                if (motion == UnitState.Moving)
+                {
+                    speed = peasant ? 3.5f : 8f;
+                    playback = Gait(GroundSpeed(input), peasant ? WalkRef : RunRef);
+                }
+                else if (motion == UnitState.Returning)
+                {
+                    speed = 3.5f;
+                    playback = Gait(GroundSpeed(input), WalkRef);
+                }
+
+                if (motion == UnitState.Attacking) state.AttackUntil = Now + AttackHoldSeconds;
+                bool attack = Now < state.AttackUntil;
+                bool gather = motion == UnitState.Gathering;
+                int target;
+                if (attack) target = StateAttack;
+                else if (gather) target = StateGather;
+                else if (speed > 4.5f) target = StateRun;
+                else if (speed > 0.6f) target = StateWalk;
+                else target = StateIdle;
+
+                if (target != state.State)
+                {
+                    state.State = target;
+                    state.StateTime = 0f;
+                }
+                state.StateTime += Dt * ((target == StateWalk || target == StateRun) ? playback : 1f);
+
+                float duration = StateLength(target);
+                if (duration <= 0.05f) duration = 1f;
+                float phase = state.StateTime / duration;
+                phase -= Mathf.Floor(phase);
+                float ff = phase * FrameCount;
+                int frameA = (int)ff;
+                if (frameA >= FrameCount) frameA = FrameCount - 1;
+                if (frameA < 0) frameA = 0;
+                int frameB = (frameA + 1) % FrameCount;
+                float blend = ff - Mathf.Floor(ff);
+                int rowA = target * FrameCount + frameA;
+                int rowB = target * FrameCount + frameB;
+                state.RowA = rowA;
+                state.RowB = rowB;
+                state.Blend = blend;
+                state.HasRows = 1;
+
+                float fx = input.FaceX, fz = input.FaceZ;
+                if (fx * fx + fz * fz < 1e-6f)
+                {
+                    fx = input.X - input.PrevX;
+                    fz = input.Z - input.PrevZ;
+                }
+                if (fx * fx + fz * fz >= 1e-6f)
+                {
+                    var targetRot = Quaternion.LookRotation(new Vector3(fx, 0f, fz), Vector3.up);
+                    state.Rot = Quaternion.RotateTowards(state.Rot, targetRot, 720f * Mathf.Max(0f, Dt));
+                }
+
+                Matrices[index] = Matrix4x4.TRS(new Vector3(input.X, 0f, input.Z),
+                    state.Rot, Vector3.one * PrefabScale);
+                Anims[index] = new Vector4(rowA, rowB, blend, 0f);
+                Tints[index] = input.Tint;
+                if (CollectThreadIds)
+                    ThreadIds[index] = System.Threading.Thread.CurrentThread.ManagedThreadId;
+                States[input.Slot] = state;
+            }
         }
 
         private static readonly int AnimId = Shader.PropertyToID("_Anim");
@@ -70,20 +209,59 @@ namespace IronCrown.Game
         private Shader _shader;
         private MaterialPropertyBlock _block;
         private readonly Plane[] _frustum = new Plane[6];
-        private readonly Dictionary<int, VatUnit> _units = new Dictionary<int, VatUnit>(512);
-
         private Matrix4x4[][] _matrices;
         private Vector4[][] _anims;
         private Vector4[][] _tints;
         private int[] _counts;
+        private NativeArray<VatUnitInput>[] _jobInputs = new NativeArray<VatUnitInput>[TypeCount];
+        private NativeArray<VatUnitState>[] _jobStates = new NativeArray<VatUnitState>[TypeCount];
+        private NativeArray<Matrix4x4>[] _jobMatrices = new NativeArray<Matrix4x4>[TypeCount];
+        private NativeArray<Vector4>[] _jobAnims = new NativeArray<Vector4>[TypeCount];
+        private NativeArray<Vector4>[] _jobTints = new NativeArray<Vector4>[TypeCount];
+        private NativeArray<int>[] _jobThreadIds = new NativeArray<int>[TypeCount];
+        private readonly int[] _jobInputCounts = new int[TypeCount];
+        private readonly int[] _jobStateUsed = new int[TypeCount];
+        private readonly JobHandle[] _jobHandles = new JobHandle[TypeCount];
+        private int[] _seenThreadIds = new int[128];
+        private int[] _slotById = new int[0];
 
         public bool Ready { get; private set; }
         public int VisibleCount { get; private set; }
         public float BuildSeconds { get; private set; }
+        /// <summary>
+        /// VAT 自己往主光阴影里投的单位数预算。超过后关掉 VAT 的 shadow pass，
+        /// 近景改由批次层低模代理投 ShadowsOnly；大批队时省掉成千上万高模的阴影顶点。
+        /// </summary>
+        public const int ShadowUnitBudget = 200;
+        public bool ShadowsActive { get; private set; }
+
+        /// <summary>测试/诊断计数：VAT 是否在跑 Job，以及上一帧通过筛选的单位数。</summary>
+        public static long JobFrames;
+        public static long SerialFrames;
+        public static int LastEligible;
+        public static int LastJobThreads;
+        public static bool UseJobs = true;
+        public static bool CollectJobThreads;
 
         public bool Build(GameObject[] prefabs, float[] prefabScale, float[] walkRef, float[] runRef)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            UseJobs = true;
+            CollectJobThreads = false;
+            string[] cli = Environment.GetCommandLineArgs();
+            for (int a = 0; a + 1 < cli.Length; a++)
+            {
+                if (cli[a] == "-vatjob")
+                {
+                    string value = cli[a + 1].Trim().ToLowerInvariant();
+                    UseJobs = !(value == "off" || value == "0" || value == "false");
+                }
+                else if (cli[a] == "-vatjobthreads")
+                {
+                    string value = cli[a + 1].Trim().ToLowerInvariant();
+                    CollectJobThreads = !(value == "off" || value == "0" || value == "false");
+                }
+            }
             _prefabScale = (float[])prefabScale.Clone();
             _walkRef = (float[])walkRef.Clone();
             _runRef = (float[])runRef.Clone();
@@ -410,7 +588,14 @@ namespace IronCrown.Game
 
         public void Reset()
         {
-            for (int t = 0; t < _counts.Length; t++) _counts[t] = 0;
+            if (_counts != null)
+                for (int t = 0; t < _counts.Length; t++) _counts[t] = 0;
+            for (int t = 0; t < TypeCount; t++)
+            {
+                _jobInputCounts[t] = 0;
+                _jobStateUsed[t] = 0;
+            }
+            if (_slotById.Length > 0) Array.Clear(_slotById, 0, _slotById.Length);
             VisibleCount = 0;
         }
 
@@ -418,18 +603,43 @@ namespace IronCrown.Game
         {
             if (!Ready || world == null) return;
             VisibleCount = 0;
-            for (int t = 0; t < TypeCount; t++) _counts[t] = 0;
+            ShadowsActive = false;
+            for (int t = 0; t < TypeCount; t++)
+            {
+                _counts[t] = 0;
+                _jobInputCounts[t] = 0;
+            }
 
             bool cull = cam != null;
             if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _frustum);
+            // 和 RenderBatches 同口径的距离预筛：圆外的单位连 HdLod/迷雾/视锥
+            // 判断都省掉；地图编辑器（suppressFog）不裁。
+            bool viewCull = !suppressFog && rig != null && cam != null;
+            float viewR2 = 0f;
+            if (viewCull)
+            {
+                float hw = rig.Zoom * Mathf.Max(0.1f, cam.aspect);
+                float hz = rig.Zoom / Mathf.Max(0.2f, Mathf.Sin(rig.pitch * Mathf.Deg2Rad));
+                float vr = Mathf.Sqrt(hw * hw + hz * hz) + 10f;
+                viewR2 = vr * vr;
+            }
             float now = Time.time;
             float dt = Time.deltaTime;
             bool fog = !suppressFog && GameSettings.Fog;
+            int maxUnits = Mathf.Max(1, world.Units.Count);
+            for (int t = 0; t < TypeCount; t++) EnsureJobBuffers(t, maxUnits);
 
+            int totalEligible = 0;
             for (int i = 0; i < world.Units.Count; i++)
             {
                 var u = world.Units[i];
                 if (!u.Alive) continue;
+                if (viewCull)
+                {
+                    float dx = u.X - rig.FocusX;
+                    float dz = u.Z - rig.FocusZ;
+                    if (dx * dx + dz * dz > viewR2) continue;
+                }
                 if (!HdLod.Near(rig, cam, u.X, u.Z, suppressFog)) continue;
                 if (fog && !world.IsVisible(u.X, u.Z)) continue;
                 if (cull)
@@ -438,83 +648,89 @@ namespace IronCrown.Game
                     if (!GeometryUtility.TestPlanesAABB(_frustum, bounds)) continue;
                 }
 
-                VatUnit live;
-                if (!_units.TryGetValue(u.Id, out live))
-                {
-                    live = new VatUnit
-                    {
-                        StateTime = (u.Id % 13) * 0.08f,
-                        Rot = Quaternion.identity,
-                    };
-                    var face = new Vector3(u.FaceX, 0f, u.FaceZ);
-                    if (face.sqrMagnitude > 0.0001f) live.Rot = Quaternion.LookRotation(face, Vector3.up);
-                    _units[u.Id] = live;
-                }
-                live.LastSeen = now;
-
                 int type = (int)u.Type;
                 if (type < 0 || type >= TypeCount || _types[type] == null) continue;
 
-                float speed = 0f;
-                float playback = 1f;
-                switch (u.State)
+                int id = u.Id;
+                EnsureSlotIdCapacity(id + 1);
+                int encoded = _slotById[id];
+                int slot;
+                if (encoded == 0)
                 {
-                    case UnitState.Moving:
-                        speed = u.Type == UnitType.Peasant ? 3.5f : 8f;
-                        playback = HdUnits.GaitPlaybackScale(HdUnits.GroundSpeed(u),
-                            u.Type == UnitType.Peasant ? _walkRef[type] : _runRef[type]);
-                        break;
-                    case UnitState.Returning:
-                        speed = 3.5f;
-                        playback = HdUnits.GaitPlaybackScale(HdUnits.GroundSpeed(u), _walkRef[type]);
-                        break;
+                    slot = _jobStateUsed[type]++;
+                    EnsureStateCapacity(type, slot + 1);
+                    _jobStates[type][slot] = new VatUnitState
+                    {
+                        State = -1,
+                        Rot = Quaternion.identity,
+                    };
+                    _slotById[id] = slot + 1;
                 }
-
-                if (u.State == UnitState.Attacking) live.AttackUntil = now + AttackHoldSeconds;
-                bool attack = now < live.AttackUntil;
-                bool gather = u.State == UnitState.Gathering;
-                int target;
-                if (attack) target = StateAttack;
-                else if (gather) target = StateGather;
-                else if (speed > 4.5f) target = StateRun;
-                else if (speed > 0.6f) target = StateWalk;
-                else target = StateIdle;
-
-                if (target != live.State)
+                else
                 {
-                    live.State = target;
-                    live.StateTime = 0f;
+                    slot = encoded - 1;
                 }
-                live.StateTime += dt * ((target == StateWalk || target == StateRun) ? playback : 1f);
-
-                float duration = _types[type].StateLength[target];
-                if (duration <= 0.05f) duration = 1f;
-                float phase = live.StateTime / duration;
-                phase -= Mathf.Floor(phase);
-                float ff = phase * FrameCount;
-                int frameA = (int)ff;
-                if (frameA >= FrameCount) frameA = FrameCount - 1;
-                if (frameA < 0) frameA = 0;
-                int frameB = (frameA + 1) % FrameCount;
-                float blend = ff - Mathf.Floor(ff);
-                int rowA = target * FrameCount + frameA;
-                int rowB = target * FrameCount + frameB;
-                live.RowA = rowA;
-                live.RowB = rowB;
-                live.Blend = blend;
-                live.HasRows = true;
-
-                live.Rot = HdUnits.FaceRotation(u, live.Rot, dt);
-                var m = Matrix4x4.TRS(new Vector3(u.X, 0f, u.Z), live.Rot,
-                    Vector3.one * _prefabScale[type]);
-
-                EnsureCapacity(type, _counts[type] + 1);
-                int n = _counts[type]++;
-                _matrices[type][n] = m;
-                _anims[type][n] = new Vector4(rowA, rowB, blend, 0f);
                 Color tint = HdUnits.TeamTintFor(world, u.Team);
-                _tints[type][n] = new Vector4(tint.r, tint.g, tint.b, tint.a);
-                VisibleCount++;
+                int idx = _jobInputCounts[type]++;
+                _jobInputs[type][idx] = new VatUnitInput
+                {
+                    Slot = slot,
+                    State = (int)u.State,
+                    UnitId = id,
+                    X = u.X,
+                    Z = u.Z,
+                    PrevX = u.PrevX,
+                    PrevZ = u.PrevZ,
+                    FaceX = u.FaceX,
+                    FaceZ = u.FaceZ,
+                    Tint = new Vector4(tint.r, tint.g, tint.b, tint.a),
+                };
+                totalEligible++;
+            }
+            LastEligible = totalEligible;
+
+            bool useJobs = UseJobs && totalEligible >= 64
+                           && Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount > 1;
+            if (useJobs)
+            {
+                int handleCount = 0;
+                for (int t = 0; t < TypeCount; t++)
+                {
+                    int count = _jobInputCounts[t];
+                    if (count <= 0) continue;
+                    _jobHandles[handleCount++] = MakeJob(t, now, dt).Schedule(count, Mathf.Clamp(count / 4, 1, 64));
+                }
+                for (int h = 0; h < handleCount; h++) _jobHandles[h].Complete();
+                JobFrames++;
+                LastJobThreads = CollectJobThreads ? CountJobThreads() : 0;
+            }
+            else
+            {
+                for (int t = 0; t < TypeCount; t++)
+                {
+                    int count = _jobInputCounts[t];
+                    if (count <= 0) continue;
+                    VatTypeJob job = MakeJob(t, now, dt);
+                    for (int i = 0; i < count; i++) job.Execute(i);
+                }
+                if (totalEligible > 0) SerialFrames++;
+                LastJobThreads = 0;
+            }
+
+            for (int t = 0; t < TypeCount; t++)
+            {
+                int count = _jobInputCounts[t];
+                if (count <= 0) continue;
+                _counts[t] = 0;
+                EnsureCapacity(t, count);
+                for (int i = 0; i < count; i++)
+                {
+                    _matrices[t][i] = _jobMatrices[t][i];
+                    _anims[t][i] = _jobAnims[t][i];
+                    _tints[t][i] = _jobTints[t][i];
+                }
+                _counts[t] = count;
+                VisibleCount += count;
             }
 
             // 刚死的兵：VAT 没有 Death 烘焙列，用最后一帧姿态 + 0.35 秒倒地下沉。
@@ -523,10 +739,15 @@ namespace IronCrown.Game
             {
                 var du = world.Remains[i] as Unit;
                 if (du == null || du.DiedAt < 0f) continue;
-                VatUnit live;
-                if (!_units.TryGetValue(du.Id, out live)) continue;
                 int type = (int)du.Type;
                 if (type < 0 || type >= TypeCount || _types[type] == null) continue;
+                if (du.Id < 0 || du.Id >= _slotById.Length) continue;
+                int encoded = _slotById[du.Id];
+                if (encoded == 0) continue;
+                int slot = encoded - 1;
+                if (!_jobStates[type].IsCreated || slot >= _jobStates[type].Length) continue;
+                VatUnitState live = _jobStates[type][slot];
+                if (live.State < 0) continue;
                 float t = (world.Time - du.DiedAt) / HdUnits.CorpseSeconds;
                 if (t < 0f || t >= 1f) continue;
                 float e = t * t * (3f - 2f * t);
@@ -536,13 +757,22 @@ namespace IronCrown.Game
                 EnsureCapacity(type, _counts[type] + 1);
                 int n = _counts[type]++;
                 _matrices[type][n] = m;
-                _anims[type][n] = live.HasRows
+                _anims[type][n] = live.HasRows != 0
                     ? new Vector4(live.RowA, live.RowB, live.Blend, 0f)
                     : new Vector4(0f, 1f, 0f, 0f);
                 Color tint = HdUnits.TeamTintFor(world, du.Team);
                 _tints[type][n] = new Vector4(tint.r, tint.g, tint.b, tint.a);
+                VisibleCount++;
             }
 
+            // 单位阴影模式：真实（默认）、混合预算200、全部低模代理。
+            // 关闭总阴影时一律不投；RenderBatches 会用 VatShadowsActive 决定是否让低模代理接管。
+            bool shadowsOn = VisualQualityScaler.EffectiveShadows;
+            int shadowMode = Mathf.Clamp(PerformanceProfile.EffectiveUnitShadowIndex,
+                0, GameSettings.UnitShadowNames.Length - 1);
+            if (shadowMode == 0) ShadowsActive = shadowsOn;
+            else if (shadowMode == 1) ShadowsActive = shadowsOn && VisibleCount <= ShadowUnitBudget;
+            else ShadowsActive = false;
             for (int t = 0; t < TypeCount; t++)
             {
                 int count = _counts[t];
@@ -553,16 +783,117 @@ namespace IronCrown.Game
                 {
                     var part = td.Parts[p];
                     if (part == null || part.Mesh == null) continue;
-                    DrawPart(part, _matrices[t], _anims[t], _tints[t], count);
+                    DrawPart(part, _matrices[t], _anims[t], _tints[t], count, ShadowsActive);
                 }
             }
         }
 
-        private void DrawPart(Part part, Matrix4x4[] matrices, Vector4[] anims, Vector4[] tints, int count)
+        private VatTypeJob MakeJob(int type, float now, float dt)
+        {
+            var td = _types[type];
+            return new VatTypeJob
+            {
+                Inputs = _jobInputs[type],
+                States = _jobStates[type],
+                Matrices = _jobMatrices[type],
+                Anims = _jobAnims[type],
+                Tints = _jobTints[type],
+                ThreadIds = _jobThreadIds[type],
+                Type = type,
+                Now = now,
+                Dt = dt,
+                GroundSpeedDt = ReplayRunner.Dt,
+                PrefabScale = _prefabScale[type],
+                WalkRef = _walkRef[type],
+                RunRef = _runRef[type],
+                StateLen0 = td.StateLength[0],
+                StateLen1 = td.StateLength[1],
+                StateLen2 = td.StateLength[2],
+                StateLen3 = td.StateLength[3],
+                StateLen4 = td.StateLength[4],
+                CollectThreadIds = CollectJobThreads,
+            };
+        }
+
+        private void EnsureJobBuffers(int type, int need)
+        {
+            bool created = _jobInputs[type].IsCreated;
+            if (created && _jobInputs[type].Length >= need) return;
+            int cap = created ? _jobInputs[type].Length : 64;
+            while (cap < need) cap *= 2;
+            if (created)
+            {
+                _jobInputs[type].Dispose();
+                _jobMatrices[type].Dispose();
+                _jobAnims[type].Dispose();
+                _jobTints[type].Dispose();
+                _jobThreadIds[type].Dispose();
+            }
+            _jobInputs[type] = new NativeArray<VatUnitInput>(cap, Allocator.Persistent);
+            _jobMatrices[type] = new NativeArray<Matrix4x4>(cap, Allocator.Persistent);
+            _jobAnims[type] = new NativeArray<Vector4>(cap, Allocator.Persistent);
+            _jobTints[type] = new NativeArray<Vector4>(cap, Allocator.Persistent);
+            _jobThreadIds[type] = new NativeArray<int>(cap, Allocator.Persistent);
+        }
+
+        /// <summary>诊断用：统计上一帧真正执行 VAT job 的 worker 线程数（排除调用线程）。</summary>
+        private int CountJobThreads()
+        {
+            int mainId = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            int used = 0;
+            for (int t = 0; t < TypeCount; t++)
+            {
+                int count = _jobInputCounts[t];
+                for (int i = 0; i < count; i++)
+                {
+                    int id = _jobThreadIds[t][i];
+                    if (id == mainId) continue;
+                    bool found = false;
+                    for (int s = 0; s < used; s++)
+                    {
+                        if (_seenThreadIds[s] == id)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found) continue;
+                    if (used >= _seenThreadIds.Length)
+                        Array.Resize(ref _seenThreadIds, _seenThreadIds.Length * 2);
+                    _seenThreadIds[used++] = id;
+                }
+            }
+            return used;
+        }
+
+        private void EnsureStateCapacity(int type, int need)
+        {
+            if (_jobStates[type].IsCreated && _jobStates[type].Length >= need) return;
+            int cap = _jobStates[type].IsCreated ? _jobStates[type].Length : 64;
+            while (cap < need) cap *= 2;
+            var next = new NativeArray<VatUnitState>(cap, Allocator.Persistent);
+            if (_jobStates[type].IsCreated)
+            {
+                for (int i = 0; i < _jobStates[type].Length; i++) next[i] = _jobStates[type][i];
+                _jobStates[type].Dispose();
+            }
+            _jobStates[type] = next;
+        }
+
+        private void EnsureSlotIdCapacity(int need)
+        {
+            if (_slotById.Length >= need) return;
+            int cap = Mathf.Max(64, _slotById.Length);
+            while (cap < need) cap *= 2;
+            Array.Resize(ref _slotById, cap);
+        }
+
+        private void DrawPart(Part part, Matrix4x4[] matrices, Vector4[] anims, Vector4[] tints, int count,
+            bool castShadows)
         {
             if (count <= DrawBatchLimit)
             {
-                Dispatch(part, matrices, anims, tints, count);
+                Dispatch(part, matrices, anims, tints, count, castShadows);
                 return;
             }
 
@@ -575,11 +906,12 @@ namespace IronCrown.Game
                 Array.Copy(matrices, start, m, 0, n);
                 Array.Copy(anims, start, a, 0, n);
                 Array.Copy(tints, start, c, 0, n);
-                Dispatch(part, m, a, c, n);
+                Dispatch(part, m, a, c, n, castShadows);
             }
         }
 
-        private void Dispatch(Part part, Matrix4x4[] matrices, Vector4[] anims, Vector4[] tints, int count)
+        private void Dispatch(Part part, Matrix4x4[] matrices, Vector4[] anims, Vector4[] tints, int count,
+            bool castShadows)
         {
             _block.Clear();
             _block.SetVectorArray(AnimId, anims);
@@ -591,7 +923,7 @@ namespace IronCrown.Game
                 // 高模 VAT 自己进 shadow map（shader 加 addshadow），单位影子才有头/肩/
                 // 武器/马匹的轮廓，而不是低模胶囊代理投出的椭圆。
                 Graphics.DrawMeshInstanced(part.Mesh, sm, mat, matrices, count, _block,
-                    VisualQualityScaler.EffectiveShadows ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                    castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off,
                     VisualQualityScaler.EffectiveShadows, 0, null);
             }
         }
@@ -635,8 +967,17 @@ namespace IronCrown.Game
                     }
                 }
             }
+            for (int t = 0; t < TypeCount; t++)
+            {
+                if (_jobInputs[t].IsCreated) _jobInputs[t].Dispose();
+                if (_jobStates[t].IsCreated) _jobStates[t].Dispose();
+                if (_jobMatrices[t].IsCreated) _jobMatrices[t].Dispose();
+                if (_jobAnims[t].IsCreated) _jobAnims[t].Dispose();
+                if (_jobTints[t].IsCreated) _jobTints[t].Dispose();
+                if (_jobThreadIds[t].IsCreated) _jobThreadIds[t].Dispose();
+            }
             _types = null;
-            _units.Clear();
+            _slotById = new int[0];
             _shader = null;
             _block = null;
         }
