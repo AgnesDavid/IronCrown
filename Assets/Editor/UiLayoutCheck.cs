@@ -864,7 +864,7 @@ namespace IronCrown.EditorTools
                     {
                         "音量", "音乐", "阴影", "小地图", "小地图旋转", "血条文字", "界面大小",
                         "小兵外观", "建筑外观", "地形外观", "窗口大小", "战争迷雾",
-                        "高清保护",
+                        "高清保护", "远程风筝",
                     },
                     new[]
                     {
@@ -872,6 +872,10 @@ namespace IronCrown.EditorTools
                         "对战地图", "自定义地图", "治疗方式", "资源再生", "自动列阵", "建筑自修", "保存回放",
                     },
                     new string[0],
+                    new[]
+                    {
+                        "性能档", "性能模式",
+                    },
                 };
 
                 var tabBtns = new Button[SettingsPanel.TabCount];

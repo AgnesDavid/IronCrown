@@ -37,6 +37,8 @@ namespace IronCrown.Sim
         /// </summary>
         private float[] _wallPenalty;
         private int _wallPenaltyVersion = -1;
+        private float[] _pathCost;
+        private int _pathCostVersion = -1;
 
         // 通行性每变一次就 +1。寻路缓存 / 连通域都靠它判断"要不要重算"，
         // 而不是靠调用方记得手动 Invalidate —— 少一个能忘掉的约定。
@@ -108,6 +110,32 @@ namespace IronCrown.Sim
             if (_blocked[i] || _cost[i] >= Impassable) return Impassable;
             EnsureWallPenalty();
             return _cost[i] + _wallPenalty[i];
+        }
+
+        /// <summary>
+        /// 寻路专用代价的扁平数组（A*/流场内层直接按下标读，省掉每邻居的 Index/墙惩罚检查）。
+        /// 只在当前地图版本第一次查询时构建；与 GetPathCost 的数值和不可通行判定逐格一致。
+        /// A*/流场一次 Find 内地图不会被改写，调用方缓存这个引用即可。
+        /// </summary>
+        public float[] GetPathCosts()
+        {
+            EnsureWallPenalty();
+            if (_pathCost == null)
+            {
+                _pathCost = new float[CellCount];
+                _pathCostVersion = -1;
+            }
+            if (_pathCostVersion != _version)
+            {
+                for (int i = 0; i < CellCount; i++)
+                {
+                    _pathCost[i] = (_blocked[i] || _cost[i] >= Impassable)
+                        ? Impassable
+                        : _cost[i] + _wallPenalty[i];
+                }
+                _pathCostVersion = _version;
+            }
+            return _pathCost;
         }
 
         private void EnsureWallPenalty()

@@ -49,7 +49,7 @@ namespace IronCrown.Sim
 			GatherIdle(w, s);
 			return;
 		}
-		_waitingToPush += 0.5f;
+		_waitingToPush += ThinkStep();
 		float num2 = PushAdvantage;
 		_allIn = false;
 		if (_waitingToPush > 180f)
@@ -119,7 +119,7 @@ namespace IronCrown.Sim
 			{
 				ReinforceFront(w, building3.X, building3.Z);
 			}
-			_pushElapsed += 0.5f;
+			_pushElapsed += ThinkStep();
 			if (_pushElapsed > 25f)
 			{
 				_pushElapsed = 0f;

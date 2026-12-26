@@ -20,8 +20,8 @@ namespace IronCrown.Game
     public sealed class SettingsPanel : MonoBehaviour
     {
         /// <summary>设置页的分页数。改布局时自检和界面共用这个数字。</summary>
-        public const int TabCount = 3;
-        public static readonly string[] TabTitles = { "显示与系统", "对局", "按键" };
+        public const int TabCount = 4;
+        public static readonly string[] TabTitles = { "显示与系统", "对局", "按键", "性能" };
 
         private Font _font;
         private UnitLabels _labels;
@@ -51,6 +51,8 @@ namespace IronCrown.Game
         private TMP_InputField _volumeInput;
         private TextMeshProUGUI _volumePercent;
         private bool _volumeSync;
+        private TextMeshProUGUI _profileSummary;
+        private TextMeshProUGUI _profilePath;
 
         // ---- 对局设置：方数 / 每方人数 / 每方 AI 难度 ----
         private const float ModeLabelW = 100f;
@@ -314,7 +316,7 @@ namespace IronCrown.Game
             //
             // 旧版是三栏把 24 行和 18 个键位硬塞进 900 高：按键只有 120 宽，
             // RightBracket 这样的键名直接挤出按钮，三栏的行数也配不平。
-            // 现在改成三页（显示与系统 / 对局 / 按键），每页最多 12 项，
+            // 现在改成四页（显示与系统 / 对局 / 按键 / 性能），每页最多 12 行加上性能页说明文字，
             // 按键页给每格 380 宽，长键名和长动作名都不会再溢出。
             var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
             panel.transform.SetParent(root, false);
@@ -356,7 +358,7 @@ namespace IronCrown.Game
             {
                 int index = i;
                 var tabText = MakeButton(panel.transform, TabTitles[i],
-                    new Vector2((i - 1) * 214f, 210f), new Vector2(200f, 42f),
+                    new Vector2((i - (TabCount - 1) * 0.5f) * 214f, 210f), new Vector2(200f, 42f),
                     UiTheme.PaperDeep, 18, () => ShowTab(index));
                 var tabGo = tabText.transform.parent.gameObject;
                 tabGo.name = "Tab." + TabTitles[i];
@@ -365,7 +367,7 @@ namespace IronCrown.Game
                 _tabTexts.Add(tabText);
             }
 
-            // 三页共用同一块位置，只显示当前页。行仍然用面板中心坐标系（锚点居中），
+            // 各页共用同一块位置，只显示当前页。行仍然用面板中心坐标系（锚点居中），
             // 这样 SectionHeader / AddRow 不用改成另一套坐标约定。
             for (int i = 0; i < TabCount; i++)
             {
@@ -385,7 +387,7 @@ namespace IronCrown.Game
             // 2026-12-17：显示页加了“高清保护”第 7 行，行距 52→48；仍给底部按钮留余量。
             const float step = 48f;
 
-            // ---- 第 1 页：显示与系统（左 6 行 / 右 6 行；全屏并入“窗口大小”）----
+            // ---- 第 1 页：显示与系统（左 7 行 / 右 7 行；全屏并入“窗口大小”）----
             SectionHeader(_pages[0].transform, -col, 162f, w, "音频 / 显示");
             SectionHeader(_pages[0].transform, col, 162f, w, "外观 / 系统");
             float ay = y0;
@@ -439,6 +441,10 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "高清保护", col, ay, w, () => GameSettings.HdBudgetNames,
                 () => Mathf.Clamp(GameSettings.HdBudgetIndex, 0, GameSettings.HdBudgetNames.Length - 1),
                 i => GameSettings.HdBudgetIndex = i);
+            ay -= step;
+            AddRow(_pages[0].transform, "远程风筝", col, ay, w, () => GameSettings.KiteModeNames,
+                () => Mathf.Clamp(GameSettings.KiteMode, 0, GameSettings.KiteModeNames.Length - 1),
+                i => GameSettings.KiteMode = i);
             ay -= step;
 
             // ---- 第 2 页：对局与恢复（左右各 6 行）----
@@ -530,6 +536,43 @@ namespace IronCrown.Game
                 11, new Vector2(0f, -177f), new Vector2(1250f, 26f));
             fixedKeys.alignment = TextAlignmentOptions.Center;
             fixedKeys.color = UiTheme.SubtleText;
+
+            // ---- 第 4 页：性能档 / 硬件自适应 ----
+            SectionHeader(_pages[3].transform, -col, 162f, w, "性能档");
+            SectionHeader(_pages[3].transform, col, 162f, w, "规则 / 执行");
+            ay = y0;
+            AddRow(_pages[3].transform, "性能档", -col, ay, w, () => PerformanceProfile.Names,
+                () => Mathf.Clamp(GameSettings.ProfileIndex, PerformanceProfile.Auto, PerformanceProfile.Custom),
+                i =>
+                {
+                    GameSettings.ProfileIndex = i;
+                    PerformanceProfile.ApplySelectionVisuals(i);
+                });
+            AddRow(_pages[3].transform, "性能模式", col, ay, w, () => PerformanceProfile.ModeNames,
+                () => GameSettings.PerformanceMode ? 1 : 0,
+                i => GameSettings.PerformanceMode = i == 1);
+
+            _profileSummary = MakeText(_pages[3].transform, "", 15,
+                new Vector2(0f, 54f), new Vector2(1160f, 26f));
+            _profileSummary.alignment = TextAlignmentOptions.Center;
+            _profileSummary.color = UiTheme.BodyStrong;
+
+            var profileHint = MakeText(_pages[3].transform,
+                "自动：低配自动降画面/worker，不自动改规则。均衡/高档启动时保留当前画面；选档会套用该档画面预设。",
+                12, new Vector2(0f, 14f), new Vector2(1160f, 22f));
+            profileHint.alignment = TextAlignmentOptions.Center;
+            profileHint.color = UiTheme.SubtleText;
+
+            var ruleHint = MakeText(_pages[3].transform,
+                "性能模式（默认关）：改变 AI 思考间隔并写入回放，对局中修改下一局生效；关闭时仍按 0.5s 思考。",
+                12, new Vector2(0f, -20f), new Vector2(1160f, 22f));
+            ruleHint.alignment = TextAlignmentOptions.Center;
+            ruleHint.color = UiTheme.SubtleText;
+
+            _profilePath = MakeText(_pages[3].transform, "", 12,
+                new Vector2(0f, -54f), new Vector2(1160f, 22f));
+            _profilePath.alignment = TextAlignmentOptions.Center;
+            _profilePath.color = UiTheme.SubtleText;
 
             // ---- 底部：分隔线 + 四个按钮 ----
             var footRule = new GameObject("FootRule", typeof(RectTransform), typeof(Image));
@@ -1040,6 +1083,15 @@ namespace IronCrown.Game
             RefreshMatchRows();
             RefreshKeys();
             SyncVolumeText();
+            RefreshProfileSummary();
+        }
+
+        private void RefreshProfileSummary()
+        {
+            if (_profileSummary != null)
+                _profileSummary.text = "当前：" + PerformanceProfile.DescribeCurrent();
+            if (_profilePath != null)
+                _profilePath.text = "自定义配置：" + PerformanceProfile.CustomFilePath;
         }
 
         private void RefreshKeys()
@@ -1058,7 +1110,7 @@ namespace IronCrown.Game
             GameSettings.Save();
 
             AudioListener.volume = GameSettings.Volume;
-            QualitySettings.shadows = GameSettings.Shadows ? ShadowQuality.All : ShadowQuality.Disable;
+            QualitySettings.shadows = VisualQualityScaler.EffectiveShadows ? ShadowQuality.All : ShadowQuality.Disable;
 
             // 全屏：**用桌面原生分辨率**，不要 1920×1080。
             // 之前固定切 FullScreenWindow 时，16:10 的屏幕上会上下留两条黑边（窗口按 16:9 铺）。
@@ -1093,7 +1145,11 @@ namespace IronCrown.Game
                 SimTuning.NodeRegenScale = GameSettings.RegenScale;
                 SimTuning.RepairScale = GameSettings.RepairScale;
                 SimTuning.AutoFormation = GameSettings.AutoFormation;
+                SimTuning.KiteMode = Mathf.Clamp(GameSettings.KiteMode, 0, 2);
             }
+
+            // 性能档的 worker 可随时同步；规则只在非对局中推给 Sim，下一局由 BuildWorld 统一落。
+            PerformanceProfile.ApplyRuntime();
 
             // 画面风格：重建单位/建筑的网格批次（BattleBootstrap 自己判断有没有真的变）
             if (OnRenderStyleChanged != null) OnRenderStyleChanged();

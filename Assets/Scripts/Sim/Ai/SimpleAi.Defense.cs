@@ -14,7 +14,7 @@ namespace IronCrown.Sim
 				&& s.AllyHomeIntruders < s.HomeStrength * 0.8f
 				&& s.AllyHomeIntruders < s.AllyHomeStrength * 0.65f)
 			{
-				_defendReissue -= 0.5f;
+				_defendReissue -= ThinkStep();
 				if (_defendReissue <= 0f)
 				{
 					_defendReissue = 5f;
@@ -92,7 +92,7 @@ namespace IronCrown.Sim
 			num *= 1.1f;
 		}
 		float num4 = num / Math.Max(1f, s.IntruderStrength);
-		_defendHold -= 0.5f;
+		_defendHold -= ThinkStep();
 		int num5 = _defendMode;
 		if (num5 == 0)
 		{
@@ -122,7 +122,7 @@ namespace IronCrown.Sim
 		}
 		_defendTargetId = nearestIntruder.Id;
 		bool flag = _defendMode == 2;
-		_defendReissue -= 0.5f;
+		_defendReissue -= ThinkStep();
 		if (_defendReissue <= 0f)
 		{
 			_defendReissue = 3f;

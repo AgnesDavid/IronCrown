@@ -52,6 +52,13 @@ namespace IronCrown.Sim
         /// <summary>侦察间隔（秒）。</summary>
         public static float AiScoutInterval = 45f;
 
+        /// <summary>
+        /// AI 两次完整思考之间的秒数。默认 0.5（20Hz 下 10 tick）。
+        /// 性能模式可以显式把它放慢（0.75/1.0）；AI 按思考拍计时的计时器都按这个步长走，
+        /// 所以模式切换不是简单"少跑几次"而是整拍变慢。该值随快照进回放。
+        /// </summary>
+        public static float AiThinkInterval = 0.5f;
+
         // ---- 治疗 ----
         /// <summary>
         /// 治疗方式：0 = 关闭，1 = 主城光环（免费，按秒回），2 = 花资源换血。
@@ -139,6 +146,14 @@ namespace IronCrown.Sim
         /// true = 按阵位排成横队；false = 所有人直接冲向目标点，靠分离自然散开。</summary>
         public static bool AutoFormation = true;
 
+        /// <summary>
+        /// 远程风筝：0 = 关闭，1 = 仅 AI（默认），2 = 全部。
+        ///
+        /// 0 号槽是玩家；默认只让有 AI 的槽位在被近战贴脸时自动后撤。玩家自己的弓兵
+        /// 不再因为"全军进攻"被系统拉着来回跑。这个值会进 SimTuning 快照，录像按录制值回放。
+        /// </summary>
+        public static int KiteMode = 1;
+
         /// <summary>界面显示用：兵营训练面板最多列多少座兵营（自定义参数可调）。</summary>
         public static int UiBarracksListCap = 64;
 
@@ -207,6 +222,7 @@ namespace IronCrown.Sim
             AiPeasantTargetCap = 22;
             AiTowerTarget = 1;
             AiScoutInterval = 45f;
+            AiThinkInterval = 0.5f;
 
             UnitAttackPerLevel = 0.2f;
             UnitHpPerLevel = 0.15f;
@@ -224,6 +240,7 @@ namespace IronCrown.Sim
             TowerRangePerLevel = 1f;
             CastlePopPerLevel = 10;
             OtherPopPerLevel = 4;
+            KiteMode = 1;
             UiBarracksListCap = 64;
             UiSelectionRingCap = 512;
 

@@ -249,9 +249,10 @@ public sealed partial class SimpleAi
 			float[] array = new float[3];
 			// 2026-12-23 G：记录队友主城受到入侵，作为 2v2/3v3 协同防守依据。
 			Building allyCastle = null;
-			for (int ab = 0; ab < w.Buildings.Count; ab++)
+			var allCastles = w.Castles;
+			for (int ab = 0; ab < allCastles.Count; ab++)
 			{
-				var ac = w.Buildings[ab];
+				var ac = allCastles[ab];
 				if (!ac.Alive || !ac.Complete || ac.Type != BuildingType.Castle) continue;
 				if (!w.IsAlly(team, ac.Team) || ac.Team == team) continue;
 				if (allyCastle == null || ac.DistTo(situation.Castle) < allyCastle.DistTo(situation.Castle))
@@ -265,55 +266,12 @@ public sealed partial class SimpleAi
 				situation.AllyDistance = allyCastle.DistTo(situation.Castle);
 				situation.AllyHomeStrength = 0f;
 			}
-			for (int i = 0; i < w.Buildings.Count; i++)
-			{
-				Building building = w.Buildings[i];
-				if (!building.Alive || building.Team != team)
-				{
-					continue;
-				}
-				if (building.Type == BuildingType.Barracks)
-				{
-					situation.Barracks++;
-				}
-				else if (building.Type == BuildingType.House)
-				{
-					situation.Houses++;
-				}
-				else if (building.Type == BuildingType.Farm)
-				{
-					situation.Farms++;
-				}
-				else if (building.Type == BuildingType.Tower)
-				{
-					situation.Towers++;
-				}
-				for (int j = 0; j < building.Queue.Count; j++)
-				{
-					UnitType unitType = building.Queue[j];
-					if (unitType == UnitType.Peasant)
-					{
-						situation.Peasants++;
-						continue;
-					}
-					situation.TotalMilitary++;
-					switch (unitType)
-					{
-					case UnitType.Archer:
-						situation.Archers++;
-						break;
-					case UnitType.Spearman:
-						situation.Spears++;
-						break;
-					case UnitType.Cavalry:
-						situation.Cavalry++;
-						break;
-					default:
-						situation.Soldiers++;
-						break;
-					}
-				}
-			}
+			situation.Barracks = w.CountBuildings(team, BuildingType.Barracks);
+			situation.Houses = w.CountBuildings(team, BuildingType.House);
+			situation.Farms = w.CountBuildings(team, BuildingType.Farm);
+			situation.Towers = w.CountBuildings(team, BuildingType.Tower);
+			for (int t = 0; t < Defs.Buildings.Length; t++)
+				CountQueuedUnits(w, team, (BuildingType)t, situation);
 			for (int k = 0; k < w.Units.Count; k++)
 			{
 				Unit unit = w.Units[k];
@@ -472,6 +430,41 @@ public sealed partial class SimpleAi
 			return situation;
 		}
 
+		private static void CountQueuedUnits(World w, Team team, BuildingType type, Situation situation)
+		{
+			var list = w.BuildingsOf(team, type);
+			for (int i = 0; i < list.Count; i++)
+			{
+				var building = list[i];
+				if (!building.Alive) continue;
+				for (int j = 0; j < building.Queue.Count; j++)
+				{
+					UnitType unitType = building.Queue[j];
+					if (unitType == UnitType.Peasant)
+					{
+						situation.Peasants++;
+						continue;
+					}
+					situation.TotalMilitary++;
+					switch (unitType)
+					{
+					case UnitType.Archer:
+						situation.Archers++;
+						break;
+					case UnitType.Spearman:
+						situation.Spears++;
+						break;
+					case UnitType.Cavalry:
+						situation.Cavalry++;
+						break;
+					default:
+						situation.Soldiers++;
+						break;
+					}
+				}
+			}
+		}
+
 		private static float Sq(float x, float z)
 		{
 			return x * x + z * z;
@@ -481,9 +474,10 @@ public sealed partial class SimpleAi
 		{
 			Building result = null;
 			float num = float.MaxValue;
-			for (int i = 0; i < w.Buildings.Count; i++)
+			var castles = w.Castles;
+			for (int i = 0; i < castles.Count; i++)
 			{
-				Building building = w.Buildings[i];
+				Building building = castles[i];
 				if (building.Alive && building.Complete && building.Type == BuildingType.Castle && w.IsFoe(team, building.Team))
 				{
 					float num2 = ((mine != null) ? building.DistTo(mine.X, mine.Z) : building.DistTo(0f, 0f));
@@ -833,6 +827,16 @@ public sealed partial class SimpleAi
 
 	private float _planTimer;
 
+	// 2026-12-25：0.243 只错开了思考相位；BuildPlan/Rebalance 仍是全部 AI 同拍。
+	// 首次调用保持原拍（不改变开局第一判），之后按槽位给下一个周期加一次性相位偏移，
+	// 让后面每 30s/3s 的峰值自然散开；0/1 号槽偏移为 0，保持单 AI/玩家槽的旧节奏。
+	private float _planStagger;
+	private float _rebalanceStagger;
+	private bool _planPhasePending = true;
+	private bool _rebalancePhasePending = true;
+
+	private readonly List<Unit> _ownPeasants = new List<Unit>(64);
+
 	private float _pushStrengthAtStart;
 
 	private float _waitingToPush;
@@ -874,6 +878,13 @@ public sealed partial class SimpleAi
 
 	public int TicksOpening;
 
+	/// <summary>2026-12-25：真正进入 0.5 秒思考的次数（探针用，验证错峰）。</summary>
+	public int ThinkCount;
+	public int PlanCount, RebalanceCount;
+	public bool IsPushing => _pushing;
+	// P0 观测（只增不减，只给探针看）：每次调用计数，用于判断 AI 热查询的频度。
+	public long CallsIsHomeGuard, CallsPickFocusTarget;
+
 	private readonly float[] _weight = new float[5];
 
 	private float _expandTimer = 30f;
@@ -897,6 +908,7 @@ public sealed partial class SimpleAi
 	private float _focusLockUntil;
 
 	private float _focusTimer;
+	private readonly Dictionary<int, int> _focusAssigned = new Dictionary<int, int>(64);
 
 	private int _raidTargetId = -1;
 
@@ -1122,10 +1134,11 @@ public sealed partial class SimpleAi
 	private int s_Houses(World w)
 	{
 		int num = 0;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var houses = w.BuildingsOf(Team, BuildingType.House);
+		for (int i = 0; i < houses.Count; i++)
 		{
-			Building building = w.Buildings[i];
-			if (building.Alive && building.Team == Team && building.Complete && building.Type == BuildingType.House)
+			Building building = houses[i];
+			if (building.Alive && building.Complete)
 			{
 				num++;
 			}
@@ -1142,10 +1155,27 @@ public sealed partial class SimpleAi
 		return 20;
 	}
 
+	private static float ThinkStep()
+	{
+		float value = SimTuning.AiThinkInterval;
+		return value > 0.01f ? value : 0.5f;
+	}
+
 	public SimpleAi(Team team, int persona = 0)
 	{
 		Team = team;
 		_persona = persona;
+		// 2026-12-25：槽位 2 起按队伍错开一个思考周期的 10 个相位，
+		// 让 14 个 AI 的思考不再挤在同一个 tick；之后恢复 AiThinkInterval。
+		// 0/1 号槽不延迟：1v1 只有 1 号槽 AI，保持原来第一拍就思考；0 号槽正常是玩家（探针可能挂 AI）。
+		int slot = (int)team;
+		int phase = slot <= 1 ? 0 : (slot - 1) % 10;
+		// 相位取相邻 tick 的中点，避免边界浮点误差把相邻 AI 挤进同一 tick；周期随性能模式缩放。
+		_thinkTimer = phase == 0 ? 0f : (phase + 0.5f) * ThinkStep() / 10f;
+		// 计划/补人的相位用槽位 1..14 的独立偏移，避免槽位 11–15 与 1–5 共用思考槽相位而再次撞拍。
+		int timerPhase = slot <= 1 ? 0 : slot - 1;
+		_planStagger = timerPhase * 0.2f;
+		_rebalanceStagger = timerPhase * 0.1f;
 	}
 
 	private void ChoosePosture(World w)
@@ -1294,13 +1324,17 @@ public sealed partial class SimpleAi
 		_planTimer -= dt;
 		if (_planTimer <= 0f)
 		{
-			_planTimer = 30f;
+			_planTimer = 30f + (_planPhasePending ? _planStagger : 0f);
+			_planPhasePending = false;
+			PlanCount++;
 			BuildPlan(w, w.Time);
 		}
 		_rebalanceTimer -= dt;
 		if (_rebalanceTimer <= 0f)
 		{
-			_rebalanceTimer = 3f;
+			_rebalanceTimer = 3f + (_rebalancePhasePending ? _rebalanceStagger : 0f);
+			_rebalancePhasePending = false;
+			RebalanceCount++;
 			RebalanceGatherers(w);
 		}
 		_thinkTimer -= dt;
@@ -1308,7 +1342,8 @@ public sealed partial class SimpleAi
 		{
 			return;
 		}
-		_thinkTimer = 0.5f;
+		_thinkTimer = ThinkStep();
+		ThinkCount++;
 		Situation situation = Situation.Capture(w, Team, DefenseRadius, RallyDistance);
 		if (situation.Castle == null)
 		{
@@ -1832,18 +1867,22 @@ public sealed partial class SimpleAi
 				num++;
 			}
 		}
-		for (int j = 0; j < w.Buildings.Count; j++)
+		for (int t = 0; t < Defs.Buildings.Length; t++)
 		{
-			Building building = w.Buildings[j];
-			if (!building.Alive || building.Team != Team)
+			var list = w.BuildingsOf(Team, (BuildingType)t);
+			for (int j = 0; j < list.Count; j++)
 			{
-				continue;
-			}
-			for (int k = 0; k < building.Queue.Count; k++)
-			{
-				if (building.Queue[k] == type)
+				Building building = list[j];
+				if (!building.Alive)
 				{
-					num++;
+					continue;
+				}
+				for (int k = 0; k < building.Queue.Count; k++)
+				{
+					if (building.Queue[k] == type)
+					{
+						num++;
+					}
 				}
 			}
 		}
@@ -1926,7 +1965,20 @@ public sealed partial class SimpleAi
 			{
 				return;
 			}
-			float num3 = ((num < 500f) ? 60f : 120f);
+			// 2026-12-25：家门金快见底时，主动派一个人去远矿。以前这一步全靠
+			// PickNodeFor 自然把农民挤到远矿；农民路径效率一变，扩张就可能晚很久。
+			// 这里只负责把人送过去，仓库仍由下面的正常资源/工人条件决定。
+			if (count == 0 && num < 1200f)
+			{
+				Unit farWorker = PickFreePeasant(w, resNode2);
+				if (farWorker != null)
+				{
+					w.CommandGather(new List<int>(1) { farWorker.Id }, resNode2.Id);
+					return;
+				}
+			}
+			// 没有分矿时第一次扩张只需要仓库本身的 60 木；不要因为留 120 木而长期不开矿。
+			float num3 = ((num < 500f || CountDepots(w) == 0) ? 60f : 120f);
 			if ((float)playerState.Wood < num3)
 			{
 				return;
@@ -2020,16 +2072,7 @@ public sealed partial class SimpleAi
 
 	private int CountDepots(World w)
 	{
-		int num = 0;
-		for (int i = 0; i < w.Buildings.Count; i++)
-		{
-			Building building = w.Buildings[i];
-			if (building.Alive && building.Team == Team && building.Type == BuildingType.Warehouse)
-			{
-				num++;
-			}
-		}
-		return num;
+		return w.CountBuildings(Team, BuildingType.Warehouse);
 	}
 
 	/// <summary>2026-12-23 G：资源过剩的大图允许更多分矿仓库。</summary>
@@ -2040,10 +2083,11 @@ public sealed partial class SimpleAi
 
 	private bool DepotNear(World w, ResNode n)
 	{
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var list = w.BuildingsOf(Team, BuildingType.Warehouse);
+		for (int i = 0; i < list.Count; i++)
 		{
-			Building building = w.Buildings[i];
-			if (building.Alive && building.Team == Team && building.Complete && building.Type == BuildingType.Warehouse && building.DistTo(n) <= 12f)
+			Building building = list[i];
+			if (building.Alive && building.Complete && building.DistTo(n) <= 12f)
 			{
 				return true;
 			}
@@ -2129,7 +2173,7 @@ public sealed partial class SimpleAi
 				_harassSquad.Clear();
 			}
 		}
-		_harassTimer -= 0.5f;
+		_harassTimer -= ThinkStep();
 		if (_harassTimer > 0f)
 		{
 			return;
@@ -2311,8 +2355,12 @@ public sealed partial class SimpleAi
 
 	private bool IsHomeGuard(World w, Unit u)
 	{
+		CallsIsHomeGuard++;
 		if (u == null) return false;
 		if (_harassSquad.Contains(u.Id)) return false;
+		// 推兵期只有已认定守家的兵可能是守家；其余无论主城远近都返回 false，
+		// 所以先按 id 早退，省掉每个兵的主城查询和距离计算。
+		if (_pushing && !_homeGuardIds.Contains(u.Id)) return false;
 		Building home = w.NearestCastle(Team, 0f, 0f);
 		if (home == null || u.DistTo(home) > 20f) return false;
 		if (_homeGuardIds.Contains(u.Id))
@@ -2320,7 +2368,6 @@ public sealed partial class SimpleAi
 			// 守家兵的位置可能暂时离开主城（追击/撤退），仍保留身份，避免主攻队和守家队来回抢人。
 			return true;
 		}
-		if (_pushing) return false;
 		int total = 0;
 		for (int i = 0; i < w.Units.Count; i++)
 			if (w.Units[i].Alive && w.Units[i].Team == Team && w.Units[i].IsMilitary) total++;
@@ -2364,7 +2411,7 @@ public sealed partial class SimpleAi
 			{
 				return;
 			}
-			_reinforceReissue -= 0.5f;
+			_reinforceReissue -= ThinkStep();
 			if (_reinforceReissue <= 0f)
 			{
 				_reinforceReissue = 5f;
@@ -2478,10 +2525,11 @@ public sealed partial class SimpleAi
 	private bool TowerCovering(Team team, float x, float z, World w)
 	{
 		float num = Defs.Building(BuildingType.Tower).Range + 1.5f;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var towers = w.BuildingsOf(team, BuildingType.Tower);
+		for (int i = 0; i < towers.Count; i++)
 		{
-			Building building = w.Buildings[i];
-			if (building.Alive && building.Complete && building.Team == team && building.Type == BuildingType.Tower && w.IsExploredTo(Team, building.X, building.Z) && building.DistTo(x, z) <= num)
+			Building building = towers[i];
+			if (building.Alive && building.Complete && w.IsExploredTo(Team, building.X, building.Z) && building.DistTo(x, z) <= num)
 			{
 				return true;
 			}
@@ -2493,10 +2541,11 @@ public sealed partial class SimpleAi
 	{
 		int num = 0;
 		float num2 = Defs.Building(BuildingType.Tower).Range + 1.5f;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var towers = w.BuildingsOf(team, BuildingType.Tower);
+		for (int i = 0; i < towers.Count; i++)
 		{
-			Building building = w.Buildings[i];
-			if (building.Alive && building.Complete && building.Team == team && building.Type == BuildingType.Tower && building.DistTo(x, z) <= num2)
+			Building building = towers[i];
+			if (building.Alive && building.Complete && building.DistTo(x, z) <= num2)
 			{
 				num++;
 			}
@@ -2507,10 +2556,11 @@ public sealed partial class SimpleAi
 	private bool TowerContested(Team team, float x, float z, World w)
 	{
 		float num = Defs.Building(BuildingType.Tower).Range + 1.5f;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var towers = w.BuildingsOf(team, BuildingType.Tower);
+		for (int i = 0; i < towers.Count; i++)
 		{
-			Building building = w.Buildings[i];
-			if (!building.Alive || !building.Complete || building.Team != team || building.Type != BuildingType.Tower || building.DistTo(x, z) > num)
+			Building building = towers[i];
+			if (!building.Alive || !building.Complete || building.DistTo(x, z) > num)
 			{
 				continue;
 			}
@@ -2529,7 +2579,7 @@ public sealed partial class SimpleAi
 	private void FocusFireTick(World w)
 	{
 		// 2026-12-23 E：集火目标不应跨敌队乱切；保留稳定目标，减少混战路径抖动。
-		_focusTimer -= 0.5f;
+		_focusTimer -= ThinkStep();
 		if (_focusTimer > 0f)
 		{
 			return;
@@ -2604,10 +2654,24 @@ public sealed partial class SimpleAi
 
 	private Unit PickFocusTarget(World w, float cx, float cz, float radius, out float bestScore, out float currentScore)
 	{
+		CallsPickFocusTarget++;
 		Unit result = null;
 		float num = 0f;
 		float current = 0f;
 		float num2 = radius * radius;
+		// 2026-12-25：原来每个候选敌人都会扫一遍全部单位统计“已有多少远程集火”，
+		// 在万兵规模是 O(N²)。目标分配在一次 PickFocusTarget 内不会变，先扫一遍建表即可。
+		_focusAssigned.Clear();
+		for (int i = 0; i < w.Units.Count; i++)
+		{
+			Unit own = w.Units[i];
+			if (!own.Alive || own.Team != Team || !own.IsMilitary || IsScout(own)
+				|| own.Def.Range <= 2f || own.TargetId < 0)
+				continue;
+			int count;
+			_focusAssigned.TryGetValue(own.TargetId, out count);
+			_focusAssigned[own.TargetId] = count + 1;
+		}
 		for (int i = 0; i < w.Units.Count; i++)
 		{
 			Unit unit = w.Units[i];
@@ -2623,13 +2687,7 @@ public sealed partial class SimpleAi
 				// 2026-12-23 E：借鉴 Petra 的反堆叠评分；已有多名远程单位集火的目标降权，
 				// 避免全队把所有火力压在一个已经必死的目标上。
 				int assigned = 0;
-				for (int a = 0; a < w.Units.Count; a++)
-				{
-					Unit own = w.Units[a];
-					if (own.Alive && own.Team == Team && own.IsMilitary && !IsScout(own)
-						&& own.TargetId == unit.Id && own.Def.Range > 2f)
-						assigned++;
-				}
+				_focusAssigned.TryGetValue(unit.Id, out assigned);
 				float dogpile = assigned >= 6 ? 0.35f : (assigned >= 4 ? 0.6f : (assigned >= 3 ? 0.8f : 1f));
 				UnitDef def = unit.Def;
 				float num6 = (float)def.CostGold + (float)def.CostFood * 0.5f + (float)def.CostWood * 0.5f;
@@ -2820,7 +2878,7 @@ public sealed partial class SimpleAi
 			{
 				return false;
 			}
-			_openingBlocked += 0.5f;
+			_openingBlocked += ThinkStep();
 			if (_openingBlocked < 15f)
 			{
 				return false;
@@ -2921,10 +2979,11 @@ public sealed partial class SimpleAi
 	private Building ShortestBarracks(World w)
 	{
 		Building building = null;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var barracks = w.BuildingsOf(Team, BuildingType.Barracks);
+		for (int i = 0; i < barracks.Count; i++)
 		{
-			Building building2 = w.Buildings[i];
-			if (building2.Alive && building2.Complete && building2.Team == Team && building2.Type == BuildingType.Barracks && building2.Queue.Count < Defs.QueueCapacity && (building == null || building2.Queue.Count < building.Queue.Count))
+			Building building2 = barracks[i];
+			if (building2.Alive && building2.Complete && building2.Queue.Count < Defs.QueueCapacity && (building == null || building2.Queue.Count < building.Queue.Count))
 			{
 				building = building2;
 			}
@@ -3051,10 +3110,20 @@ public sealed partial class SimpleAi
 		int num = 0;
 		int num2 = 0;
 		int num3 = 0;
+		// Rebalance 原来在 3 秒一次的节拍里最多扫全图单位 9 次（计数、近敌城重派、空闲补派，
+		// 以及 FindGatherer 的候选搜索）。这里先一次性取出本方农民，后面都复用这份快照；
+		// 本方法只发指令，不会新增/移除单位，所以快照后的状态检查仍等价。
+		_ownPeasants.Clear();
 		for (int i = 0; i < w.Units.Count; i++)
 		{
 			Unit unit = w.Units[i];
-			if (!unit.Alive || unit.Team != Team || unit.Type != 0 || (unit.State != UnitState.Gathering && unit.State != UnitState.Returning))
+			if (unit.Alive && unit.Team == Team && unit.Type == UnitType.Peasant)
+				_ownPeasants.Add(unit);
+		}
+		for (int i = 0; i < _ownPeasants.Count; i++)
+		{
+			Unit unit = _ownPeasants[i];
+			if (unit.State != UnitState.Gathering && unit.State != UnitState.Returning)
 			{
 				continue;
 			}
@@ -3081,9 +3150,9 @@ public sealed partial class SimpleAi
 		Building building2 = NearestFoeCastle(w);
 		if (building2 != null)
 		{
-			for (int j = 0; j < w.Units.Count; j++)
+			for (int j = 0; j < _ownPeasants.Count; j++)
 			{
-				Unit unit2 = w.Units[j];
+				Unit unit2 = _ownPeasants[j];
 				if (unit2.Alive && unit2.Team == Team && unit2.Type == UnitType.Peasant && (unit2.State == UnitState.Gathering || unit2.State == UnitState.Returning) && w.GetEntity(unit2.TargetId) is ResNode { Alive: not false } resNode2 && !(resNode2.DistTo(building2) >= 14f))
 				{
 					ResNode resNode3 = PickNodeFor(w, resNode2.Kind, unit2.X, unit2.Z);
@@ -3099,9 +3168,9 @@ public sealed partial class SimpleAi
 				}
 			}
 		}
-		for (int k = 0; k < w.Units.Count; k++)
+		for (int k = 0; k < _ownPeasants.Count; k++)
 		{
-			Unit unit3 = w.Units[k];
+			Unit unit3 = _ownPeasants[k];
 			if (unit3.Alive && unit3.Team == Team && unit3.Type == UnitType.Peasant && unit3.State == UnitState.Idle)
 			{
 				ResType resType = PickResource(w, p, num, num2, num3);
@@ -3173,7 +3242,7 @@ public sealed partial class SimpleAi
 		int num9 = Math.Min(Math.Min(num7, -num8), 3);
 		for (int l = 0; l < num9; l++)
 		{
-			Unit unit4 = FindGatherer(w, resType3, 22f);
+			Unit unit4 = FindGatherer(w, resType3, 22f, _ownPeasants);
 			if (unit4 == null)
 			{
 				return;
@@ -3203,7 +3272,7 @@ public sealed partial class SimpleAi
 			{
 				continue;
 			}
-			Unit unit5 = FindGatherer(w, (ResType)m, 22f);
+			Unit unit5 = FindGatherer(w, (ResType)m, 22f, _ownPeasants);
 			if (unit5 != null)
 			{
 				ResNode resNode6 = PickNodeFor(w, resType4, unit5.X, unit5.Z);
@@ -3508,10 +3577,11 @@ public sealed partial class SimpleAi
 		int num = 0;
 		int num2 = 0;
 		int num3 = 0;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var farms = w.BuildingsOf(Team, BuildingType.Farm);
+		for (int i = 0; i < farms.Count; i++)
 		{
-			Building building = w.Buildings[i];
-			if (building.Alive && building.Team == Team && building.Complete && building.Type == BuildingType.Farm)
+			Building building = farms[i];
+			if (building.Alive && building.Complete)
 			{
 				num++;
 			}
@@ -3624,10 +3694,11 @@ public sealed partial class SimpleAi
 	{
 		Building result = null;
 		float num = float.MaxValue;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var farms = w.BuildingsOf(Team, BuildingType.Farm);
+		for (int i = 0; i < farms.Count; i++)
 		{
-			Building building = w.Buildings[i];
-			if (building.Alive && building.Team == Team && building.Complete && building.Type == BuildingType.Farm)
+			Building building = farms[i];
+			if (building.Alive && building.Complete)
 			{
 				float num2 = building.DistTo(x, z);
 				if (num2 < num)
@@ -3640,13 +3711,14 @@ public sealed partial class SimpleAi
 		return result;
 	}
 
-	private Unit FindGatherer(World w, ResType kind, float maxHomeDist = float.MaxValue)
+	private Unit FindGatherer(World w, ResType kind, float maxHomeDist = float.MaxValue, List<Unit> peasants = null)
 	{
 		Building building = ((maxHomeDist < float.MaxValue) ? w.NearestCastle(Team, 0f, 0f) : null);
 		Unit unit = null;
-		for (int i = 0; i < w.Units.Count; i++)
+		int count = peasants != null ? peasants.Count : w.Units.Count;
+		for (int i = 0; i < count; i++)
 		{
-			Unit unit2 = w.Units[i];
+			Unit unit2 = peasants != null ? peasants[i] : w.Units[i];
 			if (unit2.Alive && unit2.Team == Team && unit2.Type == UnitType.Peasant && unit2.State == UnitState.Gathering && w.GetEntity(unit2.TargetId) is ResNode resNode && resNode.Kind == kind && (building == null || (!(unit2.DistTo(building.X, building.Z) > maxHomeDist) && (resNode == null || !(resNode.DistTo(building.X, building.Z) > maxHomeDist)))))
 			{
 				if (unit2.Carry < 0.1f)
@@ -3736,20 +3808,22 @@ public sealed partial class SimpleAi
 		Building home = w.NearestCastle(Team, 0f, 0f);
 		if (home == null) return false;
 		Building depot = null;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var warehouses = w.BuildingsOf(Team, BuildingType.Warehouse);
+		for (int i = 0; i < warehouses.Count; i++)
 		{
-			var b = w.Buildings[i];
-			if (b.Alive && b.Complete && b.Team == Team && b.Type == BuildingType.Warehouse && b.DistTo(home) > 18f)
+			var b = warehouses[i];
+			if (b.Alive && b.Complete && b.DistTo(home) > 18f)
 			{
 				depot = b;
 				break;
 			}
 		}
 		if (depot == null) return false;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var watchtowers = w.BuildingsOf(Team, BuildingType.Watchtower);
+		for (int i = 0; i < watchtowers.Count; i++)
 		{
-			var b = w.Buildings[i];
-			if (b.Alive && b.Team == Team && b.Type == BuildingType.Watchtower && b.DistTo(depot) < 14f) return false;
+			var b = watchtowers[i];
+			if (b.Alive && b.DistTo(depot) < 14f) return false;
 		}
 		Unit builder = PickBuilder(w, depot.X, depot.Z);
 		if (builder == null) return false;
@@ -3806,19 +3880,20 @@ public sealed partial class SimpleAi
 		if (!w.Map.NearestPassable(tx, tz, out gx, out gy)) return false;
 		// 2026-12-23 H：主城附近若己方塔已经覆盖，不重复叠加同一战略位。
 		int dup = 0;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var towers = w.BuildingsOf(Team, BuildingType.Tower);
+		for (int i = 0; i < towers.Count; i++)
 		{
-			var b = w.Buildings[i];
-			if (b.Alive && b.Team == Team && b.Type == BuildingType.Tower && b.DistTo(tx, tz) < 16f) dup++;
+			var b = towers[i];
+			if (b.Alive && b.DistTo(tx, tz) < 16f) dup++;
 		}
 		if (dup > 0) return false;
 		if (!CanPlace(w, gx, gy, Defs.Building(BuildingType.Tower).Footprint)) return false;
 		if (WouldCloseCorridors(w, BuildingType.Tower, gx, gy, gx, gy)) return false;
 		// 不把箭塔放在已有箭塔覆盖区内。
-		for (int i = 0; i < w.Buildings.Count; i++)
+		for (int i = 0; i < towers.Count; i++)
 		{
-			var b = w.Buildings[i];
-			if (b.Alive && b.Team == Team && b.Type == BuildingType.Tower && b.DistTo(tx, tz) < 12f) return false;
+			var b = towers[i];
+			if (b.Alive && b.DistTo(tx, tz) < 12f) return false;
 		}
 		return w.CommandBuild(builder.Id, BuildingType.Tower, gx, gy);
 	}
@@ -3935,9 +4010,10 @@ public sealed partial class SimpleAi
 		float z = building?.Z ?? 0f;
 		Building result = null;
 		float num = float.MaxValue;
-		for (int i = 0; i < w.Buildings.Count; i++)
+		var castles = w.Castles;
+		for (int i = 0; i < castles.Count; i++)
 		{
-			Building building2 = w.Buildings[i];
+			Building building2 = castles[i];
 			if (building2.Alive && building2.Complete && building2.Type == BuildingType.Castle && w.IsFoe(Team, building2.Team))
 			{
 				float num2 = building2.DistTo(x, z);

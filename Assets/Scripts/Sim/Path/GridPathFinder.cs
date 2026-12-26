@@ -60,6 +60,7 @@ namespace IronCrown.Sim
 
             int start = _map.Index(sx, sy);
             int goal = _map.Index(gx, gy);
+            float[] pathCosts = _map.GetPathCosts();
 
             _heapCount = 0;
             _g[start] = 0f;
@@ -88,7 +89,7 @@ namespace IronCrown.Sim
                 int cx = node % size;
                 int cy = node / size;
                 float cg = _g[node];
-                float fromCost = _map.GetPathCost(cx, cy);
+                float fromCost = pathCosts[node];
 
                 for (int dy = -1; dy <= 1; dy++)
                 {
@@ -99,16 +100,16 @@ namespace IronCrown.Sim
                         int ny = cy + dy;
                         if (!_map.InBounds(nx, ny)) continue;
 
-                        float cellCost = _map.GetPathCost(nx, ny);
+                        int ni = ny * size + nx;
+                        float cellCost = pathCosts[ni];
                         if (cellCost >= GridMap.Impassable) continue;
 
                         if (dx != 0 && dy != 0)
                         {
-                            if (!_map.IsPassable(cx + dx, cy)) continue;
-                            if (!_map.IsPassable(cx, cy + dy)) continue;
+                            if (pathCosts[cy * size + nx] >= GridMap.Impassable) continue;
+                            if (pathCosts[ny * size + cx] >= GridMap.Impassable) continue;
                         }
 
-                        int ni = _map.Index(nx, ny);
                         if (_closedStamp[ni] == _currentStamp) continue;
 
                         float step = (dx != 0 && dy != 0) ? 1.41421356f : 1f;

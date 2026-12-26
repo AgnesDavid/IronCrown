@@ -523,14 +523,16 @@ namespace IronCrown.Game
         }
 
         /// <summary>
-        /// 自动列阵属于「设置」页，不属于这里的 36 项参数。SimTuning.ResetDefaults() 会把它一并
-        /// 设回 true；参数面板恢复默认时不应该顺手把玩家的设置改掉，所以这里保留原值。
+        /// 自动列阵 / 远程风筝属于「设置」页，不属于这里的参数表。SimTuning.ResetDefaults()
+        /// 会把它们一并设回默认；参数面板恢复默认时不应该顺手把玩家的设置改掉，所以这里保留原值。
         /// </summary>
         private static void ResetSimDefaultsKeepingSettings()
         {
             bool autoFormation = SimTuning.AutoFormation;
+            int kiteMode = SimTuning.KiteMode;
             SimTuning.ResetDefaults();
             SimTuning.AutoFormation = autoFormation;
+            SimTuning.KiteMode = kiteMode;
         }
 
         public static string Format(int id)

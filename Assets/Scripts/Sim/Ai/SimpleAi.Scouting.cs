@@ -75,7 +75,7 @@ namespace IronCrown.Sim
 				}
 			}
 		}
-		_scoutTimer -= 0.5f;
+		_scoutTimer -= ThinkStep();
 		if (_scoutTimer > 0f)
 		{
 			return;

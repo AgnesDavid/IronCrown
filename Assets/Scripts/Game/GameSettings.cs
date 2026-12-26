@@ -33,6 +33,9 @@ namespace IronCrown.Game
         private const string KRecord = "IronCrown.Settings.RecordReplays";
         private const string KHealMode = "IronCrown.Settings.HealMode";
         private const string KAutoFormation = "IronCrown.Settings.AutoFormation";
+        private const string KKiteMode = "IronCrown.Settings.KiteMode";
+        private const string KPerformanceProfile = "IronCrown.Settings.PerformanceProfile";
+        private const string KPerformanceMode = "IronCrown.Settings.PerformanceMode";
 
         /// <summary>
         /// 自动列阵的**持久值**。以前直接拿 SimTuning.AutoFormation 当存档字段：
@@ -186,6 +189,21 @@ namespace IronCrown.Game
         public static int HealMode = 1;
 
         public static readonly string[] HealModeNames = { "关闭", "主城光环", "花资源" };
+
+        /// <summary>
+        /// 远程风筝：0 = 关闭，1 = 仅 AI（默认），2 = 全部。
+        /// 默认只管 AI，避免玩家全军进攻时弓兵被系统自动拉着来回跑。
+        /// 对局中改它和别的规则设置一样，下一局 BuildWorld 才推给 Sim。
+        /// </summary>
+        public static int KiteMode = 1;
+
+        public static readonly string[] KiteModeNames = { "关闭", "仅 AI", "全部" };
+
+        /// <summary>性能档：见 <see cref="PerformanceProfile.Names"/>。自动只调呈现/执行，不自动改规则。</summary>
+        public static int ProfileIndex = PerformanceProfile.Auto;
+
+        /// <summary>显式性能模式：允许性能档改变模拟规则（目前是 AI 思考间隔），默认关闭。</summary>
+        public static bool PerformanceMode = false;
 
         /// <summary>
         /// 资源再生档位：0 关 / 1 慢 / 2 标准 / 3 快。
@@ -424,6 +442,10 @@ namespace IronCrown.Game
             RecordReplays = PlayerPrefs.GetInt(KRecord, 1) == 1;
             HealMode = Mathf.Clamp(PlayerPrefs.GetInt(KHealMode, 1), 0, 2);
             AutoFormation = PlayerPrefs.GetInt(KAutoFormation, 1) != 0;
+            KiteMode = Mathf.Clamp(PlayerPrefs.GetInt(KKiteMode, 1), 0, KiteModeNames.Length - 1);
+            ProfileIndex = Mathf.Clamp(PlayerPrefs.GetInt(KPerformanceProfile, PerformanceProfile.Auto),
+                PerformanceProfile.Auto, PerformanceProfile.Custom);
+            PerformanceMode = PlayerPrefs.GetInt(KPerformanceMode, 0) != 0;
             RegenMode = Mathf.Clamp(PlayerPrefs.GetInt(KRegenMode, 2), 0, 3);
             RepairMode = Mathf.Clamp(PlayerPrefs.GetInt(KRepairMode, 0), 0, 3);
             // 旧存档里「模型」档是下标 2（已删），必须迁移，否则老玩家的档位会整体错一位
@@ -480,6 +502,9 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KRecord, RecordReplays ? 1 : 0);
             PlayerPrefs.SetInt(KHealMode, HealMode);
             PlayerPrefs.SetInt(KAutoFormation, AutoFormation ? 1 : 0);
+            PlayerPrefs.SetInt(KKiteMode, KiteMode);
+            PlayerPrefs.SetInt(KPerformanceProfile, ProfileIndex);
+            PlayerPrefs.SetInt(KPerformanceMode, PerformanceMode ? 1 : 0);
             PlayerPrefs.SetInt(KRegenMode, RegenMode);
             PlayerPrefs.SetInt(KRepairMode, RepairMode);
             PlayerPrefs.SetInt(KStyle, RenderStyle);
@@ -515,6 +540,9 @@ namespace IronCrown.Game
             RecordReplays = true;
             HealMode = 1;
             AutoFormation = true;
+            KiteMode = 1;
+            ProfileIndex = PerformanceProfile.Auto;
+            PerformanceMode = false;
             Speed = 1f;          // 2026-12-13：恢复默认也要把倍速拉回 ×1（之前漏了）
             RegenMode = 2;
             RepairMode = 0;

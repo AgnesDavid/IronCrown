@@ -5430,3 +5430,169 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **探针**：新增 `sustainedattack`。覆盖：原点近/军队近两座敌城时选军队近的（30.4m vs 12.5m）；默认 G 不续攻；持续模式目标活着不换城；手动目标死亡与真实 6 兵拆城（4.7s）都会自动换下一座；敌城全灭后自动结束；Move/AttackMove/Attack/Stop/Gather/Retreat/G 全部取消；停止按钮/指令生效。
 - **验证**：compile / UiLayoutCheck / Startup / Render PASS；UiLayoutCheck 可点按钮 25 个、死按钮 0，主题段 37 个 UI 文件 0 裸色；SimBench 36 项核心 + `attackmove` / `attacktarget` / `focustarget` / `facing` / `pathfix` / `teams` / `sustainedattack` 共 43 个模式/参数组合全部 exit 0（另跑 `farm` / `warehouse` / `raid` / `scale` 等非核心模式也通过；`micro` 与 `replayai` 未计入）；build 0.9.0.239；清日志/Burst 后 **3636 files match**；未推 GitHub。
 - **界面**：新按钮沿用 `UiTheme` 语义色（未写裸 `new Color`），HUD 运行时生成，没有新增/重烘 Prefab。按钮激活时文字变「停止续攻」、底色加深一档。
+
+## 第一百六十九轮：农民共享路线 + 扩张稳健性，0.9.0.240（2026-12-25）
+
+- **农民共享路线**：按“资源点↔交货点”缓存正反两向路线；`Gathering` / `Returning` 的农民在本该重新寻路时，从 12m 内且当前 `LineClear` 的航点接入共享后缀，接不上回退原 A*。单位新增 `LastDropoffId`，在地图版本变化后先验证旧路线航点/航段，最多每 32 个 `Map.Version` 增量强制重建一次。
+- **AI 扩张稳健性**：家门金总量 <1200 且远矿无人时主动派一名可用农民去远矿；没有分矿时第一座仓库木材门槛按仓库本身的 60 木（此前 120）。这是路径优化改变农民时序后，保住 `expand` 420 秒和 `grow` 的必要修正。
+- **数据（15 槽 `20261224-174818` 前 300 秒，与 0.9.0.239 基线对比）**：PathService A* **165,037 → 101,159**，请求上限挡住 **252,468 → 27,514**，节点上限挡住 3,068 → 1,339；共享路线应用 437,174、重建 5,996、接不上 52,299、缓存路线 330 条。`replaystuck` 的 ≥2s episode **218 → 334**、最长 17.2 → 14.1s——路径请求变少但 AI 扩张/军队规模变化导致累计 episode 上升，这是已知 tradeoff。
+- **试验否掉**：PathService 跨地图版本分块缓存（P1）增加每请求校验开销、A* 只降约 3%，且改变 AI 时序，未合入；过程和更完整调研见 `docs/交接-路径卡住清零.md` §11 与 `docs/方案-万人单位导航-分块失效与共享流场.md`。
+- **验证**：compile / UiLayoutCheck / Startup / Render PASS；43 个 SimBench 模式全部 exit 0（含 `replayallattack`）；另跑 `farm` / `warehouse` / `raid` / `scale` / `sustainedattack` PASS；build 0.9.0.240；清日志/Burst 后 **3636 files match**；未推 GitHub。
+
+## 第一百七十轮：建筑索引 + AI 守家推兵期早退，0.9.0.241（2026-12-25）
+
+- **建筑索引**：`World` 新增 `_buildingsByTypeTeam[类型, 槽位]`、`_dropoffsByTeam[槽位]`（主城+仓库）和 `_castles`。`GatherBonus`、`NearestDropoff`、`NearestCastle`、`NearestAlliedCastle`、`NearestBuilding`、`CountBuildings`、`CapFor`、`FoodCap`、`HealNearCastles`、`EstimateFoodRate` 不再扫描全部 3,495 座建筑；`RefreshGathererCounts` 只清农场工位。列表按 `Buildings` 的插入顺序维护，距离平局仍取原列表中先出现者；`PlaceBuilding` / `RemoveScenarioBuilding` / `Cleanup` 负责增删，`MoveSide` 过户后整表重建。新增 `World.ValidateBuildingIndex` 做逐项、按顺序校验。
+- **AI 早退**：`SimpleAi.IsHomeGuard` 在 `_pushing` 且单位不在 `_homeGuardIds` 时直接返回 false；已登记守家兵仍继续查主城距离。这样推兵期不再给每个兵做无用的主城扫描，语义不变。
+- **测量**：15 槽 `20261224-174818` 前 300s，同机同探针：`World.Tick` 平均 **21.40 → 17.41ms**（另一次对照 **20.97 → 14.72ms**），p50 **16.17 → 10.68ms**，p95 **52.83 → 46.16ms**；分段 pre **3.22 → 2.43ms** / units **15.34 → 13.28ms** / other **0.40 → 0.35ms** / post（含 AI）**2.39 → 1.32ms**。p99 98.34 → 169.72ms、峰值 2275.52 → 551.94ms，受后台负载/调度尖峰影响，不单独用于验收。
+- **行为未变**：同一局 300s 的 ≥2s episode（334）、每槽分布、`PathBuilds` 363,987、请求挡住 27,514、节点挡住 1,339、A* 101,159、缓存命中 88,553、农民共享路线 437,174 / 5,996 / 52,299 / 330、路径队列最大 654 / 已服务 6,287 全部逐项相同。说明查询数据源替换与 AI 早退没有改变这局的选择与指令时序。
+- **SimBench**：新增 `buildingindex`，覆盖初始 1v1、8 种建筑放入、场景删除、拆除后 Cleanup、3v3 过户和运行 20s；`replaystuck` 增加 tick p50/p95/p99、World 分段平均与索引一致性检查。`buildingindex` PASS；`teammatch` 3v3 972s、`replay` 3,871 tick 逐点一致；`farm` / `warehouse` / `heal` / `healplan` / `grow` / `expand` / `opening` / `teams` / `attackmove` / `pathfix` / `facing` / `allattack` / `sustainedattack` / `crowd` / `sceneobj` / `allycastle` / `tower` / `watchtower` / `trainup` / `mapteam` / `custteam` / `basemap` / `spawn` / `death` / `attacktarget` / `focustarget` / `growrich` 等共 46 个模式/组合通过。唯一波动是 `bigmove 10000 120` 在长套件尾部平均 25.27ms FAIL，随后单独复跑两次 PASS（一次 4.31ms、到达 86%）；0.240 交接也记录过同类环境性波动。
+- **验证**：compile / UiLayoutCheck / StartupCheck / RenderCheck PASS；build 0.9.0.241；exe 版本资源读回 0.9.0.241；Verify **3,638 files match**；未启动 GUI/Profiler，未改 `D:\finger-empire\Build`，未推 GitHub。
+- **边界**：本轮只做方案第 5 节步骤 1。第 11 节 `SimulationProfile`/worker/性能档 UI、P0 完整 `MsPath`/`MsAi` 仪表化、KiteMode、AI 错峰和 10k 架构都未动；数据是 SimBench .NET 8，实机 Mono 验收仍待做。完整记录见 `docs/方案-远程风筝与性能优化.md` §12。
+
+## 第一百七十一轮：远程风筝默认只给 AI，0.9.0.242（2026-12-25）
+
+- **KiteMode**：`SimTuning` 新增 `KiteMode`（0 关 / 1 仅 AI / 2 全部，默认 1），自动进入参数快照和录像头。`World` 每 tick 按 `Ais` 刷新 AI 槽位表；默认 1 时只允许有 AI 的槽位自动风筝，正常对局里 0 号玩家槽不再被系统拉着来回跑。`UpdateAttacking` 对不允许的单位清掉残留 `Kiting` 和风筝路径；模式切换时 `ApplyKiteModeChange` 清理所有已不允许的 `Kiting`。
+- **设置 UI**：`GameSettings.KiteMode` 持久化（`IronCrown.Settings.KiteMode`）；设置页「显示与系统」右侧新增「远程风筝」下拉（关闭 / 仅 AI / 全部）；「规则与数据」页显示当前模式；`BuildWorld`、离开回放同步、参数面板重置保护和 `StartupCheck`（33 个字段往返、快照/旧录像默认值）都已接线。
+- **SimBench**：新增 `allattackkite`，覆盖玩家/AI × 关闭/仅 AI/全部 + 风筝中切换清理；`replaystuck` 增加可选第三个参数 `forceKiteMode`，用于强制旧行为（`replaystuck <record> <seconds> 2`）来对齐 0.241 的 map6 性能数据。
+- **验证**：`allattackkite` PASS（玩家/仅 AI：进入交战但不风筝；玩家/全部与 AI/仅 AI：第 12 tick 进入风筝；AI/关闭：不风筝；切换后清除）。19 个 SimBench 模式/组合全部 exit 0，`teammatch` 3v3 972s、`replay` 3,849 tick 逐点一致、`allattack`/`sustainedattack`/`attackmove`/`pathfix`/`facing`/`counter`/`teams`/`farm`/`warehouse`/`grow`/`expand`/`opening`/`startup`/`buildingindex` 均通过。compile / UiLayoutCheck（设置页「显示与系统」21 个可点项、0 重叠、余量 74px）/ StartupCheck（33 字段）/ RenderCheck 全 PASS；build **0.9.0.242**；Verify **3,638 files match**；未启动 GUI/Profiler，`D:\finger-empire\Build` 未同步，未推 GitHub。
+- **回放**：0.242 新录像会记录 `KiteMode`；0.242 之前的录像没有该字段，会落到默认 1，因此旧录像里玩家 0 号槽的弓兵不再自动风筝，结果可能与录制时不同（规则修复的预期结果）。
+- **边界**：群体槽位、Hold/Reengage、射程内临时开火、连续多步 A* 仍未做；`KiteMode=2` 时玩家仍会遇到这些问题。第 11 节 `SimulationProfile` 等尚未实现，但按用户授权，默认产品口径已记录在 `docs/方案-远程风筝与性能优化.md` §11.10。下一批按方案继续 AI 错峰/FocusFire 缓存与风筝网格化。
+
+## 第一百七十二轮：AI 错峰 + 集火预计算 + AI 建筑查询走索引，0.9.0.243（2026-12-25）
+
+- **AI 错峰**：`SimpleAi` 新增按槽位的思考相位：0/1 号槽不延迟（1v1 单 AI 行为不变），2 号槽起按 `(slot-1)%10` 分到 0.5 秒内的 10 个相位，初始值取 tick 区间中点（0.075、0.125…），避免边界浮点误差造成碰撞；每个 AI 思考后仍重置 0.5 秒，不改变思考频率。`ThinkCount` 供探针使用；新增 `aistagger`，用 Team 1..10 验证 20 tick 内每 tick 恰有 1 个 AI 思考。
+- **集火预计算**：`PickFocusTarget` 原来在每个候选敌人内层扫全表统计已有远程集火数（O(N²)）；现在每次调用只扫一遍己方远程兵，用 `_focusAssigned` 字典按 TargetId 计数，再进入候选循环。过滤条件逐项不变。
+- **AI 建筑查询走索引**：`World` 暴露只读 `BuildingsOf(team, type)` 和 `Castles`；`Situation.Capture` 的己方建筑计数/排队统计/盟友主城、`NearestFoeCastle`、`TowerCovering`/`EnemyTowersAt`/`TowerContested`、`Production` 的选兵营与五类升级循环、`s_Houses`、`CountOwn` 排队统计、`CountDepots`/`DepotNear`/`AssignFarmWorkers`/`NearestOwnFarm`/`ShortestBarracks`、分矿瞭望塔/战略箭塔的重复检查都改用这些索引，不再反复遍历全部 3,495 座建筑。
+- **测量**：`World` 新增 `MsAi`（只读/不参与模拟）；`replaystuck` 输出 AI 平均耗时。同录像 300 秒、`forceKiteMode=2` 的 0.242→0.243 对照：`World.Tick` 平均 **22.64→20.13ms**、p95 **61.63→49.46ms**、p99 91.39→79.41ms、AI 阶段 **1.78→1.46ms**。A/B 顺序执行时用户正在运行 `D:\finger-empire\Build\IronCrown.exe`（0.239），绝对耗时偏高且有波动。
+- **行为漂移**：同局 `≥2s episode` 334→468。临时关掉错峰（保留索引/集火优化）重跑，episode 回到 334，证明索引/集火改动行为等价，漂移来自 AI 思考相位。`aistagger`、`opening`、`teammatch`、`grow`、`expand`、`target` 等 25 个模式/组合全部通过，但多 AI 对局的决策相位确实改变，这是本批 tradeoff；旧录像的 AI 轨迹也会与录制时不同。若后续要完全保持旧轨迹，应优先把错峰做成可选规则并复测。
+- **验证**：25 个 SimBench 模式/组合 exit 0，含 `teammatch` 3v3 1014s、`replay` 3,849 tick 逐点一致、`focustarget`/`attacktarget`/`allattackkite`/`attackmove`/`opening`/`grow`/`expand`/`farm`/`warehouse`/`intel`/`scout`/`persona`/`teams`/`target`/`default`/`buildingindex`/`buildcmd`/`trainup`/`sceneobj`/`raid`/`scale`。compile / UiLayoutCheck / StartupCheck / RenderCheck PASS；build **0.9.0.243**；Verify **3,638 files match**；未启动 GUI/Profiler，`D:\finger-empire\Build` 未同步，未推 GitHub。
+- **边界**：P2 只做了错峰、集火预计算、AI 建筑索引查询；每 think 缓存兵种数没做，`RebalanceGatherers`/`BuildPlan` 仍全 AI 同拍，`EnemyIntel.Observe`、`PickAttackTarget` 等仍有全建筑循环。第 11 节 `SimulationProfile`/worker/硬件档仍未实现。详见 `docs/方案-远程风筝与性能优化.md` §14。
+
+## 第一百七十三轮：PerformanceProfile v1 + 性能档 UI + AI 思考间隔规则，0.9.0.244（2026-12-25）
+
+- **性能档**：新增 [PerformanceProfile.cs](Assets/Scripts/Game/PerformanceProfile.cs)。内置 `自动 / 低 / 均衡 / 高 / 自定义`；硬件按逻辑线程+内存分低/均衡/高（≤4 线程或 ≤8GB=低；否则 ≤8 线程或 ≤16GB=均衡；更高=高）。GPU 类型本版不探测。
+- **worker 预算**：按 `max(1, threads-2)` 给主线程/渲染/系统留线程，再按档封顶低 4 / 均衡 8 / 高 16，最后受 `JobsUtility.JobWorkerMaximumCount` 限制；自定义档可指定 `execution.maxWorkers`（最多 64、再受引擎上限）。只在 `Application.isPlaying` 时写 `JobsUtility.JobWorkerCount`，编辑器自检不真改。
+- **画面预设**：低档=极简单位/纯方块建筑/纯色地形/关阴影/关血条文字；均衡/高档=默认画面。选档立即套用；启动时只给“自动/低档解析为低”和“自定义 JSON”套画面，均衡/高档保留玩家当前画面；Auto 低配自动降画面、均衡/高不主动改画面与规则。
+- **性能模式**：独立开关，默认关。打开后 `SimTuning.AiThinkInterval` 按档变成低 1.0s / 均衡 0.75s / 高 0.5s / 自定义 JSON；关闭时固定 0.5s。`SimpleAi` 的 think 周期、错峰相位和所有按思考拍计时的计时器统一改用 `ThinkStep()`；值自动进 `SimTuning` 快照，旧录像缺字段默认 0.5s。Auto 不自动改规则。
+- **自定义 JSON**：`Application.persistentDataPath/performance-profile.json`，结构 `schema + visual + execution + rules`；首启自动生成模板，缺失字段回退默认、越界值 clamp、损坏文件使用内存默认并保留原文件。当前规则区只实现 `aiThinkInterval`（0.5~2.0s）。
+- **设置/持久化**：设置页从 3 页扩成 4 页，新页「性能」有「性能档」「性能模式」两行和实时摘要（解析档/worker/AI 间隔/性能模式/CPU/内存）+ 行为说明 + JSON 路径；`GameSettings.ProfileIndex` / `PerformanceMode` 持久化。`RulesPage` 也显示当前档和 AI 思考间隔。`LoadSettingsForStartup`、`StartupRoutine`、`BuildWorld`、`RestorePlayerTuning` 都已接入。
+- **验证**：SimBench 26 个模式/组合全部 exit 0（新增 `aiinterval`：200 tick，0.5s=20 次思考、1.0s=10 次；快照/往返/旧录像默认通过；`teammatch` 3v3 1014s、`replay` 3,849 tick 一致）；StartupCheck PASS（硬件分档、worker 上限、规则解析、自定义 JSON clamp/缺项回退、画面预设、离开回放恢复、全字段设置往返）；UiLayoutCheck PASS（4 页 / 29 行 / 18 键位 / 4 底部按钮；性能页 10 可点项、0 重叠、文本不超框）；compile / RenderCheck PASS。build **0.9.0.244**，Verify **186 files match**。
+- **构建清理**：`Tools/Build.ps1` 成功后自动删除 `Build/IronCrown_BurstDebugInformation_DoNotShip`、`Build/build.log`、`Build/tmp`，再让 `Version.ps1` 重建清单；0.243 的 3,638 项含 3,452 项 `Build/tmp`，清理后为 186 项。旧的 `IronCrown-0.9.0.126-win64.zip` 和 `preview/` 没有自动删。
+- **边界**：没有启动 GUI/Player；worker 数只在编辑器里验证了解析/上限，未做 1/2/4/8/16/32 worker 的实机 hash/性能对照。time dilation、按帧时间自动画质、GPU 探测、CLI 强制档、Android、LOD/聚合、路径预算/单位上限规则仍未接。`D:\finger-empire\Build` 仍是 0.239，未推 GitHub。详见 `docs/方案-远程风筝与性能优化.md` §15。
+
+## 第一百七十四轮：玩家攻击移动局部击杀后直接续攻，0.9.0.245（2026-12-25）
+
+- **现象**：玩家点“全军进攻/持续进攻”后，局部房子/敌兵一死，兵会先往原阵位走；人数一多，看起来就是反复后撤、列阵、朝向一直在抖。用户 0.242 和 0.244 的两局 `KiteMode=0`，不是 0.242 风筝修复的回归。
+- **根因**：`UpdateMoving` 每 0.5 秒自动索敌（含建筑）；`UpdateAttacking` 在目标死亡后对 `AttackMove` 单位执行 `State=Moving; Goal=Resume`，先回阵位；回程又被 `UpdateMoving` 索敌。于是形成“击杀→后退→再索敌”循环。旧 `AttackMove+Idle` 探针是 0，因为它只看 Idle，看不到这条 Moving↔Attacking 循环。
+- **修法**：`UpdateAttacking` 死亡目标分支里，玩家队（非 AI 控制）且 `AttackMove` 有存活 `AssaultTargetId` 时，清掉旧 Kiting/路径/卡住计数，直接 `TryStartAssault` 并保持 Attacking，目标锁在集团建筑上；不再回 `Resume`。AI 队保留 0.244 行为，避免碰刚结束的 AI 调参；作用域和 `KiteMode` 的“玩家/AI 分开”一致。相关代码在 [World.cs](Assets/Scripts/Sim/World/World.cs)，新回归在 [Program.cs](Tools/SimBench/Program.cs) 的 `assaultretarget`。
+- **朝向**：`StepTowards` 只在单 tick 实际位移 > 0.01m 时更新 `Face`，过滤人群厘米级挤动造成的原地乱转；这项对所有队伍生效，只影响表现层。
+- **回归**：`assaultretarget` 造“1 个玩家兵 + 近处敌屋 + 远处敌城”。兵在攻击移动中先打屋（2.2 秒拆掉），随后把 TargetId 直接切到主城并保持 Attacking（旧行为会变成 TargetId=-1 / State=Moving），8.8 秒内主城开始掉血。`allattack` / `sustainedattack` / `attackmove` / `facing` 同时通过。
+- **回放 A/B**：0.244 录像 `20261225-144423` 的 20–60 秒（玩家 400 兵，`KiteMode=0`）：TargetId 变化 9,472→1,661、State 变化 9,607→1,192、Face>90° 1,897→264、Face>45° 5,093→914。目标 #6 仍在 45~60 秒之间被拆，说明这轮改的是后退/反复换目标，不是伤害数值。0.242 大军队录像 `20261225-135055` 的 574 秒窗口，0.245 源码在 +10 秒拆掉当前目标、+20 秒全军 0 Idle；+30 秒后的 Idle 来自玩家自己在 596.4 秒对 598 人下 Move，持续进攻按既定规则取消。
+- **规则边界**：兵在移动途中仍会主动打一次 12 米内局部敌人；那个目标死后直接打集团主城，不会反复回阵位。若希望完全忽略路上敌人、只拆主城，是另一个玩法选择，本轮没有改。默认 G 仍是单目标；任何新玩家指令仍立即取消持续进攻；因此“Move 之后剩余部队在目标死后停下”是规则结果，不是卡死。旧录像的玩家攻击移动段在 0.245 回放会与录制时不同；SimBench 自录自回 3889 tick 仍逐点一致。
+- **验证**：50 个 SimBench 模式/组合全部 exit 0（新增 `assaultretarget`；含 `teammatch` 3v3 1014s、`replay`、`allattack`、`sustainedattack`、`attackmove`、`attacktarget`、`focustarget`、`facing`、`teams` 等）；compile / UiLayoutCheck / StartupCheck / RenderCheck PASS；build **0.9.0.245**，Verify **186 files match**。
+- **边界**：没有启动 GUI/Player；`D:\finger-empire\Build` 当前 0.244，本轮没有同步 0.245，未推 GitHub。构建基于当前工作树，包含另一会话在 0.244 打包后对 `SettingsPanel.cs` 的最后一次保存；本轮 compile/UiLayoutCheck/StartupCheck 全过。
+
+## 第一百七十五轮：P0 测量第一批（MsPath / 查询计数 / perfmap6 / 渲染统计采样），0.9.0.246（2026-12-25）
+
+- **背景**：0.245 是并行会话的玩家 AttackMove 局部击杀后续攻修复。本轮在其工作树上只加测量，不改游戏规则。
+- **寻路观测**：[PathService.cs](Assets/Scripts/Sim/Path/PathService.cs) 累计 `TotalMs`/`Calls`（包住 `FindPathCore`，只记录时间，不参与寻路/预算）；[World.cs](Assets/Scripts/Sim/World/World.cs) 新增 `MsPath`（上一 tick 的寻路子项）、`PathMsTotal`（含 tick 外指令路径累计）、`PathFlowMsTotal`、`MsFog`，并对 `GetFlow` 计时。
+- **查询计数**：World 新增 `CallsGatherBonus`/`CallsNearestDropoff`/`CallsNearestCastle`/`CallsNearestAlliedCastle`/`CallsNearestBuilding`/`CallsCountUnits`/`CallsCountBuildings`/`CallsHealNearCastles`；累计字段，只给探针看。`SimpleAi.IsPushing` 只读属性供终局统计。
+- **SimBench**：新增 `perfmap6 [录像] [秒数=300，0=完整] [forceKiteMode]`；`replaystuck` 的分段平均补 `path`/`fog`。`perfmap6` 不扫描卡住 episode，输出 p50/p95/p99、各阶段（含寻路/迷雾子项）、FindPath/A*/缓存/阻挡/节点、路径队列、热点查询调用/tick、终局单位/建筑/kiting/推兵 AI 数。
+- **渲染统计**：[BattleBootstrap.cs](Assets/Scripts/Game/BattleBootstrap.cs) 的 `[渲染统计]` 从“每局只采 6 次”改成按局重置、每 10 秒一条，`tick > 30ms` 时在当前采样窗内立即补一条（同一慢段不每帧刷）。
+- **0.246 实测**（15 槽 `20261224-174818`，空闲机器，300s，`forceKiteMode=2`）：`perfmap6` Step/tick 平均 **14.24ms**，p50 11.54，p95 33.31，p99 66.48，峰值 354.86；分段 pre 1.98 / units 10.87（sep 0.45，**path 3.84**）/ other 0.33（fog 0.33）/ AI 1.00 / post 1.03ms。寻路 tick 内平均 3.845ms、峰值 205.24ms，占 step 平均约 **27%**；全程路径累计 23,192.7ms（流场 923.6ms）。FindPath 382,810 / A* 121,262 / 缓存命中 86,201 / 预算挡住 36,776 / 节点挡住 1,812；路径队列最大 653、服务 7,380、最长等待 0.3s。热点查询/tick：GatherBonus 880.79、NearestDropoff 250.86、CountBuildings 16.35、NearestCastle 7.28、HealNearCastles 1.00。终局存活 4,651 单位（弓兵 1,430、kiting 371）、3,199 建筑、推兵中 AI 12/14，GameOver=false。**这是 0.246 空闲机器数据，不能与 0.243 活跃负载 A/B 直接当同一口径。**
+- **插桩开销核对**：同录像 120s、`forceKiteMode=2`，0.245 旧 SimBench 与 0.246 新 SimBench 顺序跑：episode 均 82，step 平均 7.20→6.32ms、p95 22.67→18.95ms，pre/units/AI 同向略低；第二次更低更像缓存变热，不作为优化收益，未见插桩导致可见变慢。
+- **回归**：focused 16 个 SimBench 模式/组合全部 exit 0（新增 `perfmap6`；含 `replay` 3,889 tick、`teammatch` 3v3 1014s、`assaultretarget`、`allattack`、`sustainedattack`、`attackmove`、`attacktarget`、`focustarget`、`facing`、`teams`、`aistagger`、`aiinterval`、`opening`、`pathfix`、`buildcmd`）；compile / UiLayoutCheck / StartupCheck / RenderCheck PASS；build **0.9.0.246**；Verify **186 files match**。
+- **边界**：P0 的 HUD 第二行分段、`UnitLabels.Mode/active` 与“启动立即开战 vs 稳态”A/B、`IsHomeGuard`/`PickFocusTarget` 调用计数未做；`perfmap6` 当前读 15 槽回放（map6 嵌在录像里），没有另造固定图；没有启动 GUI/Player，渲染统计日志仍需下一次实机确认。`D:\finger-empire\Build` 当前 0.244，未同步 0.245/0.246，未推 GitHub。
+- **说明**：0.246 的 [World.cs](Assets/Scripts/Sim/World/World.cs) 更改基于 0.245 的 AttackMove 修复；最终 0.246 构建已通过当前工作树的 compile/UiLayoutCheck/StartupCheck/RenderCheck。
+
+## 第一百七十六轮：P0 收尾——HUD 双行 / 每 tick 寻路计数 / UnitLabels 活跃数 / AI 调用计数，0.9.0.247（2026-12-25）
+
+- **HUD**：[HudUI.cs](Assets/Scripts/Game/HudUI.cs) 顶部调试区分成两行：第一行（15pt）只放玩家资源/人口/兵种/建筑；第二行（12pt、78% `InkOnDark`、深投影）放 FPS/tick、pre/单(分/路)/余/AI、每 tick 寻路请求/挡/节点挡/A*/展开、绘制、全图单位/弓兵/kiting/建筑。样式全部沿用 `UiTheme`/`MakeText`/`DarkShadow`/`TopBar.BarHeight`，已写入 [UI设计系统.md](docs/UI设计系统.md) §4.9。
+- **减少 HUD 自己扫描**：原来每 0.1 秒 5 次 `CountUnits` + 1 次空闲农民扫描 + 4 次 `CountBuildings`，合并成一次单位遍历和一次建筑遍历；玩家数值与全图总计同次得出，未改显示含义。
+- **每 tick 寻路计数**：[World.cs](Assets/Scripts/Sim/World/World.cs) 增加 `PathBuildsTick`/`PathBudgetBlockedTick`/`PathNodeBlockedTick`/`PathSearchesTick`/`PathExpandedTick`；[PathService.cs](Assets/Scripts/Sim/Path/PathService.cs) 增加 `ExpandedTotal`。HUD 第二行直接显示这些值。
+- **AI/标签观测**：[SimpleAi.cs](Assets/Scripts/Sim/Ai/SimpleAi.cs) 增加 `CallsIsHomeGuard`/`CallsPickFocusTarget`；[UnitLabels.cs](Assets/Scripts/Game/UnitLabels.cs) 增加 `ActiveCount`；`[渲染统计]` 追加 `标签 {Mode}（{ActiveCount} 个活跃）`；`perfmap6` 追加 IsHomeGuard/PickFocusTarget 调用/tick 与 A* 展开总数。
+- **0.247 300 秒实测**（15 槽 `20261224-174818`，`forceKiteMode=2`）：Step 平均 15.09ms，p50 11.41，p95 40.72，p99 64.46，峰值 262.70；分段 pre 1.93 / units 11.85（sep 0.47，path 3.93）/ other 0.31（fog 0.31）/ AI 0.95 / post 0.99；寻路累计 23,633.9ms（流场 869.3），FindPath 382,810 / A* 121,262 / 缓存 86,201 / 预算挡住 36,776 / 节点挡住 1,812 / 展开 101,608,496；`IsHomeGuard` 108.31 次/tick、`PickFocusTarget` 0.13 次/tick。终局 4,651 单位（弓兵 1,430、kiting 371）、3,199 建筑、推兵中 AI 12/14。**计数与 0.246 完全一致；这是两次单轮顺序测量，不能区分机器/GC 波动和本轮计数的微小开销，不能当优化收益或已确认退化。**
+- **验证**：focused 16 个 SimBench 模式/组合 + `perfmap6` 20s/300s 全部 exit 0（`replay` 3,889 tick、`teammatch` 3v3 1014s、`assaultretarget`、`allattack`/`sustainedattack`/`attackmove`/`attacktarget`/`focustarget`/`facing`/`teams`/`aistagger`/`aiinterval`/`opening`/`pathfix`/`buildcmd`）；compile / UiLayoutCheck / StartupCheck / RenderCheck PASS；build **0.9.0.247**；Verify **186 files match**。
+- **边界**：未启动 GUI/Player；`UnitLabels` 启动 vs 稳态 A/B 和 `[渲染统计]` 的实际 Player.log 输出仍未实机验证。`perfmap6` 仍读 15 槽回放。开发中用户启动过项目 Build 的 0.246 游戏，本会话没有结束它，等退出后才做 engine 检查/打包；收尾时用户又在运行 finger-empire 的 0.246 副本。`D:\finger-empire\Build` 当前 0.246，未同步 0.247，未推 GitHub。
+
+## 第一百七十七轮：P2 余项第一批——AI 计划/补人错峰 + Rebalance 扫描合并，0.9.0.248（2026-12-25）
+
+- **定时器错峰**：[SimpleAi.cs](Assets/Scripts/Sim/Ai/SimpleAi.cs) 在 0.243 思考错峰之上，让 `BuildPlan`（30s）和 `RebalanceGatherers`（3s）首次仍同拍，之后第一次重置分别加 `(slot-1)×0.2s` / `(slot-1)×0.1s` 相位，再按 30s/3s 继续；0/1 号槽不加偏移，保持单 AI/玩家槽旧节奏。新增 `PlanCount`/`RebalanceCount` 供探针读取。
+- **Rebalance 快照**：`RebalanceGatherers` 原来在每个 3 秒节拍最多扫全图单位 9 次（计数、近敌城重派、空闲补派、`FindGatherer` 候选），现在先一次收集本方农民并复用于三个循环和 `FindGatherer`（新增可选列表参数）；其他调用仍全表。只发指令、不增删单位，预期行为等价。
+- **探针**：SimBench 新增 `aitimers`（Team 1..10，660 tick）。首次计划/补人全部 tick 0；第二次计划 `601/605/.../637`，第二次补人 `61/63/.../79`；旧代码这些都会落在同一 tick。`aitimers` 已加入常用模式。
+- **0.248 300 秒实测**（15 槽 `20261224-174818`，`forceKiteMode=2`，CPU 约 2–3% 空载）：Step 平均 **12.63ms**，p50 10.90，p95 30.65，p99 47.24，峰值 242.29；分段 pre 1.81 / units 9.55（sep 0.41，path 3.53）/ other 0.31（fog 0.31）/ AI 0.92 / post 0.95。FindPath 362,453 / A* 108,396 / 缓存 81,985 / PathBuilds 355,128 / 预算挡住 27,972 / 节点挡住 1,578 / A* 展开 98,331,647；队列最大 631、服务 4,976；终局 4,330 单位（弓兵 1,313、kiting 140）、3,298 建筑、推兵中 AI 11/14。**第一次在系统高负载时跑出的 300s 数据（各段同比例慢约 6 倍）已丢弃，未用作结果。**
+- **行为对照**：0.247→0.248 的 FindPath 382,810→362,453、终局单位 4,651→4,330、kiting 371→140、建筑 3,199→3,298、推兵 AI 12→11；这些是计划/补人相位变化带来的真实行为漂移，不是寻路代码改了规则。步时 15.09→12.63ms、AI 0.95→0.92ms 因此不是纯性能 A/B，不能全算优化收益；`Rebalance` 快照的独立收益还需同行为基线（临时关闭相位）测量。
+- **验证**：16 个 SimBench 模式/组合全部 exit 0（`aitimers`、`aistagger`、`aiinterval`、`replay`（3,889 tick）、`default`、`teammatch` 3v3 1014s、`opening`、`grow`、`expand`、`stances`、`economy`、`persona`、`smart`、`rush`、`assaultretarget`、`pathfix`）；compile / UiLayoutCheck / StartupCheck / RenderCheck PASS；build **0.9.0.248**；Verify **186 files match**。
+- **边界**：没有启动 GUI/Player；无 Game/Editor/UI 代码改动。行为漂移真实存在，旧版本录像/跨版本录制结果可能不同；P2 剩余深路径 AI 全表扫描（`PickAttackTarget`/`EnemyIntel` 等）和受控胜率 A/B 未做。`D:\finger-empire\Build` 仍是 0.246，未同步 0.247/0.248，未推 GitHub。
+
+## 第一百七十八轮：P3 风筝网格查询（UnitGrid + 建筑索引），0.9.0.249（2026-12-25）
+
+- **问题**：`IsMeleeThreatNear` 每个远程兵每 tick 扫全 `Units`；`PickKiteDestination` 的每个候选落点还扫全 Units + 全 Buildings（map6 是 4,000+ 单位 / 3,500 建筑）。这是 0.9.0.249 前除寻路外最大的重复扫描之一。
+- **近战威胁**：[World.cs](Assets/Scripts/Sim/World/World.cs) 的 `IsMeleeThreatNear` 改用 `UnitGrid` 邻居查询；`PickKiteDestination` 选最近贴脸近战也走网格，距离相等时按单位下标兜底（保持原 Units 顺序的确定性）。
+- **远程/塔危险区**：候选落点的敌方远程用 UnitGrid，箭塔/瞭望塔用 `BuildingsOf(team, type)` 索引，只遍历参战敌对队伍；距离公式不变。网格是 tick 开头快照，查询圈加最大移速×0.1s + 0.5m 余量并仍按当前距离精确判定，避免交通侧移后漏候选。
+- **中途抓到的 bug**：第一版塔查询用 `Teams.MaxSides`（3 个联盟）当槽位数，漏了槽位 3–17 的塔；300s 计数立刻变化（kiting 140→215）。改成 `Teams.MaxSlots` 后 0.249 的全部路径/单位/终局计数与 0.248 逐项一致。
+- **0.248→0.249 对比**（15 槽 `20261224-174818`，300s，forceKiteMode=2）：Step 平均 **12.63→9.98ms**，p50 10.90→7.95，p95 30.65→25.62，p99 47.24→40.89，峰值 242.29→255.32；units 9.55→**6.98**ms（pre 1.81→1.77，path 3.53→3.46，AI 0.92→0.90）。FindPath 362,453 / A* 108,396 / 终局 4,330 单位等**逐项相同**，是语义保持的直接证据；同类单轮顺序测量，峰值略高不做“全指标下降”宣称。
+- **验证**：26 个 SimBench 模式/组合全部 exit 0（含 `allattackkite`、`counter`、`replay`、`teammatch`、`aitimers` 等）；compile（13.7s）/ StartupCheck（9.9s）/ UiLayoutCheck（11.8s）/ RenderCheck（9.9s）PASS；build **0.9.0.249**（Build.ps1 35s，总 38.9s）；Verify **186 files match**。本轮只改 World，无 Game/Editor/UI 改动，无新探针。
+- **P0 日志验证**：用户 0.247 的 `Player.log` 有 37 条 `[渲染统计]`，标签字段 `Smart`、最高 160 个活跃，确认日志每 10 秒和标签字段在真实 Player 生效；标签启动/稳态 A/B 未做。该会话不是受控性能基线。
+- **构建耗时**：0.249 空载 compile/checks/build 都是秒级（Build.ps1 35s）；0.248 的 185s 与同期 perf 未改阶段一起慢约 6 倍，原因是主机被其他进程/并发工作占用，而非代码或脚本变慢。全量 Unity 构建通常 35–60s，几秒级的是 SimBench `dotnet` 编译。
+- **边界**：没有启动 GUI/Player。P3 的群体槽位/整组触发/Hold-Reengage/射程内临时开火和 `kite`/`kiteformation` 探针仍未做；P4 寻路架构与 P5 LOD/Job-Burst 未动。`D:\finger-empire\Build` 仍是 0.246，未同步 0.249，未推 GitHub。
+
+## 第一百七十九轮：P4 第一批——A* 寻路代价数组化 + 请求来源观测，0.9.0.250（2026-12-25）
+
+- **A* 内层**：[GridMap.cs](Assets/Scripts/Sim/World/GridMap.cs) 新增按地图版本缓存的扁平 `GetPathCosts()`；[GridPathFinder.cs](Assets/Scripts/Sim/Path/GridPathFinder.cs) 与 [FlowField.cs](Assets/Scripts/Sim/Path/FlowField.cs) 的邻居代价/对角可通行判定改按下标读取；遍历顺序、代价公式、斜向禁切角、堆 tie 顺序不变。
+- **观测**：`PathService.ProfileBreakdown`（仅探针开启）分 A* 与 LOS；World/`perfmap6` 输出寻路来源（单位/集团走廊/资源走廊/风筝候选）、结果（有路/零长度/失败）、按兵种/状态/AttackMove/Kiting 的寻路与 A* 计数、worker lane 命中/构建/失败。300s 数据：单位路径 355,128 次（98%）、集团走廊 2,300、资源走廊 5,025、风筝候选 0；零长度 170,891；A* 按状态 Moving 24,110 / Attacking 15,524 / Gathering 46,446 / Returning 7,144 / Building 8,102，农民占 61,734（57%）。**现有流场** 300s 只构建 95 次、缓存命中 4 次，流场时间约 526–737ms，不是主要瓶颈。
+- **A* 收益**（两轮同开 A* 分段仪表，同录像 15 槽 300s，forceKiteMode=2）：Step 10.23→**9.39ms**，units 7.28→6.60（path 3.434→**2.692**），A* 累计 18,726.6→**14,543.3ms**，LOS 496.6→439.4，流场 737.0→525.9。FindPath 362,453 / A* 108,396 / A* 展开 98,331,647 / 终局 4,330 单位（弓兵 1,313、kiting 140）/3,298 建筑 **逐项相同**，是纯内层优化。
+- **被否决的请求治理实验**（都已回退，避免以后重踩）：跳过零长度请求导致 A* 108,396→120,534、行为漂移（kiting 140→300）；缓存 128→512 槽导致 A* 108,396→161,049；农民每次行程都进 worker lane / 线段接入只多 309 次且行为漂移；四槽流场 LRU 构建/命中仍是 95/4。结论：简单释放请求预算会让更多单位真的开始走动、反而增加 A*；P4 的请求治理/HPA* 还要做，但不能以行为漂移为代价。
+- **真实 Player 日志（用户，0.249，性能模式关）**：`[性能档] workers 16/31（自动）`、`启动：自动→高｜worker 16/31｜AI 思考 0.5s｜性能模式 关｜32T/31GB`；89 条 `[渲染统计]`、标签 Smart（最高 160 活跃）。424–448s 的 FPS3/帧约330ms/帧内模拟405–420ms 样本与本会话多轮 300s 测试重叠，**不是干净基线**；低帧率每帧可含最多 4 tick，不能把 405ms 直接当单 tick。标签启动/稳态 A/B 仍未做。
+- **用户 0.249 新回放复跑 0.250**（`20261225-211715-3v3-win.icr`，15 槽，完整 449s / 8,979 tick，SimBench 独占）：Step 平均 12.92ms、p50 8.64、p95 42.87、p99 56.50、峰值 242.24；units 9.98（path 2.54）/ AI 0.52；FindPath 580,433 / A* 189,584 / 零长度 259,095；终局 5,125 单位（弓兵 449、kiting 0）、3,209 建筑、推兵 AI 6/14。说明该局在 .NET 8 SimBench 下不是 400ms/tick 量级；Player.log 的 FPS3 受并发测试影响，仍需 0.250 在 Unity 里空载复测。
+- **验证**：27 个 SimBench 模式/组合 exit 0（含 `farm`、`teammatch`、`replay`、`aitimers` 等）；compile 18.9s / Startup 12.1s / UiLayout 14.2s / Render 11.8s PASS；build **0.9.0.250**（Build.ps1 30s，总 33.7s）；Verify **186 files match**。
+- **边界**：没有启动 GUI/Player；P4 仍缺有效的请求治理和 HPA*；P3 行为、P2 深路径 AI 扫描、P0 标签 A/B、性能档 v1 的 worker/性能模式实测、动态 scaler/time dilation/CLI/回放规则事件/GPU 探测/Android 仍未做。`D:\finger-empire\Build` 仍 0.246。
+
+## 第一百八十轮：P3 行为第一批——风筝 Hold/Reenter + 射程内临时目标，0.9.0.251（2026-12-25）
+
+- **Hold/Reenter**：[Entity.cs](Assets/Scripts/Sim/World/Entity.cs) 新增 `KiteHoldUntil`/`KiteReenterAt`；[World.cs](Assets/Scripts/Sim/World/World.cs) 在风筝到达退点或无路可退时设 1.2s Hold、0.5s 再进入迟滞。Hold 期间 `AttackMove` 单位若原目标不在射程且 `TargetId` 没换，就不再朝目标前压；原目标进入射程仍正常开火，Hold 到期后恢复。`ClearKiting` 会清掉这两个计时。
+- **临时射击**：原目标不在射程时，`TryKiteShoot` 用 UnitGrid 找射程内可见敌军，按兵种威胁权重（骑兵 4 / 弓兵 3 / 长枪 2.5 / 步兵 2 / 农民 0.5）×10 − 距离选目标射击；只改朝向和当次伤害，不改 `TargetId`/`Resume`/`AssaultTargetId`。原目标在射程内仍优先原目标。
+- **新探针**：`kitethreat` 验证“长线目标在射程外仍能临时打近战、TargetId 不变”；`kitehold` 验证 Hold 内不动、Hold 后恢复。`kitethreat`：弓兵 70→58、近战 110→72、targetKept=True；`kitehold`：风筝 t=1.50 结束、holdUntil=2.70，Hold 内不动，t=3.00 已恢复。
+- **回归**：29 个 SimBench 模式/组合全部 exit 0（含新增两个，以及 `allattackkite`/`counter`/`replay`/`teammatch`/`aitimers` 等）；compile 17.9s / Startup 11.5s / UiLayout 13.3s / Render 11.4s PASS；build **0.9.0.251**（Build.ps1 32s，总 35.7s）；Verify **186 files match**。
+- **行为/性能**：0.251 300s：Step 10.79ms，p50 8.31，p95 25.37，p99 53.71；path 3.28ms，A* 17,544.9ms；FindPath 366,048 / A* 110,479；终局 4,477 单位（弓兵 1,384、kiting 295）、3,290 建筑、推兵 AI 12/14。与 0.250（Step 9.39、path 2.692、FindPath 362,453、终局 4,330/kiting 140）比，kiting 单位约翻倍、终局规模变大——这是 Hold/临时开火导致的行为变化，不是纯性能 A/B；同时本轮 pre 1.86 vs 1.70 也说明主机略慢。
+- **边界**：没有启动 GUI/Player；P3 的群体槽位/整组触发/方向迟滞、威胁分复用到 AI 集火、RetreatHome 状态机、`kite`/`kiteformation`/`kitewall` 等探针仍未做；P4 请求治理/HPA*、P2 深路径 AI 扫描、P0 标签 A/B、性能档 v1 的 worker/性能模式实测、动态 scaler/time dilation/CLI/回放规则事件/GPU 探测/Android 仍未做。`D:\finger-empire\Build` 仍 0.246。
+
+## 第一百八十一轮：P3 群体槽位 + 真实 Player 末 tick 分段，0.9.0.252（2026-12-25）
+
+- **群体槽位**：`IssueGroupMove` 每次非重复命令分配 `OrderId`；`World.UpdateKiteGroups()` 每 0.6s 一次，同队+同 OrderId+18m 连通簇（18m 空间桶 + 并查集）。每簇按近战威胁重心取后撤方向（40° 迟滞），中心后方 4m、1.3m 间距排槽，`KiteSlot` 跨 pass 保留。任一成员被贴脸即整组进入；只有**所有成员槽位**都通过可通行/直线/不跨水/敌方远程与塔危险区检查时才整组退，否则整簇回落单兵逻辑。managed 单位不再逐 tick `IsMeleeThreatNear`，到槽位后整组威胁仍在时不回 AttackMove 前压。
+- **探针**：新增 `kiteformation`（8 弓同 OrderId、只贴脸前排）：整组进入槽位、8 人全部进入过风筝、槽位编号唯一、多次 pass 后稳定，PASS。30 个 SimBench 模式/组合 exit 0。
+- **0.252 300s 使用量**：group pass 500 次、簇 101,638、整组触发 932 簇（4,670 人次）、槽位回落 8,151 簇；high fallback（约 90% 有威胁簇至少一人槽位不可达）。Step 13.84ms（pre 2.43/AI 1.05，比 0.251 轮主机慢，不能当纯性能 A/B）；kiting 路径 9,491、终局 4,423 单位/3,374 建筑。
+- **真实 Player 诊断**：`[渲染统计]` 末尾新增 `末tick 总（单/分/路/AI/余/前/后）`，下一局可看到慢帧落在哪。用户 0.251 会话（3v6v6、性能模式关、Smart）59 条统计，后期 267–343s（本地测试已停）仍 FPS3–5、帧 185–310ms、每帧模拟 236–320ms、4.4–4.8k 单位；**真实 Player 性能仍未达标，标签 A/B 仍无数据**。自定义 JSON 文件实读为 schema 1，字段完整（visual/execution/rules），但只证明文件存在，不能证明 Auto 档采用。
+- **构建/验证**：compile 19.9s / Startup 14.0s / UiLayout 15.2s / Render 12.7s PASS；build **0.9.0.252**（Build.ps1 37s，总 40.6s）；Verify **186 files match**；未推 GitHub；本轮未启动 GUI/Player。
+- **边界**：暂未做槽位横向排序、0.6s 连续共享走廊/流场、RetreatHome 统一状态机、0.4s 无威胁退出、威胁分复用到 AI 集火；P4/P2/P0 标签 A/B/性能档 v1 余项仍未做。`D:\finger-empire\Build` 仍 0.246。
+
+## 第一百八十二轮：性能档 CLI/GPU 诊断 + 性能模式 SimBench A/B，0.9.0.254（2026-12-25）
+
+- **命令行覆盖**：[PerformanceProfile.cs](Assets/Scripts/Game/PerformanceProfile.cs) 支持 `--perf-profile auto|low|balanced|high|custom`、`--perf-mode on|off`、`--job-workers N`、`--label-mode smart|all|off`（也支持 `--key=value`；不写回玩家设置）；`LoadSettingsForStartup` 读取。`[性能档] 启动` 日志额外打印 `GPU=名称（集显/独显/未知，NMB）` 和 `命令行=...`。
+- **GPU 诊断**：`ClassifyGpu` 按设备名关键字区分集显/独显/未知（Intel/Iris/UHD、Radeon(TM) Graphics、Apple/Mali/Adreno 等 vs NVIDIA/RTX/GTX/Quadro、Radeon RX/Pro、FirePro、Intel Arc）；只写诊断日志，**自动分档仍只看逻辑线程/内存**。StartupCheck 增加 CLI 解析、标签覆盖与四类 GPU 名称断言，全过。
+- **性能模式 SimBench A/B**：`perfmap6` 新增第 5 参数 `forceAiThinkInterval`。同录像 `20261224-174818`、15 槽 300s、forceKiteMode=2：AI 0.5→1.0s，Step 9.67→**8.12ms**，AI 0.77→0.56ms，units 6.69→5.54，path 2.83→2.36ms，FindPath 362,400→327,890，终局 4,423→4,131 单位（推兵 AI 11→13/14）。这是性能模式改变规则（AI 少下指令）后的正常差异，不是 worker/画面优化，也不是真实 Player 复测。
+- **验证**：30 个 SimBench 模式/组合 exit 0；compile/Startup/UiLayout/Render PASS（当时主机负载明显：95.3/66.9/75.3/13.3s）；build **0.9.0.254**（Build.ps1 20s，总 22.9s；0.253 是同改动的中间构建），Verify **186 files match**；未推 GitHub；本轮未启动 GUI/Player。
+- **边界**：真实 Player 的 `--job-workers/--perf-profile/--perf-mode` A/B、标签 Off/Smart/All 数据仍无；动态视觉 scaler、time dilation + HUD 倍率、SimRuleGuard 回放规则事件、Android 可验证范围、P4 请求治理/HPA*、P3 剩余仍未做。`D:\finger-empire\Build` 目前是空目录（2026-12-25 22:33 观察到，本会话未动该目录）；不要再按“仍为 0.246”理解。
+
+## 第一百八十三轮：time dilation 自动模拟限速 + HUD/日志显示，0.9.0.255（2026-12-25）
+
+- 新增 [SimulationPacing.cs](Assets/Scripts/Game/SimulationPacing.cs)：tick 成本超过 `1000×0.85/(请求倍速×20)` 毫秒后自动收窄模拟速度；下限0.25×，降速快、恢复慢。主循环 wall-clock 累加改为 `_speed × Dilation`，不改 tick 规则/输入/回放 tick 序列；BeginGame/ReturnToMenu/进回放时 Reset。
+- 显示：[`[渲染统计]`](Assets/Scripts/Game/BattleBootstrap.cs) 末尾新增“实速/设”；HUD 第二行在减速时开头显示“模拟 ×实际（设定 ×请求）”，未减速时保持原样。算例子：tick70ms@1×→0.607×；tick10ms@1×→1×；tick100ms@2×→下限0.25×；StartupCheck 已断言这些边界。
+- 验证：新增 .cs 首次导入后已生成 `.meta`；干净 compile、StartupCheck（含时间膨胀断言）、UiLayoutCheck、RenderCheck PASS；build **0.9.0.255**（Build.ps1 32s，总 35.6s）；Verify **186 files match**；未推 GitHub；本轮未启动 GUI/Player。
+- 边界：Sim 逻辑未改，0.254 的 30 个 SimBench 模式/组合仍通过；time dilation 的真实帧率/体感尚未验证。4.5k 单位下若单 tick 已 >42.5ms，它能让帧循环不再一次塞 4 tick，但不会让单 tick 变快，可能只是“画面更顺、游戏慢放”；是否默认自动、是否加关闭开关需实机数据决定。0.252–0.255 均未在真实 Player 跑过；最新实机仍是 0.251（FPS3–5、标签 Smart、无 A/B）。`D:\finger-empire\Build` 仍是空目录。
+
+## 第一百八十四轮：动态视觉 scaler，0.9.0.256（2026-12-26）
+
+- 新增 [VisualQualityScaler.cs](Assets/Scripts/Game/VisualQualityScaler.cs)：只在 **Auto 档**、每 2s 窗口“平均帧 >20ms 且（帧时间−模拟时间）>4ms”时启用；连续 2 个压力窗降级、连续 4 个好转窗恢复，等级 0/1/2。L1 强制关阴影+标签上限120，L2 关阴影+标签上限80；不改 GameSettings、LabelMode、模拟或回放。
+- 渲染读取改用 `EffectiveShadows`（BattleBootstrap 批次/代理阴影、HdVatRenderer）；UnitLabels 三处绘制循环读 `LabelBudget`。HUD 只在 Level>0 时显示 `画质Lx`；`[渲染统计]` 末尾固定打印 `画质L{Level}`；升级/降级打印 `[视觉自适应]` 日志。
+- 验证：新增 .cs 首遍 Unity 导入报 CS0103，第二遍 compile 干净；StartupCheck 新增标签预算/压力边界/升降级断言并 PASS；UiLayoutCheck、RenderCheck PASS；build **0.9.0.256**（Build.ps1 145s，总196.2s，宿主高负载）；Verify **186 files match**；未推 GitHub；无 GUI/Player。Sim 逻辑未改，0.254 的30个 SimBench 模式/组合仍通过。
+- 边界：本轮只降阴影+标签，不含分辨率/模型风格/粒子/LOD；没有玩家手动开关。真实 0.251 的渲染约1ms、模拟占主导，该 scaler 大概率不触发，不能解决 4.5k 单位低帧；0.255/0.256 均未实机验证，标签 A/B/worker/性能模式 A/B/SimRuleGuard/Android/P4/P3 剩余仍待做。`D:\finger-empire\Build` 仍空。
+
+## 第一百八十五轮：0.256 首次实机验证 + 寻路末段修复 + 无干扰测试开关，0.9.0.257（2026-12-26）
+
+- **用户 0.256 实机**（3v6v6、Auto→高、性能模式开，09:49–09:58）：69 条渲染统计，标签 Smart61/All5/Off3；启动确认 worker16/31、GPU=RTX5060 Laptop（独显7810MB）、AI 0.5s。time dilation 实测生效：4.3–4.5k单位附近实速0.45–1.00×，FPS23–69（0.251同量级FPS3–5），代价是模拟压到约0.45–0.60×；视觉 scaler 有12次 L0/L1/L2 切换，L2标签上限80。标签 A/B 被标签上限和时间膨胀混淆，不能下结论。
+- **寻路末段切墙修复**：`PathService.Smooth` 旧代码最后只校验“末航点→真目标”却替换末航点，可能让“上一航点→真目标”直接切墙。新增 `pathclear` fuzz：24 张随机40×40图×120对，修复前41/2873条末段非直线，修复后0/2873。修复为查上一航点，必要时追加真目标。31个SimBench模式/组合 exit 0；300s FindPath 362,400→355,872、A*106,510→101,815（宿主负载更高，耗时非纯净收益）。
+- **否决记录**：WorkerLaneJoinRadius 12→20m 虽把无法接入 51,546→36,544，但 A* 106,510→112,484、终局行为漂移；回退12m。更多单位接上走廊会产生更多移动/请求，不是净收益。
+- **无干扰 A/B 开关**：新增 `--time-dilation on|off`、`--visual-scaler on|off`，由 `LoadSettingsForStartup` 同步到模块 Enabled；默认均开。建议干净标签测试用 `--perf-profile high --perf-mode off --time-dilation off --visual-scaler off`。
+- **验证/构建**：compile 14.7s / StartupCheck 10.1s / UiLayoutCheck 11.6s / RenderCheck 10.1s PASS；build **0.9.0.257**（Build.ps1 93s，总95.6s）；Verify **186 files match**；未推 GitHub；本轮无本会话启动 GUI（0.256 对局由用户启动）。
+- **边界**：干净标签A/B、真实Player worker/性能模式A/B、P4请求治理/HPA*、P3剩余、SimRuleGuard回放规则事件、Android仍未做；`D:\finger-empire\Build` 空。

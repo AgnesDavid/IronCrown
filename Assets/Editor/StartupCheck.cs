@@ -29,19 +29,37 @@ namespace IronCrown.EditorTools
         public static void Run()
         {
             _fail = 0;
-
-            CheckFogResize();
-            CheckPcmCache();
-            CheckRealCache();
-            CheckBuildingModels();
-            CheckSettingsOrder();
-            CheckSettingsRoundTrip();
-            CheckTunablesRoundTrip();
-            CheckKeyBindingsRoundTrip();
-            CheckReplayTuning();
+            string oldOverride = PerformanceProfile.CustomPathOverride;
+            string profileFile = Path.Combine(Path.GetTempPath(),
+                "ironcrown-performance-check-" + Guid.NewGuid().ToString("N") + ".json");
+            PerformanceProfile.CustomPathOverride = profileFile;
+            try
+            {
+                CheckFogResize();
+                CheckPcmCache();
+                CheckRealCache();
+                CheckBuildingModels();
+                CheckSettingsOrder();
+                CheckSettingsRoundTrip();
+                CheckTunablesRoundTrip();
+                CheckKeyBindingsRoundTrip();
+                CheckReplayTuning();
+                CheckPerformanceProfile();
+            }
+            catch (Exception e)
+            {
+                _fail++;
+                Debug.LogError("[启动自检] 未捕获异常：" + e);
+            }
+            finally
+            {
+                PerformanceProfile.CustomPathOverride = oldOverride;
+                try { if (File.Exists(profileFile)) File.Delete(profileFile); }
+                catch (Exception e) { Debug.LogWarning("[启动自检] 清理临时性能档失败：" + e.Message); }
+            }
 
             Debug.Log(_fail == 0
-                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位 / 回放参数都正常"
+                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位 / 回放参数 / 性能档都正常"
                 : "[启动自检] FAIL：共 " + _fail + " 项");
             EditorApplication.Exit(_fail == 0 ? 0 : 1);
         }
@@ -128,6 +146,9 @@ namespace IronCrown.EditorTools
                 GameSettings.RecordReplays = false;
                 GameSettings.HealMode = 2;
                 GameSettings.AutoFormation = false;
+                GameSettings.KiteMode = 2;
+                GameSettings.ProfileIndex = PerformanceProfile.Custom;
+                GameSettings.PerformanceMode = true;
                 GameSettings.RegenMode = 3;
                 GameSettings.RepairMode = 3;
                 GameSettings.RenderStyle = 2;
@@ -165,6 +186,9 @@ namespace IronCrown.EditorTools
                 SameBool(bad, "保存回放", GameSettings.RecordReplays, false);
                 SameInt(bad, "治疗方式", GameSettings.HealMode, 2);
                 SameBool(bad, "自动列阵", GameSettings.AutoFormation, false);
+                SameInt(bad, "远程风筝模式", GameSettings.KiteMode, 2);
+                SameInt(bad, "性能档", GameSettings.ProfileIndex, PerformanceProfile.Custom);
+                SameBool(bad, "性能模式", GameSettings.PerformanceMode, true);
                 SameInt(bad, "资源再生", GameSettings.RegenMode, 3);
                 SameInt(bad, "建筑自修", GameSettings.RepairMode, 3);
                 SameInt(bad, "小兵外观", GameSettings.RenderStyle, 2);
@@ -251,7 +275,7 @@ namespace IronCrown.EditorTools
             }
 
             if (!crashed && bad.Count == 0)
-            Debug.Log("[启动自检] OK   设置持久化：32 个字段往返一致，外观 3×3、无 Schema 当前档、旧对局/外观迁移均保留");
+            Debug.Log("[启动自检] OK   设置持久化：全部字段往返一致，外观 3×3、无 Schema 当前档、旧对局/外观迁移均保留");
             else if (!crashed)
             {
                 _fail++;
@@ -366,28 +390,40 @@ namespace IronCrown.EditorTools
         /// <summary>
         /// 2026-12-16 回归：回放参数快照漏了 bool 的 AutoFormation。
         /// 它决定 IssueGroupMove 是否自动列阵；录像是关着它录的，回放时如果按当前设置跑，
-        /// 阵位/移动轨迹就会分叉。同时验证离开回放能把玩家自己的参数同步回来。
+        /// 阵位/移动轨迹就会分叉。2026-12-25 加 KiteMode（默认仅 AI）后一起验证入快照、
+        /// 旧录像缺字段时的默认值，以及离开回放能把玩家自己的参数同步回来。
         /// </summary>
         private static void CheckReplayTuning()
         {
             string before = SimTuning.Snapshot();
             bool oldAuto = GameSettings.AutoFormation;
+            int oldKite = GameSettings.KiteMode;
+            int kiteTarget = oldKite == 2 ? 0 : 2;
             bool crashed = false;
-            bool included = false, roundTrip = false, synced = false;
+            bool included = false, roundTrip = false, synced = false, legacyDefault = false;
             try
             {
                 SimTuning.AutoFormation = !oldAuto;
+                SimTuning.KiteMode = kiteTarget;
                 string snap = SimTuning.Snapshot();
-                included = snap.IndexOf("AutoFormation=") >= 0;
+                included = snap.IndexOf("AutoFormation=") >= 0 && snap.IndexOf("KiteMode=") >= 0;
                 SimTuning.AutoFormation = oldAuto;
+                SimTuning.KiteMode = oldKite;
                 SimTuning.Restore(snap);
-                roundTrip = SimTuning.AutoFormation == !oldAuto;
+                roundTrip = SimTuning.AutoFormation == !oldAuto && SimTuning.KiteMode == kiteTarget;
 
                 // 模拟退出回放：Sim 里是录像的参数，玩家设置仍是 oldAuto。
                 GameSettings.AutoFormation = oldAuto;
+                GameSettings.KiteMode = oldKite;
                 SimTuning.AutoFormation = !oldAuto;
+                SimTuning.KiteMode = kiteTarget;
                 BattleBootstrap.RestorePlayerTuning();
-                synced = SimTuning.AutoFormation == oldAuto;
+                synced = SimTuning.AutoFormation == oldAuto && SimTuning.KiteMode == oldKite;
+
+                // 0.241 之前录的录像没有 KiteMode 字段，回放必须落到新默认值"仅 AI"。
+                SimTuning.KiteMode = 0;
+                SimTuning.Restore("AutoFormation=1;");
+                legacyDefault = SimTuning.KiteMode == 1;
             }
             catch (Exception e)
             {
@@ -398,17 +434,217 @@ namespace IronCrown.EditorTools
             finally
             {
                 GameSettings.AutoFormation = oldAuto;
+                GameSettings.KiteMode = oldKite;
                 SimTuning.Restore(before);
             }
 
             if (crashed) return;
-            if (included && roundTrip && synced)
-                Debug.Log("[启动自检] OK   回放参数：AutoFormation 入快照、往返、离开回放同步都正常");
+            if (included && roundTrip && synced && legacyDefault)
+                Debug.Log("[启动自检] OK   回放参数：AutoFormation/KiteMode 入快照、往返、离开回放同步、旧录像默认仅 AI");
             else
             {
                 _fail++;
                 Debug.LogError("[启动自检] FAIL 回放参数：入快照=" + included
-                               + " 往返=" + roundTrip + " 离开回放同步=" + synced);
+                               + " 往返=" + roundTrip + " 离开回放同步=" + synced
+                               + " 旧录像默认=" + legacyDefault);
+            }
+        }
+
+        /// <summary>
+        /// 2026-12-25：性能档的硬件分档、worker 上限、规则解析、自定义 JSON 的缺项回退/clamp、
+        /// 内置档画面预设，以及离开回放后能否把规则间隔同步回玩家档位。
+        /// 自检本身在编辑器里运行，所以只验解析，不真的改编辑器 job worker。
+        /// </summary>
+        private static void CheckPerformanceProfile()
+        {
+            int oldProfile = GameSettings.ProfileIndex;
+            bool oldMode = GameSettings.PerformanceMode;
+            bool oldShadows = GameSettings.Shadows;
+            int oldLabel = GameSettings.LabelMode;
+            int oldRender = GameSettings.RenderStyle;
+            int oldHd = GameSettings.HdBudgetIndex;
+            int oldBuild = GameSettings.BuildStyle;
+            int oldTerrain = GameSettings.TerrainLook;
+            ShadowQuality oldShadowQuality = QualitySettings.shadows;
+            string simBefore = SimTuning.Snapshot();
+
+            bool tiers = false, workers = false, rules = false;
+            bool customClamp = false, customFallback = false, visualPresets = false, ruleSync = false;
+            bool cliOverrides = false, cliLabel = false, gpuClassify = false, pacing = false;
+            bool visualScaler = false;
+            try
+            {
+                tiers = PerformanceProfile.DetectTier(4, 8192) == PerformanceHardwareTier.Low
+                     && PerformanceProfile.DetectTier(8, 16384) == PerformanceHardwareTier.Balanced
+                     && PerformanceProfile.DetectTier(16, 32768) == PerformanceHardwareTier.High;
+                workers = PerformanceProfile.WorkersFor(PerformanceHardwareTier.Low, 32, 31) == 4
+                       && PerformanceProfile.WorkersFor(PerformanceHardwareTier.Balanced, 32, 31) == 8
+                       && PerformanceProfile.WorkersFor(PerformanceHardwareTier.High, 32, 31) == 16
+                       && PerformanceProfile.WorkersFor(PerformanceHardwareTier.High, 4, 2) == 2;
+
+                GameSettings.ProfileIndex = PerformanceProfile.Low;
+                GameSettings.PerformanceMode = true;
+                float lowRule = PerformanceProfile.ResolveCurrent().AiThinkInterval;
+                GameSettings.ProfileIndex = PerformanceProfile.Balanced;
+                float balancedRule = PerformanceProfile.ResolveCurrent().AiThinkInterval;
+                GameSettings.ProfileIndex = PerformanceProfile.High;
+                float highRule = PerformanceProfile.ResolveCurrent().AiThinkInterval;
+                GameSettings.PerformanceMode = false;
+                float offRule = PerformanceProfile.ResolveCurrent().AiThinkInterval;
+                rules = Mathf.Abs(lowRule - 1f) < 0.0001f
+                     && Mathf.Abs(balancedRule - 0.75f) < 0.0001f
+                     && Mathf.Abs(highRule - 0.5f) < 0.0001f
+                     && Mathf.Abs(offRule - 0.5f) < 0.0001f;
+
+                string path = PerformanceProfile.CustomFilePath;
+                File.WriteAllText(path,
+                    "{\"schema\":1,\"visual\":{\"renderStyle\":99,\"buildStyle\":99,\"terrainLook\":99,"
+                    + "\"labelMode\":99,\"hdBudgetIndex\":99,\"shadows\":false},"
+                    + "\"execution\":{\"maxWorkers\":999},\"rules\":{\"aiThinkInterval\":9}}");
+                PerformanceProfile.ReloadCustom();
+                PerformanceProfileData custom = PerformanceProfile.LoadCustom();
+                customClamp = custom.visual.renderStyle == 2
+                           && custom.visual.buildStyle == 2
+                           && custom.visual.terrainLook == 3
+                           && custom.visual.labelMode == 2
+                           && custom.visual.hdBudgetIndex == 2
+                           && !custom.visual.shadows
+                           && custom.execution.maxWorkers == PerformanceProfile.MaxCustomWorkers
+                           && Mathf.Abs(custom.rules.aiThinkInterval - 2f) < 0.0001f;
+
+                File.WriteAllText(path, "{\"visual\":{\"labelMode\":1}}");
+                PerformanceProfile.ReloadCustom();
+                PerformanceProfileData fallback = PerformanceProfile.LoadCustom();
+                customFallback = fallback.schema == PerformanceProfile.SchemaVersion
+                              && fallback.visual.renderStyle == 1
+                              && fallback.visual.buildStyle == 0
+                              && fallback.visual.terrainLook == 0
+                              && fallback.visual.labelMode == 1
+                              && fallback.visual.shadows
+                              && fallback.visual.hdBudgetIndex == 0
+                              && fallback.execution.maxWorkers == 0
+                              && Mathf.Abs(fallback.rules.aiThinkInterval - 0.5f) < 0.0001f;
+
+                GameSettings.ProfileIndex = PerformanceProfile.Low;
+                GameSettings.PerformanceMode = true;
+                PerformanceProfile.ApplySelectionVisuals(PerformanceProfile.Low);
+                bool lowVisual = !GameSettings.Shadows
+                              && GameSettings.LabelMode == 2
+                              && GameSettings.RenderStyle == 0
+                              && GameSettings.BuildStyle == 0
+                              && GameSettings.TerrainLook == 2
+                              && GameSettings.HdBudgetIndex == 0;
+                GameSettings.ProfileIndex = PerformanceProfile.High;
+                PerformanceProfile.ApplySelectionVisuals(PerformanceProfile.High);
+                bool highVisual = GameSettings.Shadows
+                               && GameSettings.LabelMode == 0
+                               && GameSettings.RenderStyle == 1
+                               && GameSettings.BuildStyle == 0
+                               && GameSettings.TerrainLook == 0
+                               && GameSettings.HdBudgetIndex == 0;
+                visualPresets = lowVisual && highVisual;
+
+                GameSettings.ProfileIndex = PerformanceProfile.Low;
+                GameSettings.PerformanceMode = true;
+                SimTuning.AiThinkInterval = 0.5f;
+                BattleBootstrap.RestorePlayerTuning();
+                ruleSync = Mathf.Abs(SimTuning.AiThinkInterval - 1f) < 0.0001f;
+
+                PerformanceProfile.ApplyCommandLine(new[]
+                {
+                    "--perf-profile", "low", "--perf-mode", "on", "--job-workers", "3"
+                });
+                ResolvedPerformanceProfile cliLow = PerformanceProfile.ResolveCurrent();
+                cliOverrides = cliLow.Requested == PerformanceProfile.Low
+                            && cliLow.PerformanceMode
+                            && cliLow.Workers == Mathf.Min(3, cliLow.WorkerMaximum)
+                            && Mathf.Abs(cliLow.AiThinkInterval - 1f) < 0.0001f;
+                PerformanceProfile.ApplyCommandLine(new[]
+                {
+                    "--perf-profile=high", "--perf-mode=off", "--label-mode=all",
+                    "--time-dilation=off", "--visual-scaler=off"
+                });
+                ResolvedPerformanceProfile cliHigh = PerformanceProfile.ResolveCurrent();
+                cliOverrides = cliOverrides
+                            && cliHigh.Requested == PerformanceProfile.High
+                            && !cliHigh.PerformanceMode
+                            && Mathf.Abs(cliHigh.AiThinkInterval - 0.5f) < 0.0001f
+                            && PerformanceProfile.CliTimeDilation == 0
+                            && PerformanceProfile.CliVisualScaler == 0;
+                GameSettings.LabelMode = 0;
+                PerformanceProfile.ApplyStartupVisuals();
+                cliLabel = GameSettings.LabelMode == (int)LabelMode.All;
+
+                gpuClassify = PerformanceProfile.ClassifyGpu("Intel(R) UHD Graphics 620")
+                                  == GpuHardwareKind.Integrated
+                           && PerformanceProfile.ClassifyGpu("NVIDIA GeForce RTX 3060")
+                                  == GpuHardwareKind.Discrete
+                           && PerformanceProfile.ClassifyGpu("AMD Radeon(TM) Graphics")
+                                  == GpuHardwareKind.Integrated
+                           && PerformanceProfile.ClassifyGpu("AMD Radeon RX 6800 XT")
+                                  == GpuHardwareKind.Discrete
+                           && PerformanceProfile.ClassifyGpu("")
+                                  == GpuHardwareKind.Unknown;
+
+                SimulationPacing.Reset();
+                float dSlow = SimulationPacing.ComputeDilation(70f, 1f);
+                float dFast = SimulationPacing.ComputeDilation(10f, 1f);
+                float dMin = SimulationPacing.ComputeDilation(100f, 2f);
+                pacing = Mathf.Abs(dSlow - 0.6071428f) < 0.002f
+                      && Mathf.Abs(dFast - 1f) < 0.0001f
+                      && Mathf.Abs(dMin - SimulationPacing.MinDilation) < 0.0001f
+                      && Mathf.Abs(SimulationPacing.ComputeDilation(0f, 1f) - 1f) < 0.0001f;
+
+                VisualQualityScaler.Reset();
+                bool budgets = VisualQualityScaler.LabelBudgetForLevel(0) == 160
+                            && VisualQualityScaler.LabelBudgetForLevel(1) == 120
+                            && VisualQualityScaler.LabelBudgetForLevel(2) == 80;
+                bool pressure = !VisualQualityScaler.IsPressure(20f, 4f)
+                             && VisualQualityScaler.IsPressure(21f, 5f)
+                             && !VisualQualityScaler.IsPressure(21f, 1f);
+                VisualQualityScaler.Observe(30f, 10f);
+                bool firstBadWindow = VisualQualityScaler.Level == 0;
+                VisualQualityScaler.Observe(30f, 10f);
+                bool steppedDown = VisualQualityScaler.Level == 1
+                                && VisualQualityScaler.LabelBudget == 120;
+                VisualQualityScaler.Observe(10f, 1f);
+                VisualQualityScaler.Observe(10f, 1f);
+                VisualQualityScaler.Observe(10f, 1f);
+                VisualQualityScaler.Observe(10f, 1f);
+                visualScaler = budgets && pressure && firstBadWindow && steppedDown
+                            && VisualQualityScaler.Level == 0;
+            }
+            finally
+            {
+                GameSettings.ProfileIndex = oldProfile;
+                GameSettings.PerformanceMode = oldMode;
+                GameSettings.Shadows = oldShadows;
+                GameSettings.LabelMode = oldLabel;
+                GameSettings.RenderStyle = oldRender;
+                GameSettings.HdBudgetIndex = oldHd;
+                GameSettings.BuildStyle = oldBuild;
+                GameSettings.TerrainLook = oldTerrain;
+                PerformanceProfile.ResetCommandLineOverrides();
+                SimulationPacing.Reset();
+                SimulationPacing.Enabled = true;
+                VisualQualityScaler.Enabled = true;
+                VisualQualityScaler.Reset();
+                QualitySettings.shadows = oldShadowQuality;
+                SimTuning.Restore(simBefore);
+            }
+
+            if (tiers && workers && rules && customClamp && customFallback && visualPresets && ruleSync
+                && cliOverrides && cliLabel && gpuClassify && pacing && visualScaler)
+                Debug.Log("[启动自检] OK   性能档：硬件分档/worker 上限/规则解析/自定义 JSON/画面预设/回放恢复/命令行覆盖/GPU 类型识别/时间膨胀计算/视觉自适应都正常");
+            else
+            {
+                _fail++;
+                Debug.LogError("[启动自检] FAIL 性能档：分档=" + tiers + " worker=" + workers
+                               + " 规则=" + rules + " 自定义clamp=" + customClamp
+                               + " 缺项回退=" + customFallback + " 画面预设=" + visualPresets
+                               + " 回放恢复=" + ruleSync + " 命令行=" + cliOverrides
+                               + " 命令行标签=" + cliLabel + " GPU=" + gpuClassify
+                               + " 时间膨胀=" + pacing + " 视觉自适应=" + visualScaler);
             }
         }
 
@@ -437,7 +673,9 @@ namespace IronCrown.EditorTools
             public int Sides;
             public int[] SideCounts = new int[3];
             public int[] SideDifficulties = new int[3];
-            public int AiPersona, HealMode, RegenMode, RepairMode;
+            public int AiPersona, HealMode, KiteMode, RegenMode, RepairMode;
+            public int ProfileIndex;
+            public bool PerformanceMode;
             public int RenderStyle, BuildStyle, TerrainLook, MusicMode, WindowSizeIndex, UiScaleIndex;
             public int HdBudgetIndex;
             public float SpeedValue;
@@ -466,6 +704,9 @@ namespace IronCrown.EditorTools
                     RecordReplays = GameSettings.RecordReplays,
                     HealMode = GameSettings.HealMode,
                     AutoFormation = GameSettings.AutoFormation,
+                    KiteMode = GameSettings.KiteMode,
+                    ProfileIndex = GameSettings.ProfileIndex,
+                    PerformanceMode = GameSettings.PerformanceMode,
                     RegenMode = GameSettings.RegenMode,
                     RepairMode = GameSettings.RepairMode,
                     RenderStyle = GameSettings.RenderStyle,
@@ -503,6 +744,9 @@ namespace IronCrown.EditorTools
                 GameSettings.RecordReplays = RecordReplays;
                 GameSettings.HealMode = HealMode;
                 GameSettings.AutoFormation = AutoFormation;
+                GameSettings.KiteMode = KiteMode;
+                GameSettings.ProfileIndex = ProfileIndex;
+                GameSettings.PerformanceMode = PerformanceMode;
                 GameSettings.RegenMode = RegenMode;
                 GameSettings.RepairMode = RepairMode;
                 GameSettings.RenderStyle = RenderStyle;

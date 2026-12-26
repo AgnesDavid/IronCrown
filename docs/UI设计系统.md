@@ -118,7 +118,7 @@ UiTheme.StyleButton(btn);
 
 ### 4.5 标签页 / 行
 
-- 设置三页：当前页底色 `UiTheme.Tinted(UiTheme.Accent, 0.42f)` + 粗体；其余 `PaperDeep`。
+- 设置四页（显示与系统 / 对局 / 按键 / 性能）：当前页底色 `UiTheme.Tinted(UiTheme.Accent, 0.42f)` + 粗体；其余 `PaperDeep`。
 - 参数面板四页：当前页 `InputFocusBg`，其余 `PaperDeep`。
 - 设置行：普通 `RowSurface`，隔行 `RowSurfaceAlt`；行名 `BodyStrong`，值 `ValueText`，展开箭头 `Chevron`。
 - 行内所有可点区域必须有 `Button`；行背景和文字配色不要单独硬写。
@@ -145,6 +145,14 @@ handle.color = UiTheme.ScrollHandle;
 - 单位头顶/血条/资源名用 `World*` token；文字加 `WorldTextShadow` 深影。
 - 地图编辑器选中环用 `OverlaySelect` / `WorldSelectFill/Line`。
 - 小地图地形色用 `Map*` token（小地图是地图表现，不是纸面 UI）。
+
+### 4.9 HUD 顶部调试行
+
+- 顶栏下两行，都靠 `TopBar.BarHeight` 定位并挂 `DarkShadow`：
+  - 第一行 `_infoText`：15pt `InkOnDark`，显示玩家资源/人口/兵种/建筑统计（`UiLayoutCheck` 检查文本宽度）。
+  - 第二行 `_perfText`：12pt `UiTheme.A(UiTheme.InkOnDark, 0.78f)`，显示 FPS/tick/分段耗时（含 path 子项）、每 tick 寻路请求/预算挡住/节点挡住/A*/展开、绘制和全图单位/建筑/kiting 数。文本含 `FPS`，会被 `UiLayoutCheck.CheckTextWidth` 跳过；改这一行要同时看 1920 和 1350 宽度。
+- 第二行动态前缀：`SimulationPacing.Dilation < 0.995` 时最前面显示 `模拟 ×实际（设定 ×请求）`（time dilation，0.255 起）；`VisualQualityScaler.Level > 0` 时再前置 `画质Lx`（Auto 档视觉降级，0.256 起）。没有减速/降级时前缀不出现，原调试行内容不变。前缀会加宽第二行，实机 1920/1350 宽度仍需人工看一眼（该行动态文本被宽度检查跳过）。
+- 旧诊断行里的玩家统计已合并为一次遍历，不要恢复成多次 `CountUnits/CountBuildings` 调用。
 
 ## 5. 代码规则与豁免
 
@@ -184,7 +192,7 @@ handle.color = UiTheme.ScrollHandle;
 |---|---|
 | `Assets/Scripts/Game/UiTheme.cs` | 唯一色板 + 按钮/输入框/滚动条/阴影/卡片工具 |
 | `Assets/Scripts/Game/HudUI.cs` | HUD、顶栏绘制、训练面板、命令条、选择反馈 |
-| `Assets/Scripts/Game/SettingsPanel.cs` | 设置三页 + 引擎/窗口/地图/键位 |
+| `Assets/Scripts/Game/SettingsPanel.cs` | 设置四页 + 引擎/窗口/地图/键位/性能档 |
 | `Assets/Scripts/Game/RulesPage.cs` | 规则与数据滚动页 |
 | `Assets/Scripts/Game/TuningPanel.cs` | 自定义参数四页 |
 | `Assets/Scripts/Game/UiDropdown.cs` | 统一滚动下拉 |

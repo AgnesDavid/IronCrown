@@ -41,7 +41,7 @@
     - 每个单位被分配一个具体 GoalX/Z 与 ResumeX/Z，并 TargetId=-1、State=Moving、AttackMove=true；
     - 重复 AttackMove 的“不重置正在攻击单位”保护只比较该单位当前 ResumeX/Z 与本次新 slot 是否 <0.05m（2037–2047）。
   - UpdateMoving（3312+）：AttackMove 中每 0.5s 用 NearestEnemy(...Defs.AggroRange) 找近敌；有敌就进入 Attacking；否则走 GoalX/Z。
-  - UpdateAttacking（3343+）：目标丢失转 Moving 回 Resume；远程风筝等分支；TargetId、ResumeX/Z 语义要严格保持。
+  - UpdateAttacking（3343+）：目标丢失转 Moving 回 Resume；远程风筝等分支；TargetId、ResumeX/Z 语义要严格保持。0.245 起玩家队（非 AI 控制）的局部目标死亡分支例外：直接续攻 `AssaultTargetId`，见 §7.7。
   - Retaliate（~4070–4110）：AttackMove 且 TargetId >= 0 时直接 return，防止再改目标；否则若 Moving 把 Resume=Goal, AttackMove=true。注意：任何把 AttackMove 清掉、或错误把 State 变 Idle 的代码都可能破坏“全军进攻”。
 - Assets/Scripts/Sim/Ai/SimpleAi*.cs
   - SimpleAi.Military.cs / SimpleAi.cs：PickAttackTarget、MoveArmy、_pushTarget 及重复决策重下令；
@@ -136,3 +136,53 @@
 - **取消**：玩家新的 Move / AttackMove / Attack / Stop / Gather / Build / ResumeBuild / 全军撤退 / 默认 G 立即取消持续状态；训练、升级、卖资源不取消。`_aiPhase` 的 AI 指令不误取消；回放里玩家指令从 `Execute` 进入时同样取消。默认 G 开着持续进攻时也是先取消再单次进攻。
 - **回放命令**：`AllAttackSustained=17`、`AllAttackSustainedStop=18`（只增不改），`Execute` 已支持；后续自动换城不另记指令，靠目标死亡后的确定性状态重放。
 - **验证**：新增 `SimBench sustainedattack`：原点最近 30.4m / 军队最近 12.5m 时选军队附近；默认 G 不续攻；锁定；目标活着不换；真实 6 兵拆城 4.7s 后自动换城；全拆自动结束；Move/AttackMove/Attack/Stop/Gather/Retreat/G 全部取消；停止按钮生效。0.9.0.239 compile/UiLayoutCheck/Startup/Render PASS；36 项核心 + attackmove/attacktarget/focustarget/facing/pathfix/teams/sustainedattack 共 43 个模式/参数组合 exit 0（另跑 farm/warehouse/raid/scale 等通过；`micro` 与 `replayai` 未计入）；build PASS；清日志/Burst 后 3636 files match；未推 GitHub。
+
+### 7.5 2026-12-25 后续（0.9.0.243）：AI 思考错峰与集火预计算
+
+- **思考错峰**：`SimpleAi` 的 0/1 号槽维持原来的首拍思考（1v1 行为不变），2 号槽起按 `(slot-1)%10` 分到 0.5 秒内的 10 个 tick 相位，初始值取区间中点；每个 AI 思考后仍重置 0.5 秒。`ThinkCount` 记录实际思考次数，`aistagger` 探针用 Team 1..10 验证 20 tick 内每 tick 恰 1 个 AI 思考。
+- **集火预计算**：`PickFocusTarget` 原来在每个候选敌人的内层扫全部单位统计“已有远程集火数”；现在一次扫描建立 `_focusAssigned` 字典（O(N) 代替 O(N²)），候选循环查表。过滤条件不变，`focustarget`/`attacktarget` 通过。
+- **AI 建筑查询**：`World` 暴露只读 `BuildingsOf(team, type)` / `Castles`；`Situation.Capture`、`NearestFoeCastle`、塔覆盖/塔争夺、`Production` 的选兵营/升级循环、`s_Houses`、`CountOwn` 排队等改用索引，避免反复扫全部建筑。
+- **行为代价**：同录像 300 秒、`forceKiteMode=2` 的 path episode 从 0.242 的 334 变成 468；临时把 AI 相位改回 0（保留索引/集火优化）则回到 334，证实漂移来自错峰而非查询优化。`aistagger`/`opening`/`teammatch`/`grow`/`expand` 等 25 个模式/组合全部通过；如果后续认为多 AI 对局的相位漂移不可接受，应把错峰做成可选或只针对大对局，不要回滚索引/集火优化。
+- **测量与验证**：新增 `World.MsAi`，`replaystuck` 输出 AI 阶段平均耗时。同录像 0.242 基线→0.243：`World.Tick` 平均 22.64→20.13ms，p95 61.63→49.46ms，AI 1.78→1.46ms；测量时用户开着 `D:\finger-empire\Build\IronCrown.exe`（0.239），绝对值偏高且有波动。build 0.9.0.243；Verify 3,638 files match；未推 GitHub。
+
+### 7.6 2026-12-25 后续（0.9.0.244）：AI 思考间隔可被性能模式显式放慢
+
+- `SimTuning.AiThinkInterval`（默认 0.5s）是新的规则字段；`SimpleAi` 的 think 周期、错峰相位，以及原先 10 处按思考拍写死的 `0.5f` 计时器全部改为 `ThinkStep()` 读取它。默认 0.5s 时行为不变。
+- 性能档的「性能模式」默认关；打开后低=1.0s、均衡=0.75s、高=0.5s、自定义按 JSON（clamp 0.5~2.0s）。Auto 不会自动改规则。设置改动只在非对局中推给 Sim；对局中修改下一局生效。
+- 该值自动进入 `SimTuning.Snapshot()`；`BuildWorld`/`RestorePlayerTuning` 会从当前档重新同步；旧录像缺字段落回 0.5s。`SimBench aiinterval` 已钉住：200 tick 下 0.5s=20 次、1.0s=10 次；快照往返、旧录像默认通过。
+- 默认档仍保持 0.5s，0.244 没有重新跑 0.243 的 map6 性能 A/B（性能模式不属于默认口径）。本轮 SimBench 26 模式全部通过。
+
+### 7.7 2026-12-25 后续（0.9.0.245）：玩家 AttackMove 局部目标死亡后直接续攻
+
+- 0.245 起，玩家队（非 AI 控制）在 `AttackMove` 中击杀 12m 内局部目标后，若 `AssaultTargetId` 还活着，`UpdateAttacking` 清掉旧 Kiting/路径/卡住计数，直接 `TryStartAssault` 并保持 Attacking；不再回到 `Resume` 阵位。AI 队保留 0.244 行为。根因、回放对照和新探针见 [README](../../README.md) 第一百七十四轮。
+- 影响：旧录像的玩家攻击移动段会用新行为重放，结果可能与录制时不同；`KiteMode=0` 的局也生效，和风筝无关。`allattack`/`sustainedattack`/`attackmove` 与新增的 `assaultretarget` 均通过；`teammatch` 3v3 1014s，`replay` 3889 tick 逐点一致。
+
+### 7.8 2026-12-25 后续（0.9.0.248）：计划/补人定时器错峰与 Rebalance 扫描合并
+
+- **定时器**：0.243 的错峰只覆盖思考相位；`BuildPlan`（30s）和 `RebalanceGatherers`（3s）仍是全部 AI 同拍。0.248 起首次调用保持原拍（不改变开局第一判），第一次重置分别加 `(slot-1)×0.2s` / `(slot-1)×0.1s`，之后按 30s/3s 继续；0/1 号槽偏移为 0。`PlanCount`/`RebalanceCount` 仅供探针观察。`aitimers`（Team 1..10，660 tick）钉住：首次计划/补人全部 tick 0；第二次计划 601/605/.../637、第二次补人 61/63/.../79。
+- **Rebalance 扫描**：`RebalanceGatherers` 原来在每个 3 秒节拍最多扫全图单位 9 次（资源计数、近敌城重派、空闲补派、`FindGatherer` 候选搜索）。现在先一次性收集本方农民到 `_ownPeasants`；三个遍历和 `FindGatherer`（新增可选 `List<Unit>` 参数）复用它，其他调用仍全表。此方法只发命令、不增删单位，状态按当前值检查，预期行为等价。
+- **行为代价**：定时器相位会改变 AI 决策时点。0.247→0.248 同录像 300s：FindPath 382,810→362,453、终局 4,651→4,330 单位、kiting 371→140、建筑 3,199→3,298、推兵 AI 12→11。`replay` 自录自回仍逐点一致，但跨版本旧录像/旧录制结果可能不同；这是为削减 3s/30s 同拍峰值的取舍，没有受控胜率 A/B。
+- **验证**：16 个 SimBench 模式/组合通过（含 `aitimers`、`aistagger`、`aiinterval`、`replay`、`teammatch`、`opening`、`grow`、`expand`、`stances`、`economy`、`persona`、`smart`、`rush`、`assaultretarget`、`pathfix` 等；详见方案 §18）；build 0.9.0.248，Verify 186 files。无头编译/UiLayoutCheck/StartupCheck/RenderCheck 通过，未启动 GUI/Player。
+- **未做**：剩余 AI 深路径全表扫描（`PickAttackTarget`、`EnemyIntel` 等）；Rebalance 独立收益还需要在关闭相位的同行为基线上测。
+
+### 7.9 2026-12-25 后续（0.9.0.249）：风筝威胁/落点查询走 UnitGrid + 建筑索引
+
+- **近战威胁**：`World.IsMeleeThreatNear` 原来每远程兵每 tick 扫全 `Units`；现在用 `UnitGrid` 邻居查询。`PickKiteDestination` 找最近贴脸近战也改网格，同距按单位下标兜底，保持原 Units 顺序的确定性。
+- **远程/塔危险区**：候选落点对敌方远程用 UnitGrid 邻居，对箭塔/瞭望塔用 `BuildingsOf(team,type)` 索引，并只遍历参战敌对队伍；距离判定公式未改。网格为 tick 开头快照，查询圈加最大单位移速×0.1s + 0.5m 余量。
+- **中途修复**：第一版塔查询用 `Teams.MaxSides`（联盟数=3）作槽位上限，漏了槽位 3–17 的塔；300s 行为计数漂移后，改为 `Teams.MaxSlots`(18) 并恢复一致。槽位循环必须用 `MaxSlots` 而不是 `MaxSides`。
+- **结果**：同录像 300s、forceKiteMode=2，0.248→0.249：Step 平均 12.63→9.98ms，p95 30.65→25.62ms，units 9.55→6.98ms；FindPath 362,453、A* 108,396、PathBuilds 355,128、终局 4,330 单位/3,298 建筑、kiting 140 全部逐项一致。峰值 242.29→255.32ms。
+- **验证**：26 个 SimBench 模式/组合通过（含 `allattackkite`/`counter`/`replay`/`teammatch`）；build 0.9.0.249，Verify 186；未启动 GUI/Player。P3 的群体槽位/整组触发/Hold/临时开火/新 kite 探针仍未做，P4/P5 未动。
+
+### 7.10 2026-12-25 后续（0.9.0.251）：风筝 Hold/Reenter 与射程内临时目标
+
+- **Hold/Reenter**：风筝到达退点或无路可退后，1.2s 内不再立刻朝原目标前压（0.5s 内也不重新进入风筝）。仅对 `AttackMove` 且 `TargetId == KiteTargetId` 的单位生效；原目标进射程仍打，Hold 到期恢复。`ClearKiting` 清计时。
+- **临时目标**：风筝/保持中原目标在射程外时，用 UnitGrid 在射程内选可见敌军，按 `KiteThreatScore`（骑兵 4 / 弓兵 3 / 长枪 2.5 / 步兵 2 / 农民 0.5 ×10 − 距离）选威胁最高者射击；不改 `TargetId`/`Resume`/`AssaultTargetId`，不触发全局自动索敌，不改 AI 集火。原目标在射程内优先原目标。
+- **探针**：`kitethreat`（长线目标远、近战近，验证临时开火且 targetKept；近战 110→72、弓兵 70→58）、`kitehold`（风筝 t=1.50 结束，holdUntil=2.70，Hold 内不动，t=3.00 恢复）。29 个 SimBench 模式/组合 exit 0；build 0.9.0.251，Verify 186。
+- **边界**：群体槽位/整组触发/方向迟滞、威胁分复用到 AI `PickFocusTarget`、RetreatHome 状态机、`kiteformation`/`kitewall` 等探针仍未做。0.251 300s 的 kiting 140→295、终局 4,330→4,477 是行为变化，不是纯性能 A/B。
+
+### 7.11 2026-12-25 后续（0.9.0.252）：群体槽位
+
+- `IssueGroupMove` 为每次非重复命令分配 `OrderId`（重复同目标命令走提前返回，不改 order/slot）。每 0.6s 一次 `World.UpdateKiteGroups`：同队+同 OrderId+18m 连通（空间桶+并查集）；方向 = 远离簇内成员最近近战威胁的加权重心，带 40° 迟滞；中心后方 4m、1.3m 间距排槽，`KiteSlot` 跨 pass 保留。
+- 整组触发：任一成员被近战贴到就整簇进入。只有**所有成员槽位**都通过可通行、LineClear、不跨水、敌方远程射程、敌塔/瞭望塔危险区检查，整簇才按槽位退；任一槽位不可达则整簇回落单兵风筝。managed 单位跳过逐 tick `IsMeleeThreatNear`，已在槽位且威胁仍在时原地不回到 AttackMove 前压。
+- `kiteformation`：8 弓同 OrderId、只贴脸前排，整组进入槽位、8 人全部进入过风筝、槽位编号唯一且多次 pass 稳定；30 个 SimBench 模式/组合通过。0.252 300s 群体 pass 500 次、整组触发 932 簇（4,670 人次）、槽位回落 8,151 簇；回落率约 90%，方向/槽位可达性仍需优化。
+- 未做：初槽横向排序、连续多段共享走廊/流场、0.4s 无威胁退出、RetreatHome `Maneuver` 状态机、威胁分复用到 AI `PickFocusTarget`、kite/kitewall/kiteinput 探针。真实 0.251 Player 后期 4.4–4.8k 单位仍 FPS3–5，性能目标未达成。

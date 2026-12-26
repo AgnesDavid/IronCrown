@@ -94,10 +94,11 @@ namespace IronCrown.Sim
 		if (s.Barracks > 0 && s.TotalMilitary < num && !flag)
 		{
 			Building building = null;
-			for (int i = 0; i < w.Buildings.Count; i++)
+			var barracks = w.BuildingsOf(Team, BuildingType.Barracks);
+			for (int i = 0; i < barracks.Count; i++)
 			{
-				Building building2 = w.Buildings[i];
-				if (building2.Alive && building2.Complete && building2.Team == Team && building2.Type == BuildingType.Barracks && building2.Queue.Count < Defs.QueueCapacity && (building == null || building2.Queue.Count < building.Queue.Count))
+				Building building2 = barracks[i];
+				if (building2.Alive && building2.Complete && building2.Queue.Count < Defs.QueueCapacity && (building == null || building2.Queue.Count < building.Queue.Count))
 				{
 					building = building2;
 				}
@@ -117,10 +118,11 @@ namespace IronCrown.Sim
 		}
 		if (s.TotalMilitary >= 8 && playerState.Wood > 200 && playerState.Stone >= 80 && s.Castle.Level >= 3)
 		{
-			for (int j = 0; j < w.Buildings.Count; j++)
+			var barracks = w.BuildingsOf(Team, BuildingType.Barracks);
+			for (int j = 0; j < barracks.Count; j++)
 			{
-				Building building3 = w.Buildings[j];
-				if (building3.Alive && building3.Team == Team && building3.Complete && building3.Type == BuildingType.Barracks && building3.Level < 3 && w.CommandUpgradeBuildingAll(Team, building3.Id))
+				Building building3 = barracks[j];
+				if (building3.Alive && building3.Complete && building3.Level < 3 && w.CommandUpgradeBuildingAll(Team, building3.Id))
 				{
 					return true;
 				}
@@ -128,10 +130,11 @@ namespace IronCrown.Sim
 		}
 		if (s.Castle.Level >= 3 && playerState.Wood > 200 && playerState.Stone >= 80)
 		{
-			for (int k = 0; k < w.Buildings.Count; k++)
+			var houses = w.BuildingsOf(Team, BuildingType.House);
+			for (int k = 0; k < houses.Count; k++)
 			{
-				Building building4 = w.Buildings[k];
-				if (building4.Alive && building4.Team == Team && building4.Complete && building4.Type == BuildingType.House && building4.Level < 3 && w.CommandUpgradeBuildingAll(Team, building4.Id))
+				Building building4 = houses[k];
+				if (building4.Alive && building4.Complete && building4.Level < 3 && w.CommandUpgradeBuildingAll(Team, building4.Id))
 				{
 					return true;
 				}
@@ -139,10 +142,11 @@ namespace IronCrown.Sim
 		}
 		if (s.Castle.Level >= 3 && playerState.Wood > 200 && playerState.Stone >= 80)
 		{
-			for (int l = 0; l < w.Buildings.Count; l++)
+			var farms = w.BuildingsOf(Team, BuildingType.Farm);
+			for (int l = 0; l < farms.Count; l++)
 			{
-				Building building5 = w.Buildings[l];
-				if (building5.Alive && building5.Team == Team && building5.Complete && building5.Type == BuildingType.Farm && building5.Level < 3 && w.CommandUpgradeBuildingAll(Team, building5.Id))
+				Building building5 = farms[l];
+				if (building5.Alive && building5.Complete && building5.Level < 3 && w.CommandUpgradeBuildingAll(Team, building5.Id))
 				{
 					return true;
 				}
@@ -150,10 +154,11 @@ namespace IronCrown.Sim
 		}
 		if (s.Castle.Level >= 3 && playerState.Wood > 200 && playerState.Stone >= 80)
 		{
-			for (int m = 0; m < w.Buildings.Count; m++)
+			var towers = w.BuildingsOf(Team, BuildingType.Tower);
+			for (int m = 0; m < towers.Count; m++)
 			{
-				Building building6 = w.Buildings[m];
-				if (building6.Alive && building6.Team == Team && building6.Complete && building6.Type == BuildingType.Tower && building6.Level < 3 && w.CommandUpgradeBuildingAll(Team, building6.Id))
+				Building building6 = towers[m];
+				if (building6.Alive && building6.Complete && building6.Level < 3 && w.CommandUpgradeBuildingAll(Team, building6.Id))
 				{
 					return true;
 				}
@@ -161,10 +166,11 @@ namespace IronCrown.Sim
 		}
 		if (s.Castle.Level >= 3 && playerState.Wood > 200 && playerState.Stone >= 80)
 		{
-			for (int n = 0; n < w.Buildings.Count; n++)
+			var watchtowers = w.BuildingsOf(Team, BuildingType.Watchtower);
+			for (int n = 0; n < watchtowers.Count; n++)
 			{
-				Building building7 = w.Buildings[n];
-				if (building7.Alive && building7.Team == Team && building7.Complete && building7.Type == BuildingType.Watchtower && building7.Level < 3 && w.CommandUpgradeBuildingAll(Team, building7.Id))
+				Building building7 = watchtowers[n];
+				if (building7.Alive && building7.Complete && building7.Level < 3 && w.CommandUpgradeBuildingAll(Team, building7.Id))
 				{
 					return true;
 				}

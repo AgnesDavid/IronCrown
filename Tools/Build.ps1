@@ -56,6 +56,26 @@ if ($p.ExitCode -ne 0) {
     exit 1
 }
 
+Write-Output "[1.5/3] cleaning non-shipping build files..."
+# Unity/Burst drops these next to the player. The DoNotShip suffix is Burst's own marker;
+# it contains only compiler paths, and its presence in a release folder is a leak.
+$transient = @(
+    (Join-Path $projectFull 'Build\IronCrown_BurstDebugInformation_DoNotShip'),
+    (Join-Path $projectFull 'Build\tmp')
+)
+foreach ($target in $transient) {
+    if (Test-Path -LiteralPath $target) {
+        Remove-Item -LiteralPath $target -Recurse -Force
+        Write-Output ("      removed " + $target)
+    }
+}
+# The build log is useful only when the build fails; the running player writes its own log elsewhere.
+$buildLog = Join-Path $projectFull 'Build\build.log'
+if (Test-Path -LiteralPath $buildLog) {
+    Remove-Item -LiteralPath $buildLog -Force
+    Write-Output ("      removed " + $buildLog)
+}
+
 Write-Output "[2/3] writing version into exe properties..."
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "Version.ps1")
 if ($LASTEXITCODE -ne 0) { Write-Output "version step FAILED"; exit 1 }

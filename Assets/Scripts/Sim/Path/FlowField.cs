@@ -53,6 +53,7 @@ namespace IronCrown.Sim
         private void Build(int dx, int dy)
         {
             if (!_map.InBounds(dx, dy) || !_map.IsPassable(dx, dy)) return;
+            float[] pathCosts = _map.GetPathCosts();
 
             int start = dy * Size + dx;
             _cost[start] = 0f;
@@ -71,15 +72,16 @@ namespace IronCrown.Sim
                 {
                     int nx = cx + Dx[k];
                     int nz = cz + Dz[k];
-                    if (!_map.InBounds(nx, nz) || !_map.IsPassable(nx, nz)) continue;
+                    if (!_map.InBounds(nx, nz) || pathCosts[nz * Size + nx] >= GridMap.Impassable) continue;
 
                     // 禁止穿角：斜向要求两个正交邻居都可走（否则会"从墙角缝里滑过去"）
                     bool diag = Dx[k] != 0 && Dz[k] != 0;
-                    if (diag && (!_map.IsPassable(cx + Dx[k], cz) || !_map.IsPassable(cx, cz + Dz[k]))) continue;
+                    if (diag && (pathCosts[cz * Size + nx] >= GridMap.Impassable
+                                 || pathCosts[nz * Size + cx] >= GridMap.Impassable)) continue;
 
                     float step = diag ? 1.4142f : 1f;
                     // 和 A* 用同一个代价口径：地形 + 墙边惩罚（原来流场完全忽略地形成本）
-                    float nc = c + step * _map.GetPathCost(nx, nz);
+                    float nc = c + step * pathCosts[nz * Size + nx];
                     int nCell = nz * Size + nx;
                     if (nc >= _cost[nCell] - 1e-5f) continue;
 

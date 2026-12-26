@@ -231,6 +231,8 @@ namespace IronCrown.Game
             // 0. 设置与参数先读盘：后面每一步都按玩家上次选的值来，省掉"先按默认建一遍、再重建"
             SetStartupStatus("读取设置", 0.05f);
             LoadSettingsForStartup();
+            PerformanceProfile.ApplyStartupVisuals();
+            PerformanceProfile.LogCurrent("启动");
             CustomMaps.ImportLegacy();   // 老版本的单文件地图搬进 1 号槽位，别让玩家的图丢了
             yield return null;
 
@@ -287,6 +289,10 @@ namespace IronCrown.Game
         {
             Tunables.Load();
             GameSettings.Load();
+            PerformanceProfile.ApplyCommandLine(System.Environment.GetCommandLineArgs());
+            SimulationPacing.Enabled = PerformanceProfile.CliTimeDilation != 0;
+            VisualQualityScaler.Enabled = PerformanceProfile.CliVisualScaler != 0;
+            PerformanceProfile.ApplyRuntime();
         }
 
         /// <summary>
@@ -303,6 +309,8 @@ namespace IronCrown.Game
             Tunables.FreezeSim = false;
             Tunables.Load();
             SimTuning.AutoFormation = GameSettings.AutoFormation;
+            SimTuning.KiteMode = Mathf.Clamp(GameSettings.KiteMode, 0, 2);
+            PerformanceProfile.ApplyRulesToSim();
             Tunables.FreezeSim = frozen;
         }
 
@@ -524,7 +532,7 @@ namespace IronCrown.Game
             RenderSettings.fogDensity = 0.0035f;
 
             QualitySettings.antiAliasing = 4;
-            QualitySettings.shadows = GameSettings.Shadows ? ShadowQuality.All : ShadowQuality.Disable;
+            QualitySettings.shadows = VisualQualityScaler.EffectiveShadows ? ShadowQuality.All : ShadowQuality.Disable;
             Application.targetFrameRate = 120;
         }
 
@@ -769,6 +777,9 @@ namespace IronCrown.Game
         {
             _waitingForStart = false;
             _acc = 0f;
+            SimulationPacing.Reset();
+            VisualQualityScaler.Reset();
+            ResetVisualScalerSample();
 
             // 关键：启动页改的设置（地图 / 3v3 / 起始资源 / AI 难度）要在这里生效。
             // 世界是在 Init 里按**当时的**设置建的，而设置在启动页之后才被玩家改 ——
@@ -781,6 +792,9 @@ namespace IronCrown.Game
         {
             _waitingForStart = true;
             _acc = 0f;
+            SimulationPacing.Reset();
+            VisualQualityScaler.Reset();
+            ResetVisualScalerSample();
             _pauseManual = false;
             ExitReplay();
             if (_tutorial != null) _tutorial.Close();
@@ -1227,9 +1241,10 @@ namespace IronCrown.Game
             }
             if (_replay != null) UpdateReplayBanner();
 
+            float frameSimMs = 0f;
             if (!Paused && !_waitingForStart)
             {
-                _acc += Time.deltaTime * _speed;
+                _acc += Time.deltaTime * _speed * SimulationPacing.Dilation;
                 int guard = 0;
                 int maxSteps = _speed > 1.5f ? 8 : 4;
 
@@ -1252,7 +1267,11 @@ namespace IronCrown.Game
                     guard++;
                 }
                 UnityEngine.Profiling.Profiler.EndSample();
-                _statSimMs += (Time.realtimeSinceStartup - tSim) * 1000f;
+                float simElapsedMs = (Time.realtimeSinceStartup - tSim) * 1000f;
+                frameSimMs = simElapsedMs;
+                _statSimMs += simElapsedMs;
+                if (guard > 0)
+                    SimulationPacing.Update(simElapsedMs / guard, _speed, Time.unscaledDeltaTime);
                 if (guard >= maxSteps) _acc = 0f;
 
                 // 事件交给音效/粒子，然后清空
@@ -1282,8 +1301,29 @@ namespace IronCrown.Game
             if (_overlay != null) _overlay.Draw(_world, _selection);
             DrawPlacementGhost();
             UnityEngine.Profiling.Profiler.EndSample();
-            _statRenderMs += (Time.realtimeSinceStartup - tRnd) * 1000f;
+            float renderMs = (Time.realtimeSinceStartup - tRnd) * 1000f;
+            _statRenderMs += renderMs;
             _statFrames++;
+            if (!_waitingForStart)
+            {
+                float dtMs = Time.unscaledDeltaTime * 1000f;
+                _visTimer += Time.unscaledDeltaTime;
+                _visFrames++;
+                _visFrameMsSum += dtMs;
+                _visSimMsSum += frameSimMs;
+                if (_visTimer >= 2f)
+                {
+                    int frames = Mathf.Max(1, _visFrames);
+                    float avgFrameMs = _visFrameMsSum / frames;
+                    float avgSimMs = _visSimMsSum / frames;
+                    float avgVisualMs = Mathf.Max(0f, avgFrameMs - avgSimMs);
+                    ResetVisualScalerSample();
+                    if (PerformanceProfile.ResolveCurrent().Requested == PerformanceProfile.Auto)
+                        VisualQualityScaler.Observe(avgFrameMs, avgVisualMs);
+                    else
+                        VisualQualityScaler.Reset();
+                }
+            }
 
             if (_shotPath != null && _diagFrames++ == 120) LogRenderDiagnostics();
 
@@ -1294,25 +1334,36 @@ namespace IronCrown.Game
         //
         // 这台机器上不能随便起 exe 看 Frame Debugger（有过把桌面卡死的先例），所以把
         // 每帧的绘制调用数写进日志：玩家正常玩一局，把 exe 目录的 Player.log 发回来就能分析。
-        // 只采前 6 次（开局 1 分钟），避免长时间游玩被日志淹没。
+        // 每局每 10 秒一条；tick > 30ms 时在当前采样窗内立即补一条（同一慢段不刷屏）。
 
         private float _statTimer;
-        private int _statSamples;
+        private bool _statSlowArmed = true;
         /// <summary>这一段采样窗口里最长的一帧（ms）——均值好看、峰值难看，是两个问题。</summary>
         private float _statPeakMs;
         /// <summary>窗口内累计的模拟 / 渲染耗时（ms），用来判断帧时间花在哪。</summary>
         private float _statSimMs, _statRenderMs;
         private int _statFrames;
+        // 视觉自适应单独按 2 秒窗采样；只统计实时帧和渲染时间，用于决定是否收紧纯视觉开销。
+        private float _visTimer, _visFrameMsSum, _visSimMsSum;
+        private int _visFrames;
+
+        private void ResetVisualScalerSample()
+        {
+            _visTimer = 0f;
+            _visFrameMsSum = 0f;
+            _visSimMsSum = 0f;
+            _visFrames = 0;
+        }
 
         private void LogRenderStatsSample()
         {
-            if (_statSamples >= 6) return;
-
             float ms = Time.unscaledDeltaTime * 1000f;
             if (ms > _statPeakMs) _statPeakMs = ms;
 
             _statTimer += Time.unscaledDeltaTime;
-            if (_statTimer < 10f) return;
+            bool slow = _world != null && _world.LastTickMs > 30f;
+            bool slowTrigger = slow && _statSlowArmed;
+            if (_statTimer < 10f && !slowTrigger) return;
 
             // 统计真实渲染器开销：高清楼每栋 7 个材质，这些都不在 DrawMeshInstanced 的计数里，
             // 只看"批次数"会以为只有 3 个 draw call（2026-12-13 那次就是这么被误导的）。
@@ -1329,7 +1380,9 @@ namespace IronCrown.Game
             }
 
             _statTimer = 0f;
-            _statSamples++;
+            // 慢 tick 触发后先撤掉“立即补报”，避免持续卡顿时每帧写日志；
+            // 下一次正常 10 秒窗口会重新上膛。
+            _statSlowArmed = !slow;
 
             int frames = Mathf.Max(1, _statFrames);
             float simAvg = _statSimMs / frames;
@@ -1338,7 +1391,7 @@ namespace IronCrown.Game
             float otherAvg = Mathf.Max(0f, totalMs - simAvg - renAvg);
 
             Debug.Log(string.Format(
-                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  峰值 {3:0.0} ms  模拟 {4:0.00}  渲染 {5:0.00}  其余 {6:0.00}  渲染器 {7}（材质槽 {8}，投影对象 {9}）  批次 {10}（实例 {11}）  单次 {12}  单位 {13}  建筑 {14}  高清兵 {15}  高清楼 {16}  风格 {17}/{18}  投影批次 {19}（{20}）",
+                "[渲染统计] {0:0.0}s  FPS {1:0}  帧 {2:0.00} ms  峰值 {3:0.0} ms  模拟 {4:0.00}  渲染 {5:0.00}  其余 {6:0.00}  渲染器 {7}（材质槽 {8}，投影对象 {9}）  批次 {10}（实例 {11}）  单次 {12}  单位 {13}  建筑 {14}  高清兵 {15}  高清楼 {16}  风格 {17}/{18}  投影批次 {19}（{20}）  标签 {21}（{22} 个活跃）  末tick {23:0.0}（单 {24:0.0} 分 {25:0.0} 路 {26:0.0} AI {27:0.0} 余 {28:0.0} 前 {29:0.0} 后 {30:0.0}）  实速 {31:0.00}×（设 {32:0.##}×）  画质L{33}",
                 _world.Time,
                 1f / Mathf.Max(0.0001f, Time.smoothDeltaTime),
                 totalMs,
@@ -1352,7 +1405,12 @@ namespace IronCrown.Game
                 RenderStyle.Names[RenderStyle.Clamp(GameSettings.RenderStyle)],
                 GameSettings.BuildStyleNames[Mathf.Clamp(GameSettings.BuildStyle, 0,
                     GameSettings.BuildStyleNames.Length - 1)],
-                RenderStats.LastShadowCalls, RenderStats.LastShadowInstances));
+                RenderStats.LastShadowCalls, RenderStats.LastShadowInstances,
+                _labels != null ? _labels.Mode.ToString() : "-",
+                _labels != null ? _labels.ActiveCount : 0,
+                _world.LastTickMs, _world.MsUnits, _world.MsSeparate, _world.MsPath,
+                _world.MsAi, _world.MsOther, _world.MsPreMs, _world.MsPostMs,
+                SimulationPacing.EffectiveRate(_speed), _speed, VisualQualityScaler.Level));
             _statPeakMs = 0f;
             _statSimMs = 0f;
             _statRenderMs = 0f;
@@ -1381,7 +1439,7 @@ namespace IronCrown.Game
                                && _shapes != null && _shapes.BuildStyle == BuildingStyle.Hd;
             // 高清模型不直接进 shadow map（SkinnedMeshRenderer 逐只投影很贵）；
             // 开阴影时继续把它们塞进批次，只以 ShadowsOnly 画低模代理阴影。
-            bool shadowProxy = GameSettings.Shadows && useInstancing && SystemInfo.supportsInstancing;
+            bool shadowProxy = VisualQualityScaler.EffectiveShadows && useInstancing && SystemInfo.supportsInstancing;
 
             for (int i = 0; i < _world.Units.Count; i++)
             {
@@ -1615,7 +1673,7 @@ namespace IronCrown.Game
             {
                 int count = _batchCount[i];
                 if (count == 0) continue;
-                bool casts = GameSettings.Shadows && i != BatchGrass;
+                bool casts = VisualQualityScaler.EffectiveShadows && i != BatchGrass;
                 if (casts) RenderStats.AddShadow(count);
                 if (useInstancing && SystemInfo.supportsInstancing)
                 {
@@ -1624,7 +1682,7 @@ namespace IronCrown.Game
                     var castMode = !casts ? UnityEngine.Rendering.ShadowCastingMode.Off
                         : (shadowsOnly ? UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
                             : UnityEngine.Rendering.ShadowCastingMode.On);
-                    bool receive = GameSettings.Shadows && !shadowsOnly && i != BatchGrass;
+                    bool receive = VisualQualityScaler.EffectiveShadows && !shadowsOnly && i != BatchGrass;
                     RenderStats.AddInstanced(count);
                     DrawInstancedBatch(_batchMeshes[i], _materials[i], _batches[i], count, castMode, receive);
                 }
@@ -3400,6 +3458,9 @@ namespace IronCrown.Game
             _waitingForStart = false;
             _pauseManual = false;
             _acc = 0f;
+            SimulationPacing.Reset();
+            VisualQualityScaler.Reset();
+            ResetVisualScalerSample();
             _speed = 1f;
 
             _replay = runner;
@@ -3520,6 +3581,8 @@ namespace IronCrown.Game
             SimTuning.NodeRegenScale = GameSettings.RegenScale;
             SimTuning.RepairScale = GameSettings.RepairScale;
             SimTuning.AutoFormation = GameSettings.AutoFormation;
+            SimTuning.KiteMode = Mathf.Clamp(GameSettings.KiteMode, 0, 2);
+            PerformanceProfile.ApplyRulesToSim();
 
             var w = setup.Build();
             if (w == null) return null;
@@ -3568,6 +3631,14 @@ namespace IronCrown.Game
             if (_replay != null && record) ExitReplay();
 
             _world = world;
+
+            // 渲染统计按局重新计数；慢 tick 立即补报只在每个采样窗内触发一次。
+            _statTimer = 0f;
+            _statSlowArmed = true;
+            _statPeakMs = 0f;
+            _statSimMs = 0f;
+            _statRenderMs = 0f;
+            _statFrames = 0;
 
             // 镜头可平移范围跟着**实际**地图走。CameraRig.mapHalfExtent 默认写死 48（96 图的一半），
             // 而全项目没有一处给它赋值 —— 128×128 的图上最外圈 16 米永远拖不到（2026-12-07 玩家报告）。

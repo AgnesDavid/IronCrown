@@ -28,6 +28,10 @@ namespace IronCrown.Bench
                                     // 验收基线是 bigmove 10000 120（README / 交接文档）；
                                     // 30 秒时后排还在走，到达率只有 79%，裸跑会误报失败。
                                     args.Length > 2 ? int.Parse(args[2]) : 120, true);
+            if (args.Length > 0 && args[0] == "buildingindex") return BuildingIndexCheck();
+            if (args.Length > 0 && args[0] == "aistagger") return AiStaggerCheck();
+            if (args.Length > 0 && args[0] == "aitimers") return AiTimerCheck();
+            if (args.Length > 0 && args[0] == "aiinterval") return AiIntervalCheck();
             if (args.Length > 0 && args[0] == "stress") return Stress();
             if (args.Length > 0 && args[0] == "raid") return Raid();
             if (args.Length > 0 && args[0] == "alert") return AlertCheck();
@@ -37,7 +41,12 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "scale") return ScaleCheck();
             if (args.Length > 0 && args[0] == "regen") return RegenCheck();
             if (args.Length > 0 && args[0] == "allattack") return AllAttackCheck();
+            if (args.Length > 0 && args[0] == "allattackkite") return AllAttackKiteCheck();
+            if (args.Length > 0 && args[0] == "kitehold") return KiteHoldProbe();
+            if (args.Length > 0 && args[0] == "kitethreat") return KiteThreatProbe();
+            if (args.Length > 0 && args[0] == "kiteformation") return KiteFormationProbe();
             if (args.Length > 0 && args[0] == "sustainedattack") return SustainedAttackCheck();
+            if (args.Length > 0 && args[0] == "assaultretarget") return AssaultRetargetCheck();
             if (args.Length > 0 && args[0] == "attacktarget") return AttackTargetLockCheck();
             if (args.Length > 0 && args[0] == "focustarget") return FocusTargetLockCheck();
             if (args.Length > 0 && args[0] == "farm") return FarmCheck();
@@ -102,13 +111,20 @@ namespace IronCrown.Bench
                     args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : 0f);
             if (args.Length > 0 && args[0] == "attackmove") return AttackMoveDedupCheck();
             if (args.Length > 0 && args[0] == "pathfix") return PathFixCheck();
+            if (args.Length > 0 && args[0] == "pathclear") return PathClearFuzzCheck();
             if (args.Length > 0 && args[0] == "death") return DeathCheck();
             if (args.Length > 0 && args[0] == "crowd") return CrowdCheck();
             if (args.Length > 0 && args[0] == "replayai")
                 return ReplayAiCheck(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "replaystuck")
                 return ReplayStuckCheck(args.Length > 1 ? args[1] : null,
-                    args.Length > 2 ? float.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 0f);
+                    args.Length > 2 ? float.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 0f,
+                    args.Length > 3 ? int.Parse(args[3]) : -1);
+            if (args.Length > 0 && args[0] == "perfmap6")
+                return ReplayPerfCheck(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? float.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 300f,
+                    args.Length > 3 ? int.Parse(args[3]) : -1,
+                    args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : -1f);
             if (args.Length > 0 && args[0] == "stuckdetail")
                 return ReplayStuckDetail(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "stucktrace")
@@ -2806,6 +2822,348 @@ namespace IronCrown.Bench
         }
 
         /// <summary>
+        /// 2026-12-25：远程风筝模式。玩家（0 号槽）默认不再被系统自动风筝；
+        /// 有 AI 的槽位仍然风筝；关闭/切换时要清掉已存在的 Kiting 状态。
+        /// </summary>
+        private static int AllAttackKiteCheck()
+        {
+            Console.WriteLine("=== 远程风筝模式（0 关 / 1 仅 AI / 2 全部）===");
+            int oldMode = SimTuning.KiteMode;
+            bool ok = true;
+            try
+            {
+                bool defaultAiOnly = SimTuning.KiteMode == 1;
+                Console.WriteLine($"  默认模式：{SimTuning.KiteMode}（应为 1=仅 AI） {(defaultAiOnly ? "OK" : "BAD")}");
+                if (!defaultAiOnly) ok = false;
+
+                // 玩家全军进攻、被近战贴脸：仅 AI 模式下不许自动风筝。
+                SimTuning.KiteMode = 1;
+                RunKiteProbe(false, true, out bool playerEngaged, out bool playerKited, out int playerKiteTick);
+                bool playerOk = playerEngaged && !playerKited;
+                Console.WriteLine($"  玩家 / 仅 AI：进入交战={playerEngaged} 自动风筝={playerKited}"
+                                  + $"（首帧 {playerKiteTick}） {(playerOk ? "OK" : "BAD")}");
+                if (!playerOk) ok = false;
+
+                // 显式“全部”时，玩家队也恢复自动风筝。
+                SimTuning.KiteMode = 2;
+                RunKiteProbe(false, true, out bool allEngaged, out bool allKited, out int allKiteTick);
+                bool allOk = allEngaged && allKited;
+                Console.WriteLine($"  玩家 / 全部：进入交战={allEngaged} 自动风筝={allKited}"
+                                  + $"（首帧 {allKiteTick}） {(allOk ? "OK" : "BAD")}");
+                if (!allOk) ok = false;
+
+                // 真正的 AI 槽位在“仅 AI”下仍然风筝。
+                SimTuning.KiteMode = 1;
+                RunKiteProbe(true, false, out bool aiEngaged, out bool aiKited, out int aiKiteTick);
+                bool aiOk = aiEngaged && aiKited;
+                Console.WriteLine($"  AI / 仅 AI：进入交战={aiEngaged} 自动风筝={aiKited}"
+                                  + $"（首帧 {aiKiteTick}） {(aiOk ? "OK" : "BAD")}");
+                if (!aiOk) ok = false;
+
+                // “关闭”时 AI 也不风筝。
+                SimTuning.KiteMode = 0;
+                RunKiteProbe(true, false, out bool offEngaged, out bool offKited, out int offKiteTick);
+                bool offOk = offEngaged && !offKited;
+                Console.WriteLine($"  AI / 关闭：进入交战={offEngaged} 自动风筝={offKited}"
+                                  + $"（首帧 {offKiteTick}） {(offOk ? "OK" : "BAD")}");
+                if (!offOk) ok = false;
+
+                // 正在风筝的玩家弓兵，从“全部”切到“仅 AI”后，下一帧必须被清掉。
+                bool switchKited, switchCleared;
+                RunKiteModeSwitchProbe(out switchKited, out switchCleared);
+                bool switchOk = switchKited && switchCleared;
+                Console.WriteLine($"  切换清理：切换前风筝={switchKited} 切回仅 AI 后清除={switchCleared}"
+                                  + $" {(switchOk ? "OK" : "BAD")}");
+                if (!switchOk) ok = false;
+
+                Console.WriteLine(ok ? "PASS：风筝模式默认仅 AI，切换清理正确" : "FAIL：风筝模式不符合预期");
+                return ok ? 0 : 1;
+            }
+            finally
+            {
+                SimTuning.KiteMode = oldMode;
+            }
+        }
+
+        private static void RunKiteProbe(bool aiArcher, bool allAttack,
+                                         out bool engaged, out bool kited, out int kiteTick)
+        {
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 58, 4);
+            Team archerTeam = aiArcher ? Team.Enemy : Team.Player;
+            Team meleeTeam = aiArcher ? Team.Player : Team.Enemy;
+            var archer = w.SpawnUnit(UnitType.Archer, archerTeam, 20f, 30f);
+            w.SpawnUnit(UnitType.Soldier, meleeTeam, 22f, 30f);
+            if (aiArcher) w.Ais.Add(new SimpleAi(archerTeam, 2));
+            if (allAttack) w.CommandAllAttack(Team.Player);
+            else w.CommandAttackMove(new List<int> { archer.Id }, 40f, 30f);
+
+            engaged = false;
+            kited = false;
+            kiteTick = -1;
+            for (int t = 0; t < 30; t++)
+            {
+                w.Tick(Dt);
+                if (!archer.Alive) break;
+                if (archer.State == UnitState.Attacking) engaged = true;
+                if (archer.Kiting)
+                {
+                    kited = true;
+                    kiteTick = t + 1;
+                    break;
+                }
+            }
+            Console.WriteLine($"    （模拟结束 t={w.Time:0.00}s，弓兵生命 {archer.Hp:0}/{archer.MaxHp:0}）");
+        }
+
+        private static World KiteProbeWorld()
+        {
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 58, 4);
+            return w;
+        }
+
+        /// <summary>
+        /// P3：原目标在射程外、射程内有敌军时，风筝弓兵必须临时对它开火，
+        /// 但不改长线 TargetId（这条目标是 AttackMove 攻城的远景目标）。
+        /// </summary>
+        private static int KiteThreatProbe()
+        {
+            Console.WriteLine("=== 风筝临时射击（原目标在射程外）===");
+            int old = SimTuning.KiteMode;
+            SimTuning.KiteMode = 2;
+            try
+            {
+                var w = KiteProbeWorld();
+                Building foeCastle = w.NearestCastle(Team.Enemy, 0f, 0f);
+                var archer = w.SpawnUnit(UnitType.Archer, Team.Player, 20f, 30f);
+                var melee = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 22f, 30f);
+                archer.AttackMove = true;
+                archer.State = UnitState.Attacking;
+                archer.TargetId = foeCastle.Id;
+                float hp0 = melee.Hp;
+                bool kited = false, fired = false, targetKept = true;
+                for (int t = 0; t < 90 && archer.Alive; t++)
+                {
+                    w.Tick(Dt);
+                    if (archer.Kiting) kited = true;
+                    if (melee.Hp < hp0 - 0.01f) fired = true;
+                    if (archer.TargetId != foeCastle.Id) targetKept = false;
+                }
+                bool ok = kited && fired && targetKept;
+                Console.WriteLine($"  风筝={kited} 临时开火={fired} 长线目标未改={targetKept}"
+                                  + $"（近战 {melee.Hp:0}/{melee.MaxHp:0}，弓兵 {archer.Hp:0}/{archer.MaxHp:0}）");
+                Console.WriteLine(ok ? "PASS：风筝时能在不换长线目标的前提下打射程内敌军" : "FAIL：风筝临时射击不正确");
+                return ok ? 0 : 1;
+            }
+            finally
+            {
+                SimTuning.KiteMode = old;
+            }
+        }
+
+        /// <summary>
+        /// P3：风筝结束后，在 Hold 期间不立刻朝原目标前压；Hold 结束才恢复前进。
+        /// </summary>
+        private static int KiteHoldProbe()
+        {
+            Console.WriteLine("=== 风筝结束后的 Hold / Reengage ===");
+            int old = SimTuning.KiteMode;
+            SimTuning.KiteMode = 2;
+            try
+            {
+                var w = KiteProbeWorld();
+                var archer = w.SpawnUnit(UnitType.Archer, Team.Player, 20f, 30f);
+                var melee = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 22f, 30f);
+                archer.AttackMove = true;
+                archer.State = UnitState.Attacking;
+                archer.TargetId = melee.Id;
+                bool kited = false, ended = false;
+                float holdUntil = 0f, endX = 0f, endZ = 0f, endTime = 0f;
+                for (int t = 0; t < 400 && archer.Alive; t++)
+                {
+                    w.Tick(Dt);
+                    if (!kited && archer.Kiting)
+                    {
+                        kited = true;
+                        // 把威胁挪远：风筝到达退点后应结束并进入 Hold。
+                        melee.X = 55f;
+                        melee.Z = 55f;
+                    }
+                    if (kited && !archer.Kiting)
+                    {
+                        ended = true;
+                        holdUntil = archer.KiteHoldUntil;
+                        endX = archer.X;
+                        endZ = archer.Z;
+                        endTime = w.Time;
+                        break;
+                    }
+                }
+                if (!kited || !ended)
+                {
+                    Console.WriteLine($"FAIL：没有观察到风筝结束（kited={kited}, ended={ended}）");
+                    return 1;
+                }
+                bool held = true;
+                float holdStartX = endX, holdStartZ = endZ;
+                for (int t = 0; t < 9; t++)
+                {
+                    w.Tick(Dt);
+                    if (archer.DistTo(holdStartX, holdStartZ) > 0.2f) held = false;
+                }
+                while (w.Time < holdUntil + 0.25f) w.Tick(Dt);
+                bool resumed = archer.DistTo(holdStartX, holdStartZ) > 0.2f;
+                bool ok = held && resumed && holdUntil > endTime + 0.5f;
+                Console.WriteLine($"  风筝结束 t={endTime:0.00}s，Hold 内不动={held}，Hold 后恢复前进={resumed}"
+                                  + $"（holdUntil={holdUntil:0.00}s，当前 t={w.Time:0.00}s）");
+                Console.WriteLine(ok ? "PASS：Hold 期间不前压，结束后恢复推进" : "FAIL：Hold/Reengage 行为不正确");
+                return ok ? 0 : 1;
+            }
+            finally
+            {
+                SimTuning.KiteMode = old;
+            }
+        }
+
+        /// <summary>
+        /// P3：同一次集团命令的远程兵形成一个 18m 簇；前排被贴脸时整组进入风筝，
+        /// 每人有唯一且跨多次 0.6s 重算保持的槽位。
+        /// </summary>
+        private static int KiteFormationProbe()
+        {
+            Console.WriteLine("=== 风筝群体槽位（整组触发 + 槽位稳定）===");
+            int old = SimTuning.KiteMode;
+            SimTuning.KiteMode = 2;
+            try
+            {
+                var w = KiteProbeWorld();
+                Building foeCastle = w.NearestCastle(Team.Enemy, 0f, 0f);
+                var archers = new List<Unit>();
+                var ids = new List<int>();
+                for (int i = 0; i < 8; i++)
+                {
+                    var a = w.SpawnUnit(UnitType.Archer, Team.Player,
+                                        20f + (i / 4) * 1.4f, 24f + (i % 4) * 1.4f);
+                    a.MaxHp = 5000f;
+                    a.Hp = 5000f;
+                    archers.Add(a);
+                    ids.Add(a.Id);
+                }
+                var melee = w.SpawnUnit(UnitType.Soldier, Team.Enemy, 18f, 24f);
+                melee.MaxHp = 100000f;
+                melee.Hp = 100000f;
+                w.CommandAttackMove(ids, 26f, 31f);
+                for (int i = 0; i < archers.Count; i++)
+                {
+                    archers[i].State = UnitState.Attacking;
+                    archers[i].TargetId = foeCastle.Id;
+                }
+
+                bool captured = false, slotsUnique = false, slotsStable = false;
+                bool allKited = false;
+                bool[] everKited = new bool[archers.Count];
+                int[] firstSlots = null;
+                for (int t = 0; t < 120; t++)
+                {
+                    w.Tick(Dt);
+                    for (int i = 0; i < archers.Count; i++)
+                        if (archers[i].Kiting) everKited[i] = true;
+                    if (!captured)
+                    {
+                        bool allManaged = true;
+                        for (int i = 0; i < archers.Count; i++)
+                        {
+                            Unit a = archers[i];
+                            if (!a.KiteGroupManaged || !a.KiteGroupThreat
+                                || !a.KiteGroupHasSlot || a.KiteSlot < 0)
+                                allManaged = false;
+                        }
+                        if (allManaged)
+                        {
+                            captured = true;
+                            firstSlots = new int[archers.Count];
+                            var seen = new HashSet<int>();
+                            slotsUnique = true;
+                            for (int i = 0; i < archers.Count; i++)
+                            {
+                                firstSlots[i] = archers[i].KiteSlot;
+                                if (!seen.Add(firstSlots[i])) slotsUnique = false;
+                            }
+                        }
+                        continue;
+                    }
+                    // 记下首次分配后继续跑 3 个以上的 pass，验证已有槽位号没被重排。
+                    if (t > 80)
+                    {
+                        allKited = true;
+                        for (int i = 0; i < archers.Count; i++)
+                            if (!everKited[i]) allKited = false;
+                        slotsStable = true;
+                        for (int i = 0; i < archers.Count; i++)
+                            if (archers[i].KiteSlot != firstSlots[i]) slotsStable = false;
+                        break;
+                    }
+                }
+                if (captured && !allKited)
+                {
+                    allKited = true;
+                    for (int i = 0; i < archers.Count; i++)
+                        if (!everKited[i]) allKited = false;
+                    slotsStable = true;
+                    for (int i = 0; i < archers.Count; i++)
+                        if (archers[i].KiteSlot != firstSlots[i]) slotsStable = false;
+                }
+                bool ok = captured && allKited && slotsUnique && slotsStable;
+                Console.WriteLine($"  整组进入槽位={captured} 8 人全部进入过风筝={allKited} "
+                                  + $"槽位编号唯一={slotsUnique} 多次重算后槽位稳定={slotsStable}");
+                Console.WriteLine(ok ? "PASS：群体触发和槽位稳定正确" : "FAIL：群体风筝槽位不正确");
+                return ok ? 0 : 1;
+            }
+            finally
+            {
+                SimTuning.KiteMode = old;
+            }
+        }
+
+        private static void RunKiteModeSwitchProbe(out bool firstKited, out bool clearedAfterSwitch)
+        {
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 58, 4);
+            var archer = w.SpawnUnit(UnitType.Archer, Team.Player, 20f, 30f);
+            w.SpawnUnit(UnitType.Soldier, Team.Enemy, 22f, 30f);
+            SimTuning.KiteMode = 2;
+            w.CommandAttackMove(new List<int> { archer.Id }, 40f, 30f);
+            firstKited = false;
+            for (int t = 0; t < 30; t++)
+            {
+                w.Tick(Dt);
+                if (archer.Kiting) { firstKited = true; break; }
+            }
+            if (!firstKited) { clearedAfterSwitch = false; return; }
+            SimTuning.KiteMode = 1;
+            w.Tick(Dt);
+            clearedAfterSwitch = !archer.Kiting;
+            if (clearedAfterSwitch)
+            {
+                w.Tick(Dt);
+                clearedAfterSwitch = !archer.Kiting;
+            }
+        }
+
+        /// <summary>
         /// 2026-12-24 第 168 轮：
         ///   1. 全军进攻按全军重心选城，不再按地图原点；
         ///   2. 默认 G 仍旧只打当前目标；
@@ -2947,6 +3305,85 @@ namespace IronCrown.Bench
 
             Console.WriteLine(ok ? "PASS：目标选择按军队重心；持续进攻锁定、自动换城、指令取消都正确"
                                  : "FAIL：持续进攻或目标选择仍有问题");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 2026-12-25：攻击移动单位击杀局部目标后，若集团攻坚建筑还活着，
+        /// 应该直接继续打它，而不是先退回 Resume 阵位。用“一个兵 + 近处敌房 + 远处敌城”复现。
+        /// </summary>
+        private static int AssaultRetargetCheck()
+        {
+            Console.WriteLine("=== 攻坚单位击杀局部目标后直接续攻 ===");
+            bool ok = true;
+
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 50, 30);
+            var castle = w.NearestCastle(Team.Enemy, 0f, 0f);
+            var house = w.PlaceBuilding(Team.Enemy, BuildingType.House, 32, 30, true);
+            if (house != null)
+            {
+                house.SetProgress(1f);
+                house.Hp = 20f;
+            }
+            // 注意 SpawnUnit 收的是世界坐标（地图居中，-size/2..size/2），不是格子坐标。
+            var u = w.SpawnUnit(UnitType.Soldier, Team.Player, house != null ? house.X - 4.5f : -4f,
+                house != null ? house.Z : -1.5f);
+            if (castle == null || house == null || u == null)
+            {
+                Console.WriteLine("FAIL：探针造不出城/房/兵");
+                return 1;
+            }
+            for (int i = 0; i < w.VisibleCells.Length; i++) w.VisibleCells[i] = true;
+            for (int i = 0; i < w.ExploredCells.Length; i++) w.ExploredCells[i] = true;
+
+            float hp0 = castle.Hp;
+            w.CommandAttackMove(new List<int> { u.Id }, castle.X, castle.Z);
+            bool setupOk = u.AttackMove && u.AssaultTargetId == castle.Id;
+            Console.WriteLine($"下令：AM={u.AttackMove} assault=#{u.AssaultTargetId}（目标城 #{castle.Id}）"
+                              + $" 兵=({u.X:F1},{u.Z:F1}) 房hp={house.Hp:F0} 城hp={castle.Hp:F0}");
+            if (!setupOk) ok = false;
+
+            int t = 0;
+            for (; t < 20 * 20 && house.Alive && u.Alive; t++) w.Tick(Dt);
+            bool houseDead = !house.Alive;
+            Console.WriteLine($"局部房子：{(houseDead ? "已拆" : "未拆")}，耗时 {t * Dt:F1}s；"
+                              + $"兵状态={u.State} 目标={u.TargetId} 攻坚目标=#{u.AssaultTargetId}");
+            if (!houseDead) ok = false;
+
+            bool direct = false;
+            bool returned = false;
+            if (houseDead)
+            {
+                for (int k = 0; k < 5; k++)
+                {
+                    if (u.TargetId == castle.Id) { direct = true; break; }
+                    if (u.TargetId < 0 && u.State == UnitState.Moving) returned = true;
+                    w.Tick(Dt);
+                }
+            }
+            bool directOk = houseDead && direct && u.State == UnitState.Attacking;
+            Console.WriteLine($"局部目标死后：直接目标城={(direct ? "OK" : "BAD")}，"
+                              + $"退回 Moving={(returned ? "YES(BAD)" : "NO")}，"
+                              + $"状态={u.State} 目标={u.TargetId}");
+            if (!directOk) ok = false;
+            if (returned) ok = false;
+
+            int t2 = 0;
+            for (; t2 < 60 * 20 && castle.Alive && castle.Hp >= hp0 - 0.01f && u.Alive; t2++)
+                w.Tick(Dt);
+            bool damaged = castle.Hp < hp0 - 0.01f;
+            Console.WriteLine($"继续攻城：耗时 {t2 * Dt:F1}s，城hp {hp0:F0}→{castle.Hp:F0}，"
+                              + $"兵状态={u.State} 目标={u.TargetId}"
+                              + $" 距城={u.DistTo(castle.X, castle.Z):F1}m");
+            if (!damaged) ok = false;
+
+            Console.WriteLine(ok ? "PASS：局部目标死后直接续攻攻坚建筑，不回阵位"
+                                 : "FAIL：局部目标死后仍回阵位或没有继续攻城");
             return ok ? 0 : 1;
         }
 
@@ -3851,6 +4288,289 @@ namespace IronCrown.Bench
         ///   3. 敌方每个主城都能走到（拆不到就等于打不完）；
         ///   4. **胜负按联盟判**：把某一边的主城全拆掉才结束，拆一半不算。
         /// </summary>
+        /// <summary>
+        /// 2026-12-25：建筑索引必须和 Buildings 逐项、同顺序一致。覆盖：
+        /// 默认世界、放入全部 8 种建筑、删除场景建筑、拆除后 Cleanup、3v3 过户（MoveSide）。
+        /// </summary>
+        /// <summary>
+        /// 2026-12-25：AI 思考错峰探针。10 个 AI 槽位（Team 1..10）应各占一个 tick 相位，
+        /// 20 个 tick 里每个 tick 恰好 1 个 AI 思考，每个 AI 各思考 2 次。
+        /// </summary>
+        private static int AiStaggerCheck()
+        {
+            Console.WriteLine("=== AI 思考错峰 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            w.PlayerCount = 11;
+            for (int i = 0; i < 11; i++)
+            {
+                if (i == 0) continue;
+                w.SetAlliance((Team)i, 0);
+                w.Players[i].Gold = 0;
+                w.Players[i].Wood = 0;
+                w.Players[i].Food = 0;
+                w.Players[i].Stone = 0;
+                AddCastleForProbe(w, (Team)i, 6 + ((i - 1) % 5) * 10, 10 + ((i - 1) / 5) * 12);
+            }
+
+            var ais = new SimpleAi[10];
+            for (int i = 0; i < 10; i++) ais[i] = new SimpleAi((Team)(i + 1), 2);
+            var perTick = new int[20];
+            for (int t = 0; t < 20; t++)
+            {
+                int before = 0;
+                for (int i = 0; i < ais.Length; i++) before += ais[i].ThinkCount;
+                for (int i = 0; i < ais.Length; i++) ais[i].Tick(w, Dt);
+                int after = 0;
+                for (int i = 0; i < ais.Length; i++) after += ais[i].ThinkCount;
+                perTick[t] = after - before;
+            }
+
+            bool onePerTick = true;
+            for (int t = 0; t < perTick.Length; t++)
+                if (perTick[t] != 1) onePerTick = false;
+            int total = 0;
+            for (int i = 0; i < ais.Length; i++) total += ais[i].ThinkCount;
+            Console.WriteLine("  每 tick 思考数：" + string.Join(" / ", perTick));
+            Console.WriteLine($"  20 tick 总思考 {total} 次，每 tick 恰好 1 个：{onePerTick}");
+            bool ok = onePerTick && total == 20;
+            Console.WriteLine(ok ? "PASS：0.5 秒思考已按槽位错峰" : "FAIL：思考仍然同步");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 2026-12-25：BuildPlan(30s)/Rebalance(3s) 仍全部 AI 同拍。首次调用保持旧拍，
+        /// 之后第二个周期按槽位偏移；这个探针同时证明“首拍没变”和“后续错开”。
+        /// </summary>
+        private static int AiTimerCheck()
+        {
+            Console.WriteLine("=== AI 计划/补人定时器错峰 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            w.PlayerCount = 11;
+            for (int i = 0; i < 11; i++)
+            {
+                if (i == 0) continue;
+                w.SetAlliance((Team)i, 0);
+                w.Players[i].Gold = 0;
+                w.Players[i].Wood = 0;
+                w.Players[i].Food = 0;
+                w.Players[i].Stone = 0;
+                AddCastleForProbe(w, (Team)i, 6 + ((i - 1) % 5) * 10, 10 + ((i - 1) / 5) * 12);
+            }
+
+            const int n = 10;
+            var ais = new SimpleAi[n];
+            for (int i = 0; i < n; i++) ais[i] = new SimpleAi((Team)(i + 1), 2);
+            var planTicks = new List<int>[n];
+            var rebalTicks = new List<int>[n];
+            for (int i = 0; i < n; i++)
+            {
+                planTicks[i] = new List<int>();
+                rebalTicks[i] = new List<int>();
+            }
+            const int ticks = 660; // 33 秒：覆盖 30 秒后的第一个计划周期，和 3 秒后的第一个补人周期
+            for (int t = 0; t < ticks; t++)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    int p0 = ais[i].PlanCount, r0 = ais[i].RebalanceCount;
+                    ais[i].Tick(w, Dt);
+                    if (ais[i].PlanCount != p0) planTicks[i].Add(t);
+                    if (ais[i].RebalanceCount != r0) rebalTicks[i].Add(t);
+                }
+            }
+
+            bool firstSame = true, planSpread = true, rebalSpread = true;
+            var planSecond = new HashSet<int>();
+            var rebalSecond = new HashSet<int>();
+            for (int i = 0; i < n; i++)
+            {
+                if (planTicks[i].Count < 2 || planTicks[i][0] != 0) firstSame = false;
+                else if (!planSecond.Add(planTicks[i][1])) planSpread = false;
+                if (rebalTicks[i].Count < 2 || rebalTicks[i][0] != 0) firstSame = false;
+                else if (!rebalSecond.Add(rebalTicks[i][1])) rebalSpread = false;
+            }
+            Console.WriteLine("  首次计划/补人 tick：" + string.Join(" / ", FirstTicks(planTicks)) + " / " + string.Join(" / ", FirstTicks(rebalTicks)));
+            Console.WriteLine("  第二次计划 tick：" + string.Join(" / ", SecondTicks(planTicks)));
+            Console.WriteLine("  第二次补人 tick：" + string.Join(" / ", SecondTicks(rebalTicks)));
+            bool ok = firstSame && planSpread && rebalSpread;
+            Console.WriteLine(ok ? "PASS：首次保持旧拍，后续计划/补人按槽位错开" : "FAIL：计划或补人仍同步");
+            return ok ? 0 : 1;
+        }
+
+        private static string[] FirstTicks(List<int>[] lists)
+        {
+            string[] result = new string[lists.Length];
+            for (int i = 0; i < lists.Length; i++) result[i] = lists[i].Count > 0 ? lists[i][0].ToString() : "-";
+            return result;
+        }
+
+        private static string[] SecondTicks(List<int>[] lists)
+        {
+            string[] result = new string[lists.Length];
+            for (int i = 0; i < lists.Length; i++) result[i] = lists[i].Count > 1 ? lists[i][1].ToString() : "-";
+            return result;
+        }
+
+        /// <summary>
+         /// 2026-12-25：性能模式的 AI 思考间隔规则。间隔必须既改变 AI 实际思考频率，
+        /// 又通过 SimTuning 快照进回放；旧录像缺字段时回落到 0.5 秒。
+        /// </summary>
+        private static int AiIntervalCheck()
+        {
+            Console.WriteLine("=== AI 思考间隔（性能模式规则）===");
+            float old = SimTuning.AiThinkInterval;
+            int half = 0, one = 0;
+            bool included = false, roundTrip = false, legacyDefault = false;
+            try
+            {
+                half = CountAiThinks(0.5f, 200);
+                one = CountAiThinks(1.0f, 200);
+
+                SimTuning.AiThinkInterval = 1f;
+                string snap = SimTuning.Snapshot();
+                included = snap.IndexOf("AiThinkInterval=", StringComparison.Ordinal) >= 0;
+                SimTuning.AiThinkInterval = 0.5f;
+                SimTuning.Restore(snap);
+                roundTrip = Math.Abs(SimTuning.AiThinkInterval - 1f) < 0.0001f;
+                SimTuning.Restore("AutoFormation=1;");
+                legacyDefault = Math.Abs(SimTuning.AiThinkInterval - 0.5f) < 0.0001f;
+            }
+            finally
+            {
+                SimTuning.AiThinkInterval = old;
+            }
+
+            bool rateChanged = half >= 8 && one >= 5 && one < half;
+            Console.WriteLine($"  200 tick 思考次数：0.5s={half}，1.0s={one}；快照={included}，往返={roundTrip}，旧录像默认={legacyDefault}");
+            bool ok = rateChanged && included && roundTrip && legacyDefault;
+            Console.WriteLine(ok ? "PASS：思考间隔规则生效且进快照" : "FAIL：思考间隔规则没有生效");
+            return ok ? 0 : 1;
+        }
+
+        private static int CountAiThinks(float interval, int ticks)
+        {
+            SimTuning.AiThinkInterval = interval;
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            w.PlayerCount = 2;
+            w.Players[1].Gold = 0;
+            w.Players[1].Wood = 0;
+            w.Players[1].Food = 0;
+            w.Players[1].Stone = 0;
+            AddCastleForProbe(w, Team.Player, 4, 4);
+            AddCastleForProbe(w, Team.Enemy, 48, 48);
+            var ai = new SimpleAi(Team.Enemy, 2);
+            for (int t = 0; t < ticks; t++) ai.Tick(w, Dt);
+            return ai.ThinkCount;
+        }
+
+        private static int BuildingIndexCheck()
+        {
+            Console.WriteLine("=== 建筑索引一致性 ===");
+            int bad = 0;
+
+            var w = World.CreateDefault(128);
+            bad += CheckBuildingIndex(w, "初始 1v1");
+
+            Building removeMe = null;
+            int placedTypes = 0;
+            for (int t = 0; t < 8; t++)
+            {
+                var type = (BuildingType)t;
+                int gx, gy;
+                if (!FindFreeCell(w, Team.Player, type, out gx, out gy))
+                {
+                    Console.WriteLine("  FAIL：找不到放 " + type + " 的空地");
+                    bad++;
+                    continue;
+                }
+                var b = w.PlaceScenarioBuilding(Team.Player, type, gx, gy);
+                if (b == null)
+                {
+                    Console.WriteLine("  FAIL：场景建筑放不下 " + type);
+                    bad++;
+                    continue;
+                }
+                placedTypes++;
+                if (type == BuildingType.Warehouse) removeMe = b;
+            }
+            bad += CheckBuildingIndex(w, "放入 8 种建筑后（" + placedTypes + "/8）");
+
+            if (removeMe != null)
+            {
+                if (!w.RemoveScenarioBuilding(removeMe))
+                {
+                    Console.WriteLine("  FAIL：场景建筑删不掉");
+                    bad++;
+                }
+                bad += CheckBuildingIndex(w, "删除场景建筑后");
+            }
+
+            int ex, ey;
+            if (FindFreeCell(w, Team.Player, BuildingType.Barracks, out ex, out ey))
+            {
+                var extra = w.PlaceBuilding(Team.Player, BuildingType.Barracks, ex, ey, true);
+                if (extra == null || !w.CommandDemolishBuilding(Team.Player, extra.Id))
+                {
+                    Console.WriteLine("  FAIL：临时兵营放不下或拆不掉");
+                    bad++;
+                }
+                else
+                {
+                    w.Tick(Dt);
+                    bad += CheckBuildingIndex(w, "拆除 + Cleanup 后");
+                }
+            }
+            else
+            {
+                Console.WriteLine("  FAIL：找不到临时兵营的空地");
+                bad++;
+            }
+
+            var team = World.CreateTeamMatch(3, 96);
+            bad += CheckBuildingIndex(team, "3v3 基地过户后");
+            for (int i = 1; i < team.PlayerCount; i++) team.Ais.Add(new SimpleAi((Team)i));
+            for (int t = 0; t < 20 * 20; t++) team.Tick(Dt);
+            bad += CheckBuildingIndex(team, "3v3 运行 20 秒后");
+
+            Console.WriteLine(bad == 0 ? "PASS：建筑索引与 Buildings 一致" : $"FAIL：{bad} 处索引不一致");
+            return bad == 0 ? 0 : 1;
+        }
+
+        private static bool FindFreeCell(World w, Team team, BuildingType type, out int gx, out int gy)
+        {
+            for (int y = 2; y < w.Map.Size - 2; y++)
+                for (int x = 2; x < w.Map.Size - 2; x++)
+                    if (w.CanPlaceBuilding(team, type, x, y, true))
+                    {
+                        gx = x;
+                        gy = y;
+                        return true;
+                    }
+            gx = gy = -1;
+            return false;
+        }
+
+        private static int CheckBuildingIndex(World w, string label)
+        {
+            string error;
+            if (w.ValidateBuildingIndex(out error))
+            {
+                Console.WriteLine("  " + label + "：一致");
+                return 0;
+            }
+            Console.WriteLine("  " + label + "：FAIL - " + error);
+            return 1;
+        }
+
         private static int TeamMatchCheck()
         {
             Console.WriteLine("=== 队伍对战验收 ===");
@@ -5526,11 +6246,13 @@ namespace IronCrown.Bench
         }
 
         /// <summary>
-        /// 回放里的卡住诊断：连续 2 秒没有前进 1.5 米、仍处于 Moving 的单位，
-        /// 按连续时长排序。用来把“感觉卡了半天”变成具体时间、坐标、地形。
-        /// 这是诊断，不是验收；固定测试用 `crowd`。
+        /// 2026-12-25：map6 / 大型回放的轻量性能探针。不扫描每单位卡住 episode，
+        /// 只跑 tick 并输出 p50/p95/p99、阶段耗时（含寻路/迷雾子项）、寻路计数和热点查询调用次数。
+        /// 用法：perfmap6 [录像] [秒数=300，0=跑完整录像] [forceKiteMode] [forceAiThinkInterval]
+        /// 录像省略时取录像目录最新一份；map6 请显式传 15 槽录像路径。
         /// </summary>
-        private static int ReplayStuckCheck(string path, float maxSeconds = 0f)
+        private static int ReplayPerfCheck(string path, float maxSeconds = 300f, int forceKiteMode = -1,
+                                           float forceAiThinkInterval = -1f)
         {
             if (string.IsNullOrEmpty(path))
             {
@@ -5558,14 +6280,46 @@ namespace IronCrown.Bench
             var runner = ReplayRunner.Create(replay);
             if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
             var w = runner.World;
+            if (forceKiteMode >= 0) SimTuning.KiteMode = Math.Clamp(forceKiteMode, 0, 2);
+            if (forceAiThinkInterval > 0f) SimTuning.AiThinkInterval = forceAiThinkInterval;
 
-            const int StallTicks = 40;      // 2 秒
-            const float MoveTicksMeters = 1.5f;
-            var states = new Dictionary<int, StuckProbeState>();
-            var episodes = new List<StuckProbeEpisode>();
-            int ticks = 0;
+            // 世界创建阶段不计入本探针的查询/寻路计数；只统计实际推进 tick 的增量。
+            long qGather0 = w.CallsGatherBonus, qDropoff0 = w.CallsNearestDropoff;
+            long qCastle0 = w.CallsNearestCastle, qAllyCastle0 = w.CallsNearestAlliedCastle;
+            long qBuilding0 = w.CallsNearestBuilding, qCountUnits0 = w.CallsCountUnits;
+            long qCountBuildings0 = w.CallsCountBuildings, qHeal0 = w.CallsHealNearCastles;
+            double path0 = w.PathMsTotal, flow0 = w.PathFlowMsTotal;
+            w.Paths.ProfileBreakdown = true;
+            double astarMs0 = w.Paths.AStarMs, smoothMs0 = w.Paths.SmoothMs;
+            int pathCalls0 = w.Paths.Calls, searches0 = w.Paths.Searches, cache0 = w.Paths.CacheHits;
+            int region0 = w.Paths.RegionRejects, builds0 = w.PathBuilds;
+            int budgetBlocked0 = w.PathBudgetBlocked, nodeBlocked0 = w.PathNodeBlocked;
+            long expanded0 = w.Paths.ExpandedTotal;
+            long pathUnit0 = w.PathCallsUnit, pathGroup0 = w.PathCallsGroup;
+            long pathWorker0 = w.PathCallsWorker, pathKite0 = w.PathCallsKite;
+            long flowBuilds0 = w.FlowBuilds, flowHits0 = w.FlowCacheHits;
+            var buildsByType0 = (long[])w.PathBuildsByType.Clone();
+            var buildsByState0 = (long[])w.PathBuildsByState.Clone();
+            var blockedByType0 = (long[])w.PathBlockedByType.Clone();
+            var aStarByState0 = (long[])w.PathAStarByState.Clone();
+            var aStarByType0 = (long[])w.PathAStarByType.Clone();
+            long buildsAttackMove0 = w.PathBuildsAttackMove, buildsKiting0 = w.PathBuildsKiting;
+            long aStarAttackMove0 = w.PathAStarAttackMove, aStarKiting0 = w.PathAStarKiting;
+            long buildOk0 = w.PathBuildOk, buildZero0 = w.PathBuildZero, buildFail0 = w.PathBuildFail;
+            int laneHits0 = w.WorkerLaneHits, laneBuilds0 = w.WorkerLaneBuilds, laneNoJoin0 = w.WorkerLaneNoJoin;
+            int kiteGroupPass0 = w.KiteGroupPasses, kiteGroupCluster0 = w.KiteGroupClusters;
+            int kiteGroupTriggered0 = w.KiteGroupTriggered, kiteGroupMembers0 = w.KiteGroupMembers;
+            int kiteGroupFallback0 = w.KiteGroupFallbacks;
+            int queueServed0 = w.PathQueueServed;
+            long queueWait0 = w.PathQueueWaitTicksTotal;
+            int queueWaitMax0 = w.PathQueueWaitTicksMax;
+
             int maxTicks = maxSeconds > 0f ? (int)(maxSeconds * 20f) : int.MaxValue;
-            double tickMsSum = 0.0, tickMsPeak = 0.0;
+            int ticks = 0;
+            double tickMsSum = 0.0, tickMsPeak = 0.0, pathMsPeak = 0.0;
+            double preMsSum = 0.0, unitsMsSum = 0.0, separateMsSum = 0.0, otherMsSum = 0.0;
+            double aiMsSum = 0.0, postMsSum = 0.0, pathMsSum = 0.0, fogMsSum = 0.0;
+            var tickSamples = new List<double>(8192);
 
             while (runner.Tick < replay.TickCount && !w.GameOver && ticks < maxTicks)
             {
@@ -5574,6 +6328,200 @@ namespace IronCrown.Bench
                 double stepMs = (Stopwatch.GetTimestamp() - stepStart) * 1000.0 / Stopwatch.Frequency;
                 tickMsSum += stepMs;
                 if (stepMs > tickMsPeak) tickMsPeak = stepMs;
+                tickSamples.Add(stepMs);
+                preMsSum += w.MsPreMs;
+                unitsMsSum += w.MsUnits;
+                separateMsSum += w.MsSeparate;
+                otherMsSum += w.MsOther;
+                aiMsSum += w.MsAi;
+                postMsSum += w.MsPostMs;
+                pathMsSum += w.MsPath;
+                if (w.MsPath > pathMsPeak) pathMsPeak = w.MsPath;
+                fogMsSum += w.MsFog;
+                ticks++;
+            }
+
+            double qTicks = Math.Max(1, ticks);
+            tickSamples.Sort();
+            double avg = tickMsSum / qTicks;
+            double p50 = Percentile(tickSamples, 0.50);
+            double p95 = Percentile(tickSamples, 0.95);
+            double p99 = Percentile(tickSamples, 0.99);
+            double pathTotal = w.PathMsTotal - path0;
+            double flowTotal = w.PathFlowMsTotal - flow0;
+            double avgWait = (w.PathQueueServed - queueServed0) > 0
+                ? (w.PathQueueWaitTicksTotal - queueWait0) / (double)(w.PathQueueServed - queueServed0) / 20.0
+                : 0.0;
+
+            int aliveUnits = 0, archers = 0, kiting = 0;
+            for (int i = 0; i < w.Units.Count; i++)
+            {
+                var u = w.Units[i];
+                if (!u.Alive) continue;
+                aliveUnits++;
+                if (u.Type == UnitType.Archer) archers++;
+                if (u.Kiting) kiting++;
+            }
+            int aliveBuildings = 0;
+            for (int i = 0; i < w.Buildings.Count; i++)
+                if (w.Buildings[i].Alive) aliveBuildings++;
+            int pushingAis = 0;
+            long homeGuardCalls = 0, pickFocusCalls = 0;
+            for (int i = 0; i < w.Ais.Count; i++)
+            {
+                if (w.Ais[i] == null) continue;
+                if (w.Ais[i].IsPushing) pushingAis++;
+                homeGuardCalls += w.Ais[i].CallsIsHomeGuard;
+                pickFocusCalls += w.Ais[i].CallsPickFocusTarget;
+            }
+
+            Console.WriteLine($"=== perfmap6：{System.IO.Path.GetFileName(path)}  {w.PlayerCount} 槽  "
+                              + $"跑 {w.Time:0}s（{ticks} tick{(maxSeconds > 0f ? "，限时" : "，完整")}，"
+                              + $"GameOver={w.GameOver}）"
+                              + (forceKiteMode >= 0 ? $"；强制 KiteMode={forceKiteMode}" : "")
+                              + (forceAiThinkInterval > 0f ? $"；强制 AI 思考={forceAiThinkInterval:0.##}s" : "")
+                              + " ===");
+            Console.WriteLine($"  Step/tick（含回放指令）：平均 {avg:0.00} ms，p50 {p50:0.00}，p95 {p95:0.00}，"
+                              + $"p99 {p99:0.00}，峰值 {tickMsPeak:0.00} ms");
+            Console.WriteLine($"  阶段平均：pre {preMsSum / qTicks:0.00} / units {unitsMsSum / qTicks:0.00}"
+                              + $"（sep {separateMsSum / qTicks:0.00}，path {pathMsSum / qTicks:0.00}）"
+                              + $" / other {otherMsSum / qTicks:0.00}（fog {fogMsSum / qTicks:0.00}）"
+                              + $" / AI {aiMsSum / qTicks:0.00} / post(含 AI) {postMsSum / qTicks:0.00} ms");
+            Console.WriteLine($"  寻路：tick 内平均 {pathMsSum / qTicks:0.000} ms（峰 {pathMsPeak:0.000}）；"
+                              + $"全程累计 {pathTotal:0.0} ms（其中流场 {flowTotal:0.0}，均到每 tick {pathTotal / qTicks:0.000} ms，含 tick 外指令）");
+            Console.WriteLine($"  寻路分段：A* {w.Paths.AStarMs - astarMs0:0.0} ms，LOS 拉直 {w.Paths.SmoothMs - smoothMs0:0.0} ms"
+                              + $"（其余缓存/区域/调用开销 {pathTotal - (w.Paths.AStarMs - astarMs0) - (w.Paths.SmoothMs - smoothMs0) - flowTotal:0.0} ms）");
+            Console.WriteLine($"  寻路调用：FindPath {w.Paths.Calls - pathCalls0}（A* {w.Paths.Searches - searches0}，"
+                              + $"缓存命中 {w.Paths.CacheHits - cache0}，区域拒绝 {w.Paths.RegionRejects - region0}）；"
+                              + $"PathBuilds {w.PathBuilds - builds0}，预算挡住 {w.PathBudgetBlocked - budgetBlocked0}，"
+                              + $"节点挡住 {w.PathNodeBlocked - nodeBlocked0}，A* 展开 {w.Paths.ExpandedTotal - expanded0}");
+            Console.WriteLine($"  寻路来源：单位 {w.PathCallsUnit - pathUnit0}，集团走廊 {w.PathCallsGroup - pathGroup0}，"
+                              + $"资源走廊 {w.PathCallsWorker - pathWorker0}，风筝候选 {w.PathCallsKite - pathKite0}；"
+                              + $"流场构建 {w.FlowBuilds - flowBuilds0}，流场缓存命中 {w.FlowCacheHits - flowHits0}");
+            Console.WriteLine("  单位寻路/类型：农民 " + (w.PathBuildsByType[0] - buildsByType0[0])
+                              + " / 步兵 " + (w.PathBuildsByType[1] - buildsByType0[1])
+                              + " / 弓兵 " + (w.PathBuildsByType[2] - buildsByType0[2])
+                              + " / 长枪 " + (w.PathBuildsByType[3] - buildsByType0[3])
+                              + " / 骑兵 " + (w.PathBuildsByType[4] - buildsByType0[4])
+                              + "；状态：Idle " + (w.PathBuildsByState[0] - buildsByState0[0])
+                              + " / Moving " + (w.PathBuildsByState[1] - buildsByState0[1])
+                              + " / Attacking " + (w.PathBuildsByState[2] - buildsByState0[2])
+                              + " / Gathering " + (w.PathBuildsByState[3] - buildsByState0[3])
+                              + " / Returning " + (w.PathBuildsByState[4] - buildsByState0[4])
+                              + " / Building " + (w.PathBuildsByState[5] - buildsByState0[5])
+                              + "；AttackMove " + (w.PathBuildsAttackMove - buildsAttackMove0)
+                              + "，Kiting " + (w.PathBuildsKiting - buildsKiting0)
+                              + "；被挡按类型 农民/步/弓/枪/骑 = " + (w.PathBlockedByType[0] - blockedByType0[0])
+                              + "/" + (w.PathBlockedByType[1] - blockedByType0[1])
+                              + "/" + (w.PathBlockedByType[2] - blockedByType0[2])
+                              + "/" + (w.PathBlockedByType[3] - blockedByType0[3])
+                              + "/" + (w.PathBlockedByType[4] - blockedByType0[4]));
+            Console.WriteLine($"  单位寻路结果：有路 {w.PathBuildOk - buildOk0}，同格/零长度 {w.PathBuildZero - buildZero0}，"
+                              + $"失败 {w.PathBuildFail - buildFail0}；资源走廊命中 {w.WorkerLaneHits - laneHits0}，"
+                              + $"构建 {w.WorkerLaneBuilds - laneBuilds0}，无法接入 {w.WorkerLaneNoJoin - laneNoJoin0}");
+            Console.WriteLine($"  风筝群体：pass {w.KiteGroupPasses - kiteGroupPass0}，簇 {w.KiteGroupClusters - kiteGroupCluster0}，"
+                              + $"整组触发 {w.KiteGroupTriggered - kiteGroupTriggered0}（{w.KiteGroupMembers - kiteGroupMembers0} 人），"
+                              + $"槽位回落 {w.KiteGroupFallbacks - kiteGroupFallback0}");
+            Console.WriteLine("  A*搜索/类型：农民 " + (w.PathAStarByType[0] - aStarByType0[0])
+                              + " / 步兵 " + (w.PathAStarByType[1] - aStarByType0[1])
+                              + " / 弓兵 " + (w.PathAStarByType[2] - aStarByType0[2])
+                              + " / 长枪 " + (w.PathAStarByType[3] - aStarByType0[3])
+                              + " / 骑兵 " + (w.PathAStarByType[4] - aStarByType0[4])
+                              + "；状态：Moving " + (w.PathAStarByState[1] - aStarByState0[1])
+                              + " / Attacking " + (w.PathAStarByState[2] - aStarByState0[2])
+                              + " / Gathering " + (w.PathAStarByState[3] - aStarByState0[3])
+                              + " / Returning " + (w.PathAStarByState[4] - aStarByState0[4])
+                              + " / Building " + (w.PathAStarByState[5] - aStarByState0[5])
+                              + "；AttackMove " + (w.PathAStarAttackMove - aStarAttackMove0)
+                              + "，Kiting " + (w.PathAStarKiting - aStarKiting0));
+            Console.WriteLine($"  路径队列：最大 {w.PathQueueMax}，已服务 {w.PathQueueServed - queueServed0}，"
+                              + $"平均等待 {avgWait:0.0}s，最长等待 {(w.PathQueueWaitTicksMax - queueWaitMax0) / 20.0:0.0}s");
+            Console.WriteLine($"  查询调用/tick：CountUnits {(w.CallsCountUnits - qCountUnits0) / qTicks:0.00}"
+                              + $" / CountBuildings {(w.CallsCountBuildings - qCountBuildings0) / qTicks:0.00}"
+                              + $" / NearestCastle {(w.CallsNearestCastle - qCastle0) / qTicks:0.00}"
+                              + $" / NearestAlliedCastle {(w.CallsNearestAlliedCastle - qAllyCastle0) / qTicks:0.00}"
+                              + $" / NearestDropoff {(w.CallsNearestDropoff - qDropoff0) / qTicks:0.00}"
+                              + $" / GatherBonus {(w.CallsGatherBonus - qGather0) / qTicks:0.00}"
+                              + $" / NearestBuilding {(w.CallsNearestBuilding - qBuilding0) / qTicks:0.00}"
+                              + $" / HealNearCastles {(w.CallsHealNearCastles - qHeal0) / qTicks:0.00}"
+                              + $" / IsHomeGuard {homeGuardCalls / qTicks:0.00}"
+                              + $" / PickFocusTarget {pickFocusCalls / qTicks:0.00}");
+            Console.WriteLine($"  终局规模：存活单位 {aliveUnits}（弓兵 {archers}，kiting {kiting}），建筑 {aliveBuildings}，"
+                              + $"推兵中 AI {pushingAis}/{w.Ais.Count}");
+            string indexError;
+            if (!w.ValidateBuildingIndex(out indexError))
+            {
+                Console.WriteLine("  FAIL：建筑索引不一致 - " + indexError);
+                return 1;
+            }
+            Console.WriteLine("  建筑索引：与 Buildings 一致");
+            return 0;
+        }
+
+        /// <summary>
+        /// 回放里的卡住诊断：连续 2 秒没有前进 1.5 米、仍处于 Moving 的单位，
+        /// 按连续时长排序。用来把“感觉卡了半天”变成具体时间、坐标、地形。
+        /// 这是诊断，不是验收；固定测试用 `crowd`。
+        /// </summary>
+        private static int ReplayStuckCheck(string path, float maxSeconds = 0f, int forceKiteMode = -1)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "DefaultCompany", "IronCrown", "replays");
+                if (!System.IO.Directory.Exists(dir))
+                {
+                    Console.WriteLine("FAIL：找不到录像目录 " + dir);
+                    return 1;
+                }
+                var files = System.IO.Directory.GetFiles(dir, "*.icr");
+                if (files.Length == 0) { Console.WriteLine("FAIL：目录里没有 .icr"); return 1; }
+                Array.Sort(files, (a, b) =>
+                    System.IO.File.GetLastWriteTime(b).CompareTo(System.IO.File.GetLastWriteTime(a)));
+                path = files[0];
+            }
+
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null)
+            {
+                Console.WriteLine("FAIL：录像解析失败");
+                return 1;
+            }
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+            var w = runner.World;
+            // 0.242 之前录的录像没有 KiteMode 字段，会落到新默认"仅 AI"。做与 0.241 的
+            // 性能 A/B 时用第三个参数强制 2（旧行为：全部单位都自动风筝）。
+            if (forceKiteMode >= 0) SimTuning.KiteMode = Math.Clamp(forceKiteMode, 0, 2);
+
+            const int StallTicks = 40;      // 2 秒
+            const float MoveTicksMeters = 1.5f;
+            var states = new Dictionary<int, StuckProbeState>();
+            var episodes = new List<StuckProbeEpisode>();
+            int ticks = 0;
+            int maxTicks = maxSeconds > 0f ? (int)(maxSeconds * 20f) : int.MaxValue;
+            double tickMsSum = 0.0, tickMsPeak = 0.0;
+            double preMsSum = 0.0, unitsMsSum = 0.0, separateMsSum = 0.0;
+            double otherMsSum = 0.0, postMsSum = 0.0, aiMsSum = 0.0, pathMsSum = 0.0, fogMsSum = 0.0;
+            var tickSamples = new List<double>(8192);
+
+            while (runner.Tick < replay.TickCount && !w.GameOver && ticks < maxTicks)
+            {
+                long stepStart = Stopwatch.GetTimestamp();
+                runner.Step();
+                double stepMs = (Stopwatch.GetTimestamp() - stepStart) * 1000.0 / Stopwatch.Frequency;
+                tickMsSum += stepMs;
+                if (stepMs > tickMsPeak) tickMsPeak = stepMs;
+                tickSamples.Add(stepMs);
+                preMsSum += w.MsPreMs;
+                unitsMsSum += w.MsUnits;
+                separateMsSum += w.MsSeparate;
+                otherMsSum += w.MsOther;
+                postMsSum += w.MsPostMs;
+                aiMsSum += w.MsAi;
+                pathMsSum += w.MsPath;
+                fogMsSum += w.MsFog;
                 ticks++;
                 int now = runner.Tick;
 
@@ -5659,7 +6607,8 @@ namespace IronCrown.Bench
             episodes.Sort((a, b) => b.Duration.CompareTo(a.Duration));
             Console.WriteLine($"=== 卡住诊断：{System.IO.Path.GetFileName(path)}  {w.PlayerCount} 槽  "
                               + $"录像 {ticks / 20f:0} 秒{(maxSeconds > 0f ? "（限时）" : "")}；"
-                              + $">=2 秒无前进的 episode {episodes.Count} 个 ===");
+                              + $">=2 秒无前进的 episode {episodes.Count} 个"
+                              + (forceKiteMode >= 0 ? $"；强制 KiteMode={forceKiteMode}" : "") + " ===");
             int shown = Math.Min(15, episodes.Count);
             for (int i = 0; i < shown; i++)
             {
@@ -5684,13 +6633,47 @@ namespace IronCrown.Bench
             Console.WriteLine("  每槽 episode 数：" + string.Join(" / ", perTeam));
             Console.WriteLine($"  寻路：每 tick 上限 {w.PathBudgetLimit} 条；调用 {w.PathBuilds}；挡住 {w.PathBudgetBlocked} 次；"
                               + $"节点上限挡住 {w.PathNodeBlocked} 次");
+            Console.WriteLine($"  PathService：A* {w.Paths.Searches} 次，缓存命中 {w.Paths.CacheHits}，"
+                              + $"区域拒绝 {w.Paths.RegionRejects}");
+            Console.WriteLine($"  农民共享路线：应用 {w.WorkerLaneHits}，重建 {w.WorkerLaneBuilds}，"
+                              + $"接不上 {w.WorkerLaneNoJoin}，缓存路线 {w.WorkerLaneRouteCount} 条");
             double avgWait = w.PathQueueServed > 0
                 ? w.PathQueueWaitTicksTotal / (double)w.PathQueueServed / 20.0
                 : 0.0;
             Console.WriteLine($"  路径队列：最大 {w.PathQueueMax}，已服务 {w.PathQueueServed}，"
                               + $"平均等待 {avgWait:0.0}s，最长等待 {w.PathQueueWaitTicksMax / 20.0:0.0}s");
-            Console.WriteLine($"  World.Tick：平均 {tickMsSum / Math.Max(1, ticks):0.00} ms，峰值 {tickMsPeak:0.00} ms（不含探针扫描）");
+            tickSamples.Sort();
+            double avg = tickMsSum / Math.Max(1, ticks);
+            double p50 = Percentile(tickSamples, 0.50);
+            double p95 = Percentile(tickSamples, 0.95);
+            double p99 = Percentile(tickSamples, 0.99);
+            Console.WriteLine($"  World.Tick：平均 {avg:0.00} ms，p50 {p50:0.00}，p95 {p95:0.00}，"
+                              + $"p99 {p99:0.00}，峰值 {tickMsPeak:0.00} ms（不含探针扫描）");
+            if (ticks > 0)
+                Console.WriteLine($"  World.Tick 分段平均：pre {preMsSum / ticks:0.00} / units {unitsMsSum / ticks:0.00}"
+                                  + $"（sep {separateMsSum / ticks:0.00}，path {pathMsSum / ticks:0.00}）/ other {otherMsSum / ticks:0.00}"
+                                  + $"（fog {fogMsSum / ticks:0.00}）"
+                                  + $" / AI {aiMsSum / ticks:0.00} / post(含 AI) {postMsSum / ticks:0.00} ms");
+            string indexError;
+            if (!w.ValidateBuildingIndex(out indexError))
+            {
+                Console.WriteLine("  FAIL：建筑索引不一致 - " + indexError);
+                return 1;
+            }
+            Console.WriteLine("  建筑索引：与 Buildings 一致");
             return 0;
+        }
+
+        private static double Percentile(List<double> sorted, double q)
+        {
+            if (sorted.Count == 0) return 0.0;
+            if (q <= 0.0) return sorted[0];
+            if (q >= 1.0) return sorted[sorted.Count - 1];
+            double pos = (sorted.Count - 1) * q;
+            int lo = (int)Math.Floor(pos);
+            int hi = (int)Math.Ceiling(pos);
+            if (lo == hi) return sorted[lo];
+            return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
         }
 
         private static void CloseStuckEpisode(List<StuckProbeEpisode> list, StuckProbeState st, int now, World w)
@@ -6440,6 +7423,66 @@ namespace IronCrown.Bench
         ///   B. 新障碍真的压在剩余航线上时，路径必须重算；
         ///   C. 被墙以“纯正方向”挡住时，必须进入卡住计数，而不是滑步成 0 位移却假装还在走。
         /// </summary>
+        /// <summary>
+        /// 模糊回归：拉直后的每一段都必须 LineClear（含起点→首航点、末航点→终点）。
+        /// 2026-12-26 发现 Smooth 最后一段拿“末航点”而不是“上一航点”做可达校验，
+        /// 可能把真实目标直接塞进末位、形成切墙的最后一段。
+        /// </summary>
+        private static int PathClearFuzzCheck()
+        {
+            Console.WriteLine("=== 路径拉直每段 LineClear（确定性 fuzz）===");
+            const int size = 40;
+            var rng = new System.Random(20261226);
+            var px = new float[PathService.MaxWaypoints];
+            var pz = new float[PathService.MaxWaypoints];
+            int checkedPaths = 0, badSegments = 0, badFinal = 0;
+            for (int m = 0; m < 24; m++)
+            {
+                var map = new GridMap(size);
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++) map.SetTerrain(x, y, Terrain.Grass);
+                for (int y = 1; y < size - 1; y++)
+                    for (int x = 1; x < size - 1; x++)
+                        if (rng.NextDouble() < 0.18) map.SetBlocked(x, y, true);
+                var paths = new PathService(map);
+                for (int t = 0; t < 120; t++)
+                {
+                    int sx, sy, gx, gy;
+                    do { sx = rng.Next(1, size - 1); sy = rng.Next(1, size - 1); }
+                    while (!map.IsPassable(sx, sy));
+                    do { gx = rng.Next(1, size - 1); gy = rng.Next(1, size - 1); }
+                    while (!map.IsPassable(gx, gy) || (gx == sx && gy == sy));
+
+                    map.CellToWorld(sx, sy, out float x0, out float z0);
+                    map.CellToWorld(gx, gy, out float x1, out float z1);
+                    x0 += (float)(rng.NextDouble() - 0.5) * 0.6f;
+                    z0 += (float)(rng.NextDouble() - 0.5) * 0.6f;
+                    x1 += (float)(rng.NextDouble() - 0.5) * 0.6f;
+                    z1 += (float)(rng.NextDouble() - 0.5) * 0.6f;
+
+                    paths.InvalidateCache();
+                    int n = paths.FindPath(x0, z0, x1, z1, px, pz, PathService.MaxWaypoints);
+                    if (n <= 0) continue;
+                    checkedPaths++;
+                    float ax = x0, az = z0;
+                    for (int k = 0; k < n; k++)
+                    {
+                        if (!map.LineClear(ax, az, px[k], pz[k]))
+                        {
+                            badSegments++;
+                            if (k == n - 1) badFinal++;
+                        }
+                        ax = px[k];
+                        az = pz[k];
+                    }
+                }
+            }
+            bool ok = badSegments == 0 && checkedPaths > 500;
+            Console.WriteLine($"  检查 {checkedPaths} 条路：非直线段 {badSegments}，其中末段 {badFinal}"
+                              + (ok ? "" : " → FAIL"));
+            return ok ? 0 : 1;
+        }
+
         private static int PathFixCheck()
         {
             Console.WriteLine("=== 路径修复回归：地图抖动 / 滑墙 ===");

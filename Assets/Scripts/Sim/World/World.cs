@@ -37,6 +37,18 @@ namespace IronCrown.Sim
 
         public readonly List<Unit> Units = new List<Unit>(256);
         public readonly List<Building> Buildings = new List<Building>(64);
+        /// <summary>
+        /// 2026-12-25：建筑索引。GatherBonus / NearestDropoff / HealNearCastles 之前是每个农民、
+        /// 每个伤兵每 tick 扫全部 3,495 座建筑；map6 上光 GatherBonus 就约 520 万次循环/tick。
+        /// 索引按"类型 + 队伍"分桶，另保留主城和交货点的插入顺序列表；
+        /// 查询只读索引，不再扫 Buildings。索引维护点只有 PlaceBuilding / RemoveScenarioBuilding /
+        /// Cleanup 和 MoveSide（改归属时整表重建）。
+        /// </summary>
+        private const int BuildingTypeCount = (int)BuildingType.Watchtower + 1;
+        private readonly List<Building>[,] _buildingsByTypeTeam =
+            new List<Building>[BuildingTypeCount, Teams.MaxSlots];
+        private readonly List<Building>[] _dropoffsByTeam = new List<Building>[Teams.MaxSlots];
+        private readonly List<Building> _castles = new List<Building>(16);
         public readonly List<ResNode> Nodes = new List<ResNode>(64);
         /// <summary>
         /// 刚死的单位/建筑，给表现层播"倒下/倒塌"过渡用（渲染只读，逻辑层不看）。
@@ -249,9 +261,10 @@ namespace IronCrown.Sim
         private float EstimateFoodRate(Team team)
         {
             float rate = 0f;
-            for (int i = 0; i < Buildings.Count; i++)
+            var farms = _buildingsByTypeTeam[(int)BuildingType.Farm, (int)team];
+            for (int i = 0; i < farms.Count; i++)
             {
-                var b = Buildings[i];
+                var b = farms[i];
                 if (!b.Alive || b.Team != team || b.Type != BuildingType.Farm) continue;
                 if (!b.Complete) continue;
 
@@ -284,12 +297,7 @@ namespace IronCrown.Sim
         /// <summary>某种资源的当前存储上限：基础值 + 每座仓库的加成。</summary>
         public int CapFor(Team team, ResType kind)
         {
-            int warehouses = 0;
-            for (int i = 0; i < Buildings.Count; i++)
-            {
-                var b = Buildings[i];
-                if (b.Alive && b.Team == team && b.Type == BuildingType.Warehouse) warehouses++;
-            }
+            int warehouses = CountBuildings(team, BuildingType.Warehouse);
             return Defs.BaseResourceCap + Defs.WarehouseCapBonus * warehouses;
         }
 
@@ -305,12 +313,7 @@ namespace IronCrown.Sim
         /// <summary>粮食的上限（ResType 里没有 Food，所以要单独一条）。</summary>
         public int FoodCap(Team team)
         {
-            int warehouses = 0;
-            for (int i = 0; i < Buildings.Count; i++)
-            {
-                var b = Buildings[i];
-                if (b.Alive && b.Team == team && b.Type == BuildingType.Warehouse) warehouses++;
-            }
+            int warehouses = CountBuildings(team, BuildingType.Warehouse);
             return Defs.BaseResourceCap + Defs.WarehouseCapBonus * warehouses;
         }
 
@@ -399,6 +402,28 @@ namespace IronCrown.Sim
         private readonly float[] _groupCorridorX = new float[PathService.MaxWaypoints];
         private readonly float[] _groupCorridorZ = new float[PathService.MaxWaypoints];
 
+        /// <summary>寻路调用来源（P4 观测）：单位路径、集团走廊、资源走廊、风筝候选。</summary>
+        public long PathCallsUnit, PathCallsGroup, PathCallsWorker, PathCallsKite;
+        public long FlowCacheHits, FlowBuilds;
+        public readonly long[] PathBuildsByType = new long[5];
+        public readonly long[] PathBuildsByState = new long[6];
+        public readonly long[] PathBlockedByType = new long[5];
+        public readonly long[] PathAStarByType = new long[5];
+        public readonly long[] PathAStarByState = new long[6];
+        public long PathBuildsAttackMove, PathBuildsKiting;
+        public long PathAStarAttackMove, PathAStarKiting;
+        public long PathBuildOk, PathBuildZero, PathBuildFail;
+
+        // 2026-12-25：农民按“资源点↔交货点”共享路线。地图版本变化时先验证旧路线，
+        // 最多 32 个版本增量强制刷新一次，避免长期拿旧路线绕远路。
+        private const int WorkerLaneRefreshVersions = 32;
+        private const float WorkerLaneJoinRadius = 12f;
+        private readonly Dictionary<long, WorkerLane> _workerLanes = new Dictionary<long, WorkerLane>();
+        private readonly float[] _workerLaneTmpX = new float[PathService.MaxWaypoints];
+        private readonly float[] _workerLaneTmpZ = new float[PathService.MaxWaypoints];
+        public int WorkerLaneHits, WorkerLaneBuilds, WorkerLaneNoJoin;
+        public int WorkerLaneRouteCount { get { return _workerLanes.Count; } }
+
         /// <summary>多久重新判一次"能不能直走"。</summary>
         private const float RepathInterval = 0.25f;
         /// <summary>超过这个距离就不试直走了（LineClear 遍历的格子太多，不值）。</summary>
@@ -459,6 +484,11 @@ namespace IronCrown.Sim
                     Stone = i == 0 ? SimTuning.StartStone : SimTuning.AiStartStone,
                 };
             }
+            for (int t = 0; t < BuildingTypeCount; t++)
+                for (int i = 0; i < Teams.MaxSlots; i++)
+                    _buildingsByTypeTeam[t, i] = new List<Building>();
+            for (int i = 0; i < Teams.MaxSlots; i++)
+                _dropoffsByTeam[i] = new List<Building>();
         }
 
         /// <summary>
@@ -488,6 +518,7 @@ namespace IronCrown.Sim
                 var b = w.Buildings[i];
                 if (b.Alive && b.Team == from) b.Team = to;
             }
+            w.RebuildBuildingIndex();
             for (int i = 0; i < w.Units.Count; i++)
             {
                 var u = w.Units[i];
@@ -1310,6 +1341,7 @@ namespace IronCrown.Sim
 
             Buildings.Add(b);
             _byId[b.Id] = b;
+            IndexBuilding(b);
             // 不用手动清缓存：Map.Version 变了，PathService 的缓存和连通域下一 tick 自动重建。
             return b;
         }
@@ -1344,6 +1376,7 @@ namespace IronCrown.Sim
             b.Alive = false;
             b.Hp = 0f;
             ScenarioBuildingIds.Remove(b.Id);
+            UnindexBuilding(b);
             Buildings.Remove(b);
             _byId.Remove(b.Id);
             return true;
@@ -1400,13 +1433,69 @@ namespace IronCrown.Sim
             return _byId.TryGetValue(id, out e) ? e : null;
         }
 
+        private void IndexBuilding(Building b)
+        {
+            _buildingsByTypeTeam[(int)b.Type, (int)b.Team].Add(b);
+            if (b.Type == BuildingType.Castle)
+            {
+                _castles.Add(b);
+                _dropoffsByTeam[(int)b.Team].Add(b);
+            }
+            else if (b.Type == BuildingType.Warehouse)
+            {
+                _dropoffsByTeam[(int)b.Team].Add(b);
+            }
+        }
+
+        private void UnindexBuilding(Building b)
+        {
+            _buildingsByTypeTeam[(int)b.Type, (int)b.Team].Remove(b);
+            if (b.Type == BuildingType.Castle)
+            {
+                _castles.Remove(b);
+                _dropoffsByTeam[(int)b.Team].Remove(b);
+            }
+            else if (b.Type == BuildingType.Warehouse)
+            {
+                _dropoffsByTeam[(int)b.Team].Remove(b);
+            }
+        }
+
+        /// <summary>改建筑归属（队伍对战过户）后重建；只在开局/编辑器会走，不在热路径。</summary>
+        private void RebuildBuildingIndex()
+        {
+            for (int t = 0; t < BuildingTypeCount; t++)
+                for (int i = 0; i < Teams.MaxSlots; i++)
+                    _buildingsByTypeTeam[t, i].Clear();
+            for (int i = 0; i < Teams.MaxSlots; i++) _dropoffsByTeam[i].Clear();
+            _castles.Clear();
+            for (int i = 0; i < Buildings.Count; i++) IndexBuilding(Buildings[i]);
+        }
+
+        /// <summary>
+        /// 2026-12-25：给 AI/查询读建筑索引。返回内部列表，**只读**，调用方不得修改；
+        /// 和 Buildings 一样可能短暂包含已死建筑，遍历时仍要判 Alive。
+        /// </summary>
+        public IReadOnlyList<Building> BuildingsOf(Team team, BuildingType type)
+        {
+            return _buildingsByTypeTeam[(int)type, (int)team];
+        }
+
+        /// <summary>全部主城（只读）；AI 选主城目标时不用再扫全部建筑。</summary>
+        public IReadOnlyList<Building> Castles
+        {
+            get { return _castles; }
+        }
+
         public Building NearestCastle(Team team, float x, float z)
         {
+            CallsNearestCastle++;
             Building best = null;
             float bestD = float.MaxValue;
-            for (int i = 0; i < Buildings.Count; i++)
+            var list = _buildingsByTypeTeam[(int)BuildingType.Castle, (int)team];
+            for (int i = 0; i < list.Count; i++)
             {
-                var b = Buildings[i];
+                var b = list[i];
                 if (!b.Alive || b.Type != BuildingType.Castle || b.Team != team || !b.Complete) continue;
                 float d = b.DistTo(x, z);
                 if (d < bestD) { bestD = d; best = b; }
@@ -1417,11 +1506,12 @@ namespace IronCrown.Sim
         /// <summary>本联盟任意玩家的主城。自己的城没了但盟友还在时，AI 继续在盟友家运作。</summary>
         public Building NearestAlliedCastle(Team team, float x, float z)
         {
+            CallsNearestAlliedCastle++;
             Building best = null;
             float bestD = float.MaxValue;
-            for (int i = 0; i < Buildings.Count; i++)
+            for (int i = 0; i < _castles.Count; i++)
             {
-                var b = Buildings[i];
+                var b = _castles[i];
                 if (!b.Alive || b.Type != BuildingType.Castle || !b.Complete) continue;
                 if (!IsAlly(team, b.Team)) continue;
                 float d = b.DistTo(x, z);
@@ -1436,11 +1526,13 @@ namespace IronCrown.Sim
         /// </summary>
         public Building NearestDropoff(Team team, float x, float z)
         {
+            CallsNearestDropoff++;
             Building best = null;
             float bestD = float.MaxValue;
-            for (int i = 0; i < Buildings.Count; i++)
+            var list = _dropoffsByTeam[(int)team];
+            for (int i = 0; i < list.Count; i++)
             {
-                var b = Buildings[i];
+                var b = list[i];
                 if (!b.Alive || b.Team != team || !b.Complete) continue;
                 if (b.Type != BuildingType.Castle && b.Type != BuildingType.Warehouse) continue;
                 float d = b.DistTo(x, z);
@@ -1451,13 +1543,15 @@ namespace IronCrown.Sim
 
         /// <summary>
         /// 仓库光环：在半径内有己方仓库时，采集速度倍率（没有仓库就是 1.0）。
-        /// 只查建筑表（通常个位数），采集时每 tick 调用也不算负担。
+        /// 2026-12-25 起只查该队伍的仓库索引（通常个位数），不再扫全部建筑。
         /// </summary>
         public float GatherBonus(Team team, float x, float z)
         {
-            for (int i = 0; i < Buildings.Count; i++)
+            CallsGatherBonus++;
+            var list = _buildingsByTypeTeam[(int)BuildingType.Warehouse, (int)team];
+            for (int i = 0; i < list.Count; i++)
             {
-                var b = Buildings[i];
+                var b = list[i];
                 if (!b.Alive || b.Team != team || !b.Complete || b.Type != BuildingType.Warehouse) continue;
                 float dx = b.X - x;
                 float dz = b.Z - z;
@@ -1469,11 +1563,13 @@ namespace IronCrown.Sim
 
         public Building NearestBuilding(Team team, BuildingType type, float x, float z)
         {
+            CallsNearestBuilding++;
             Building best = null;
             float bestD = float.MaxValue;
-            for (int i = 0; i < Buildings.Count; i++)
+            var list = _buildingsByTypeTeam[(int)type, (int)team];
+            for (int i = 0; i < list.Count; i++)
             {
-                var b = Buildings[i];
+                var b = list[i];
                 if (!b.Alive || b.Type != type || b.Team != team || !b.Complete) continue;
                 float d = b.DistTo(x, z);
                 if (d < bestD) { bestD = d; best = b; }
@@ -2149,6 +2245,7 @@ namespace IronCrown.Sim
                 }
                 return;
             }
+            int orderId = ++_nextOrderId;
 
             // 被跳过的活跃单位仍占着原阵位；先把它们的格子保留下来，
             // 免得补阵位的新单位被分到同一个格。
@@ -2232,6 +2329,7 @@ namespace IronCrown.Sim
 
             if (flow == null)
             {
+                PathCallsGroup++;
                 corridorLen = Paths.FindPath(cx, cz, x, z, _groupCorridorX, _groupCorridorZ, PathService.MaxWaypoints);
                 if (corridorLen > 0) GroupMoves++;
             }
@@ -2259,6 +2357,11 @@ namespace IronCrown.Sim
                     continue;
                 }
                 u.HasGroupOrder = true;
+                u.OrderId = orderId;
+                u.KiteSlot = -1;
+                u.KiteGroupManaged = false;
+                u.KiteGroupThreat = false;
+                u.KiteGroupHasSlot = false;
                 u.LastGroupX = x;
                 u.LastGroupZ = z;
                 u.LastGroupAttackMove = attackMove;
@@ -3016,6 +3119,41 @@ namespace IronCrown.Sim
         /// <summary>万兵优化用的单位空间网格（惰性创建，跟着地图尺寸走）。</summary>
         private UnitGrid _grid;
 
+        /// <summary>本 tick 哪些槽位挂着 AI（KiteMode=1 时用来判断"仅 AI"）。</summary>
+        private readonly bool[] _aiControlled = new bool[Teams.MaxSlots];
+        /// <summary>上一 tick 生效的风筝模式；-1 表示还没同步过。</summary>
+        private int _kiteModeApplied = -1;
+        /// <summary>
+        /// 风筝结束后的保持/再进入迟滞：刚退完先站住，不立刻掉回 AttackMove 前压；
+        /// 同时给近战威胁一个短暂清除窗口，避免 0.6 秒周期的反复进入/退出。
+        /// </summary>
+        private const float KiteHoldSeconds = 1.2f;
+        private const float KiteReenterSeconds = 0.5f;
+        /// <summary>
+        /// 群体槽位集中 pass：每 0.6s 一次，同队+同 OrderId+18m 内连通的远程兵算一簇。
+        /// 方向带 40° 迟滞，槽位编号按单位保留。
+        /// </summary>
+        private const float KiteGroupInterval = 0.6f;
+        private const float KiteGroupClusterRadius = 18f;
+        private const float KiteGroupClusterRadiusSq = KiteGroupClusterRadius * KiteGroupClusterRadius;
+        private const float KiteGroupDirCos = 0.76604444f; // cos(40°)
+        private const float KiteGroupSpacing = 1.3f;
+        private const float KiteGroupBack = 4f;
+        private const int KiteGroupDirKeepTicks = 300;
+        private const float KiteGroupMinDistSq = 0.25f;
+        private float _kiteGroupAcc;
+        private int _nextOrderId;
+        private readonly Dictionary<long, KiteGroupDir> _kiteGroupDirs = new Dictionary<long, KiteGroupDir>();
+        private readonly List<long> _kiteGroupDirPrune = new List<long>();
+        public int KiteGroupPasses, KiteGroupClusters, KiteGroupTriggered, KiteGroupMembers, KiteGroupFallbacks;
+
+        private sealed class KiteGroupDir
+        {
+            public float X, Z;
+            public bool Has;
+            public int LastSeenTick;
+        }
+
         /// <summary>流场缓存：同一目的地 + 同一地图版本才复用（放建筑/拆墙会 Version+1）。</summary>
         private FlowField _flow;
         private int _flowGx = -1, _flowGy = -1, _flowVersion = -1;
@@ -3023,9 +3161,16 @@ namespace IronCrown.Sim
         private FlowField GetFlow(int gx, int gy)
         {
             if (_flow != null && _flowVersion == Map.Version && _flowGx == gx && _flowGy == gy)
+            {
+                FlowCacheHits++;
                 return _flow;
+            }
 
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             _flow = new FlowField(Map, gx, gy, Map.Version);
+            FlowBuilds++;
+            _flowFieldMsTotal += (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
+                                 / System.Diagnostics.Stopwatch.Frequency;
             _flowGx = gx;
             _flowGy = gy;
             _flowVersion = Map.Version;
@@ -3034,8 +3179,36 @@ namespace IronCrown.Sim
 
         /// <summary>上一 tick 的分段耗时（毫秒），只给探针/日志看，不参与模拟。</summary>
         public double MsUnits, MsSeparate, MsOther;
+        /// <summary>上一 tick 的 AI 阶段耗时（毫秒，含各 SimpleAi.Tick）；只给探针/日志看。</summary>
+        public double MsAi;
         /// <summary>tick 里"单位更新之前"（建筑/采集统计/再生/收入）和"之后"（AI/清理/胜负）的耗时。</summary>
         public double MsPreMs, MsPostMs;
+
+        /// <summary>
+        /// 上一 tick 内发生的寻路耗时（PathService 搜索 + 流场构建）；它是 MsUnits/MsAi 的一部分，
+        /// 不是另一个互斥分段。玩家在 tick 之外下单产生的寻路不计入这里，但计入 PathMsTotal。
+        /// </summary>
+        public double MsPath;
+
+        /// <summary>上一 tick 的寻路计数（和上面的累计计数分开，HUD 只看这一拍）。</summary>
+        public int PathBuildsTick, PathBudgetBlockedTick, PathNodeBlockedTick, PathSearchesTick, PathExpandedTick;
+        private int _pathSearchesAtTickStart;
+        private long _pathExpandedAtTickStart;
+
+        /// <summary>上一 tick 的 UpdateFog 耗时（MsOther 的子项）；给探针/日志看。</summary>
+        public double MsFog;
+
+        /// <summary>整个世界生命周期内的寻路总耗时（含 tick 外指令里的寻路）。只给探针/日志看。</summary>
+        public double PathMsTotal { get { return Paths.TotalMs + _flowFieldMsTotal; } }
+
+        public double PathFlowMsTotal { get { return _flowFieldMsTotal; } }
+
+        private double _flowFieldMsTotal;
+        private double _pathMsAtTickStart;
+
+        // P0 调用计数（累计，只给探针看；名字明确的普通字段，避免反射/字符串分配）。
+        public long CallsGatherBonus, CallsNearestDropoff, CallsNearestCastle, CallsNearestAlliedCastle;
+        public long CallsNearestBuilding, CallsCountUnits, CallsCountBuildings, CallsHealNearCastles;
 
         private void EnsureGrid()
         {
@@ -3052,7 +3225,20 @@ namespace IronCrown.Sim
             NowTick++;
             _pathBudget = PathBudgetLimit;
             _pathNodes = PathNodesPerTick;
+            _pathMsAtTickStart = PathMsTotal;
+            _pathSearchesAtTickStart = Paths.Searches;
+            _pathExpandedAtTickStart = Paths.ExpandedTotal;
+            PathBuildsTick = 0;
+            PathBudgetBlockedTick = 0;
+            PathNodeBlockedTick = 0;
+            PathSearchesTick = 0;
+            PathExpandedTick = 0;
+            MsPath = 0.0;
+            MsFog = 0.0;
             if (GameOver) { _tickMs(t0); return; }
+
+            RefreshAiTeams();
+            ApplyKiteModeChange();
 
             // 记录上一帧位置，渲染层用它插值（20 Hz 逻辑 → 60+ Hz 画面）
             for (int i = 0; i < Units.Count; i++)
@@ -3076,9 +3262,13 @@ namespace IronCrown.Sim
 
             HealNearCastles(dt);
             RepairBuildings(dt);
+            long tFog = System.Diagnostics.Stopwatch.GetTimestamp();
             UpdateFog(dt);
+            MsFog = (System.Diagnostics.Stopwatch.GetTimestamp() - tFog) * 1000.0
+                    / System.Diagnostics.Stopwatch.Frequency;
             long tOther = System.Diagnostics.Stopwatch.GetTimestamp();
             MsOther = (tOther - tAfterUnits) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            long tAi = System.Diagnostics.Stopwatch.GetTimestamp();
             _aiPhase = true;
             try
             {
@@ -3088,6 +3278,8 @@ namespace IronCrown.Sim
             {
                 _aiPhase = false;   // AI 的指令不录；异常也别把标志留在 true 上
             }
+            MsAi = (System.Diagnostics.Stopwatch.GetTimestamp() - tAi) * 1000.0
+                   / System.Diagnostics.Stopwatch.Frequency;
             Cleanup();
             _matchHistoryTimer += dt;
             if (_matchHistoryTimer >= 2f)
@@ -3097,6 +3289,10 @@ namespace IronCrown.Sim
             }
             UpdateAllAttackSustained();
             CheckVictory();
+            MsPath = PathMsTotal - _pathMsAtTickStart;
+            PathSearchesTick = Paths.Searches - _pathSearchesAtTickStart;
+            long expanded = Paths.ExpandedTotal - _pathExpandedAtTickStart;
+            PathExpandedTick = expanded > int.MaxValue ? int.MaxValue : (int)expanded;
             MsPostMs = (System.Diagnostics.Stopwatch.GetTimestamp() - tOther) * 1000.0
                        / System.Diagnostics.Stopwatch.Frequency;
             _tickMs(t0);
@@ -3132,6 +3328,7 @@ namespace IronCrown.Sim
 
         private void HealNearCastles(float dt)
         {
+            CallsHealNearCastles++;
             int mode = SimTuning.HealMode;
             if (mode <= 0 || dt <= 0f) return;
 
@@ -3143,9 +3340,9 @@ namespace IronCrown.Sim
                 var u = Units[i];
                 if (!u.Alive || u.Hp >= u.MaxHp) continue;
 
-                for (int b = 0; b < Buildings.Count; b++)
+                for (int b = 0; b < _castles.Count; b++)
                 {
-                    var bd = Buildings[b];
+                    var bd = _castles[b];
                     if (!bd.Alive || !bd.Complete || bd.Type != BuildingType.Castle) continue;
                     if (!IsAlly(u.Team, bd.Team)) continue;
 
@@ -3233,7 +3430,11 @@ namespace IronCrown.Sim
             _gathererTimer = 0.2f;
 
             for (int i = 0; i < Nodes.Count; i++) Nodes[i].Gatherers = 0;
-            for (int i = 0; i < Buildings.Count; i++) Buildings[i].FarmWorkers = 0;
+            for (int t = 0; t < Teams.MaxSlots; t++)
+            {
+                var farms = _buildingsByTypeTeam[(int)BuildingType.Farm, t];
+                for (int i = 0; i < farms.Count; i++) farms[i].FarmWorkers = 0;
+            }
 
             for (int i = 0; i < Units.Count; i++)
             {
@@ -3490,6 +3691,12 @@ namespace IronCrown.Sim
             // 供 NearestEnemy / Separate 用；不然 10k 兵就是 1 亿次两两距离。
             EnsureGrid();
             _grid.Rebuild(Units);
+            _kiteGroupAcc += dt;
+            if (_kiteGroupAcc >= KiteGroupInterval)
+            {
+                _kiteGroupAcc = 0f;
+                UpdateKiteGroups();
+            }
             ProcessPathWaiters();
 
             for (int i = 0; i < Units.Count; i++)
@@ -3652,6 +3859,63 @@ namespace IronCrown.Sim
             u.FaceZ = dz / len;
         }
 
+        /// <summary>
+        /// 2026-12-25：只让 AI 控制的队伍自动风筝。每 tick 刷新一次槽位表，
+        /// 槽位 0 在正常对局里没有 AI；SimBench 的全 AI 对局把 AI 挂在 0 号时仍然算 AI。
+        /// </summary>
+        private void RefreshAiTeams()
+        {
+            for (int i = 0; i < Teams.MaxSlots; i++) _aiControlled[i] = false;
+            for (int i = 0; i < Ais.Count; i++)
+            {
+                var ai = Ais[i];
+                if (ai == null) continue;
+                int slot = (int)ai.Team;
+                if (slot >= 0 && slot < Teams.MaxSlots) _aiControlled[slot] = true;
+            }
+        }
+
+        private bool KiteAllowed(Team team, int mode)
+        {
+            if (mode <= 0) return false;
+            if (mode >= 2) return true;
+            return IsAiControlled(team);
+        }
+
+        private bool IsAiControlled(Team team)
+        {
+            int slot = (int)team;
+            return slot >= 0 && slot < Teams.MaxSlots && _aiControlled[slot];
+        }
+
+        /// <summary>模式切换时清理已经进入风筝状态的单位（关闭/仅 AI/全部之间切换）。</summary>
+        private void ApplyKiteModeChange()
+        {
+            int mode = Math.Clamp(SimTuning.KiteMode, 0, 2);
+            if (mode == _kiteModeApplied) return;
+            _kiteModeApplied = mode;
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (u.Kiting && !KiteAllowed(u.Team, mode)) ClearKiting(u);
+            }
+        }
+
+        private static void ClearKiting(Unit u)
+        {
+            u.Kiting = false;
+            u.KiteTargetId = -1;
+            u.KiteHoldUntil = 0f;
+            u.KiteReenterAt = 0f;
+            u.KiteGroupManaged = false;
+            u.KiteGroupThreat = false;
+            u.KiteGroupHasSlot = false;
+            u.PathLen = 0;
+            u.PathIdx = 0;
+            u.DirectOk = false;
+            u.RepathTimer = 0f;
+        }
+
         private void UpdateMoving(Unit u, float dt)
         {
             if (u.AttackMove && u.IsMilitary)
@@ -3694,6 +3958,21 @@ namespace IronCrown.Sim
                 // 集团目标建筑被打掉后，清掉攻势标记，避免一直回头找同一个死目标。
                 if (u.AssaultTargetId == u.TargetId) u.AssaultTargetId = -1;
                 u.TargetId = -1;
+                // 2026-12-25：玩家队（非 AI 控制）的局部目标死亡时，如果集团攻坚建筑还活着，
+                // 直接继续攻坚，不再先回 Resume（原阵位）。旧行为每杀一个房子/敌兵就后退一次，
+                // 并且 UpdateMoving 会在回阵位路上再次自动索敌，形成“击杀→后退→再索敌”的循环。
+                // AI 保持 0.244 的既有行为，避免影响刚结束的另一条 AI 调参分支。
+                if (!IsAiControlled(u.Team) && u.AttackMove && u.AssaultTargetId >= 0)
+                {
+                    if (u.Kiting) ClearKiting(u);
+                    u.PathLen = 0;
+                    u.PathIdx = 0;
+                    u.DirectOk = false;
+                    u.RepathTimer = 0f;
+                    u.StuckTries = 0;
+                    u.StuckTime = 0f;
+                    if (TryStartAssault(u)) return;
+                }
                 if (u.AttackMove) { u.State = UnitState.Moving; u.GoalX = u.ResumeX; u.GoalZ = u.ResumeZ; }
                 else u.State = UnitState.Idle;
                 return;
@@ -3703,7 +3982,13 @@ namespace IronCrown.Sim
             float d = u.DistTo(t);
             // 2026-12-23：远程风筝。近战敌人贴脸时，弓兵一边保持当前目标一边后撤；
             // 目标仍可按冷却继续射击（优先打原目标，原目标太远则打射程内威胁）。
-            if (u.Def.Range > 2f && (u.Kiting || (u.AttackMove && IsMeleeThreatNear(u)))
+            bool kiteAllowed = KiteAllowed(u.Team, _kiteModeApplied);
+            if (u.Kiting && !kiteAllowed) ClearKiting(u);
+            bool kiteEnter = kiteAllowed && u.Def.Range > 2f && u.AttackMove && !u.Kiting
+                             && Time >= u.KiteReenterAt
+                             && (u.KiteGroupManaged ? u.KiteGroupThreat : IsMeleeThreatNear(u))
+                             && !(u.KiteGroupHasSlot && u.DistTo(u.KiteX, u.KiteZ) <= 0.6f);
+            if (kiteAllowed && u.Def.Range > 2f && (u.Kiting || kiteEnter)
                 && !(u.AttackMove && u.Leashed && u.DistTo(u.LeashX, u.LeashZ) > Defs.LeashRange))
             {
                 if (!u.Kiting)
@@ -3711,7 +3996,12 @@ namespace IronCrown.Sim
                     float kx = u.X, kz = u.Z;
                     // 同一批远程兵交替选择左右后方，避免多人叠成一条线。
                     u.KiteSide = (u.Id & 1) == 0 ? 1 : -1;
-                    PickKiteDestination(u, out kx, out kz);
+                    if (u.KiteGroupHasSlot)
+                    {
+                        kx = u.KiteX;
+                        kz = u.KiteZ;
+                    }
+                    else PickKiteDestination(u, out kx, out kz);
                     u.Kiting = true;
                     u.KiteX = kx; u.KiteZ = kz;
                     u.KiteTargetId = u.TargetId;
@@ -3730,20 +4020,16 @@ namespace IronCrown.Sim
                     wz = u.PathZ[u.PathIdx];
                     StepTowards(u, wx, wz, 0.0f, dt);
                 }
-                if (u.Kiting && d <= reach)
-                {
-                    u.Timer -= dt;
-                    if (u.Timer <= 0f)
-                    {
-                        u.Timer = u.Def.Cooldown;
-                        Damage(t, u.Def.Attack, u);
-                    }
-                    FaceTarget(u, t.X, t.Z);
-                }
+                if (u.Kiting) TryKiteShoot(u, t, dt);
                 if (u.Kiting && u.DistTo(u.KiteX, u.KiteZ) <= 0.6f)
+                {
                     u.Kiting = false;
+                    u.KiteHoldUntil = Time + KiteHoldSeconds;
+                    u.KiteReenterAt = Time + KiteReenterSeconds;
+                }
                 // 多步：到达落点仍有贴脸威胁时，按冷却重新选下一段（带交替侧向偏置）。
-                if (!u.Kiting && Time >= u.KiteRepath && IsMeleeThreatNear(u))
+                if (!u.Kiting && !u.KiteGroupManaged
+                    && Time >= u.KiteRepath && Time >= u.KiteReenterAt && IsMeleeThreatNear(u))
                 {
                     float nx, nz;
                     u.KiteSide = -u.KiteSide;
@@ -3758,12 +4044,28 @@ namespace IronCrown.Sim
                     {
                         // 无路可退：保持攻击，不再原地卡在 Kiting。
                         u.Kiting = false;
+                        u.KiteHoldUntil = Time + KiteHoldSeconds;
+                        u.KiteReenterAt = Time + KiteReenterSeconds;
                     }
                 }
                 return;
             }
             if (d > reach)
             {
+                // 已到群体槽位、但整组仍被近战压着：原地保持并打射程内目标，不回到 AttackMove 前压。
+                if (u.KiteGroupManaged && u.KiteGroupThreat && u.KiteGroupHasSlot
+                    && u.DistTo(u.KiteX, u.KiteZ) <= 0.6f)
+                {
+                    TryKiteShoot(u, t, dt);
+                    return;
+                }
+                // 2026-12-25 P3：风筝结束后的短 Hold。原目标还不在射程时先站住，
+                // 不立刻让 AttackMove 把弓兵拉回去；只对原目标有效，原目标换了就继续按新命令走。
+                if (u.AttackMove && Time < u.KiteHoldUntil && u.TargetId == u.KiteTargetId)
+                {
+                    TryKiteShoot(u, t, dt);
+                    return;
+                }
                 // 顺手反击的单位不许追出太远：否则一个小兵能被引着跑遍全图，
                 // 玩家看到的就是"我的兵被一个弓兵钓走了"。玩家明确下的攻击移动不受限制。
                 if (!u.AttackMove && u.Leashed && u.DistTo(u.LeashX, u.LeashZ) > Defs.LeashRange)
@@ -3792,14 +4094,481 @@ namespace IronCrown.Sim
             FaceTarget(u, t.X, t.Z);
         }
 
-        /// <summary>2026-12-23：检测远程单位附近贴脸的敌方近战。</summary>
-        private bool IsMeleeThreatNear(Unit u)
+        /// <summary>
+        /// 风筝/保持中射击：原目标在射程就继续打原目标；原目标不在射程时临时打射程内最高威胁敌军。
+        /// 只改 Face 和本次伤害，不改 TargetId / Resume / AssaultTargetId，长线命令保持不变。
+        /// </summary>
+        private bool TryKiteShoot(Unit u, Entity primary, float dt)
         {
+            Entity target = null;
+            if (primary != null && primary.Alive
+                && u.DistTo(primary) <= u.Def.Range + u.Radius + primary.Radius)
+                target = primary;
+            if (target == null) target = PickKiteShotTarget(u);
+            if (target == null) return false;
+
+            u.Timer -= dt;
+            if (u.Timer <= 0f)
+            {
+                u.Timer = u.Def.Cooldown;
+                Damage(target, u.Def.Attack, u);
+            }
+            FaceTarget(u, target.X, target.Z);
+            return true;
+        }
+
+        /// <summary>在射程内选一个临时射击目标（只选单位，优先高威胁兵种）；不改长线目标。</summary>
+        private Unit PickKiteShotTarget(Unit u)
+        {
+            EnsureGrid();
+            float query = u.Def.Range + u.Radius + 1.0f + KiteGridMargin();
+            _grid.Range(u.X, u.Z, query, out int cx0, out int cz0, out int cx1, out int cz1);
+            Unit best = null;
+            float bestScore = float.MinValue;
+            int bestId = int.MaxValue;
+            for (int cz = cz0; cz <= cz1; cz++)
+            {
+                for (int cx = cx0; cx <= cx1; cx++)
+                {
+                    int cell = cz * _grid.Cols + cx;
+                    int end = _grid.CellEnd(cell);
+                    for (int k = _grid.CellStart(cell); k < end; k++)
+                    {
+                        int idx = _grid.ItemAt(k);
+                        if ((uint)idx >= (uint)Units.Count) continue;
+                        Unit e = Units[idx];
+                        if (!e.Alive || !IsFoe(u.Team, e.Team) || !e.IsMilitary) continue;
+                        if (!IsVisibleTo(u.Team, e.X, e.Z)) continue;
+                        if (!HasAttackSight(e, u.X, u.Z, u)) continue;
+                        float d = e.DistTo(u.X, u.Z);
+                        if (d > u.Def.Range + u.Radius + e.Radius) continue;
+                        float score = KiteThreatScore(e, d);
+                        if (score > bestScore + 1e-4f
+                            || (Math.Abs(score - bestScore) <= 1e-4f && e.Id < bestId))
+                        {
+                            best = e;
+                            bestScore = score;
+                            bestId = e.Id;
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// P3 群体槽位：每 0.6s 一次集中处理同队、同 OrderId、18m 内连通的远程 AttackMove 单位。
+        /// 本 pass 先默认清掉所有标记；只有“簇内有近战威胁且整簇槽位都可达”才启用整组退。
+        /// 否则回落单兵逻辑。槽位编号在该簇内保留，方向过 40° 迟滞。
+        /// </summary>
+        private void UpdateKiteGroups()
+        {
+            KiteGroupPasses++;
+            Dictionary<long, List<Unit>> buckets = null;
             for (int i = 0; i < Units.Count; i++)
             {
-                var e = Units[i];
-                if (!e.Alive || !IsFoe(u.Team, e.Team) || !e.IsMilitary || e.Def.Range > 2f) continue;
-                if (e.DistTo(u.X, u.Z) <= e.Def.Range + e.Radius + u.Radius + 2f) return true;
+                Unit u = Units[i];
+                u.KiteGroupManaged = false;
+                u.KiteGroupThreat = false;
+                u.KiteGroupHasSlot = false;
+                if (!u.Alive || !u.AttackMove || !u.HasGroupOrder || u.OrderId <= 0
+                    || !u.IsMilitary || u.Def.Range <= 2f
+                    || !KiteAllowed(u.Team, _kiteModeApplied))
+                    continue;
+                long key = ((long)(int)u.Team << 32) | (uint)u.OrderId;
+                if (buckets == null) buckets = new Dictionary<long, List<Unit>>();
+                if (!buckets.TryGetValue(key, out List<Unit> bucket))
+                {
+                    bucket = new List<Unit>();
+                    buckets[key] = bucket;
+                }
+                bucket.Add(u);
+            }
+
+            if (buckets != null)
+            {
+                foreach (List<Unit> bucket in buckets.Values)
+                {
+                    int m = bucket.Count;
+                    if (m == 1)
+                    {
+                        ProcessKiteCluster(bucket);
+                        continue;
+                    }
+
+                    int[] parent = new int[m];
+                    for (int i = 0; i < m; i++) parent[i] = i;
+                    var cells = new Dictionary<long, List<int>>();
+                    for (int i = 0; i < m; i++)
+                    {
+                        Unit u = bucket[i];
+                        int ccx = (int)Math.Floor(u.X / KiteGroupClusterRadius);
+                        int ccz = (int)Math.Floor(u.Z / KiteGroupClusterRadius);
+                        for (int dz = -1; dz <= 1; dz++)
+                        {
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                if (!cells.TryGetValue(KiteGroupCellKey(ccx + dx, ccz + dz),
+                                                       out List<int> nearby))
+                                    continue;
+                                for (int k = 0; k < nearby.Count; k++)
+                                {
+                                    int j = nearby[k];
+                                    Unit v = bucket[j];
+                                    float ddx = u.X - v.X, ddz = u.Z - v.Z;
+                                    if (ddx * ddx + ddz * ddz <= KiteGroupClusterRadiusSq)
+                                        KiteGroupUnion(parent, i, j);
+                                }
+                            }
+                        }
+                        long own = KiteGroupCellKey(ccx, ccz);
+                        if (!cells.TryGetValue(own, out List<int> ownList))
+                        {
+                            ownList = new List<int>();
+                            cells[own] = ownList;
+                        }
+                        ownList.Add(i);
+                    }
+
+                    var comps = new Dictionary<int, List<Unit>>();
+                    for (int i = 0; i < m; i++)
+                    {
+                        int root = KiteGroupFind(parent, i);
+                        if (!comps.TryGetValue(root, out List<Unit> comp))
+                        {
+                            comp = new List<Unit>();
+                            comps[root] = comp;
+                        }
+                        comp.Add(bucket[i]);
+                    }
+                    foreach (List<Unit> comp in comps.Values) ProcessKiteCluster(comp);
+                }
+            }
+
+            if (_kiteGroupDirs.Count == 0) return;
+            _kiteGroupDirPrune.Clear();
+            foreach (KeyValuePair<long, KiteGroupDir> kv in _kiteGroupDirs)
+            {
+                if (NowTick - kv.Value.LastSeenTick > KiteGroupDirKeepTicks)
+                    _kiteGroupDirPrune.Add(kv.Key);
+            }
+            for (int i = 0; i < _kiteGroupDirPrune.Count; i++)
+                _kiteGroupDirs.Remove(_kiteGroupDirPrune[i]);
+        }
+
+        private static long KiteGroupCellKey(int x, int z)
+        {
+            return ((long)x << 32) ^ (uint)z;
+        }
+
+        private static int KiteGroupFind(int[] parent, int x)
+        {
+            while (parent[x] != x)
+            {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        }
+
+        private static void KiteGroupUnion(int[] parent, int a, int b)
+        {
+            int ra = KiteGroupFind(parent, a);
+            int rb = KiteGroupFind(parent, b);
+            if (ra != rb) parent[rb] = ra;
+        }
+
+        private void ProcessKiteCluster(List<Unit> members)
+        {
+            int n = members.Count;
+            if (n == 0) return;
+            KiteGroupClusters++;
+            float cx = 0f, cz = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                cx += members[i].X;
+                cz += members[i].Z;
+            }
+            cx /= n;
+            cz /= n;
+
+            bool threatened = false;
+            float tx = 0f, tz = 0f, tw = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                Unit threat = NearestMeleeThreat(members[i]);
+                if (threat == null) continue;
+                threatened = true;
+                float w = KiteThreatWeight(threat);
+                tx += threat.X * w;
+                tz += threat.Z * w;
+                tw += w;
+            }
+            if (!threatened || tw <= 0f) return;
+
+            float dx = cx - tx / tw;
+            float dz = cz - tz / tw;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < KiteGroupMinDistSq) return;
+            float dl = (float)Math.Sqrt(d2);
+            float desiredX = dx / dl, desiredZ = dz / dl;
+
+            int seedId = int.MaxValue;
+            int orderId = members[0].OrderId;
+            for (int i = 0; i < n; i++)
+                if (members[i].Id < seedId) seedId = members[i].Id;
+            long dirKey = ((long)seedId << 32) | (uint)orderId;
+            if (!_kiteGroupDirs.TryGetValue(dirKey, out KiteGroupDir state))
+            {
+                state = new KiteGroupDir();
+                _kiteGroupDirs[dirKey] = state;
+            }
+            float dirX, dirZ;
+            if (state.Has && desiredX * state.X + desiredZ * state.Z >= KiteGroupDirCos)
+            {
+                dirX = state.X;
+                dirZ = state.Z;
+            }
+            else
+            {
+                dirX = state.X = desiredX;
+                dirZ = state.Z = desiredZ;
+                state.Has = true;
+            }
+            state.LastSeenTick = NowTick;
+
+            var used = new HashSet<int>();
+            int maxSlot = -1;
+            for (int i = 0; i < n; i++)
+            {
+                int slot = members[i].KiteSlot;
+                if (slot >= 0 && used.Add(slot))
+                {
+                    if (slot > maxSlot) maxSlot = slot;
+                }
+                else
+                {
+                    members[i].KiteSlot = -1;
+                }
+            }
+            for (int i = 0; i < n; i++)
+            {
+                if (members[i].KiteSlot >= 0) continue;
+                int slot = 0;
+                while (used.Contains(slot)) slot++;
+                members[i].KiteSlot = slot;
+                used.Add(slot);
+                if (slot > maxSlot) maxSlot = slot;
+            }
+
+            int capacity = Math.Max(n, maxSlot + 1);
+            int cols = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(capacity)));
+            float half = (cols - 1) * 0.5f;
+            float perpX = -dirZ, perpZ = dirX;
+            float rangedQuery = RangedKiteQueryRadius();
+            for (int i = 0; i < n; i++)
+            {
+                Unit u = members[i];
+                int slot = u.KiteSlot;
+                int col = slot % cols;
+                int row = slot / cols;
+                float lateral = (col - half) * KiteGroupSpacing;
+                float depth = KiteGroupBack + row * KiteGroupSpacing;
+                float sx = cx - dirX * depth + perpX * lateral;
+                float sz = cz - dirZ * depth + perpZ * lateral;
+                if (!IsKiteGroupSlotValid(u, sx, sz, rangedQuery))
+                {
+                    // 有任何一人的槽位不可达：整簇回落单兵风筝，避免只退一半造成队形撕裂。
+                    KiteGroupFallbacks++;
+                    return;
+                }
+                u.KiteGroupManaged = true;
+                u.KiteGroupThreat = true;
+                u.KiteGroupHasSlot = true;
+                u.KiteX = sx;
+                u.KiteZ = sz;
+            }
+            KiteGroupTriggered++;
+            KiteGroupMembers += n;
+        }
+
+        private bool IsKiteGroupSlotValid(Unit u, float x, float z, float rangedQuery)
+        {
+            Map.WorldToCell(x, z, out int gx, out int gz);
+            if (!Map.InBounds(gx, gz) || !Map.IsPassable(gx, gz)) return false;
+            if (!Map.LineClear(u.X, u.Z, x, z)) return false;
+            if (Map.LineCrossesWater(u.X, u.Z, x, z)) return false;
+            if (RangedThreatAt(u, x, z, rangedQuery)) return false;
+            if (HostileTowerThreatAt(u.Team, x, z)) return false;
+            return true;
+        }
+
+        private static float KiteThreatWeight(Unit e)
+        {
+            switch (e.Type)
+            {
+                case UnitType.Cavalry: return 4f;
+                case UnitType.Archer: return 3f;
+                case UnitType.Spearman: return 2.5f;
+                case UnitType.Soldier: return 2f;
+                default: return 0.5f;
+            }
+        }
+
+        /// <summary>风筝临时射击的简单威胁分：兵种权重大于距离；不改变 AI 集火或全局自动索敌。</summary>
+        private static float KiteThreatScore(Unit e, float dist)
+        {
+            return KiteThreatWeight(e) * 10f - dist;
+        }
+
+        /// <summary>
+        /// 网格重建发生在 tick 开头，而这里在逐单位更新里才查询；单位随后可能已移动。
+        /// 查询圈加两拍最大移速再留 0.5m，覆盖快照到当前帧之间的位移，防止漏掉刚贴近的近战。
+        /// 这是性能余量，不参与任何规则判定。
+        /// </summary>
+        private float KiteGridMargin()
+        {
+            float maxSpeed = 0f;
+            for (int t = 0; t < SimTuning.UnitSpeed.Length; t++)
+                if (SimTuning.UnitSpeed[t] > maxSpeed) maxSpeed = SimTuning.UnitSpeed[t];
+            return maxSpeed * 0.1f + 0.5f;
+        }
+
+        private float MeleeKiteQueryRadius(Unit u)
+        {
+            float max = 0f;
+            for (int t = 0; t < SimTuning.UnitRange.Length; t++)
+            {
+                if (SimTuning.UnitRange[t] > 2f) continue;
+                float r = SimTuning.UnitRange[t] + Defs.Units[t].Radius + u.Radius + 2f;
+                if (r > max) max = r;
+            }
+            return max + KiteGridMargin();
+        }
+
+        private float RangedKiteQueryRadius()
+        {
+            float max = 0f;
+            for (int t = 0; t < SimTuning.UnitRange.Length; t++)
+            {
+                if (SimTuning.UnitRange[t] <= 2f) continue;
+                float r = SimTuning.UnitRange[t] + Defs.Units[t].Radius + 1.5f;
+                if (r > max) max = r;
+            }
+            return max + KiteGridMargin();
+        }
+
+        /// <summary>
+        /// 2026-12-23：检测远程单位附近贴脸的敌方近战。
+        /// 2026-12-25：改用 UnitGrid 邻居查询；原实现每个远程兵每 tick 扫全 Units，map6 是主要峰值之一。
+        /// 半开区间/距离条件、军队过滤保持原样。
+        /// </summary>
+        private bool IsMeleeThreatNear(Unit u)
+        {
+            EnsureGrid();
+            _grid.Range(u.X, u.Z, MeleeKiteQueryRadius(u), out int cx0, out int cz0, out int cx1, out int cz1);
+            for (int cz = cz0; cz <= cz1; cz++)
+            {
+                for (int cx = cx0; cx <= cx1; cx++)
+                {
+                    int cell = cz * _grid.Cols + cx;
+                    int end = _grid.CellEnd(cell);
+                    for (int k = _grid.CellStart(cell); k < end; k++)
+                    {
+                        int idx = _grid.ItemAt(k);
+                        if ((uint)idx >= (uint)Units.Count) continue;
+                        Unit e = Units[idx];
+                        if (!e.Alive || !IsFoe(u.Team, e.Team) || !e.IsMilitary || e.Def.Range > 2f) continue;
+                        if (e.DistTo(u.X, u.Z) <= e.Def.Range + e.Radius + u.Radius + 2f) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 风筝选落点时只关心最近的贴脸近战（原实现是 strict &lt; 的完整扫描）。
+        /// 网格按格子顺序返回，距离相同者用单位下标兜底，保持和原 Units 扫描一致的确定性。
+        /// </summary>
+        private Unit NearestMeleeThreat(Unit u)
+        {
+            EnsureGrid();
+            _grid.Range(u.X, u.Z, MeleeKiteQueryRadius(u), out int cx0, out int cz0, out int cx1, out int cz1);
+            Unit bestUnit = null;
+            float bestDist = float.MaxValue;
+            int bestIndex = int.MaxValue;
+            for (int cz = cz0; cz <= cz1; cz++)
+            {
+                for (int cx = cx0; cx <= cx1; cx++)
+                {
+                    int cell = cz * _grid.Cols + cx;
+                    int end = _grid.CellEnd(cell);
+                    for (int k = _grid.CellStart(cell); k < end; k++)
+                    {
+                        int idx = _grid.ItemAt(k);
+                        if ((uint)idx >= (uint)Units.Count) continue;
+                        Unit e = Units[idx];
+                        if (!e.Alive || !IsFoe(u.Team, e.Team) || !e.IsMilitary || e.Def.Range > 2f) continue;
+                        float d = e.DistTo(u.X, u.Z);
+                        if (d <= e.Def.Range + e.Radius + u.Radius + 2f
+                            && (d < bestDist || (d == bestDist && idx < bestIndex)))
+                        {
+                            bestUnit = e;
+                            bestDist = d;
+                            bestIndex = idx;
+                        }
+                    }
+                }
+            }
+            return bestUnit;
+        }
+
+        /// <summary>风筝落点的敌方远程危险区；候选圈内查网格，而不是每个候选扫全单位。</summary>
+        private bool RangedThreatAt(Unit u, float x, float z, float queryRadius)
+        {
+            EnsureGrid();
+            _grid.Range(x, z, queryRadius, out int cx0, out int cz0, out int cx1, out int cz1);
+            for (int cz = cz0; cz <= cz1; cz++)
+            {
+                for (int cx = cx0; cx <= cx1; cx++)
+                {
+                    int cell = cz * _grid.Cols + cx;
+                    int end = _grid.CellEnd(cell);
+                    for (int k = _grid.CellStart(cell); k < end; k++)
+                    {
+                        int idx = _grid.ItemAt(k);
+                        if ((uint)idx >= (uint)Units.Count) continue;
+                        Unit e = Units[idx];
+                        if (!e.Alive || !IsFoe(u.Team, e.Team) || !e.IsMilitary || e.Def.Range <= 2f) continue;
+                        if (e.DistTo(x, z) <= e.Def.Range + e.Radius + 1.5f) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 风筝落点的敌方箭塔/瞭望塔危险区。建筑索引已按类型×队伍维护，
+        /// 不再为了两个塔类型扫全部 3,500 座建筑；可达性判定与原来一致（只判 Alive 与阵营）。
+        /// </summary>
+        private bool HostileTowerThreatAt(Team team, float x, float z)
+        {
+            for (int t = 0; t < Teams.MaxSlots; t++)
+            {
+                Team enemy = (Team)t;
+                if (!IsFoe(team, enemy)) continue;
+                var towers = BuildingsOf(enemy, BuildingType.Tower);
+                for (int i = 0; i < towers.Count; i++)
+                {
+                    var b = towers[i];
+                    if (b.Alive && b.DistTo(x, z) <= b.Def.Range + 1.5f) return true;
+                }
+                var watches = BuildingsOf(enemy, BuildingType.Watchtower);
+                for (int i = 0; i < watches.Count; i++)
+                {
+                    var b = watches[i];
+                    if (b.Alive && b.DistTo(x, z) <= Defs.Building(BuildingType.Watchtower).Vision + 1f) return true;
+                }
             }
             return false;
         }
@@ -3808,15 +4577,7 @@ namespace IronCrown.Sim
         private void PickKiteDestination(Unit u, out float kx, out float kz)
         {
             kx = u.X; kz = u.Z;
-            Entity threat = null;
-            float best = float.MaxValue;
-            for (int i = 0; i < Units.Count; i++)
-            {
-                var e = Units[i];
-                if (!e.Alive || !IsFoe(u.Team, e.Team) || !e.IsMilitary || e.Def.Range > 2f) continue;
-                float d = e.DistTo(u.X, u.Z);
-                if (d <= e.Def.Range + e.Radius + u.Radius + 2f && d < best) { best = d; threat = e; }
-            }
+            Unit threat = NearestMeleeThreat(u);
             if (threat == null) return;
             float baseX = u.X - threat.X, baseZ = u.Z - threat.Z;
             float blen = (float)Math.Sqrt(baseX * baseX + baseZ * baseZ);
@@ -3824,6 +4585,7 @@ namespace IronCrown.Sim
             baseX /= blen; baseZ /= blen;
             // 优先正后方 4m；若不可走，向左右偏转寻找可行方向，并进行简单路径检查。
             float[] angles = { 0f, 35f, -35f, 70f, -70f, 110f, -110f, 180f };
+            float rangedQuery = RangedKiteQueryRadius();
             // 交替侧向让相邻远程兵不会选中完全相同的退路。
             int side = u.KiteSide;
             for (int a = 0; a < angles.Length; a++)
@@ -3850,6 +4612,7 @@ namespace IronCrown.Sim
                 // 多步 A*：候选落点不仅要直连，还要能生成可行航点；被墙挡住时沿航点绕行。
                 if (!Map.LineClear(u.X, u.Z, tx, tz))
                 {
+                    PathCallsKite++;
                     int pathCount = Paths.FindPath(u.X, u.Z, tx, tz, u.PathX, u.PathZ, 16);
                     if (pathCount <= 0) continue;
                     if (pathCount > 0)
@@ -3862,25 +4625,150 @@ namespace IronCrown.Sim
                     }
                 }
                 // 避免落进敌方远程单位射程或敌方瞭望塔/箭塔覆盖。
-                bool danger = false;
-                for (int j = 0; j < Units.Count; j++)
-                {
-                    var en = Units[j];
-                    if (!en.Alive || !IsFoe(u.Team, en.Team) || !en.IsMilitary || en.Def.Range <= 2f) continue;
-                    if (en.DistTo(tx, tz) <= en.Def.Range + en.Radius + 1.5f) { danger = true; break; }
-                }
-                if (danger) continue;
-                for (int j = 0; j < Buildings.Count; j++)
-                {
-                    var b = Buildings[j];
-                    if (!b.Alive || !IsFoe(u.Team, b.Team)) continue;
-                    if (b.Type == BuildingType.Tower && b.DistTo(tx, tz) <= b.Def.Range + 1.5f) { danger = true; break; }
-                    if (b.Type == BuildingType.Watchtower && b.DistTo(tx, tz) <= Defs.Building(BuildingType.Watchtower).Vision + 1f) { danger = true; break; }
-                }
-                if (danger) continue;
+                // 2026-12-25：候选点按网格查敌方远程，塔只查索引里的敌方塔/瞭望塔，不再扫全图。
+                if (RangedThreatAt(u, tx, tz, rangedQuery)) continue;
+                if (HostileTowerThreatAt(u.Team, tx, tz)) continue;
                 kx = tx; kz = tz;
                 return;
             }
+        }
+
+        /// <summary>资源点↔交货点的共享路线。正反两个方向都存一份，单位只抄自己需要的后缀。</summary>
+        private sealed class WorkerLane
+        {
+            public int Version = -1;
+            public int BuiltVersion = -1;
+            public int NodeId = -1;
+            public int DropoffId = -1;
+            public int ToNodeLen;
+            public int ToDropLen;
+            public readonly float[] ToNodeX = new float[PathService.MaxWaypoints];
+            public readonly float[] ToNodeZ = new float[PathService.MaxWaypoints];
+            public readonly float[] ToDropX = new float[PathService.MaxWaypoints];
+            public readonly float[] ToDropZ = new float[PathService.MaxWaypoints];
+        }
+
+        private static long WorkerLaneKey(int nodeId, int dropoffId)
+        {
+            return ((long)nodeId << 32) | (uint)dropoffId;
+        }
+
+        /// <summary>
+        /// 路线按“资源点 + 交货点”共享。地图版本变化时先用 LineClear 验证旧路线，
+        /// 几何仍通则继续用；被新墙挡住或超过刷新周期才重算。
+        /// </summary>
+        private bool TryGetWorkerLane(ResNode node, Building dropoff, bool toNode, out WorkerLane lane)
+        {
+            long key = WorkerLaneKey(node.Id, dropoff.Id);
+            if (!_workerLanes.TryGetValue(key, out lane))
+            {
+                lane = new WorkerLane { NodeId = node.Id, DropoffId = dropoff.Id };
+                _workerLanes[key] = lane;
+            }
+            if (lane.Version == Map.Version)
+                return toNode ? lane.ToNodeLen > 0 : lane.ToDropLen > 0;
+
+            if (lane.Version >= 0 && lane.ToDropLen > 0
+                && Map.Version - lane.BuiltVersion < WorkerLaneRefreshVersions
+                && WorkerLaneStillClear(lane))
+            {
+                lane.Version = Map.Version;
+                return toNode ? lane.ToNodeLen > 0 : lane.ToDropLen > 0;
+            }
+
+            lane.Version = Map.Version;
+            lane.BuiltVersion = Map.Version;
+            lane.NodeId = node.Id;
+            lane.DropoffId = dropoff.Id;
+            lane.ToNodeLen = 0;
+            lane.ToDropLen = 0;
+            WorkerLaneBuilds++;
+
+            PathCallsWorker++;
+            int len = Paths.FindPath(node.X, node.Z, dropoff.X, dropoff.Z,
+                                     _workerLaneTmpX, _workerLaneTmpZ, PathService.MaxWaypoints);
+            if (len <= 0) return false;
+
+            for (int k = 0; k < len; k++)
+            {
+                lane.ToDropX[k] = _workerLaneTmpX[k];
+                lane.ToDropZ[k] = _workerLaneTmpZ[k];
+                lane.ToNodeX[k] = _workerLaneTmpX[len - 1 - k];
+                lane.ToNodeZ[k] = _workerLaneTmpZ[len - 1 - k];
+            }
+            lane.ToDropLen = len;
+            lane.ToNodeLen = len;
+            return toNode ? lane.ToNodeLen > 0 : lane.ToDropLen > 0;
+        }
+
+        private bool WorkerLaneStillClear(WorkerLane lane)
+        {
+            int len = lane.ToDropLen;
+            for (int k = 0; k < len; k++)
+            {
+                int cx, cz;
+                Map.WorldToCell(lane.ToDropX[k], lane.ToDropZ[k], out cx, out cz);
+                if (!Map.InBounds(cx, cz) || !Map.IsPassable(cx, cz)) return false;
+            }
+            for (int k = 0; k + 1 < len; k++)
+            {
+                if (!Map.LineClear(lane.ToDropX[k], lane.ToDropZ[k],
+                                   lane.ToDropX[k + 1], lane.ToDropZ[k + 1]))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 农民本来要重算路径时，先尝试从共享路线接入：找一条在 JoinRadius 内且当前
+        /// 直线可达的航点，抄它的后缀。接不上就返回 false，让原有 A* 兜底。
+        /// </summary>
+        private bool TryApplyWorkerLane(Unit u, ResNode node, Building dropoff, bool toNode,
+                                        float targetX, float targetZ)
+        {
+            int gx, gy;
+            Map.WorldToCell(targetX, targetZ, out gx, out gy);
+            if (u.PathLen > 0 && u.PathVersion == Map.Version && u.PathGoalX == gx && u.PathGoalZ == gy)
+                return false;
+
+            WorkerLane lane;
+            if (!TryGetWorkerLane(node, dropoff, toNode, out lane)) return false;
+
+            float[] lx = toNode ? lane.ToNodeX : lane.ToDropX;
+            float[] lz = toNode ? lane.ToNodeZ : lane.ToDropZ;
+            int len = toNode ? lane.ToNodeLen : lane.ToDropLen;
+
+            int join = -1;
+            float r2 = WorkerLaneJoinRadius * WorkerLaneJoinRadius;
+            for (int k = 0; k < len; k++)
+            {
+                float dx = lx[k] - u.X;
+                float dz = lz[k] - u.Z;
+                if (dx * dx + dz * dz > r2) continue;
+                if (!Map.LineClear(u.X, u.Z, lx[k], lz[k])) continue;
+                join = k;
+                break;
+            }
+            if (join < 0)
+            {
+                WorkerLaneNoJoin++;
+                return false;
+            }
+
+            int count = len - join;
+            for (int k = 0; k < count; k++)
+            {
+                u.PathX[k] = lx[join + k];
+                u.PathZ[k] = lz[join + k];
+            }
+            u.PathLen = count;
+            u.PathIdx = 0;
+            u.PathGoalX = gx;
+            u.PathGoalZ = gy;
+            u.PathVersion = Map.Version;
+            u.DirectOk = false;
+            WorkerLaneHits++;
+            return true;
         }
 
         private void UpdateGathering(Unit u, float dt)
@@ -3909,6 +4797,12 @@ namespace IronCrown.Sim
             float reach = n.Radius + u.Radius + 0.6f;
             if (u.DistTo(n) > reach)
             {
+                if (u.PathLen <= 0 || u.PathVersion != Map.Version)
+                {
+                    var drop = u.LastDropoffId >= 0 ? GetEntity(u.LastDropoffId) as Building : null;
+                    if (drop != null && drop.Alive && drop.Team == u.Team)
+                        TryApplyWorkerLane(u, n, drop, true, n.X, n.Z);
+                }
                 StepTowards(u, n.X, n.Z, reach, dt);
                 return;
             }
@@ -3975,6 +4869,12 @@ namespace IronCrown.Sim
             float reach = castle.Radius + u.Radius + 1.4f;
             if (u.DistTo(castle) > reach)
             {
+                if (u.PathLen <= 0 || u.PathVersion != Map.Version)
+                {
+                    var node = GetEntity(u.TargetId) as ResNode;
+                    if (node != null && node.Alive)
+                        TryApplyWorkerLane(u, node, castle, false, castle.X, castle.Z);
+                }
                 StepTowards(u, castle.X, castle.Z, reach, dt);
 
                 // 交货点根本走不到（被自己的房子围在外面）：不要永远站在"运回"里。
@@ -4014,6 +4914,7 @@ namespace IronCrown.Sim
             AddIncome(u.Team, (int)u.CarryKind, delivered);
             Gathered[(int)u.Team] += gained;
             u.Carry = 0f;
+            u.LastDropoffId = castle.Id;
 
             var n = GetEntity(u.TargetId) as ResNode;
             if (n != null && n.Alive && n.Amount > 0f) u.State = UnitState.Gathering;
@@ -4266,7 +5167,9 @@ namespace IronCrown.Sim
             // 这样站着被卡住时不会原地乱转。
             float mvx = nx - u.X, mvz = nz - u.Z;
             float mlen = (float)Math.Sqrt(mvx * mvx + mvz * mvz);
-            if (mlen > 1e-5f)
+            // 2026-12-25：人群里被挤着“挪了不到 1cm”时也按位移方向改 Face，
+            // 每拍方向都可能翻，画面就是原地乱转。只有真正走出一步才更新朝向。
+            if (mlen > 0.01f)
             {
                 u.FaceX = mvx / mlen;
                 u.FaceZ = mvz / mlen;
@@ -4316,11 +5219,28 @@ namespace IronCrown.Sim
         /// <summary>单点 A*（带预算）。算不出来记 -1；返回 false 表示预算/节点被别处用完，本次没尝试。</summary>
         private bool TryBuildPath(Unit u, float tx, float tz, int gx, int gy)
         {
-            if (_pathBudget <= 0) { PathBudgetBlocked++; return false; }
-            if (_pathNodes <= 0) { PathNodeBlocked++; return false; }
+            if (_pathBudget <= 0) { PathBudgetBlocked++; PathBudgetBlockedTick++; PathBlockedByType[(int)u.Type]++; return false; }
+            if (_pathNodes <= 0) { PathNodeBlocked++; PathNodeBlockedTick++; PathBlockedByType[(int)u.Type]++; return false; }
             _pathBudget--;
             PathBuilds++;
+            PathBuildsTick++;
+            PathCallsUnit++;
+            PathBuildsByType[(int)u.Type]++;
+            PathBuildsByState[(int)u.State]++;
+            if (u.AttackMove) PathBuildsAttackMove++;
+            if (u.Kiting) PathBuildsKiting++;
+            int searchesBefore = Paths.Searches;
             int n = Paths.FindPath(u.X, u.Z, tx, tz, u.PathX, u.PathZ, PathService.MaxWaypoints);
+            if (Paths.Searches != searchesBefore)
+            {
+                PathAStarByType[(int)u.Type]++;
+                PathAStarByState[(int)u.State]++;
+                if (u.AttackMove) PathAStarAttackMove++;
+                if (u.Kiting) PathAStarKiting++;
+            }
+            if (n > 0) PathBuildOk++;
+            else if (n == 0) PathBuildZero++;
+            else PathBuildFail++;
             _pathNodes -= Paths.LastExpanded;   // 确定的开销计量：A* 展开了几格
 
             u.PathLen = n > 0 ? n : (n < 0 ? -1 : 0);
@@ -4633,6 +5553,9 @@ namespace IronCrown.Sim
         private void Cleanup()
         {
             Units.RemoveAll(IsDeadUnit);
+            // 索引里的死建筑也先摘掉；仅靠查询时过滤 Alive 会让索引只增不减。
+            for (int i = 0; i < Buildings.Count; i++)
+                if (!Buildings[i].Alive) UnindexBuilding(Buildings[i]);
             Buildings.RemoveAll(IsDeadBuilding);
             // 资源点**不删**：采空的矿要留着让 RegenNodes 把它喂回来。
             // 提前删掉的后果是"再生"永远不生效 —— 这个 bug 被 SimBench regen 抓过。
@@ -4706,17 +5629,99 @@ namespace IronCrown.Sim
 
         public int CountUnits(Team team, UnitType type)
         {
+            CallsCountUnits++;
             int c = 0;
             for (int i = 0; i < Units.Count; i++)
                 if (Units[i].Alive && Units[i].Team == team && Units[i].Type == type) c++;
             return c;
         }
 
+        /// <summary>
+        /// 索引与 Buildings 是否逐项一致（顺序也算）：只在探针里调用，不参与每 tick 逻辑。
+        /// 顺序必须一致，因为 NearestCastle / NearestDropoff 用严格小于比较距离，平局取列表里先出现的。
+        /// </summary>
+        public bool ValidateBuildingIndex(out string error)
+        {
+            error = null;
+
+            for (int type = 0; type < BuildingTypeCount; type++)
+            {
+                for (int team = 0; team < Teams.MaxSlots; team++)
+                {
+                    var actual = _buildingsByTypeTeam[type, team];
+                    int k = 0;
+                    for (int bi = 0; bi < Buildings.Count; bi++)
+                    {
+                        var b = Buildings[bi];
+                        if (b.Type != (BuildingType)type || (int)b.Team != team) continue;
+                        if (k >= actual.Count || !ReferenceEquals(actual[k], b))
+                        {
+                            error = "类型 " + (BuildingType)type + " / 槽 " + team + " 的第 " + k
+                                    + " 项不一致（Buildings 数量 " + Buildings.Count
+                                    + "，索引数量 " + actual.Count + "）";
+                            return false;
+                        }
+                        k++;
+                    }
+                    if (k != actual.Count)
+                    {
+                        error = "类型 " + (BuildingType)type + " / 槽 " + team + " 多出 " + (actual.Count - k) + " 项";
+                        return false;
+                    }
+                }
+            }
+
+            int castleIndex = 0;
+            for (int bi = 0; bi < Buildings.Count; bi++)
+            {
+                var b = Buildings[bi];
+                if (b.Type != BuildingType.Castle) continue;
+                if (castleIndex >= _castles.Count || !ReferenceEquals(_castles[castleIndex], b))
+                {
+                    error = "主城索引的第 " + castleIndex + " 项不一致";
+                    return false;
+                }
+                castleIndex++;
+            }
+            if (castleIndex != _castles.Count)
+            {
+                error = "主城索引多出 " + (_castles.Count - castleIndex) + " 项";
+                return false;
+            }
+
+            for (int team = 0; team < Teams.MaxSlots; team++)
+            {
+                var actual = _dropoffsByTeam[team];
+                int k = 0;
+                for (int bi = 0; bi < Buildings.Count; bi++)
+                {
+                    var b = Buildings[bi];
+                    if ((int)b.Team != team) continue;
+                    if (b.Type != BuildingType.Castle && b.Type != BuildingType.Warehouse) continue;
+                    if (k >= actual.Count || !ReferenceEquals(actual[k], b))
+                    {
+                        error = "交货点索引 / 槽 " + team + " 的第 " + k + " 项不一致";
+                        return false;
+                    }
+                    k++;
+                }
+                if (k != actual.Count)
+                {
+                    error = "交货点索引 / 槽 " + team + " 多出 " + (actual.Count - k) + " 项";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         public int CountBuildings(Team team, BuildingType type)
         {
+            CallsCountBuildings++;
             int c = 0;
-            for (int i = 0; i < Buildings.Count; i++)
-                if (Buildings[i].Alive && Buildings[i].Team == team && Buildings[i].Type == type) c++;
+            var list = _buildingsByTypeTeam[(int)type, (int)team];
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].Alive) c++;
             return c;
         }
     }

@@ -267,6 +267,11 @@ namespace IronCrown.Game
             sb.Append("  和平期：").Append(SimTuning.PeaceMinutes.ToString("0.#"))
               .Append(" 分钟（参数面板可调，期间任何单位都掉不了血）\n");
             sb.Append("  迷雾：未探索区域不可见；小地图只显示已探索地形\n");
+            sb.Append("  远程风筝：").Append(GameSettings.KiteModeNames[Mathf.Clamp(GameSettings.KiteMode, 0, 2)])
+              .Append("（默认仅 AI 弓兵被近战贴脸时自动后撤；设置→显示与系统）\n");
+            sb.Append("  性能档：").Append(PerformanceProfile.Names[Mathf.Clamp(GameSettings.ProfileIndex, 0, PerformanceProfile.Names.Length - 1)])
+              .Append("；AI 思考间隔 ").Append(SimTuning.AiThinkInterval.ToString("0.##"))
+              .Append(" 秒（设置→性能；性能模式默认关，关闭时 AI 固定 0.5 秒思考）\n");
             sb.Append("  AI 难度（采集到手量倍率）：简单 ×").Append(GameSettings.AiIncomeScale[0].ToString("0.00"))
               .Append(" / 普通 ×").Append(GameSettings.AiIncomeScale[1].ToString("0.00"))
               .Append(" / 困难 ×").Append(GameSettings.AiIncomeScale[2].ToString("0.00")).Append('\n');

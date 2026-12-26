@@ -50,6 +50,15 @@ namespace IronCrown.Game
 
         private readonly List<Label> _pool = new List<Label>(32);
 
+        /// <summary>上一次刷新实际显示着的标签数（每 3 帧更新一次）；只给渲染统计/探针看。</summary>
+        public int ActiveCount { get; private set; }
+
+        /// <summary>视觉自适应只收紧显示上限，不改 LabelMode / GameSettings；下一帧刷新生效。</summary>
+        private static int LabelLimit
+        {
+            get { return Mathf.Min(MaxLabels, VisualQualityScaler.LabelBudget); }
+        }
+
         /// <summary>本帧已经占用的屏幕位置，用来避免标注重叠糊成一片。</summary>
         private readonly List<Vector2> _placed = new List<Vector2>(64);
         private const float MinSpacingPixels = 26f;
@@ -131,11 +140,12 @@ namespace IronCrown.Game
             {
                 if (_pool[i].Root.activeSelf) _pool[i].Root.SetActive(false);
             }
+            ActiveCount = used;
         }
 
         private int DrawUnits(int used)
         {
-            for (int i = 0; i < _world.Units.Count && used < MaxLabels; i++)
+            for (int i = 0; i < _world.Units.Count && used < LabelLimit; i++)
             {
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
@@ -159,7 +169,7 @@ namespace IronCrown.Game
 
         private int DrawBuildings(int used)
         {
-            for (int i = 0; i < _world.Buildings.Count && used < MaxLabels; i++)
+            for (int i = 0; i < _world.Buildings.Count && used < LabelLimit; i++)
             {
                 var b = _world.Buildings[i];
                 if (!b.Alive) continue;
@@ -182,7 +192,7 @@ namespace IronCrown.Game
         /// </summary>
         private int DrawNodes(int used)
         {
-            for (int i = 0; i < _world.Nodes.Count && used < MaxLabels; i++)
+            for (int i = 0; i < _world.Nodes.Count && used < LabelLimit; i++)
             {
                 var n = _world.Nodes[i];
                 if (!n.Alive || n.Amount <= 0.5f) continue;

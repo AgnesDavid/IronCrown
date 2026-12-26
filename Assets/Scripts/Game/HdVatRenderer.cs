@@ -591,8 +591,8 @@ namespace IronCrown.Game
                 // 高模 VAT 自己进 shadow map（shader 加 addshadow），单位影子才有头/肩/
                 // 武器/马匹的轮廓，而不是低模胶囊代理投出的椭圆。
                 Graphics.DrawMeshInstanced(part.Mesh, sm, mat, matrices, count, _block,
-                    GameSettings.Shadows ? ShadowCastingMode.On : ShadowCastingMode.Off,
-                    GameSettings.Shadows, 0, null);
+                    VisualQualityScaler.EffectiveShadows ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                    VisualQualityScaler.EffectiveShadows, 0, null);
             }
         }
 

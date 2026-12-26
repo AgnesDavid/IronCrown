@@ -42,6 +42,16 @@ namespace IronCrown.Sim
         public int RawCells;
         public int Waypoints;
 
+        // P0 观测（只给探针/日志看）：所有 FindPath 调用累计耗时和调用次数。
+        // 时间只影响统计，不参与任何模拟判断；逐 tick 的增量在 World 里取。
+        public double TotalMs;
+        public int Calls;
+        public long ExpandedTotal;
+        // P4 观测（只在探针里打开，避免给正式运行增加两个 Stopwatch）：
+        // A* 搜索与 LOS 拉直各占寻路多少。
+        public bool ProfileBreakdown;
+        public double AStarMs, SmoothMs;
+
         /// <summary>
         /// 上一次 <see cref="FindPath"/> 展开了几格（命中缓存 = 0）。
         /// 寻路预算按它扣，而不是按真实耗时 —— 预算必须是确定的量，否则录像/帧同步会分叉。
@@ -84,6 +94,23 @@ namespace IronCrown.Sim
         /// </summary>
         public int FindPath(float sx, float sz, float gx, float gz, float[] outX, float[] outZ, int capacity)
         {
+            Calls++;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                int result = FindPathCore(sx, sz, gx, gz, outX, outZ, capacity);
+                ExpandedTotal += LastExpanded;
+                return result;
+            }
+            finally
+            {
+                TotalMs += (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
+                           / System.Diagnostics.Stopwatch.Frequency;
+            }
+        }
+
+        private int FindPathCore(float sx, float sz, float gx, float gz, float[] outX, float[] outZ, int capacity)
+        {
             LastExpanded = 0;
             _regions.EnsureFresh();
 
@@ -108,14 +135,24 @@ namespace IronCrown.Sim
             int hit = FindInCache(key, outX, outZ, capacity);
             if (hit >= 0) return hit;
 
+            long astarStarted = 0L;
+            if (ProfileBreakdown) astarStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             int raw = _finder.Find(startX, startY, goalX, goalY, _raw, _raw.Length);
+            if (ProfileBreakdown)
+                AStarMs += (System.Diagnostics.Stopwatch.GetTimestamp() - astarStarted) * 1000.0
+                           / System.Diagnostics.Stopwatch.Frequency;
             LastExpanded = _finder.LastExpanded;
             Searches++;
             if (raw <= 0) return -1;
 
             RawCells += raw;
             SearchOkCount++;
+            long smoothStarted = 0L;
+            if (ProfileBreakdown) smoothStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             int count = Smooth(sx, sz, gx, gz, raw, outX, outZ, capacity);
+            if (ProfileBreakdown)
+                SmoothMs += (System.Diagnostics.Stopwatch.GetTimestamp() - smoothStarted) * 1000.0
+                            / System.Diagnostics.Stopwatch.Frequency;
             if (count <= 0) return 0;
 
             Waypoints += count;
@@ -162,11 +199,26 @@ namespace IronCrown.Sim
                 i = best + 1;
             }
 
-            // 最后一格换成真正的目标点（在格子中心之外时更准），前提是直线走得到
-            if (n > 0 && _map.LineClear(ax, az, gx, gz))
+            // 最后一格换成真正的目标点（在格子中心之外时更准）。
+            // 2026-12-26：旧实现只查“末航点→真目标”，但替换的是末航点，等于把
+            // “上一航点→末航点”也一起换成了“上一航点→真目标”，没查这条线；
+            // fuzz 有 41/2873 条路在最后一段切墙。这里改查上一航点；若上一航点
+            // 直达不了真目标，则在还有容量时追加真目标，保留原末航点。
+            if (n > 0)
             {
-                outX[n - 1] = gx;
-                outZ[n - 1] = gz;
+                float prevX = n >= 2 ? outX[n - 2] : sx;
+                float prevZ = n >= 2 ? outZ[n - 2] : sz;
+                if (_map.LineClear(prevX, prevZ, gx, gz))
+                {
+                    outX[n - 1] = gx;
+                    outZ[n - 1] = gz;
+                }
+                else if (n < limit && _map.LineClear(ax, az, gx, gz))
+                {
+                    outX[n] = gx;
+                    outZ[n] = gz;
+                    n++;
+                }
             }
             return n;
         }

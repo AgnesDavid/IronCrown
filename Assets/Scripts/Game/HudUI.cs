@@ -38,6 +38,7 @@ namespace IronCrown.Game
         private const float TopBarH = 58f;
 
         private TextMeshProUGUI _infoText;
+        private TextMeshProUGUI _perfText;
         private TextMeshProUGUI _hintText;
         private TextMeshProUGUI _overText;
         private TextMeshProUGUI _toastText;
@@ -538,7 +539,7 @@ namespace IronCrown.Game
             if (v.AiButton != null)
                 v.AiButton.onClick.AddListener(ToggleAiPanel);
 
-            // 调试信息挪到条下面一行：资源栏占满整条高度，塞不进第二行
+            // 调试信息放到条下面两行：资源栏占满整条高度；第一行是玩家统计，第二行是分段/寻路诊断。
             // 字号 13 → 15、颜色提高不透明度：玩家反馈"我方的统计不方便看"。
             _infoText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
@@ -546,6 +547,15 @@ namespace IronCrown.Game
             _infoText.color = UiTheme.InkOnDark;
             _infoText.richText = true;
             DarkShadow(_infoText);
+
+            // 第二行：分段耗时、每 tick 寻路计数、绘制和全局单位数。12pt 压在地形上，
+            // 与第一行同一套字体/深投影，不改版式 token；FPS 仍在本次调试行里。
+            _perfText = MakeText(_root, "", 12, TextAnchor.UpperLeft,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(14f, -(TopBar.BarHeight + 30f)), new Vector2(1800f, 22f));
+            _perfText.color = UiTheme.A(UiTheme.InkOnDark, 0.78f);
+            _perfText.richText = true;
+            DarkShadow(_perfText);
 
             _hintText = MakeText(_root,
                 "左键框选 · 右键 移动/攻击/采集 · G 全军进攻 · R 全军 · T 屏幕内军队 · L 文字 · F3 AI 情报 · P 暂停 · 数字 编队 · 滚轮缩放到光标 · Q/E 转视角 · Home 回正",
@@ -1618,23 +1628,45 @@ namespace IronCrown.Game
                 }
             }
 
-            int peasants = _world.CountUnits(Team.Player, UnitType.Peasant);
-            int soldiers = _world.CountUnits(Team.Player, UnitType.Soldier);
-            int archers = _world.CountUnits(Team.Player, UnitType.Archer);
-            int spears = _world.CountUnits(Team.Player, UnitType.Spearman);
-            int cavalry = _world.CountUnits(Team.Player, UnitType.Cavalry);
-            int barracks = _world.CountBuildings(Team.Player, BuildingType.Barracks);
-            int houses = _world.CountBuildings(Team.Player, BuildingType.House);
-            int farms = _world.CountBuildings(Team.Player, BuildingType.Farm);
-            int towers = _world.CountBuildings(Team.Player, BuildingType.Tower);
-
-            // 空闲农民：玩家要求"一眼看到有几个农民闲着"。闲着就是纯亏，必须显眼。
-            int idlePeasants = 0;
+            // 一次遍历同时出玩家各兵种、空闲农民和全图总计；原实现 5 次 CountUnits + 1 次空闲扫描，
+            // 大军队时这行 HUD 自己就是可观的调用者。
+            int peasants = 0, soldiers = 0, archers = 0, spears = 0, cavalry = 0;
+            int idlePeasants = 0, totalUnits = 0, totalArchers = 0, kitingUnits = 0;
             for (int i = 0; i < _world.Units.Count; i++)
             {
                 var u = _world.Units[i];
-                if (u.Alive && u.Team == Team.Player && u.Type == UnitType.Peasant && u.State == UnitState.Idle)
-                    idlePeasants++;
+                if (!u.Alive) continue;
+                totalUnits++;
+                if (u.Type == UnitType.Archer) totalArchers++;
+                if (u.Kiting) kitingUnits++;
+                if (u.Team != Team.Player) continue;
+                switch (u.Type)
+                {
+                case UnitType.Peasant:
+                    peasants++;
+                    if (u.State == UnitState.Idle) idlePeasants++;
+                    break;
+                case UnitType.Soldier: soldiers++; break;
+                case UnitType.Archer: archers++; break;
+                case UnitType.Spearman: spears++; break;
+                case UnitType.Cavalry: cavalry++; break;
+                }
+            }
+
+            int barracks = 0, houses = 0, farms = 0, towers = 0, totalBuildings = 0;
+            for (int i = 0; i < _world.Buildings.Count; i++)
+            {
+                var b = _world.Buildings[i];
+                if (!b.Alive) continue;
+                totalBuildings++;
+                if (b.Team != Team.Player) continue;
+                switch (b.Type)
+                {
+                case BuildingType.Barracks: barracks++; break;
+                case BuildingType.House: houses++; break;
+                case BuildingType.Farm: farms++; break;
+                case BuildingType.Tower: towers++; break;
+                }
             }
 
             // 队列里的人数也算进人口：界面上的 人口 要能解释"为什么点不动农民"
@@ -1659,15 +1691,37 @@ namespace IronCrown.Game
             AppendCount(sb, "农场", farms);
             AppendCount(sb, "箭塔", towers);
 
-            sb.Append("       FPS ").Append((1f / Mathf.Max(0.0001f, Time.smoothDeltaTime)).ToString("0"))
-              .Append("   tick ").Append(_world.LastTickMs.ToString("0.00")).Append(" ms")
-              .Append("   寻路 ").Append(_world.Paths.Searches).Append(" / 命中 ").Append(_world.Paths.CacheHits)
-              .Append(" / 集团 ").Append(_world.GroupMoves)
-              .Append("   绘制 批次 ").Append(RenderStats.LastInstancedCalls)
-              .Append(" + 单次 ").Append(RenderStats.LastMeshCalls)
-              .Append("（实例 ").Append(RenderStats.LastInstances).Append("）");
-
             if (_infoText.text != sb.ToString()) _infoText.text = sb.ToString();
+
+            var perf = new System.Text.StringBuilder(256);
+            if (VisualQualityScaler.Level > 0)
+                perf.Append("画质L").Append(VisualQualityScaler.Level).Append("  ");
+            if (SimulationPacing.Dilation < 0.995f)
+            {
+                perf.Append("模拟 ×").Append((_speedValue * SimulationPacing.Dilation).ToString("0.00"))
+                    .Append("（设定 ×").Append(_speedValue.ToString("0.##")).Append("）  ");
+            }
+            perf.Append("FPS ").Append((1f / Mathf.Max(0.0001f, Time.smoothDeltaTime)).ToString("0"))
+                .Append("  tick ").Append(_world.LastTickMs.ToString("0.00")).Append(" ms")
+                .Append("  分段 pre ").Append(_world.MsPreMs.ToString("0.0"))
+                .Append(" / 单 ").Append(_world.MsUnits.ToString("0.0"))
+                .Append("（分 ").Append(_world.MsSeparate.ToString("0.0"))
+                .Append(" 路 ").Append(_world.MsPath.ToString("0.0")).Append("）")
+                .Append(" / 余 ").Append(_world.MsOther.ToString("0.0"))
+                .Append(" / AI ").Append(_world.MsAi.ToString("0.0"))
+                .Append("   寻路 请求 ").Append(_world.PathBuildsTick)
+                .Append(" 挡 ").Append(_world.PathBudgetBlockedTick)
+                .Append(" 节点挡 ").Append(_world.PathNodeBlockedTick)
+                .Append(" A* ").Append(_world.PathSearchesTick)
+                .Append(" 展开 ").Append(_world.PathExpandedTick)
+                .Append("   绘制 ").Append(RenderStats.LastInstancedCalls)
+                .Append(" + 单次 ").Append(RenderStats.LastMeshCalls)
+                .Append("（实例 ").Append(RenderStats.LastInstances).Append("）")
+                .Append("   总单位 ").Append(totalUnits)
+                .Append(" 弓 ").Append(totalArchers)
+                .Append(" 风筝 ").Append(kitingUnits)
+                .Append(" 建筑 ").Append(totalBuildings);
+            if (_perfText != null && _perfText.text != perf.ToString()) _perfText.text = perf.ToString();
 
             for (int i = 1; i < 5; i++)
             {

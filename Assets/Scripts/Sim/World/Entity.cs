@@ -135,6 +135,9 @@ namespace IronCrown.Sim
         public float LastGroupZ;
         public bool LastGroupAttackMove;
 
+        /// <summary>农民上一次交货的建筑 Id；用于把 Gathering 的起点接到共享路线。</summary>
+        public int LastDropoffId = -1;
+
         // 2026-12-23：远程风筝。攻击中的弓兵被近战贴脸时，临时后退但保留目标与状态。
         public bool Kiting;
         public float KiteX, KiteZ;
@@ -142,6 +145,16 @@ namespace IronCrown.Sim
         public float KiteRepath;
         public int KiteSide;
         public float KiteSideUntil;
+        // 2026-12-25 P3：退出风筝后的短保持/重新进入迟滞，避免刚退完就立刻前压或反复切状态。
+        public float KiteHoldUntil;
+        public float KiteReenterAt;
+        // 2026-12-25 P3：集团 OrderId 让同一次集团命令的远程单位聚成风筝阵型；
+        // 槽位编号在重算间保留，减少换位交叉。分组/方向/槽位由 World 的 tick 级 pass 计算。
+        public int OrderId;
+        public int KiteSlot = -1;
+        public bool KiteGroupManaged;
+        public bool KiteGroupThreat;
+        public bool KiteGroupHasSlot;
 
         /// <summary>
         /// 这一次交战是"被动卷入"还是"玩家点名"。被动的只许追 LeashRange 就走回去，
