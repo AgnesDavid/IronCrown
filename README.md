@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.305](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.305) · 发布源提交 `f01b8887` · 2026-12-27
-> **本地最新构建：** 0.9.0.306（未推 GitHub、未发布；最新发布仍是 0.9.0.305）
+> **最新发布：** [IronCrown v0.9.0.307](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.307) · 发布源提交 `e1a13b0` · 2026-12-27
+> **本地最新构建：** 0.9.0.307（已发布；0.306 未单独发布，内容并入 0.307）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -5911,3 +5911,15 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **自动画质开关**：`设置 → 性能` 新增 `自动画质`，默认开、持久化、恢复默认回开，放在左列第 4 行；关闭后 `VisualQualityScaler` 不再根据帧时间动态关阴影/收紧标签，阴影按上方「阴影」档固定显示。只有 `性能档=自动` 且帧时间、非模拟视觉开销都超阈值时才会触发；`--visual-scaler off` 仍可命令行覆盖。启动自检覆盖设置往返、默认值，以及关闭时 `VisualQualityScaler.Enabled` 为 false。
 - **农场影子**：高清建筑档主画面走 `HdBuildings`，投影用批次层低模代理；此前高清档的农场代理仍是 `BuildBody[Farm]=Cylinder`（圆田），所以影子是圆形。现在高清档农场代理改用方形场地，低模建筑档仍保留圆田造型。`RenderCheck` 新增断言：高清档农场代理必须为 `Cube` 且高度系数为 1。
 - **验证/构建**：SimBench 42 项全 PASS、`growrich` PASS；StartupCheck / UiLayoutCheck / RenderCheck PASS；0.306 构建成功，Verify **188 files match**。本轮未启动 GUI/Player，也没有实机截图；0.306 未推 GitHub、未发布。HPA*/流场/并行A*/Burst A* 与 IL2CPP 仍按上轮暂缓。
+
+## 第二百一十七轮：空闲农民自动采集、回放命名、HUD 可读性与 FPS 1 秒均值，0.9.0.307（2026-12-27）
+
+- **空闲农民自动采集（新设置）**：`设置 → 性能 → 规则/自动化` 新增「空闲农民自动采集」，默认 **开**，持久化、恢复默认回开，**下一局生效**。只处理玩家槽位（Team.Player）里处于 `Idle` 的农民，且只派往金/木/石资源点；权重为金:木:石=4:3:1，每 0.25s 最多指派一个，按“现有采集人数/权重”补最缺的一类，并选最近、不拥堵、可达的矿点。不会覆盖已有的采集/移动/建造命令，不派去农场；敌方农民不受影响。开关进入 `SimTuning.Snapshot()` 与回放参数；旧录像缺少该字段时默认 `false`，保持老行为，回放不发散。系统自动发出的采集令不录进回放命令。
+- **自动采集回归**：`SimBench workerblock [自动采集]`：关闭时 6 个农民保持空闲；开启后 6/6 全部被分配（金 3/木 2/石 1）；敌方农民保持空闲。StartupCheck 覆盖设置往返、默认值（设置默认开、SimTuning 快照默认关）及同步。
+- **回放命名**：三方/多方录像的保存文件名与列表标题改为按各联盟人数用 `v` 连接：`6v6v6`、`3v6v6`、`3v6`；旧两方录像保持 `3v3`。已有磁盘文件不改名，游戏内列表标题会显示新格式。`Replays.ModeLabel` 同时用于保存名与 Describe；StartupCheck 新增 `CheckReplayNaming`（6v6v6/3v6v6/3v6/3v3）。
+- **HUD 顶部状态可读性**：顶栏下两行状态文字（农民/人口/资源统计、FPS 与性能分段）增加深色半透明底板（`UiTheme.HudPlate`，alpha 0.62，右侧留 190px 给升级列）；FPS 字号 12→13、亮度 0.78→0.94。以前直接压在亮草地/建筑上读不清。
+- **部队升级区与训练面板**：右上「部队升级」标题（17pt 粗体亮字）与「攻 +20%　血 +15%」副标题（12pt、alpha 0.94）加深色底板 + 深投影；训练面板收起后的「训练面板」展开按钮从 `(-20,-76)` 移到 `(-16,-400)`，位于四个升级按钮下方，不再盖住标题。UiLayoutCheck 检查展开按钮与标题/副标题不重叠、标题/副标题亮字 + 底板。
+- **FPS 显示**：HUD 原来使用 `1 / Time.smoothDeltaTime` 瞬时值；现在改为最近 1 秒墙钟帧数的平均值，标签 `FPS(1s)`。原始帧峰值仍写入 `[渲染统计]` 供排查。
+- **FPS 调查结论（不粉饰）**：用户最新的 `Player.log` 是 0.305 生成（早于 0.306/0.307 改动），其中 FPS<60 的 93 条样本多与慢 tick/路径尖峰同时出现（如 t≈1087.1 最后 tick 54.3ms、FPS 74；t≈941.0 最后 tick 37.0ms、FPS 92；t≈856.7 峰值 526ms、FPS 8）。因此 20↔100–200 的周期跳变不是 0.306 修复引起；HUD 改为 1 秒均值后单帧尖峰不会再让数字瞬间掉到 20，但真实周期性慢 tick 尚未修复，属于后续性能轮。0.307 未做 FPS Player A/B。
+- **验证**：SimBench 标准 42 项全 PASS（含 `[共享去矿]`、`[自动采集]`）；StartupCheck（设置往返/默认/回放参数/回放命名）、UiLayoutCheck（设置新行、HUD 可读性、训练按钮不重叠、主题守卫 40 个文件 0 裸色）、RenderCheck 全 PASS；0.307 构建 Verify **188 files match**；Player 0.307 实测加载用户 6v6v6 回放截图退出 0（[final307_replay.png](Tools/TestResults/final307_replay.png)），测试后无 IronCrown/Tuanjie 残留。0.306 未单独发布，其内容并入 0.307。
+- **发布**：0.9.0.307 已推 GitHub，发布源提交 `e1a13b0eeee1400406167524fa8987f252c915db`，[Release v0.9.0.307](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.307)，附件 `IronCrown-0.9.0.307-win64.zip`（77,046,041 bytes，SHA256 `3345D9E04DC816BB2F0B0ED51FF02F512E07BA8B86BD248CFAA70E66BB32A8BD`）。删除本地旧 0.305 zip，保留 0.307 zip。
