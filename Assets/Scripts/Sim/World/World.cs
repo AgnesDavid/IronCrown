@@ -389,6 +389,8 @@ namespace IronCrown.Sim
         {
             get { return System.Math.Max(PathBudgetPerTick, PlayerCount * 8); }
         }
+        /// <summary>测试/CLI 开关：关掉后工人路径版本复用回到旧的“每版清路径”行为。</summary>
+        public static bool PathReuseEnabled = true;
         /// <summary>
         /// 每 tick 最多展开多少格。取 65536：比"4 条路各自铺满 128×128 地图"还宽，
         /// 所以真正起作用的约束是上面的 4 条请求数，节点数只是兜底 ——
@@ -425,8 +427,8 @@ namespace IronCrown.Sim
         public long PathBuildOk, PathBuildZero, PathBuildFail;
         /// <summary>P4：采集/返回状态 A* 的目标分类，用来看农民到底在为矿点还是农场重算路径。</summary>
         public long PathAStarGatherNode, PathAStarGatherFarm, PathAStarGatherOther;
-        /// <summary>地图版本变化时农民被清路径的次数；可复用=当时旧路径仍通畅。</summary>
-        public int WorkerVersionClears, WorkerVersionReusable;
+        /// <summary>地图版本变化时农民复用/清路径的次数；可复用=旧路径验证仍通畅。</summary>
+        public int WorkerVersionClears, WorkerVersionReusable, WorkerVersionReuses;
         /// <summary>诊断探针：开着才做农民旧路径可复用检查，正常对局关掉以省掉无用的 PathStillClear。</summary>
         public bool ProbeWorkerPathReuse;
         /// <summary>地图只有开路变化时，军队旧路径直接保留（没有重扫 PathStillClear）的次数。</summary>
@@ -2723,6 +2725,7 @@ namespace IronCrown.Sim
                             // 把刚烘好的流场航点整批丢掉，退回每单位 A*（大集团于是走走停停）。
                             u.PathVersion = Map.Version;
                             u.PathBlockVersion = Map.PathBlockVersion;
+                            u.PathBuiltVersion = Map.Version;
                             u.DirectOk = false;   // 有航点就按航点走
                         }
                         else
@@ -2936,6 +2939,7 @@ namespace IronCrown.Sim
             u.PathIdx = 0;
             u.PathVersion = Map.Version;
             u.PathBlockVersion = Map.PathBlockVersion;
+            u.PathBuiltVersion = Map.Version;
         }
 
         /// <summary>取走廊点 + 横向偏移；完整偏移撞墙就减半，还不行就贴中心线。</summary>
@@ -4994,6 +4998,7 @@ namespace IronCrown.Sim
                         u.PathGoalZ = sz;
                         u.PathVersion = Map.Version;
                         u.PathBlockVersion = Map.PathBlockVersion;
+                        u.PathBuiltVersion = Map.Version;
                     }
                 }
                 // 避免落进敌方远程单位射程或敌方瞭望塔/箭塔覆盖。
@@ -5139,6 +5144,7 @@ namespace IronCrown.Sim
             u.PathGoalZ = gy;
             u.PathVersion = Map.Version;
             u.PathBlockVersion = Map.PathBlockVersion;
+            u.PathBuiltVersion = Map.Version;
             u.DirectOk = false;
             WorkerLaneHits++;
             return true;
@@ -5373,6 +5379,22 @@ namespace IronCrown.Sim
             float reach = b.Radius + u.Radius + 1.6f;
             if (u.DistTo(b) > reach)
             {
+                // 工地中心本身是阻挡格，直接以中心为目标时 LineClear 必然失败，
+                // 连走得动的农民也会退成 A*。先试“朝自己这一侧、工地外缘 reach 处”
+                // 的直线：能直达就不寻路，绕不过来再回退旧的中心 A*。
+                float dx = u.X - b.X, dz = u.Z - b.Z;
+                float dist = (float)Math.Sqrt(dx * dx + dz * dz);
+                if (dist > 0.001f && dist < DirectSightRange)
+                {
+                    float stop = Math.Max(0.5f, reach - 0.35f);
+                    float ax = b.X + dx / dist * stop;
+                    float az = b.Z + dz / dist * stop;
+                    if (Map.LineClear(u.X, u.Z, ax, az))
+                    {
+                        StepTowards(u, ax, az, 0.15f, dt);
+                        return;
+                    }
+                }
                 StepTowards(u, b.X, b.Z, reach, dt);
                 return;
             }
@@ -5400,6 +5422,63 @@ namespace IronCrown.Sim
                 Emit(GameEventType.BuildingDone, b.X, b.Z, b.Team);
                 u.State = UnitState.Idle;
             }
+        }
+
+        /// <summary>
+        /// 所有队伍的 Gathering/Building 路径预算一致版本。
+        /// 只有旧逻辑本来就要开 A*（DirectOk=false 且请求预算可用）时才复用，并照旧扣一条请求预算；
+        /// 这样其他单位的寻路预算竞争不变，用来隔离“预算重分配”与“旧路线本身”的影响。
+        /// </summary>
+        private bool TryReuseWorkerPathBudgetConsistent(Unit u, float targetX, float targetZ)
+        {
+            if (!PathReuseEnabled) return false;
+            if (u.State != UnitState.Building && u.State != UnitState.Gathering) return false;
+            if (u.DirectOk) return false;
+            if (u.PathLen <= 0 || u.PathVersion == Map.Version) return false;
+            if (_pathBudget <= 0 || _pathNodes <= 0) return false;
+
+            int gx, gy;
+            Map.WorldToCell(targetX, targetZ, out gx, out gy);
+            if (u.PathGoalX != gx || u.PathGoalZ != gy) return false;
+            if (Map.Version - u.PathBuiltVersion >= WorkerLaneRefreshVersions) return false;
+
+            if (u.PathBlockVersion != Map.PathBlockVersion)
+            {
+                if (!PathStillClear(u)) return false;
+                u.PathBlockVersion = Map.PathBlockVersion;
+            }
+
+            _pathBudget--;
+            u.PathVersion = Map.Version;
+            WorkerVersionReuses++;
+            if (ProbeWorkerPathReuse) WorkerVersionReusable++;
+            return true;
+        }
+
+        /// <summary>
+        /// 仅 Moving/Returning 且地图变化只是“开路”（PathBlockVersion 未变）时，预算一致地复用旧路；
+        /// 仍要求旧逻辑本来就要开 A*：DirectOk=false 且请求预算有货。新增阻挡一律照旧清路。
+        /// </summary>
+        private bool TryReuseOpenOnlyWorkerPath(Unit u, float targetX, float targetZ)
+        {
+            if (!PathReuseEnabled) return false;
+            if (u.IsMilitary) return false;
+            if (u.State != UnitState.Moving && u.State != UnitState.Returning) return false;
+            if (u.DirectOk) return false;
+            if (u.PathLen <= 0 || u.PathVersion == Map.Version) return false;
+            if (u.PathBlockVersion != Map.PathBlockVersion) return false;
+            if (_pathBudget <= 0 || _pathNodes <= 0) return false;
+
+            int gx, gy;
+            Map.WorldToCell(targetX, targetZ, out gx, out gy);
+            if (u.PathGoalX != gx || u.PathGoalZ != gy) return false;
+            if (Map.Version - u.PathBuiltVersion >= WorkerLaneRefreshVersions) return false;
+
+            _pathBudget--;
+            u.PathVersion = Map.Version;
+            WorkerVersionReuses++;
+            if (ProbeWorkerPathReuse) WorkerVersionReusable++;
+            return true;
         }
 
         /// <summary>
@@ -5440,9 +5519,8 @@ namespace IronCrown.Sim
             // 地图变了（有建筑落地 / 拆毁）：旧航点可能穿墙。
             // 军事路径只在新堵路/地形变化时可能失效；拆楼/开路只会增加可通行格，
             // 旧路径不会因此穿墙，所以能跳过整条 PathStillClear 重扫。
-            // 农民仍按旧行为清路径（保留原有采集/扩张节奏）；可复用损失只在探针里统计。
-            // 2026-12-26 实测：即便只让 Building 农民复用，grow 也会红；整条 worker reuse
-            // 已被 grow/expand/pathfix 证明会带偏 AI 经济节奏，不要再打开。
+            // 所有队伍的 Gathering/Building 可在不超过32版本时预算一致地复用旧路；
+            // Moving/Returning 只在开路变化时复用。新增阻挡、超出寿命或预算不足仍照旧清路。
             if (u.PathLen != 0 && u.PathVersion != Map.Version)
             {
                 if (u.IsMilitary)
@@ -5465,13 +5543,24 @@ namespace IronCrown.Sim
                 }
                 else
                 {
-                    if (u.PathLen >= 0)
+                    if (u.PathLen > 0 && TryReuseWorkerPathBudgetConsistent(u, tx, tz))
                     {
-                        WorkerVersionClears++;
-                        if (ProbeWorkerPathReuse && PathStillClear(u)) WorkerVersionReusable++;
+                        // 所有队伍的 Gathering/Building 路径：扣了请求预算后复用。
                     }
-                    u.PathLen = 0;
-                    u.PathIdx = 0;
+                    else if (u.PathLen > 0 && TryReuseOpenOnlyWorkerPath(u, tx, tz))
+                    {
+                        // Moving/Returning 只有在开路变化时才复用，也扣请求预算。
+                    }
+                    else
+                    {
+                        if (u.PathLen >= 0)
+                        {
+                            WorkerVersionClears++;
+                            if (ProbeWorkerPathReuse && PathStillClear(u)) WorkerVersionReusable++;
+                        }
+                        u.PathLen = 0;
+                        u.PathIdx = 0;
+                    }
                 }
             }
 
@@ -5723,6 +5812,7 @@ namespace IronCrown.Sim
             u.PathGoalZ = gy;
             u.PathVersion = Map.Version;
             u.PathBlockVersion = Map.PathBlockVersion;
+            u.PathBuiltVersion = Map.Version;
             return true;
         }
 

@@ -9,6 +9,37 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.305 (2026-12-27, 性能页路径复用开关，本地未发布)
+
+- 设置→性能新增“路径复用”，默认开并持久化；恢复默认回开；`--path-reuse`仍可覆盖；BattleBootstrap/SettingsPanel 运行时同步 World.PathReuseEnabled。
+- 页面说明注明会改变 AI 经济节奏；0.304 干净 Player A/B：OFF运行116.4FPS，ON110.0FPS（ON累计A*少约30%但单位更多）；由玩家选择。
+- StartupCheck/UiLayoutCheck/SimBench42 PASS；0.305构建Verify188。未推GitHub/未发布。
+
+## 0.9.0.304 (2026-12-27, 路径复用可复现 Player A/B，本地未发布)
+
+- 新增 `--path-reuse on|off` 测试开关（同一二进制 A/B）。外部CPU 4.2–5.8%、t210等待54.2/54.4s的干净条件下：OFF暂停149.7/运行116.4/关减速108.9 FPS；ON暂停151.5/运行110.0/关减速103.7 FPS。
+- ON 的A*累计调用约降30%（57,293→40,288），但行为漂移导致同sim时间单位多约100个、运行sim/帧更高；因此这不是纯代码成本A/B，且在该录像中ON的FPS更低。0.304默认仍开；是否默认关待定。
+- 构建Verify188，两个Player A/B均exit0；未推GitHub/未发布；HPA*/流场/并行A*/Burst A*仍未实现。
+
+## 0.9.0.303 (2026-12-27, 预算一致的全员工人路径复用，本地未发布)
+
+- 找到全局路径复用失败的根因：跳过 A* 后请求预算被重新分配。新增预算一致的 Gathering/Building 复用（DirectOk=false且预算可用才复用，照旧扣 _pathBudget）；删除人类专属旧 helper。新增仅开路变化的 Moving/Returning 窄复用（收益可忽略）。
+- 干净 perfmap6 t60：A* 733.3→479.0ms、22,940→9,593次、展开3.898M→2.257M，Step2.18→1.92ms（相对0.300）；标准42项全 PASS，行为有轻微漂移。
+- 0.303构建成功Verify188，Player启动/截图正常；Player t210复测受宿主负载污染（暂停46FPS）未采信。IL2CPP暂不安装；HPA*/流场/并行A*/Burst A*未实现。未推GitHub。
+
+## 0.9.0.302 (2026-12-27, 人类队伍路径复用 + Burst VAT，本地未发布)
+
+- 0.301 首次打包失败：Burst BC1016（VatTypeJob 里 `Thread.CurrentThread` 不支持）；删除 VAT 线程号诊断后 0.302 构建成功，Verify **188 files match**（新增 Unity.Burst.dll/.pdb、lib_burst_generated.dll）。
+- 人类操作队伍（非 AI 控制）在 Gathering/Building、旧路仍通、目标格一致且未超32地图版本时可复用旧路；AI 队伍保持原清路行为。SimBench 标准42项全 PASS；perfmap6 t60 A* 733.3→675.6ms、A* 调用22,940→22,121、path 0.86→0.80ms、Step 2.18→2.06ms（单位构成轻微变化，非纯环境 A/B）。
+- VatTypeJob 加 BurstCompile，asmdef 引用 Unity.Burst；vatThreads 诊断移除。Player 0.302 启动/截图正常。
+- IL2CPP 模块存在但缺 MSVC 工具链；需安装 VS Build Tools。尚未试预算一致全局复用、仅开路复用、HPA*/流场/并行 A*/Burst A*。未推 GitHub/未发布。
+
+## 0.9.0.300 (2026-12-27, 工地直走，本地未发布)
+
+- UpdateBuilding：建造者先试“工地外缘朝自己一侧”的直线落点（40m内且 LineClear），直达则不走 A*；否则回退旧中心 A*。建筑 A* 9,204→7,009，总 A* 调用 -5.1%、A* 时间 -5.2%；标准42项全 PASS。
+- 失败回退：带寿命的农民路径复用、跨版本平滑期缓存、A* 启发值缓存、路径缓存 Dictionary 索引、无直线回退的“始终外缘 A*”。均已撤回。
+- build0.300、Verify186、Player截图正常；未推 GitHub/未发布；最新 Release 仍 v0.9.0.299。无干净 Player FPS A/B。
+
 ## 0.9.0.299 (2026-12-26, 寻路/AI/雾保守优化，已发布 GitHub Release)
 
 - 尝试工人路径版本复用（全部/仅Building/最近交货点接共享路线）均被 grow/expand/pathfix/opening 回归否决，全部回退并记录。

@@ -298,6 +298,9 @@ namespace IronCrown.Game
             GameSettings.Load();
             PerformanceProfile.ApplyCommandLine(System.Environment.GetCommandLineArgs());
             VisualQualityScaler.Enabled = PerformanceProfile.CliVisualScaler != 0;
+            World.PathReuseEnabled = PerformanceProfile.CliPathReuse >= 0
+                ? PerformanceProfile.CliPathReuse != 0
+                : GameSettings.PathReuse;
             PerformanceProfile.ApplyRuntime();
         }
 

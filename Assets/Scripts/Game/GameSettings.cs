@@ -37,6 +37,7 @@ namespace IronCrown.Game
         private const string KPerformanceProfile = "IronCrown.Settings.PerformanceProfile";
         private const string KPerformanceMode = "IronCrown.Settings.PerformanceMode";
         private const string KRunInBackground = "IronCrown.Settings.RunInBackground";
+        private const string KPathReuse = "IronCrown.Settings.PathReuse";
         private const string KSimThrottle = "IronCrown.Settings.SimThrottle";
         private const string KSimThrottleMin = "IronCrown.Settings.SimThrottleMin";
 
@@ -221,6 +222,9 @@ namespace IronCrown.Game
         /// 默认开；高负载下比关掉更不容易让帧循环积压 tick。
         /// </summary>
         public static bool AutoSimThrottle = true;
+
+        /// <summary>工人 Gathering/Building 路径版本复用；默认开，可在性能页关闭。</summary>
+        public static bool PathReuse = true;
 
         /// <summary>自动模拟减速的下限，按档选择；默认 25%（与 0.255 的固定下限一致）。</summary>
         public static readonly float[] SimThrottleMins = { 0.125f, 0.25f, 0.5f, 0.75f };
@@ -514,6 +518,7 @@ namespace IronCrown.Game
                 PerformanceProfile.Auto, PerformanceProfile.Custom);
             PerformanceMode = PlayerPrefs.GetInt(KPerformanceMode, 0) != 0;
             RunInBackground = PlayerPrefs.GetInt(KRunInBackground, 1) == 1;
+            PathReuse = PlayerPrefs.GetInt(KPathReuse, 1) == 1;
             AutoSimThrottle = PlayerPrefs.GetInt(KSimThrottle, 1) != 0;
             SimThrottleMinIndex = Mathf.Clamp(PlayerPrefs.GetInt(KSimThrottleMin, 1), 0,
                 SimThrottleMins.Length - 1);
@@ -578,6 +583,7 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KPerformanceProfile, ProfileIndex);
             PlayerPrefs.SetInt(KPerformanceMode, PerformanceMode ? 1 : 0);
             PlayerPrefs.SetInt(KRunInBackground, RunInBackground ? 1 : 0);
+            PlayerPrefs.SetInt(KPathReuse, PathReuse ? 1 : 0);
             PlayerPrefs.SetInt(KSimThrottle, AutoSimThrottle ? 1 : 0);
             PlayerPrefs.SetInt(KSimThrottleMin, SimThrottleMinIndex);
             PlayerPrefs.SetInt(KRegenMode, RegenMode);
@@ -620,6 +626,7 @@ namespace IronCrown.Game
             ProfileIndex = PerformanceProfile.Auto;
             PerformanceMode = false;
             RunInBackground = true;
+            PathReuse = true;
             AutoSimThrottle = true;
             SimThrottleMinIndex = 1;
             Speed = 1f;          // 2026-12-13：恢复默认也要把倍速拉回 ×1（之前漏了）

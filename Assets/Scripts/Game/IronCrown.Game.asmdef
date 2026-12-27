@@ -3,6 +3,7 @@
     "rootNamespace": "IronCrown.Game",
     "references": [
         "IronCrown.Sim",
+        "Unity.Burst",
         "UnityEngine.UI",
         "Unity.TextMeshPro"
     ],

@@ -105,6 +105,7 @@ namespace IronCrown.Game
         private static int _cliVisualScaler = -1;
         private static int _cliRunInBackground = -1;
         private static int _cliUnitShadow = -1;
+        private static int _cliPathReuse = -1;
 
         /// <summary>
         /// 对局中把规则变更写进当前 World 的回调（回放/联机由 World.RulesLocked 拒绝）。
@@ -143,6 +144,7 @@ namespace IronCrown.Game
         public static int CliVisualScaler { get { return _cliVisualScaler; } }
         public static int CliRunInBackground { get { return _cliRunInBackground; } }
         public static int CliUnitShadow { get { return _cliUnitShadow; } }
+        public static int CliPathReuse { get { return _cliPathReuse; } }
 
         public static void ResetCommandLineOverrides()
         {
@@ -154,6 +156,7 @@ namespace IronCrown.Game
             _cliVisualScaler = -1;
             _cliRunInBackground = -1;
             _cliUnitShadow = -1;
+            _cliPathReuse = -1;
         }
 
         private static bool TryProfileIndex(string value, out int index)
@@ -222,6 +225,7 @@ namespace IronCrown.Game
         /// --visual-scaler on|off（排障/无干扰 A/B 测试）
         /// --run-in-background on|off（默认取设置；测试时可强制后台继续/失焦停帧）
         /// --unit-shadow real|hybrid|low（默认取设置；A/B 高清/低模单位阴影）
+        /// --path-reuse on|off（A/B 工人路径版本复用）
         /// 同时支持 --key=value 和 --key value。
         /// </summary>
         public static void ApplyCommandLine(string[] args)
@@ -243,7 +247,8 @@ namespace IronCrown.Game
                 if (key != "--perf-profile" && key != "--perf-mode"
                     && key != "--job-workers" && key != "--label-mode"
                     && key != "--time-dilation" && key != "--visual-scaler"
-                    && key != "--run-in-background" && key != "--unit-shadow")
+                    && key != "--run-in-background" && key != "--unit-shadow"
+                    && key != "--path-reuse")
                     continue;
                 if (value == null && i + 1 < args.Length) value = args[++i];
                 if (value == null) continue;
@@ -283,6 +288,10 @@ namespace IronCrown.Game
                     if (v == "real" || v == "0") _cliUnitShadow = 0;
                     else if (v == "hybrid" || v == "1") _cliUnitShadow = 1;
                     else if (v == "low" || v == "2") _cliUnitShadow = 2;
+                }
+                else if (key == "--path-reuse")
+                {
+                    if (TryOnOff(value, out int pr)) _cliPathReuse = pr;
                 }
             }
         }

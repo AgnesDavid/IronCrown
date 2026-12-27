@@ -12,7 +12,7 @@
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
 > **最新发布：** [IronCrown v0.9.0.299](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.299) · 发布源提交 `9f084de9` · 2026-12-26
-> **本地最新构建：** 0.9.0.299（已推 GitHub、已发布）
+> **本地最新构建：** 0.9.0.305（未推 GitHub、未发布；最新发布仍是 0.9.0.299）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -5848,3 +5848,56 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **验证**：SimBench 标准42项在每次保留改动后全 PASS（包括两次回退后的最终树）；Tuanjie 编译通过；StartupCheck、UiLayoutCheck PASS；0.299 发布构建 Verify 186 files match；0.299 Player 启动/截图正常，真实高模影子与UI都正常（[final299_shot.png](Tools/TestResults/final299_shot.png)）。
 - **发布**：0.9.0.299 已推 GitHub，发布源提交 `9f084de97ff9c9f2baf3f3e5a966dabda3778ead`，[Release v0.9.0.299](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.299)，附件 `IronCrown-0.9.0.299-win64.zip`（76,997,556 bytes，SHA256 `574A295163A2DCDE8FF2B682A318A457B77D6C8920E467B08EEFE221B750C7BB`）。远端源码树 1,282 个 blob，`STKAITI.ttf` 不在其中、无乱码路径；本地旧 `Build\IronCrown-0.9.0.126-win64.zip` 已删除，0.299 的 zip 留在 `Build\`。发布用 PAT 在对话中明文出现，发布后应撤销/重建。
 - **性能数据可信度**：本轮中途机器被其它进程占用时，同一 perfmap6 t60 从 Step/tick 2.32ms 波动到 12.54、18.55ms（全部分段等比例膨胀），不可拿来做 A/B。保留改动都没有行为变化，性能收益未拿到干净数字；0.295 的干净 A/B 继续作为最近可信基线。当前最大项仍是 A*（占 path 的大头，path 约占模拟 40%+）；下一步要么做路径缓存/分层寻路（需过 AI 回归）、要么走 Burst/IL2CPP 架构升级（无 MSVC 工具链），HUD/TMP/小地图已是小项。
+
+## 第二百一十一轮：工地直走，0.9.0.300（2026-12-27）
+
+- **优化**：建造农民的工地中心本身是阻挡格，`StepTowards(u, b.X, b.Z, reach)` 的直线检查必然失败，于是连空地上很近的工地也要走 A*。`UpdateBuilding` 现在先取“从工地中心朝农民这一侧、距离 reach-0.35m 的外缘落点”：若落点在 40m 内且 `LineClear` 直达，就直接走向它；绕不过来或太远时仍回退旧的“向中心 A*”。这缩短了工地接近，减少大量建筑寻路，且不改变阻挡格。
+- **同一构建/接近时间段的干净 SimBench perfmap6 t60 A/B**：
+  - 0.299 基线：Step/tick 2.21ms，path 0.90ms，A* 773.5ms，FindPath 68,328 / A* 24,177，A* 展开 4,029,700，Building A* 9,204；Run 32项/42项全 PASS。
+  - 0.300：Step/tick 2.18ms，path 0.86ms，A* 733.3ms，FindPath 67,051 / A* 22,940，A* 展开 3,898,260，Building A* **7,009**（-23.8%）；A* 总调用 -5.1%、A* 时间 -5.2%。Gathering A* 14,032→14,956（建筑节奏变快后的行为漂移，非纯优化）；标准42项全 PASS。两台运行都在空闲时段；Step 总差1.4%在环境噪声边缘，A* 与建筑段降幅更可信。
+- **本轮被否决的尝试（均已回退）**：
+  - 农民路径复用加上独立 `PathBuiltVersion`、最多32地图版本：全状态/仅Building 都仍让 `grow`/`expand` 红；Building-only 即使只复用建筑路径也红。路径复用不是可单独打开的优化。
+  - `PathService` 平滑航点跨地图版本验证复用：`grow`/`expand` 仍红；即使单位路径照旧清掉，旧路线也会改变 AI 经济。
+  - A* 每格启发值缓存：无可靠收益，回退；路径缓存 key 计数 Dictionary：无可靠收益，回退。
+  - 把工地目标改成“始终瞄准外缘落点”（不要求当前直线可达）：`teammatch` 2v2 超时、`grow` 红；只有“直线直达才用外缘落点，否则旧中心 A*”这一窄路径通过全套。
+- **验证/构建**：SimBench 标准42项失败0；0.300 发布构建编译成功、Verify 186 files match；Player 启动/截图正常（[final300_shot.png](Tools/TestResults/final300_shot.png)）。本轮没有干净 Player 帧率 A/B（宿主外部负载波动，0.299 的一次 Player 复测出现全段膨胀，未采信）；0.300 未推 GitHub、未发布，最新 Release 仍是 v0.9.0.299。
+
+## 第二百一十二轮：人类队伍路径复用 + VAT Job Burst，0.9.0.301–0.302（2026-12-27）
+
+- **人类队伍路径复用**：只有 `!IsAiControlled(u.Team)` 的队伍，在 Gathering/Building 状态、目标格未变、旧路仍通、`PathBuiltVersion` 不超过32个地图版本时保留旧路；Moving/Returning 仍立即清路径，AI 队伍完全不参与。这样不会改动 AI 队伍的经济/扩张曲线。标准42项全 PASS；同一台空闲机器 perfmap6 t60（含人类操作/回放数据）A* 调用 22,940→22,121、A* 733.3→675.6ms、A* 展开 3,898,260→3,366,873、path 0.86→0.80ms、Step 2.18→2.06ms；单位构成与人类队伍行为有轻微变化，因此这些差值不是纯环境 A/B。
+- **Burst**：`HdVatRenderer.VatTypeJob` 加 `[BurstCompile]`，`IronCrown.Game.asmdef` 引用 `Unity.Burst`。Burst 不支持 `Thread.CurrentThread`，移除了 VAT job 的线程号采集（`-vatjobthreads` / `[Measure].vatThreads` 不再提供线程数，固定0；`vatJobs/vatSerial` 仍在）。0.301 首次打包因 BC1016 失败；0.302 重试成功，Verify 188 files match（Burst 带来 `Unity.Burst.dll/.pdb`、`lib_burst_generated.dll`），Player 启动/截图正常（[final302_shot.png](Tools/TestResults/final302_shot.png)）。
+- **IL2CPP 现状**：`windowsstandalonesupport/Variations` 有 `il2cpp` 模块，但本机 `cl.exe`/Visual Studio Build Tools 不存在，VS Code 和 Anaconda 都不提供 MSVC C++ 工具链；`winget` 可装 `Microsoft.VisualStudio.2022.BuildTools`，但当前 shell 非管理员，需用户确认/提权安装。未验证 IL2CPP 构建。
+- **尚未测试/落地**：预算一致的全局 Building 复用、仅开路变化复用、HPA*/流场/增量 A*、并行 A*、Burst 版 A*。全队伍路径复用已被证明会改 AI 曲线，先保留人类队伍版本。
+
+## 第二百一十三轮：预算一致的全局工人路径复用，0.9.0.303（2026-12-27）
+
+- **关键打通**：之前全局复用失败，主要不是“旧路不能复用”，而是跳过 A* 后**每 tick 寻路请求预算被其他单位重新分配**。新的 `TryReuseWorkerPathBudgetConsistent` 只在旧逻辑本来就要开 A*（`DirectOk=false` 且请求预算可用）时复用，并**照旧扣一条 `_pathBudget`**；`PathBlockVersion` 变化时先验证旧路仍通，年龄超过32版本照样清路。
+- **范围**：所有队伍的 Gathering/Building 路径都可复用；人类专属的旧 helper 已删除，统一为同一套预算一致逻辑。Moving/Returning 另加一条很窄的 `TryReuseOpenOnlyWorkerPath`：只有地图变化没有新增阻挡（`PathBlockVersion` 不变）时才复用，也扣预算；收益很小。
+- **干净 SimBench perfmap6 t60 A/B**（同一时间段空闲主机）：
+  - 0.300 基线：A* 733.3ms / 22,940 次 / 展开 3,898,260；Step 2.18ms；Building A* 7,009。
+  - 0.302（仅人类复用）：A* 675.6ms / 22,121 次 / 展开 3,366,873；Step 2.06ms。
+  - 0.303（预算一致全员 Gathering+Building）：A* **479.0ms / 9,593 次 / 展开 2,257,306**；Step **1.92ms**；path 0.61ms；预算挡住9,043；标准42项 **全 PASS**。相对0.300：A* 调用 -58.2%、A* 时间 -34.7%、Step -11.9%；单位构成有轻微变化（行为变化，不是纯性能对照）。
+  - 仅开路复用把 A* 调用从9,593降到9,578（几乎噪声），验证通过但收益可忽略。
+- **验证/构建**：SimBench42全 PASS；0.303构建成功，Verify **188 files match**；Player启动/截图正常（[final303_shot.png](Tools/TestResults/final303_shot.png)）。0.303 的 Player t210 复测虽然成功运行，但宿主外部CPU13–17%、全部主线程分段3–7倍膨胀（暂停46FPS、运行7–8FPS），和0.295干净基线不可比，未采信。IL2CPP 按用户要求暂不安装；HPA*/流场/并行A*/Burst A* 仍未实现。
+
+## 第二百一十四轮：可复现的路径复用 Player A/B，0.9.0.304（2026-12-27）
+
+- **可信条件**：外部CPU在测试前 3–3.5%，测试中 4.2–5.8%；游戏聚焦未最小化；同一份 0.304 二进制、同一录像/参数；依次跑 `--path-reuse off` 和 `--path-reuse on`；两次到 t210 等待 54.2s / 54.4s，暂停帧率 149.7 / 151.5，说明主机负载可比。新增的 `--path-reuse on|off` 是测试开关，不改存档/UI。
+- **干净 Player A/B（t210，真实高模，FrameTimingStats关）**：
+  | 指标 | OFF | ON |
+  |---|---:|---:|
+  | 暂停 FPS | 149.7 | 151.5 |
+  | 运行+自动减速 FPS（1×满速） | **116.4** | **110.0** |
+  | 关自动减速 FPS | **108.9** | **103.7** |
+  | 运行 sim /帧 | 1.73–2.17ms | 2.35–2.48ms |
+  | 同帧单位 | 5,586 | 5,715 |
+  | 农民路径版本清除（t≈222s） | 58,920 | 20,074 |
+  | 累计 A* 实际（t≈222s） | 57,293 | 40,288 |
+- **结论（不粉饰）**：预算一致后，全局 Gathering/Building 复用不再被42项测试判为回归，A* 累计调用大约降30%；但这轮干净的 Player A/B 里 ON 的运行帧率反而低 5–6FPS。原因是行为漂移：同一 sim 时间 ON 的军队/单位更多（t210 约多100个单位），战斗与 AI 负载更高；这不是同状态下的纯代码成本比较。暂停帧率几乎相同，也说明不是宿主恶化。0.304 默认仍开启；如果目标是帧率而不是“更省 A*”，建议默认关或只保留人类/仅Building 复用，需用户定夺。
+- **构建/验证**：0.304 编译成功、Verify **188 files match**；`--path-reuse off/on` 的 Player 两跑都退出0，无残留进程。未推 GitHub/未发布；HPA*/流场/并行A*/Burst A* 仍未实现。
+
+## 第二百一十五轮：性能页加入“路径复用”开关，0.9.0.305（2026-12-27）
+
+- **设置**：`设置 → 性能` 页新增 `路径复用`，默认 **开**；写入 `GameSettings.PathReuse` / `IronCrown.Settings.PathReuse`，恢复默认回到开，立即生效。页面说明：地图变化时复用仍通的工人旧路，减少寻路，会轻微改变 AI 经济节奏。`--path-reuse on|off` 命令line 仍可覆盖（测试 A/B）。
+- **行为提醒**：0.304 干净 Player A/B 显示 ON 的 A* 累计约少30%，但同 sim 时间单位/军队更多，运行 FPS 110.0 vs OFF116.4；这个开关让玩家在“更少 A*/更活跃 AI 经济”和“帧率”之间自选。默认按用户要求设为开。
+- **验证**：StartupCheck（设置往返/默认值）PASS；UiLayoutCheck（新增行/说明文字布局）PASS；SimBench42全 PASS；0.305 构建成功、Verify **188 files match**；本轮未重新做 Player 帧率实测。

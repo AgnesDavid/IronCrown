@@ -152,6 +152,7 @@ namespace IronCrown.EditorTools
                 GameSettings.ProfileIndex = PerformanceProfile.Custom;
                 GameSettings.PerformanceMode = true;
                 GameSettings.RunInBackground = false;
+                GameSettings.PathReuse = false;
                 GameSettings.AutoSimThrottle = false;
                 GameSettings.SimThrottleMinIndex = 2;
                 GameSettings.RegenMode = 3;
@@ -196,6 +197,7 @@ namespace IronCrown.EditorTools
                 SameInt(bad, "性能档", GameSettings.ProfileIndex, PerformanceProfile.Custom);
                 SameBool(bad, "性能模式", GameSettings.PerformanceMode, true);
                 SameBool(bad, "最小化/失焦继续运行", GameSettings.RunInBackground, false);
+                SameBool(bad, "路径复用", GameSettings.PathReuse, false);
                 SameBool(bad, "自动模拟减速", GameSettings.AutoSimThrottle, false);
                 SameInt(bad, "减速下限", GameSettings.SimThrottleMinIndex, 2);
                 SameInt(bad, "资源再生", GameSettings.RegenMode, 3);
@@ -227,11 +229,13 @@ namespace IronCrown.EditorTools
                 // 缺省值：旧存档没这个键时应继续保持“继续运行”（默认开），
                 // 不能因为新增设置让玩家下次启动又退回失焦暂停。
                 PlayerPrefs.DeleteKey("IronCrown.Settings.RunInBackground");
+                PlayerPrefs.DeleteKey("IronCrown.Settings.PathReuse");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottle");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottleMin");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.UnitShadow");
                 BattleBootstrap.LoadSettingsForStartup();
                 SameBool(bad, "最小化/失焦继续运行默认", GameSettings.RunInBackground, true);
+                SameBool(bad, "路径复用默认", GameSettings.PathReuse, true);
                 SameBool(bad, "自动模拟减速默认", GameSettings.AutoSimThrottle, true);
                 SameInt(bad, "减速下限默认", GameSettings.SimThrottleMinIndex, 1);
                 SameInt(bad, "单位阴影默认", GameSettings.UnitShadowIndex, 0);

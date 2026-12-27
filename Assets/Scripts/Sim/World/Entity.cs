@@ -188,6 +188,8 @@ namespace IronCrown.Sim
         public int PathVersion;
         /// <summary>写这条航点时的“只增不减路障版本”；军队仅在出现新堵路时才需要重验旧路径。</summary>
         public int PathBlockVersion;
+        /// <summary>最近一次真正算出这条航点时的 Map.Version；复用旧路不会刷新它。</summary>
+        public int PathBuiltVersion;
 
         // 2026-12-24 路径请求公平队列：PathLen=0 又拿不到每 tick 预算时进入 FIFO；
         // 队列里的单位不再在 StepTowards 里每 0.25s 重试，等轮到时一次性算。

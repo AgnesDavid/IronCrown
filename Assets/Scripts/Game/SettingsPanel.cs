@@ -554,6 +554,9 @@ namespace IronCrown.Game
             AddRow(_pages[3].transform, "最小化/失焦继续运行", -col, ay - step, w, () => OnOff,
                 () => GameSettings.RunInBackground ? 0 : 1,
                 i => GameSettings.RunInBackground = i == 0);
+            AddRow(_pages[3].transform, "路径复用", -col, ay - step * 2f, w, () => OnOff,
+                () => GameSettings.PathReuse ? 0 : 1,
+                i => GameSettings.PathReuse = i == 0);
             AddRow(_pages[3].transform, "自动模拟减速", col, ay - step, w, () => OnOff,
                 () => GameSettings.AutoSimThrottle ? 0 : 1,
                 i => GameSettings.AutoSimThrottle = i == 0);
@@ -596,6 +599,12 @@ namespace IronCrown.Game
                 new Vector2(0f, -156f), new Vector2(1160f, 22f));
             _profilePath.alignment = TextAlignmentOptions.Center;
             _profilePath.color = UiTheme.SubtleText;
+
+            var pathReuseHint = MakeText(_pages[3].transform,
+                "路径复用（默认开）：地图变化时复用仍通的工人旧路，减少寻路；会轻微改变 AI 经济节奏。",
+                12, new Vector2(0f, -180f), new Vector2(1160f, 22f));
+            pathReuseHint.alignment = TextAlignmentOptions.Center;
+            pathReuseHint.color = UiTheme.SubtleText;
 
             // ---- 底部：分隔线 + 四个按钮 ----
             var footRule = new GameObject("FootRule", typeof(RectTransform), typeof(Image));
@@ -1174,6 +1183,9 @@ namespace IronCrown.Game
             // 性能档的 worker 可随时同步；AI 思考间隔在单机对局中通过 World 写成 Rule 回放事件，
             // 回放/联机锁定时只记设置、下一局 BuildWorld 再套用。
             PerformanceProfile.ApplyRuntime();
+            World.PathReuseEnabled = PerformanceProfile.CliPathReuse >= 0
+                ? PerformanceProfile.CliPathReuse != 0
+                : GameSettings.PathReuse;
 
             // 画面风格：重建单位/建筑的网格批次（BattleBootstrap 自己判断有没有真的变）
             if (OnRenderStyleChanged != null) OnRenderStyleChanged();

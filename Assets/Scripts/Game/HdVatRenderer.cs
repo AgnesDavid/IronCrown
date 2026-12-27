@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using IronCrown.Sim;
 using Unity.Collections;
+using Unity.Burst;
 using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -75,6 +76,7 @@ namespace IronCrown.Game
         /// 每个兵种一个 IJobParallelFor；输入已经通过距离/迷雾/视锥筛选，只做状态机和矩阵/动画行计算。
         /// 每个兵种的输入、状态、输出都是独立 NativeArray，因此 5 个兵种可以并行跑。
         /// </summary>
+        [BurstCompile]
         private struct VatTypeJob : IJobParallelFor
         {
             public NativeArray<VatUnitInput> Inputs;
@@ -82,11 +84,9 @@ namespace IronCrown.Game
             public NativeArray<Matrix4x4> Matrices;
             public NativeArray<Vector4> Anims;
             public NativeArray<Vector4> Tints;
-            public NativeArray<int> ThreadIds;
             public int Type;
             public float Now, Dt, GroundSpeedDt, PrefabScale, WalkRef, RunRef;
             public float StateLen0, StateLen1, StateLen2, StateLen3, StateLen4;
-            public bool CollectThreadIds;
 
             private float StateLength(int state)
             {
@@ -193,8 +193,6 @@ namespace IronCrown.Game
                     state.Rot, Vector3.one * PrefabScale);
                 Anims[index] = new Vector4(rowA, rowB, blend, 0f);
                 Tints[index] = input.Tint;
-                if (CollectThreadIds)
-                    ThreadIds[index] = System.Threading.Thread.CurrentThread.ManagedThreadId;
                 States[input.Slot] = state;
             }
         }
@@ -218,11 +216,9 @@ namespace IronCrown.Game
         private NativeArray<Matrix4x4>[] _jobMatrices = new NativeArray<Matrix4x4>[TypeCount];
         private NativeArray<Vector4>[] _jobAnims = new NativeArray<Vector4>[TypeCount];
         private NativeArray<Vector4>[] _jobTints = new NativeArray<Vector4>[TypeCount];
-        private NativeArray<int>[] _jobThreadIds = new NativeArray<int>[TypeCount];
         private readonly int[] _jobInputCounts = new int[TypeCount];
         private readonly int[] _jobStateUsed = new int[TypeCount];
         private readonly JobHandle[] _jobHandles = new JobHandle[TypeCount];
-        private int[] _seenThreadIds = new int[128];
         private int[] _slotById = new int[0];
 
         public bool Ready { get; private set; }
@@ -241,13 +237,11 @@ namespace IronCrown.Game
         public static int LastEligible;
         public static int LastJobThreads;
         public static bool UseJobs = true;
-        public static bool CollectJobThreads;
 
         public bool Build(GameObject[] prefabs, float[] prefabScale, float[] walkRef, float[] runRef)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             UseJobs = true;
-            CollectJobThreads = false;
             string[] cli = Environment.GetCommandLineArgs();
             for (int a = 0; a + 1 < cli.Length; a++)
             {
@@ -255,11 +249,6 @@ namespace IronCrown.Game
                 {
                     string value = cli[a + 1].Trim().ToLowerInvariant();
                     UseJobs = !(value == "off" || value == "0" || value == "false");
-                }
-                else if (cli[a] == "-vatjobthreads")
-                {
-                    string value = cli[a + 1].Trim().ToLowerInvariant();
-                    CollectJobThreads = !(value == "off" || value == "0" || value == "false");
                 }
             }
             _prefabScale = (float[])prefabScale.Clone();
@@ -702,7 +691,7 @@ namespace IronCrown.Game
                 }
                 for (int h = 0; h < handleCount; h++) _jobHandles[h].Complete();
                 JobFrames++;
-                LastJobThreads = CollectJobThreads ? CountJobThreads() : 0;
+                LastJobThreads = 0; // Burst job 不能用 ManagedThreadId 取线程号；线程诊断已移除
             }
             else
             {
@@ -798,7 +787,6 @@ namespace IronCrown.Game
                 Matrices = _jobMatrices[type],
                 Anims = _jobAnims[type],
                 Tints = _jobTints[type],
-                ThreadIds = _jobThreadIds[type],
                 Type = type,
                 Now = now,
                 Dt = dt,
@@ -811,7 +799,6 @@ namespace IronCrown.Game
                 StateLen2 = td.StateLength[2],
                 StateLen3 = td.StateLength[3],
                 StateLen4 = td.StateLength[4],
-                CollectThreadIds = CollectJobThreads,
             };
         }
 
@@ -827,43 +814,11 @@ namespace IronCrown.Game
                 _jobMatrices[type].Dispose();
                 _jobAnims[type].Dispose();
                 _jobTints[type].Dispose();
-                _jobThreadIds[type].Dispose();
             }
             _jobInputs[type] = new NativeArray<VatUnitInput>(cap, Allocator.Persistent);
             _jobMatrices[type] = new NativeArray<Matrix4x4>(cap, Allocator.Persistent);
             _jobAnims[type] = new NativeArray<Vector4>(cap, Allocator.Persistent);
             _jobTints[type] = new NativeArray<Vector4>(cap, Allocator.Persistent);
-            _jobThreadIds[type] = new NativeArray<int>(cap, Allocator.Persistent);
-        }
-
-        /// <summary>诊断用：统计上一帧真正执行 VAT job 的 worker 线程数（排除调用线程）。</summary>
-        private int CountJobThreads()
-        {
-            int mainId = System.Threading.Thread.CurrentThread.ManagedThreadId;
-            int used = 0;
-            for (int t = 0; t < TypeCount; t++)
-            {
-                int count = _jobInputCounts[t];
-                for (int i = 0; i < count; i++)
-                {
-                    int id = _jobThreadIds[t][i];
-                    if (id == mainId) continue;
-                    bool found = false;
-                    for (int s = 0; s < used; s++)
-                    {
-                        if (_seenThreadIds[s] == id)
-                        {
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (found) continue;
-                    if (used >= _seenThreadIds.Length)
-                        Array.Resize(ref _seenThreadIds, _seenThreadIds.Length * 2);
-                    _seenThreadIds[used++] = id;
-                }
-            }
-            return used;
         }
 
         private void EnsureStateCapacity(int type, int need)
@@ -974,7 +929,6 @@ namespace IronCrown.Game
                 if (_jobMatrices[t].IsCreated) _jobMatrices[t].Dispose();
                 if (_jobAnims[t].IsCreated) _jobAnims[t].Dispose();
                 if (_jobTints[t].IsCreated) _jobTints[t].Dispose();
-                if (_jobThreadIds[t].IsCreated) _jobThreadIds[t].Dispose();
             }
             _types = null;
             _slotById = new int[0];

@@ -301,6 +301,7 @@ namespace IronCrown.Sim
             return -1;
         }
 
+
         private void StoreInCache(long key, int len, float[] outX, float[] outZ)
         {
             if (len > MaxWaypoints) return;
