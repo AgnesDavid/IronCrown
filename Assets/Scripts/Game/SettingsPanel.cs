@@ -539,7 +539,7 @@ namespace IronCrown.Game
 
             // ---- 第 4 页：性能档 / 硬件自适应 ----
             SectionHeader(_pages[3].transform, -col, 162f, w, "性能档 / 后台");
-            SectionHeader(_pages[3].transform, col, 162f, w, "规则 / 执行");
+            SectionHeader(_pages[3].transform, col, 162f, w, "规则 / 自动化");
             ay = y0;
             AddRow(_pages[3].transform, "性能档", -col, ay, w, () => PerformanceProfile.Names,
                 () => Mathf.Clamp(GameSettings.ProfileIndex, PerformanceProfile.Auto, PerformanceProfile.Custom),
@@ -557,6 +557,9 @@ namespace IronCrown.Game
             AddRow(_pages[3].transform, "路径复用", -col, ay - step * 2f, w, () => OnOff,
                 () => GameSettings.PathReuse ? 0 : 1,
                 i => GameSettings.PathReuse = i == 0);
+            AddRow(_pages[3].transform, "自动画质", -col, ay - step * 3f, w, () => OnOff,
+                () => GameSettings.AutoVisualQuality ? 0 : 1,
+                i => GameSettings.AutoVisualQuality = i == 0);
             AddRow(_pages[3].transform, "自动模拟减速", col, ay - step, w, () => OnOff,
                 () => GameSettings.AutoSimThrottle ? 0 : 1,
                 i => GameSettings.AutoSimThrottle = i == 0);
@@ -565,46 +568,37 @@ namespace IronCrown.Game
                 () => Mathf.Clamp(GameSettings.SimThrottleMinIndex, 0,
                     GameSettings.SimThrottleMinNames.Length - 1),
                 i => GameSettings.SimThrottleMinIndex = i);
+            AddRow(_pages[3].transform, "空闲农民自动采集", col, ay - step * 3f, w, () => OnOff,
+                () => GameSettings.AutoGatherIdlePeasants ? 0 : 1,
+                i => GameSettings.AutoGatherIdlePeasants = i == 0);
 
             _profileSummary = MakeText(_pages[3].transform, "", 15,
-                new Vector2(0f, -20f), new Vector2(1160f, 26f));
+                new Vector2(0f, -70f), new Vector2(1160f, 26f));
             _profileSummary.alignment = TextAlignmentOptions.Center;
             _profileSummary.color = UiTheme.BodyStrong;
 
             var profileHint = MakeText(_pages[3].transform,
-                "自动：低配自动降画面/worker，不自动改规则。均衡/高档启动时保留当前画面；选档会套用该档画面预设。",
-                12, new Vector2(0f, -48f), new Vector2(1160f, 22f));
+                "性能档=自动：低配自动降画面/worker，均衡/高档保留当前画面；性能模式改 AI 思考间隔并写入回放（下一局生效）。",
+                12, new Vector2(0f, -97f), new Vector2(1160f, 22f));
             profileHint.alignment = TextAlignmentOptions.Center;
             profileHint.color = UiTheme.SubtleText;
 
             var ruleHint = MakeText(_pages[3].transform,
-                "性能模式（默认关）：改变 AI 思考间隔并写入回放，对局中修改下一局生效；关闭时仍按 0.5s 思考。",
-                12, new Vector2(0f, -74f), new Vector2(1160f, 22f));
+                "最小化/失焦继续运行、路径复用默认开（路径复用会改 AI 经济节奏）；空闲农民自动采集默认开，自动去矿/树/石，下局生效。",
+                12, new Vector2(0f, -123f), new Vector2(1160f, 22f));
             ruleHint.alignment = TextAlignmentOptions.Center;
             ruleHint.color = UiTheme.SubtleText;
 
             var runBackgroundHint = MakeText(_pages[3].transform,
-                "最小化/失焦继续运行（默认开）：最小化或切到其他应用时仍继续模拟；关闭后停帧。",
-                12, new Vector2(0f, -102f), new Vector2(1160f, 22f));
+                "自动模拟减速（默认开）：tick 重时自动降速。自动画质（默认开）：仅性能档=自动且帧时间高时临时关阴影/收紧标签；关闭后按「阴影」设置。",
+                12, new Vector2(0f, -149f), new Vector2(1160f, 22f));
             runBackgroundHint.alignment = TextAlignmentOptions.Center;
             runBackgroundHint.color = UiTheme.SubtleText;
 
-            var throttleHint = MakeText(_pages[3].transform,
-                "自动模拟减速（默认开）：tick 过重时自动降低模拟速度；下限越低通常越稳，但游戏会放慢。",
-                12, new Vector2(0f, -130f), new Vector2(1160f, 22f));
-            throttleHint.alignment = TextAlignmentOptions.Center;
-            throttleHint.color = UiTheme.SubtleText;
-
             _profilePath = MakeText(_pages[3].transform, "", 12,
-                new Vector2(0f, -156f), new Vector2(1160f, 22f));
+                new Vector2(0f, -176f), new Vector2(1160f, 22f));
             _profilePath.alignment = TextAlignmentOptions.Center;
             _profilePath.color = UiTheme.SubtleText;
-
-            var pathReuseHint = MakeText(_pages[3].transform,
-                "路径复用（默认开）：地图变化时复用仍通的工人旧路，减少寻路；会轻微改变 AI 经济节奏。",
-                12, new Vector2(0f, -180f), new Vector2(1160f, 22f));
-            pathReuseHint.alignment = TextAlignmentOptions.Center;
-            pathReuseHint.color = UiTheme.SubtleText;
 
             // ---- 底部：分隔线 + 四个按钮 ----
             var footRule = new GameObject("FootRule", typeof(RectTransform), typeof(Image));
@@ -1183,6 +1177,10 @@ namespace IronCrown.Game
             // 性能档的 worker 可随时同步；AI 思考间隔在单机对局中通过 World 写成 Rule 回放事件，
             // 回放/联机锁定时只记设置、下一局 BuildWorld 再套用。
             PerformanceProfile.ApplyRuntime();
+            VisualQualityScaler.Enabled = PerformanceProfile.CliVisualScaler >= 0
+                ? PerformanceProfile.CliVisualScaler != 0
+                : GameSettings.AutoVisualQuality;
+            if (!VisualQualityScaler.Enabled) VisualQualityScaler.Reset();
             World.PathReuseEnabled = PerformanceProfile.CliPathReuse >= 0
                 ? PerformanceProfile.CliPathReuse != 0
                 : GameSettings.PathReuse;

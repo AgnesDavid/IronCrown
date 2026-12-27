@@ -154,6 +154,13 @@ namespace IronCrown.Sim
         /// </summary>
         public static int KiteMode = 1;
 
+        /// <summary>
+        /// 玩家空闲农民自动去采集。新局的设置默认开，但这里默认 false：
+        /// 旧录像的 Tune 行没有这个字段，必须保持原来的“不自动采集”，否则老录像会分叉；
+        /// 新开局由 GameSettings / BuildWorld 在开局前同步成玩家的设置值。
+        /// </summary>
+        public static bool AutoGatherIdlePeasants = false;
+
         /// <summary>界面显示用：兵营训练面板最多列多少座兵营（自定义参数可调）。</summary>
         public static int UiBarracksListCap = 64;
 
@@ -241,6 +248,7 @@ namespace IronCrown.Sim
             CastlePopPerLevel = 10;
             OtherPopPerLevel = 4;
             KiteMode = 1;
+            AutoGatherIdlePeasants = false;
             UiBarracksListCap = 64;
             UiSelectionRingCap = 512;
 

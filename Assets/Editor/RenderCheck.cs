@@ -83,6 +83,16 @@ namespace IronCrown.EditorTools
                 problems += CheckStyle(style, lib, log);
 
             problems += CheckHeights(lib, log);
+            // 高清档的建筑批只用来投阴影：农场不能再用圆田代理，否则影子是一个圆盘。
+            {
+                var hdBuild = ShapeSet.Build(RenderStyle.Detailed, BuildingStyle.Hd, lib);
+                bool square = hdBuild.BuildBody[(int)BuildingType.Farm] == lib.Cube
+                              && hdBuild.BuildBodyScale[(int)BuildingType.Farm].y > 0.9f;
+                log.AppendLine("[渲染自检][高清农场影子] " + (square
+                    ? "方形场地代理（不是圆田）OK"
+                    : "FAIL：农场阴影仍用圆田代理"));
+                if (!square) problems++;
+            }
             problems += CheckResources(log);
             problems += CheckTerrainTextures(log);
             problems += CheckBatchLayout(log);

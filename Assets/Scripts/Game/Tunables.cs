@@ -531,9 +531,11 @@ namespace IronCrown.Game
         {
             bool autoFormation = SimTuning.AutoFormation;
             int kiteMode = SimTuning.KiteMode;
+            bool autoGatherIdle = SimTuning.AutoGatherIdlePeasants;
             SimTuning.ResetDefaults();
             SimTuning.AutoFormation = autoFormation;
             SimTuning.KiteMode = kiteMode;
+            SimTuning.AutoGatherIdlePeasants = autoGatherIdle;
         }
 
         public static string Format(int id)

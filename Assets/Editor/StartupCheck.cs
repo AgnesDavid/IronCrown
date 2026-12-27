@@ -44,6 +44,7 @@ namespace IronCrown.EditorTools
                 CheckTunablesRoundTrip();
                 CheckKeyBindingsRoundTrip();
                 CheckReplayTuning();
+                CheckReplayNaming();
                 CheckPerformanceProfile();
             }
             catch (Exception e)
@@ -59,7 +60,7 @@ namespace IronCrown.EditorTools
             }
 
             Debug.Log(_fail == 0
-                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位 / 回放参数 / 性能档都正常"
+                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位 / 回放参数 / 回放命名 / 性能档都正常"
                 : "[启动自检] FAIL：共 " + _fail + " 项");
             EditorApplication.Exit(_fail == 0 ? 0 : 1);
         }
@@ -153,6 +154,8 @@ namespace IronCrown.EditorTools
                 GameSettings.PerformanceMode = true;
                 GameSettings.RunInBackground = false;
                 GameSettings.PathReuse = false;
+                GameSettings.AutoVisualQuality = false;
+                GameSettings.AutoGatherIdlePeasants = false;
                 GameSettings.AutoSimThrottle = false;
                 GameSettings.SimThrottleMinIndex = 2;
                 GameSettings.RegenMode = 3;
@@ -198,6 +201,10 @@ namespace IronCrown.EditorTools
                 SameBool(bad, "性能模式", GameSettings.PerformanceMode, true);
                 SameBool(bad, "最小化/失焦继续运行", GameSettings.RunInBackground, false);
                 SameBool(bad, "路径复用", GameSettings.PathReuse, false);
+                SameBool(bad, "自动画质", GameSettings.AutoVisualQuality, false);
+                SameBool(bad, "自动画质关闭时 scaler 不运行", VisualQualityScaler.Enabled, false);
+                SameBool(bad, "空闲农民自动采集", GameSettings.AutoGatherIdlePeasants, false);
+                SameBool(bad, "空闲农民自动采集同步到Sim", SimTuning.AutoGatherIdlePeasants, false);
                 SameBool(bad, "自动模拟减速", GameSettings.AutoSimThrottle, false);
                 SameInt(bad, "减速下限", GameSettings.SimThrottleMinIndex, 2);
                 SameInt(bad, "资源再生", GameSettings.RegenMode, 3);
@@ -230,12 +237,18 @@ namespace IronCrown.EditorTools
                 // 不能因为新增设置让玩家下次启动又退回失焦暂停。
                 PlayerPrefs.DeleteKey("IronCrown.Settings.RunInBackground");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.PathReuse");
+                PlayerPrefs.DeleteKey("IronCrown.Settings.AutoVisualQuality");
+                PlayerPrefs.DeleteKey("IronCrown.Settings.AutoGatherIdle");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottle");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottleMin");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.UnitShadow");
                 BattleBootstrap.LoadSettingsForStartup();
                 SameBool(bad, "最小化/失焦继续运行默认", GameSettings.RunInBackground, true);
                 SameBool(bad, "路径复用默认", GameSettings.PathReuse, true);
+                SameBool(bad, "自动画质默认", GameSettings.AutoVisualQuality, true);
+                SameBool(bad, "自动画质默认启用 scaler", VisualQualityScaler.Enabled, true);
+                SameBool(bad, "空闲农民自动采集默认", GameSettings.AutoGatherIdlePeasants, true);
+                SameBool(bad, "空闲农民自动采集默认进Sim", SimTuning.AutoGatherIdlePeasants, true);
                 SameBool(bad, "自动模拟减速默认", GameSettings.AutoSimThrottle, true);
                 SameInt(bad, "减速下限默认", GameSettings.SimThrottleMinIndex, 1);
                 SameInt(bad, "单位阴影默认", GameSettings.UnitShadowIndex, 0);
@@ -441,32 +454,43 @@ namespace IronCrown.EditorTools
             string before = SimTuning.Snapshot();
             bool oldAuto = GameSettings.AutoFormation;
             int oldKite = GameSettings.KiteMode;
+            bool oldGatherSetting = GameSettings.AutoGatherIdlePeasants;
+            bool oldGatherSim = SimTuning.AutoGatherIdlePeasants;
             int kiteTarget = oldKite == 2 ? 0 : 2;
+            bool gatherTarget = !oldGatherSim;
             bool crashed = false;
             bool included = false, roundTrip = false, synced = false, legacyDefault = false;
             try
             {
                 SimTuning.AutoFormation = !oldAuto;
                 SimTuning.KiteMode = kiteTarget;
+                SimTuning.AutoGatherIdlePeasants = gatherTarget;
                 string snap = SimTuning.Snapshot();
-                included = snap.IndexOf("AutoFormation=") >= 0 && snap.IndexOf("KiteMode=") >= 0;
+                included = snap.IndexOf("AutoFormation=") >= 0 && snap.IndexOf("KiteMode=") >= 0
+                           && snap.IndexOf("AutoGatherIdlePeasants=") >= 0;
                 SimTuning.AutoFormation = oldAuto;
                 SimTuning.KiteMode = oldKite;
+                SimTuning.AutoGatherIdlePeasants = oldGatherSim;
                 SimTuning.Restore(snap);
-                roundTrip = SimTuning.AutoFormation == !oldAuto && SimTuning.KiteMode == kiteTarget;
+                roundTrip = SimTuning.AutoFormation == !oldAuto && SimTuning.KiteMode == kiteTarget
+                            && SimTuning.AutoGatherIdlePeasants == gatherTarget;
 
                 // 模拟退出回放：Sim 里是录像的参数，玩家设置仍是 oldAuto。
                 GameSettings.AutoFormation = oldAuto;
                 GameSettings.KiteMode = oldKite;
+                GameSettings.AutoGatherIdlePeasants = !oldGatherSetting;
                 SimTuning.AutoFormation = !oldAuto;
                 SimTuning.KiteMode = kiteTarget;
+                SimTuning.AutoGatherIdlePeasants = oldGatherSetting;
                 BattleBootstrap.RestorePlayerTuning();
-                synced = SimTuning.AutoFormation == oldAuto && SimTuning.KiteMode == oldKite;
+                synced = SimTuning.AutoFormation == oldAuto && SimTuning.KiteMode == oldKite
+                         && SimTuning.AutoGatherIdlePeasants == !oldGatherSetting;
 
                 // 0.241 之前录的录像没有 KiteMode 字段，回放必须落到新默认值"仅 AI"。
                 SimTuning.KiteMode = 0;
+                SimTuning.AutoGatherIdlePeasants = true;
                 SimTuning.Restore("AutoFormation=1;");
-                legacyDefault = SimTuning.KiteMode == 1;
+                legacyDefault = SimTuning.KiteMode == 1 && !SimTuning.AutoGatherIdlePeasants;
             }
             catch (Exception e)
             {
@@ -478,18 +502,46 @@ namespace IronCrown.EditorTools
             {
                 GameSettings.AutoFormation = oldAuto;
                 GameSettings.KiteMode = oldKite;
+                GameSettings.AutoGatherIdlePeasants = oldGatherSetting;
                 SimTuning.Restore(before);
             }
 
             if (crashed) return;
             if (included && roundTrip && synced && legacyDefault)
-                Debug.Log("[启动自检] OK   回放参数：AutoFormation/KiteMode 入快照、往返、离开回放同步、旧录像默认仅 AI");
+                Debug.Log("[启动自检] OK   回放参数：AutoFormation/KiteMode/AutoGatherIdlePeasants 入快照、往返、离开回放同步、旧录像默认值正确");
             else
             {
                 _fail++;
                 Debug.LogError("[启动自检] FAIL 回放参数：入快照=" + included
                                + " 往返=" + roundTrip + " 离开回放同步=" + synced
                                + " 旧录像默认=" + legacyDefault);
+            }
+        }
+
+        /// <summary>2026-12-27 玩家：三方对局文件名/列表仍写 6v6、3v6。按联盟人数生成 6v6v6、3v6v6。</summary>
+        private static void CheckReplayNaming()
+        {
+            bool ok = true;
+            var h = new ReplayHeader { PerSide = 3, Sides = 0 };
+            ok &= Replays.ModeLabel(h) == "3v3";
+
+            h.Sides = 3;
+            h.SideCounts[0] = 6; h.SideCounts[1] = 6; h.SideCounts[2] = 6;
+            ok &= Replays.ModeLabel(h) == "6v6v6";
+
+            h.SideCounts[0] = 3; h.SideCounts[1] = 6; h.SideCounts[2] = 6;
+            ok &= Replays.ModeLabel(h) == "3v6v6";
+
+            h.Sides = 2;
+            h.SideCounts[0] = 3; h.SideCounts[1] = 6; h.SideCounts[2] = 0;
+            ok &= Replays.ModeLabel(h) == "3v6";
+
+            if (ok)
+                Debug.Log("[启动自检] OK   回放命名：旧两方 3v3，三方 6v6v6 / 3v6v6，两方不等人数 3v6");
+            else
+            {
+                _fail++;
+                Debug.LogError("[启动自检] FAIL 回放命名：6v6v6/3v6v6/3v6/3v3 至少一项格式不对");
             }
         }
 
@@ -774,6 +826,9 @@ namespace IronCrown.EditorTools
             public int ProfileIndex;
             public bool PerformanceMode;
             public bool RunInBackground;
+            public bool PathReuse;
+            public bool AutoVisualQuality;
+            public bool AutoGatherIdlePeasants;
             public bool AutoSimThrottle;
             public int SimThrottleMinIndex;
             public int RenderStyle, BuildStyle, TerrainLook, MusicMode, WindowSizeIndex, UiScaleIndex;
@@ -808,6 +863,9 @@ namespace IronCrown.EditorTools
                     ProfileIndex = GameSettings.ProfileIndex,
                     PerformanceMode = GameSettings.PerformanceMode,
                     RunInBackground = GameSettings.RunInBackground,
+                    PathReuse = GameSettings.PathReuse,
+                    AutoVisualQuality = GameSettings.AutoVisualQuality,
+                    AutoGatherIdlePeasants = GameSettings.AutoGatherIdlePeasants,
                     AutoSimThrottle = GameSettings.AutoSimThrottle,
                     SimThrottleMinIndex = GameSettings.SimThrottleMinIndex,
                     RegenMode = GameSettings.RegenMode,
@@ -851,6 +909,9 @@ namespace IronCrown.EditorTools
                 GameSettings.ProfileIndex = ProfileIndex;
                 GameSettings.PerformanceMode = PerformanceMode;
                 GameSettings.RunInBackground = RunInBackground;
+                GameSettings.PathReuse = PathReuse;
+                GameSettings.AutoVisualQuality = AutoVisualQuality;
+                GameSettings.AutoGatherIdlePeasants = AutoGatherIdlePeasants;
                 GameSettings.AutoSimThrottle = AutoSimThrottle;
                 GameSettings.SimThrottleMinIndex = SimThrottleMinIndex;
                 GameSettings.RegenMode = RegenMode;

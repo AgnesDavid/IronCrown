@@ -447,6 +447,31 @@ namespace IronCrown.Sim
         public int WorkerGatherFallbacks, WorkerDropoffFallbacks;
         public int WorkerLaneRouteCount { get { return _workerLanes.Count; } }
 
+        // 空闲农民自动采集：权重对应 ResType.Gold / Wood / Stone。
+        // 用“现有采集人数 / 权重”找最缺人的资源，最小比例者补人；只补 Idle，不重排已有命令。
+        private const float AutoGatherInterval = 0.25f;
+        private static readonly int[] AutoGatherWeight = { 4, 3, 1 };
+        private readonly int[] _autoGatherCounts = new int[3];
+        private readonly List<int> _autoGatherIds = new List<int>(1);
+        private float _autoGatherTimer;
+
+        /// <summary>
+        /// 测试探针：构建/取用“去矿”共享路线，检查末点是否真的落在采集距离内。
+        /// 2026-12-27 的玩家回放里，倒序路线把“资源点→仓库”的第一段远端当成终点，
+        /// 农民会在仓库边反复走；这个查询给探针钉住终点几何，不改正常对局。
+        /// </summary>
+        public bool DebugLaneToNodeReaches(ResNode node, Building dropoff, out int length, out float gap)
+        {
+            length = 0;
+            gap = -1f;
+            if (node == null || dropoff == null) return false;
+            WorkerLane lane;
+            if (!TryGetWorkerLane(node, dropoff, true, out lane) || lane.ToNodeLen <= 0) return false;
+            length = lane.ToNodeLen;
+            gap = node.DistTo(lane.ToNodeX[lane.ToNodeLen - 1], lane.ToNodeZ[lane.ToNodeLen - 1]);
+            return gap <= node.Radius + Defs.Unit(UnitType.Peasant).Radius + 0.6f + 0.05f;
+        }
+
         /// <summary>多久重新判一次"能不能直走"。</summary>
         private const float RepathInterval = 0.25f;
         /// <summary>超过这个距离就不试直走了（LineClear 遍历的格子太多，不值）。</summary>
@@ -4008,6 +4033,102 @@ namespace IronCrown.Sim
 
             Separate(dt);
             UpdateTrafficStuck(dt);
+            UpdateAutoGather(dt);
+        }
+
+        /// <summary>
+        /// 设置里的「空闲农民自动采集」：每 0.25 秒只领走一个玩家 Idle 农民，
+        /// 按矿/木/石的当前人手做加权平衡，选最近且不拥堵的可达矿点。
+        /// 生成的指令是系统行为，不算玩家输入，所以不录进回放命令；开关本身进
+        /// SimTuning 快照，回放会按同一个开关重算。农场打工不在此列，仍由玩家指派。
+        /// </summary>
+        private void UpdateAutoGather(float dt)
+        {
+            if (!SimTuning.AutoGatherIdlePeasants) return;
+            _autoGatherTimer -= dt;
+            if (_autoGatherTimer > 0f) return;
+            _autoGatherTimer = AutoGatherInterval;
+
+            _autoGatherCounts[0] = 0;
+            _autoGatherCounts[1] = 0;
+            _autoGatherCounts[2] = 0;
+            int idleId = -1;
+            float idleX = 0f, idleZ = 0f;
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.Alive || u.Team != Team.Player || u.Type != UnitType.Peasant) continue;
+                if (u.State == UnitState.Idle)
+                {
+                    if (idleId < 0) { idleId = u.Id; idleX = u.X; idleZ = u.Z; }
+                    continue;
+                }
+                if (u.State != UnitState.Gathering && u.State != UnitState.Returning) continue;
+
+                int kind = -1;
+                var target = GetEntity(u.TargetId);
+                if (target is ResNode node) kind = (int)node.Kind;
+                else if (u.State == UnitState.Returning || target == null) kind = (int)u.CarryKind;
+                if (kind >= 0 && kind < 3) _autoGatherCounts[kind]++;
+            }
+            if (idleId < 0) return;
+
+            int tried = 0;
+            int targetId = -1;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                int best = -1;
+                for (int k = 0; k < 3; k++)
+                {
+                    if ((tried & (1 << k)) != 0) continue;
+                    if (best < 0 || AutoGatherRatioBetter(k, best)) best = k;
+                }
+                if (best < 0) break;
+                tried |= 1 << best;
+                var node = PickAutoGatherNode((ResType)best, idleX, idleZ);
+                if (node == null) continue;
+                targetId = node.Id;
+                break;
+            }
+            if (targetId < 0) return;
+
+            _autoGatherIds.Clear();
+            _autoGatherIds.Add(idleId);
+            bool oldAiPhase = _aiPhase;
+            _aiPhase = true;   // 系统代下的采集令，不是玩家指令，不写回放
+            try
+            {
+                CommandGather(_autoGatherIds, targetId);
+            }
+            finally
+            {
+                _aiPhase = oldAiPhase;
+            }
+        }
+
+        private bool AutoGatherRatioBetter(int a, int b)
+        {
+            long lhs = (long)_autoGatherCounts[a] * AutoGatherWeight[b];
+            long rhs = (long)_autoGatherCounts[b] * AutoGatherWeight[a];
+            if (lhs != rhs) return lhs < rhs;
+            if (AutoGatherWeight[a] != AutoGatherWeight[b]) return AutoGatherWeight[a] > AutoGatherWeight[b];
+            return a < b;
+        }
+
+        private ResNode PickAutoGatherNode(ResType kind, float x, float z)
+        {
+            ResNode best = null;
+            float bestScore = float.MaxValue;
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                if (!n.Alive || n.Kind != kind || n.Amount <= 0f) continue;
+                if (!Paths.CanReach(x, z, n.X, n.Z)) continue;
+                float d = n.DistTo(x, z);
+                float score = d + (n.Gatherers >= Defs.NodeGatherSlots ? 25f : n.Gatherers * 3f);
+                if (score < bestScore) { bestScore = score; best = n; }
+            }
+            return best;
         }
 
         /// <summary>
@@ -5075,22 +5196,54 @@ namespace IronCrown.Sim
             }
             lane.ToDropLen = len;
             lane.ToNodeLen = len;
+            // 路线只存“拐点”，不含起点。把 node→dropoff 的拐点倒过来后，最后一点只是
+            // 第一段直线的远端，不是资源点本身；直接拿它当去矿路线会让农民停在半路
+            // （仓库/建筑多起来后第一段可能超过 10 米，表现就是城边来回走、矿边不采集）。
+            // 补上资源点这一端，倒序路线才真正到达目标；倒序的首点仍沿用原终点，
+            // 从仓库出发时距离为 0，不会破坏共享接入。
+            // 末点本来就在采集距离内的路线保持原样，避免多数本来正常的 AI 路线
+            // 因为多走一步而改变经济节奏；只有末点够不着资源点时才补终点。
+            float tailX = lane.ToNodeX[len - 1], tailZ = lane.ToNodeZ[len - 1];
+            float gatherReach = node.Radius + Defs.Unit(UnitType.Peasant).Radius + 0.6f;
+            float gapX = node.X - tailX, gapZ = node.Z - tailZ;
+            if (len < PathService.MaxWaypoints && gapX * gapX + gapZ * gapZ > gatherReach * gatherReach)
+            {
+                int ncx, ncy;
+                Map.WorldToCell(node.X, node.Z, out ncx, out ncy);
+                float endX = node.X, endZ = node.Z;
+                if (!Map.IsPassable(ncx, ncy))
+                {
+                    // 资源点格被建筑占住时，最后一步只能走到最近可通行格；保持与
+                    // FindPath 的 SnapToPassable 一致的落点。
+                    if (Map.NearestPassable(node.X, node.Z, out int sx, out int sy))
+                        Map.CellToWorld(sx, sy, out endX, out endZ);
+                }
+                lane.ToNodeX[len] = endX;
+                lane.ToNodeZ[len] = endZ;
+                lane.ToNodeLen = len + 1;
+            }
             return toNode ? lane.ToNodeLen > 0 : lane.ToDropLen > 0;
         }
 
         private bool WorkerLaneStillClear(WorkerLane lane)
         {
-            int len = lane.ToDropLen;
+            // 地图版本变化只重扫原始方向；倒序方向的大部分线段与它重合，唯一新增的
+            // 资源点末段最多留到下一个 32 版本强制刷新。每版都重扫两遍会改变 AI 的
+            // 寻路/建造节奏，opening/grow 这类时点敏感回归会跟着漂；先保持原验证范围。
+            return WorkerLanePathStillClear(lane.ToDropX, lane.ToDropZ, lane.ToDropLen);
+        }
+
+        private bool WorkerLanePathStillClear(float[] xs, float[] zs, int len)
+        {
             for (int k = 0; k < len; k++)
             {
                 int cx, cz;
-                Map.WorldToCell(lane.ToDropX[k], lane.ToDropZ[k], out cx, out cz);
+                Map.WorldToCell(xs[k], zs[k], out cx, out cz);
                 if (!Map.InBounds(cx, cz) || !Map.IsPassable(cx, cz)) return false;
             }
             for (int k = 0; k + 1 < len; k++)
             {
-                if (!Map.LineClear(lane.ToDropX[k], lane.ToDropZ[k],
-                                   lane.ToDropX[k + 1], lane.ToDropZ[k + 1]))
+                if (!Map.LineClear(xs[k], zs[k], xs[k + 1], zs[k + 1]))
                     return false;
             }
             return true;

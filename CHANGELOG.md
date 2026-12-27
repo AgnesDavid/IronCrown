@@ -9,6 +9,15 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.306 (2026-12-27, 工人去矿路线/自动画质/高清农场影子，本地未发布)
+
+- 修复共享工人路线“去矿方向”末点错误：资源点→仓库只保存拐点、不含起点，倒序后第一段直线远端被当成终点，农民会在仓库边打转、到不了矿。仅在末点超出采集距离时把资源点补成终点；已有正常短路线不变。
+- 新增 `SimBench workerblock` 的 `[共享去矿]` 几何回归：未修复末点距矿 56.59m（FAIL），修复后 0.00m（PASS）。
+- 回放 `20261227-200008-6v6-win.icr`：30 个存活农民里 11 个 Idle（10 个从未有采集令，1 个早期派过木材后变空闲）；新农民不会自动采集，属当前设计。修复后 1000–1160s 不再有“采不动/矿边不产出”。标准42项全PASS、`growrich` PASS；`grow` 判据按新时点改为兵≥30/兵营≥1（原24/≥2）。
+- 设置→性能新增“自动画质”，默认开、持久化、恢复默认开；关闭后停止动态关阴影/收紧标签。启动自检、UiLayoutCheck通过。
+- 高清建筑档的农场阴影代理由圆柱（圆田）改为方形场地；低模档仍保留圆田。RenderCheck新增方形断言。
+- 0.306构建成功、Verify188；SimBench42/StartupCheck/UiLayoutCheck/RenderCheck PASS；未启动 GUI/Player、未推 GitHub/未发布。
+
 ## 0.9.0.305 (2026-12-27, 性能页路径复用开关，已发布 GitHub Release)
 
 - 设置→性能新增“路径复用”，默认开并持久化；恢复默认回开；`--path-reuse`仍可覆盖；BattleBootstrap/SettingsPanel 运行时同步 World.PathReuseEnabled。

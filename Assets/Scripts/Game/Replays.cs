@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using IronCrown.Sim;
 using UnityEngine;
 
@@ -54,7 +55,8 @@ namespace IronCrown.Game
 
                 string when = DateTime.Now.ToString("yyyyMMdd-HHmmss");
                 string result = replay.Header.Winner == Team.Player ? "win" : "loss";
-                string name = when + "-" + replay.Header.PerSide + "v" + replay.Header.PerSide
+                string mode = ModeLabel(replay.Header);
+                string name = when + "-" + mode
                               + "-" + result + (string.IsNullOrEmpty(tag) ? "" : "-" + tag) + Ext;
 
                 string path = Path.Combine(Dir, name);
@@ -122,13 +124,38 @@ namespace IronCrown.Game
 
         private static string Describe(ReplayHeader h)
         {
-            string mode = h.PerSide + "v" + h.PerSide;
+            string mode = ModeLabel(h);
             string result = h.GameOver
                 ? (h.Winner == Team.Player ? "我方胜" : "我方败")
                 : "没有打完";
             int sec = Mathf.Max(0, Mathf.RoundToInt(h.Duration));
             string dur = (sec / 60) + ":" + (sec % 60).ToString("00");
             return mode + "  ·  " + result + "  ·  " + dur;
+        }
+
+        /// <summary>
+        /// 回放规模：三方/多方按各联盟人数写成 6v6v6、3v6v6；旧的两方录像没有 Sides
+        /// 字段，继续按 PerSide 写 3v3。文件名校验和列表标题共用这一处。
+        /// </summary>
+        public static string ModeLabel(ReplayHeader h)
+        {
+            if (h == null) return "?";
+            if (h.Sides >= 2)
+            {
+                var sb = new StringBuilder(16);
+                int n = Math.Min(h.Sides, Teams.MaxSides);
+                bool any = false;
+                for (int s = 0; s < n; s++)
+                {
+                    int count = h.SideCounts[s];
+                    if (count < 1) continue;
+                    if (any) sb.Append('v');
+                    sb.Append(count);
+                    any = true;
+                }
+                if (any) return sb.ToString();
+            }
+            return h.PerSide + "v" + h.PerSide;
         }
 
         public static Replay Load(string path)

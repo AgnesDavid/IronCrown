@@ -38,6 +38,8 @@ namespace IronCrown.Game
         private const string KPerformanceMode = "IronCrown.Settings.PerformanceMode";
         private const string KRunInBackground = "IronCrown.Settings.RunInBackground";
         private const string KPathReuse = "IronCrown.Settings.PathReuse";
+        private const string KAutoVisualQuality = "IronCrown.Settings.AutoVisualQuality";
+        private const string KAutoGatherIdle = "IronCrown.Settings.AutoGatherIdle";
         private const string KSimThrottle = "IronCrown.Settings.SimThrottle";
         private const string KSimThrottleMin = "IronCrown.Settings.SimThrottleMin";
 
@@ -225,6 +227,18 @@ namespace IronCrown.Game
 
         /// <summary>工人 Gathering/Building 路径版本复用；默认开，可在性能页关闭。</summary>
         public static bool PathReuse = true;
+
+        /// <summary>
+        /// 自动画质：只在性能档=自动、帧时间高且视觉开销也高时临时降画质（关阴影/收紧标签）。
+        /// 默认开；关掉后阴影始终按设置里的「阴影」档显示，不再随帧时间闪。
+        /// </summary>
+        public static bool AutoVisualQuality = true;
+
+        /// <summary>
+        /// 空闲农民自动采集（默认开，下一局生效）：玩家槽位里 Idle 的农民会自动去矿/树/石。
+        /// 不覆盖已有采集/建造/移动命令；切换后下一局新世界才把值推给 SimTuning。
+        /// </summary>
+        public static bool AutoGatherIdlePeasants = true;
 
         /// <summary>自动模拟减速的下限，按档选择；默认 25%（与 0.255 的固定下限一致）。</summary>
         public static readonly float[] SimThrottleMins = { 0.125f, 0.25f, 0.5f, 0.75f };
@@ -519,6 +533,8 @@ namespace IronCrown.Game
             PerformanceMode = PlayerPrefs.GetInt(KPerformanceMode, 0) != 0;
             RunInBackground = PlayerPrefs.GetInt(KRunInBackground, 1) == 1;
             PathReuse = PlayerPrefs.GetInt(KPathReuse, 1) == 1;
+            AutoVisualQuality = PlayerPrefs.GetInt(KAutoVisualQuality, 1) != 0;
+            AutoGatherIdlePeasants = PlayerPrefs.GetInt(KAutoGatherIdle, 1) != 0;
             AutoSimThrottle = PlayerPrefs.GetInt(KSimThrottle, 1) != 0;
             SimThrottleMinIndex = Mathf.Clamp(PlayerPrefs.GetInt(KSimThrottleMin, 1), 0,
                 SimThrottleMins.Length - 1);
@@ -584,6 +600,8 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KPerformanceMode, PerformanceMode ? 1 : 0);
             PlayerPrefs.SetInt(KRunInBackground, RunInBackground ? 1 : 0);
             PlayerPrefs.SetInt(KPathReuse, PathReuse ? 1 : 0);
+            PlayerPrefs.SetInt(KAutoVisualQuality, AutoVisualQuality ? 1 : 0);
+            PlayerPrefs.SetInt(KAutoGatherIdle, AutoGatherIdlePeasants ? 1 : 0);
             PlayerPrefs.SetInt(KSimThrottle, AutoSimThrottle ? 1 : 0);
             PlayerPrefs.SetInt(KSimThrottleMin, SimThrottleMinIndex);
             PlayerPrefs.SetInt(KRegenMode, RegenMode);
@@ -627,6 +645,8 @@ namespace IronCrown.Game
             PerformanceMode = false;
             RunInBackground = true;
             PathReuse = true;
+            AutoVisualQuality = true;
+            AutoGatherIdlePeasants = true;
             AutoSimThrottle = true;
             SimThrottleMinIndex = 1;
             Speed = 1f;          // 2026-12-13：恢复默认也要把倍速拉回 ×1（之前漏了）

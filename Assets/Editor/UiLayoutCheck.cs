@@ -874,7 +874,8 @@ namespace IronCrown.EditorTools
                     new string[0],
                     new[]
                     {
-                        "性能档", "性能模式", "最小化/失焦继续运行", "路径复用", "自动模拟减速", "减速下限",
+                        "性能档", "性能模式", "最小化/失焦继续运行", "路径复用", "自动画质",
+                        "自动模拟减速", "减速下限", "空闲农民自动采集",
                     },
                 };
 
@@ -2597,7 +2598,8 @@ namespace IronCrown.EditorTools
 
             problems += Probe(log, "按钮", CheckButtons(go, hud, log));
             problems += Probe(log, "暂停", CheckPauseLabel(root, hud, log));
-            problems += Probe(log, "训练面板", CheckTrainPanel(root, go, world, sel, log));
+            problems += Probe(log, "训练面板", CheckTrainPanel(root, go, world, sel, hud, log));
+            problems += Probe(log, "HUD可读性", CheckStatusReadability(root, log));
             problems += Probe(log, "字体", CheckFonts(go, log));
             problems += Probe(log, "教程", CheckTutorialSteps(log));
 
@@ -3550,7 +3552,8 @@ namespace IronCrown.EditorTools
         /// 而且"其他生产"里的小按钮点下去要真的切选中（2026-12-05 玩家报告：
         /// 一造农民，兵营里正在造的兵就从面板上消失了）。
         /// </summary>
-        private static int CheckTrainPanel(RectTransform root, GameObject go, World world, SelectionSystem sel, StringBuilder log)
+        private static int CheckTrainPanel(RectTransform root, GameObject go, World world, SelectionSystem sel,
+            HudUI hud, StringBuilder log)
         {
             int problems = 0;
 
@@ -3734,6 +3737,91 @@ namespace IronCrown.EditorTools
                 Canvas.ForceUpdateCanvases();
             }
 
+            // 5) 2026-12-27 玩家：训练面板收起后，重新展开按钮正好压在「部队升级」标题上。
+            // 收起后按钮应留在右侧按钮列下方，且标题/副标题换成亮字 + 深色底板。
+            hud.SetTrainingPanelsHidden(true);
+            go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+            Canvas.ForceUpdateCanvases();
+
+            var toggleT = Find(root, "TrainToggle");
+            var upHead = Find(root, "UpgradeHeader");
+            var upHint = Find(root, "UpgradeHeaderHint");
+            var upBg = Find(root, "UpgradeHeaderBg");
+            if (toggleT == null || !toggleT.gameObject.activeSelf)
+            {
+                problems++;
+                log.AppendLine("[训练面板] FAIL 收起后找不到重新展开按钮（TrainToggle）");
+            }
+            else if (upHead == null || upHint == null)
+            {
+                problems++;
+                log.AppendLine("[训练面板] FAIL 找不到「部队升级」标题或副标题");
+            }
+            else
+            {
+                var tb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, toggleT);
+                var hb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, upHead);
+                var cb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, upHint);
+                bool overlap = tb.Intersects(hb) || tb.Intersects(cb);
+                if (overlap)
+                {
+                    problems++;
+                    log.AppendLine("[训练面板] FAIL 收起后的展开按钮压住「部队升级」标题/副标题");
+                }
+                else
+                {
+                    log.AppendLine("[训练面板] 收起后的展开按钮在右侧，不再压住「部队升级」标题");
+                }
+                var headText = upHead.GetComponent<TextMeshProUGUI>();
+                var hintText = upHint.GetComponent<TextMeshProUGUI>();
+                bool readable = headText != null && hintText != null
+                    && headText.fontSize >= 15f && hintText.fontSize >= 11f
+                    && headText.color.a >= 0.9f && hintText.color.a >= 0.9f
+                    && upBg != null && upBg.GetComponent<Image>() != null
+                    && upBg.GetComponent<Image>().color.a >= 0.35f;
+                if (!readable)
+                {
+                    problems++;
+                    log.AppendLine("[训练面板] FAIL 部队升级标题/副标题没有亮字+深色底板，仍会看不清");
+                }
+                else log.AppendLine("[训练面板] 部队升级标题/副标题：亮字 + 深色底板");
+            }
+            hud.SetTrainingPanelsHidden(false);
+            go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+            Canvas.ForceUpdateCanvases();
+
+            return problems;
+        }
+
+        private static int CheckStatusReadability(RectTransform root, StringBuilder log)
+        {
+            int problems = 0;
+            var bg = Find(root, "StatusBackdrop");
+            var info = Find(root, "StatusInfo");
+            var perf = Find(root, "StatusPerf");
+            if (bg == null || bg.GetComponent<Image>() == null || bg.GetComponent<Image>().color.a < 0.35f)
+            {
+                problems++;
+                log.AppendLine("[HUD可读性] FAIL 顶部两行状态没有深色底板");
+            }
+            if (info == null || perf == null)
+            {
+                problems++;
+                log.AppendLine("[HUD可读性] FAIL 找不到顶部状态文字 StatusInfo/StatusPerf");
+            }
+            else
+            {
+                var it = info.GetComponent<TextMeshProUGUI>();
+                var pt = perf.GetComponent<TextMeshProUGUI>();
+                bool ok = it != null && pt != null && it.color.a >= 0.9f && pt.color.a >= 0.9f
+                    && pt.text.Contains("FPS(1s)");
+                if (!ok)
+                {
+                    problems++;
+                    log.AppendLine("[HUD可读性] FAIL 顶部状态字亮度不够或 FPS 不是 1 秒均值");
+                }
+                else log.AppendLine("[HUD可读性] 顶部两行：深色底板 + 亮字；FPS(1s) 使用 1 秒均值");
+            }
             return problems;
         }
 

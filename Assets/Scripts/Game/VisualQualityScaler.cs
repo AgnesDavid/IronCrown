@@ -19,7 +19,7 @@ namespace IronCrown.Game
         private static int _level;
         private static int _badWindows;
         private static int _goodWindows;
-        /// <summary>命令行 --visual-scaler off 可关闭，用于无干扰的标签/画面 A/B。</summary>
+        /// <summary>由设置里的「自动画质」和命令行 --visual-scaler off 决定；关闭后不再观察帧时间。</summary>
         public static bool Enabled = true;
 
         public static int Level

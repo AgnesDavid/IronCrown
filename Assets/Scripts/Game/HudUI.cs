@@ -46,6 +46,9 @@ namespace IronCrown.Game
         private Font _font;
         private float _refresh;
         private bool _built;
+        private float _fpsWindowSeconds;
+        private int _fpsWindowFrames;
+        private float _fpsWindowValue;
 
         // 顶部资源栏：纯文字，每格两行（下标 0金 1木 2食 3石 4人口）
         private readonly TextMeshProUGUI[] _resAmount = new TextMeshProUGUI[5];
@@ -247,6 +250,7 @@ namespace IronCrown.Game
             _selection = sel;
             _onUpgradeBuilding = onUpgradeBuilding;
             _onDemolishBuilding = onDemolishBuilding;
+            ResetFpsWindow();
 
             // 重开一局时只换数据，不重建 Canvas，否则会叠出第二套 UI
             if (_built)
@@ -499,6 +503,22 @@ namespace IronCrown.Game
             // 放进 Hierarchy 的第 2 个位置：底条要在命令条之上、但要在其它面板之下
             if (v.Root != null && _root.childCount > 1) v.Root.transform.SetSiblingIndex(1);
 
+            // 顶栏下面两行状态字以前直接压在草地上，亮地图/建筑上读不清（玩家 2026-12-27）。
+            // 给它们一块深色半透明底板，右侧留 190px 给「部队升级」标题，不互相压。
+            var statusBack = new GameObject("StatusBackdrop", typeof(RectTransform), typeof(Image));
+            statusBack.transform.SetParent(_root, false);
+            var sbRt = (RectTransform)statusBack.transform;
+            sbRt.anchorMin = new Vector2(0f, 1f);
+            sbRt.anchorMax = new Vector2(1f, 1f);
+            sbRt.pivot = new Vector2(0.5f, 1f);
+            sbRt.offsetMin = new Vector2(0f, -(TopBar.BarHeight + 58f));
+            sbRt.offsetMax = new Vector2(-190f, -(TopBar.BarHeight + 2f));
+            var statusImg = statusBack.GetComponent<Image>();
+            statusImg.sprite = RoundedSprite;
+            statusImg.type = Image.Type.Sliced;
+            statusImg.color = UiTheme.HudPlate;
+            statusImg.raycastTarget = false;
+
             for (int i = 0; i < 5; i++)
             {
                 _resAmount[i] = v.Amount[i];
@@ -546,16 +566,18 @@ namespace IronCrown.Game
             _infoText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
                 new Vector2(14f, -(TopBar.BarHeight + 4f)), new Vector2(1800f, 24f));
+            _infoText.name = "StatusInfo";
             _infoText.color = UiTheme.InkOnDark;
             _infoText.richText = true;
             DarkShadow(_infoText);
 
             // 第二行：分段耗时、每 tick 寻路计数、绘制和全局单位数。12pt 压在地形上，
             // 与第一行同一套字体/深投影，不改版式 token；FPS 仍在本次调试行里。
-            _perfText = MakeText(_root, "", 12, TextAnchor.UpperLeft,
+            _perfText = MakeText(_root, "", 13, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
                 new Vector2(14f, -(TopBar.BarHeight + 30f)), new Vector2(1800f, 22f));
-            _perfText.color = UiTheme.A(UiTheme.InkOnDark, 0.78f);
+            _perfText.name = "StatusPerf";
+            _perfText.color = UiTheme.A(UiTheme.InkOnDark, 0.94f);
             _perfText.richText = true;
             DarkShadow(_perfText);
 
@@ -843,8 +865,34 @@ namespace IronCrown.Game
             // （数值从 Defs 的常量来，不在界面里写死）。
             // 2026-12-13：上一版这行写全 "+20% 攻 · +15% 生命 · +2 护甲"，150 宽的列放不下、
 // 挤到相邻按钮上。现在只留最短的两项，护甲在规则页里查。
-            MakeSectionLabel("部队升级\n<size=10><color=" + UiTheme.Hex(UiTheme.InkSoft) + ">+20%攻 +15%血</color></size>",
-                new Vector2(-16f, -70f), TextAnchor.UpperCenter, true, 17, 150f);
+            // 标题和副标题都压在战场上：配深色底板和亮色字。以前副标题是 10pt 深墨色，
+            // 玩家反馈完全看不清；拆成两个独立标签，字号不再被富文本挤小。
+            var headerBg = new GameObject("UpgradeHeaderBg", typeof(RectTransform), typeof(Image));
+            headerBg.transform.SetParent(_root, false);
+            var hbRt = (RectTransform)headerBg.transform;
+            hbRt.anchorMin = new Vector2(1f, 1f);
+            hbRt.anchorMax = new Vector2(1f, 1f);
+            hbRt.pivot = new Vector2(1f, 1f);
+            hbRt.anchoredPosition = new Vector2(-8f, -64f);
+            hbRt.sizeDelta = new Vector2(166f, 54f);
+            var hbImg = headerBg.GetComponent<Image>();
+            hbImg.sprite = RoundedSprite;
+            hbImg.type = Image.Type.Sliced;
+            hbImg.color = UiTheme.HudPlate;
+            hbImg.raycastTarget = false;
+
+            var header = MakeText(_root, "部队升级", 17, TextAnchor.UpperCenter,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -68f), new Vector2(150f, 24f));
+            header.name = "UpgradeHeader";
+            header.color = UiTheme.InkOnDark;
+            header.fontStyle = FontStyles.Bold;
+            DarkShadow(header);
+
+            var headerHint = MakeText(_root, "攻 +20%　血 +15%", 12, TextAnchor.UpperCenter,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -94f), new Vector2(150f, 18f));
+            headerHint.name = "UpgradeHeaderHint";
+            headerHint.color = UiTheme.A(UiTheme.InkOnDark, 0.94f);
+            DarkShadow(headerHint);
 
             for (int i = 1; i < 5; i++)
             {
@@ -1110,6 +1158,7 @@ namespace IronCrown.Game
                 if (Mathf.Abs(aspect - _lastAspect) > 0.01f) ConfigureScaler(_scaler);
             }
 
+            SampleFps(Time.unscaledDeltaTime);
             _refresh -= Time.unscaledDeltaTime;
             if (_refresh <= 0f)
             {
@@ -1147,6 +1196,32 @@ namespace IronCrown.Game
                 _overText.color = won
                     ? Color.Lerp(UiTheme.Ok, Color.white, 0.55f)
                     : Color.Lerp(UiTheme.Bad, Color.white, 0.42f);
+            }
+        }
+
+        private void ResetFpsWindow()
+        {
+            _fpsWindowSeconds = 0f;
+            _fpsWindowFrames = 0;
+            _fpsWindowValue = 0f;
+        }
+
+        /// <summary>
+        /// HUD 的 FPS 改成最近 1 秒墙钟均值：单次 40~50ms 的模拟慢 tick 仍可从下面的
+        /// tick / 分段读出来，但不会再让 FPS 数字瞬间从 200 掉到 20（玩家反馈的“跳变”）。
+        /// [渲染统计] 日志仍保留原始帧峰值，方便查真实卡顿。
+        /// </summary>
+        private void SampleFps(float dt)
+        {
+            if (dt <= 0f) return;
+            if (_fpsWindowValue <= 0f) _fpsWindowValue = 1f / Mathf.Max(0.0001f, dt);
+            _fpsWindowSeconds += dt;
+            _fpsWindowFrames++;
+            if (_fpsWindowSeconds >= 1f)
+            {
+                _fpsWindowValue = _fpsWindowFrames / _fpsWindowSeconds;
+                _fpsWindowSeconds = 0f;
+                _fpsWindowFrames = 0;
             }
         }
 
@@ -1712,7 +1787,8 @@ namespace IronCrown.Game
                 perf.Append("模拟 ×").Append((_speedValue * SimulationPacing.Dilation).ToString("0.00"))
                     .Append("（设定 ×").Append(_speedValue.ToString("0.##")).Append("）  ");
             }
-            perf.Append("FPS ").Append((1f / Mathf.Max(0.0001f, Time.smoothDeltaTime)).ToString("0"))
+            float hudFps = _fpsWindowValue > 0f ? _fpsWindowValue : 1f / Mathf.Max(0.0001f, Time.smoothDeltaTime);
+            perf.Append("FPS(1s) ").Append(hudFps.ToString("0"))
                 .Append("  tick ").Append(_world.LastTickMs.ToString("0.00")).Append(" ms")
                 .Append("  分段 pre ").Append(_world.MsPreMs.ToString("0.0"))
                 .Append(" / 单 ").Append(_world.MsUnits.ToString("0.0"))
@@ -1948,9 +2024,12 @@ namespace IronCrown.Game
 
             go.SetActive(false);
             _trainPanel = go;
-            var toggleLabel = MakeButtonTopRight(_root, "训练面板", new Vector2(-20f, -76f),
-                new Vector2(110f, 28f), () => SetTrainingPanelsHidden(false));
+            // 2026-12-27：原来贴在顶部 (-20,-76)，收起后正好盖住「部队升级」标题。
+            // 挪到右侧升级按钮列（最后一行底边约 -392）下面，仍贴屏幕右边，不挡标题。
+            var toggleLabel = MakeButtonTopRight(_root, "训练面板", new Vector2(-16f, -400f),
+                new Vector2(150f, 28f), () => SetTrainingPanelsHidden(false));
             _trainToggle = toggleLabel.transform.parent.gameObject;
+            _trainToggle.name = "TrainToggle";
             _trainToggle.SetActive(false);
             BuildCastleTrainPanel();
         }

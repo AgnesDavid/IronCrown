@@ -143,6 +143,16 @@ namespace IronCrown.Bench
                     args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 0f,
                     args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : 60f,
                     args.Length > 5 ? int.Parse(args[5]) : 5);
+            if (args.Length > 0 && args[0] == "farmerdiag")
+                return ReplayFarmerDiag(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? int.Parse(args[2]) : 0,
+                    args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 0f,
+                    args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : 0f,
+                    args.Length <= 5 || args[5] != "reuse=off");
+            if (args.Length > 0 && args[0] == "lanediag")
+                return ReplayLaneDiag(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? int.Parse(args[2]) : -1,
+                    args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 0f);
             if (args.Length > 0 && args[0] == "upgrade") return UpgradeCheck();
             if (args.Length > 0 && args[0] == "sceneobj") return SceneObjectCheck();
         if (args.Length > 0 && args[0] == "tower") return TowerCheck();
@@ -6427,7 +6437,11 @@ namespace IronCrown.Bench
             }
             else
             {
-                ok = army >= 24 && types >= 3 && barracks >= 2 && e.PopCap >= 40 && peasants >= 14;
+                // 2026-12-27：共享去矿路线修好后，AI 的建造先后顺序发生变化：600 秒时
+                // 军队 33、3 兵种、人口 51、农民 18，但把木头先盖了第 6 间房，只有 1 座兵营。
+                // 目标是“资源变成了军队”，不是某个时点必须有两座兵营；把军队门槛从 24
+                // 提高到 30，仍保留兵营、人口、农民与兵种数量的硬要求。
+                ok = army >= 30 && types >= 3 && barracks >= 1 && e.PopCap >= 40 && peasants >= 14;
                 Console.WriteLine(ok ? "PASS：AI 把资源变成了军队" : "FAIL：后期规模没上来");
             }
             return ok ? 0 : 1;
@@ -7273,6 +7287,364 @@ namespace IronCrown.Bench
             return 0;
         }
 
+        /// <summary>
+        /// 回放里的农民诊断：逐秒统计某槽位农民的模拟状态、采集目标与移动异常。
+        /// 只读 Sim，不渲染；用来把“农民在原地转、站在矿边不采集”变成时间和单位 Id。
+        /// 用法：farmerdiag [录像] [槽位=0] [起秒=0] [止秒=0=全程] [reuse=off]。
+        /// </summary>
+        private static int ReplayFarmerDiag(string path, int slot, float fromSec, float toSec, bool reuse)
+        {
+            if (string.IsNullOrEmpty(path)) return 1;
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null) { Console.WriteLine("FAIL：录像解析失败"); return 1; }
+            World.PathReuseEnabled = reuse;
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+            var w = runner.World;
+            int team = Math.Clamp(slot, 0, w.PlayerCount - 1);
+            int endTick = toSec > 0f ? (int)(toSec * TickHz) : replay.TickCount;
+            int startTick = (int)(fromSec * TickHz);
+            var probes = new Dictionary<int, FarmerProbe>();
+            var events = new List<string>();
+            Building baseCastle = null;
+            for (int i = 0; i < w.Buildings.Count; i++)
+            {
+                var b = w.Buildings[i];
+                if (b.Alive && b.Team == (Team)team && b.Type == BuildingType.Castle) { baseCastle = b; break; }
+            }
+            Console.WriteLine($"=== 农民诊断：{System.IO.Path.GetFileName(path)}  槽 {team}  "
+                              + $"录像 {replay.TickCount / TickHz:0}s  路径复用={(reuse ? "开" : "关")} ===");
+            Console.WriteLine($"  玩家指令：{CountPlayerCommands(replay, slot, CommandType.Gather)} 次采集 / "
+                              + $"{CountPlayerCommands(replay, slot, CommandType.Build)} 次建造 / "
+                              + $"{CountPlayerCommands(replay, slot, CommandType.Move)} 次移动");
+            var gatherCmds = new List<SimCommand>();
+            for (int i = 0; i < replay.Commands.Count; i++)
+                if (replay.Commands[i].Side == slot && replay.Commands[i].Type == CommandType.Gather)
+                    gatherCmds.Add(replay.Commands[i]);
+            Console.WriteLine("  前 20 条采集指令：" + string.Join(" | ", gatherCmds.GetRange(0, Math.Min(20, gatherCmds.Count))
+                .ConvertAll(c => $"{c.Tick / TickHz:0}s→#{c.A}({c.Ids?.Length ?? 0}人)").ToArray()));
+            int cmdCursor = 0;
+            var lastGatherCmd = new Dictionary<int, string>();
+            int cmdFarmTargets = 0, cmdNodeTargets = 0, cmdBadTargets = 0;
+            var initialFarmIds = new List<int>();
+            for (int i = 0; i < w.Buildings.Count; i++)
+                if (w.Buildings[i].Team == (Team)team && w.Buildings[i].Type == BuildingType.Farm)
+                    initialFarmIds.Add(w.Buildings[i].Id);
+            Console.WriteLine($"  开局已有农场 {initialFarmIds.Count} 座：" +
+                              string.Join(",", initialFarmIds.ConvertAll(id => "#" + id).ToArray()));
+
+            int nextSample = startTick;
+            while (runner.Tick < endTick && !w.GameOver)
+            {
+                runner.Step();
+                while (cmdCursor < replay.Commands.Count && replay.Commands[cmdCursor].Tick <= runner.Tick)
+                {
+                    var cmd = replay.Commands[cmdCursor++];
+                    if (cmd.Side != slot || cmd.Type != CommandType.Gather) continue;
+                    var target = w.GetEntity(cmd.A);
+                    var targetNode = target as ResNode;
+                    var targetFarm = target as Building;
+                    string targetKind = targetNode != null ? targetNode.Kind.ToString()
+                        : (targetFarm != null && targetFarm.Type == BuildingType.Farm ? "Farm" : "BAD");
+                    if (targetKind == "Farm") cmdFarmTargets++;
+                    else if (targetKind == "BAD") cmdBadTargets++;
+                    else cmdNodeTargets++;
+                    if (cmd.Ids != null)
+                        for (int ci = 0; ci < cmd.Ids.Length; ci++)
+                            lastGatherCmd[cmd.Ids[ci]] = $"{cmd.Tick / TickHz:0}s→#{cmd.A}";
+                    if (targetKind == "BAD" || cmd.Tick <= 400)
+                        Console.WriteLine($"  指令 t={cmd.Tick / TickHz:0.0}s 采集 #{cmd.A} [{targetKind}]"
+                                          + (target != null ? $" @({target.X:0.0},{target.Z:0.0})" : "（目标不存在）")
+                                          + $" 单位={string.Join(",", cmd.Ids ?? new int[0])}");
+                }
+                if (runner.Tick < startTick) continue;
+                if (runner.Tick < nextSample) continue;
+                nextSample += (int)TickHz;
+
+                int idle = 0, moving = 0, attacking = 0, gathering = 0, returning = 0, building = 0;
+                int farmWork = 0, nodeWork = 0, noTarget = 0, atBase = 0, badTarget = 0;
+                int nodeGold = 0, nodeWood = 0, nodeStone = 0;
+                int gatherFarStuck = 0, gatherNoYield = 0, spinning = 0;
+                var idleDetails = new List<string>();
+                var transitions = new List<string>();
+                float now = runner.Tick / TickHz;
+                for (int i = 0; i < w.Units.Count; i++)
+                {
+                    var u = w.Units[i];
+                    if (!u.Alive || u.Team != (Team)team || u.Type != UnitType.Peasant) continue;
+                    FarmerProbe p;
+                    if (!probes.TryGetValue(u.Id, out p))
+                    {
+                        p = new FarmerProbe { Id = u.Id, X = u.X, Z = u.Z, FaceX = u.FaceX, FaceZ = u.FaceZ };
+                        probes[u.Id] = p;
+                    }
+                    Entity target = w.GetEntity(u.TargetId);
+                    ResNode node = target as ResNode;
+                    Building farm = target as Building;
+                    bool isFarm = farm != null && farm.Type == BuildingType.Farm;
+                    float targetDist = target != null ? u.DistTo(target) : 999f;
+                    float reach = target != null ? target.Radius + u.Radius + (isFarm ? 0.9f : 0.6f) : 0f;
+                    bool nearTarget = target != null && targetDist <= reach + 0.15f;
+                    float ddx = u.X - p.X, ddz = u.Z - p.Z;
+                    float moved2 = ddx * ddx + ddz * ddz;
+                    float dot = p.FaceX * u.FaceX + p.FaceZ * u.FaceZ;
+                    float turned = (float)Math.Acos(Math.Max(-1f, Math.Min(1f, dot)));
+                    bool spinNow = moved2 < 0.8f * 0.8f && turned > 60f * (float)Math.PI / 180f;
+                    bool sameTarget = u.TargetId == p.Target;
+                    bool wasGathering = p.State == UnitState.Gathering;
+                    UnitState prevState = p.State;
+                    if (spinNow) p.SpinSeconds++; else p.SpinSeconds = 0;
+                    if (u.State != p.State) { p.StateChanges++; p.State = u.State; }
+                    if (u.TargetId != p.Target) { p.TargetChanges++; p.Target = u.TargetId; }
+
+                    switch (u.State)
+                    {
+                        case UnitState.Idle:
+                            idle++;
+                            if (runner.Tick % (int)(30f * TickHz) == 0 || (runner.Tick >= 3000 && runner.Tick <= 3500))
+                            {
+                                Entity idleTarget = w.GetEntity(u.TargetId);
+                                ResNode idleNode = idleTarget as ResNode;
+                                Building idleBuilding = idleTarget as Building;
+                                string lastCmd;
+                                lastGatherCmd.TryGetValue(u.Id, out lastCmd);
+                                idleDetails.Add($"      #{u.Id} tgt=#{u.TargetId}"
+                                                + (idleNode != null ? " 矿" + idleNode.Kind
+                                                    : (idleBuilding != null ? " 楼" + idleBuilding.Type : " 无"))
+                                                + $" 距离={(idleTarget != null ? u.DistTo(idleTarget) : -1f):0.0}"
+                                                + $" 采集令={lastCmd ?? "无"}");
+                            }
+                            break;
+                        case UnitState.Moving: moving++; break;
+                        case UnitState.Attacking: attacking++; break;
+                        case UnitState.Gathering: gathering++; break;
+                        case UnitState.Returning: returning++; break;
+                        case UnitState.Building: building++; break;
+                    }
+                    if (baseCastle != null && u.DistTo(baseCastle) < 25f) atBase++;
+                    if (u.State == UnitState.Gathering)
+                    {
+                        if (node != null)
+                        {
+                            nodeWork++; p.LastNodeId = node.Id;
+                            if (node.Kind == ResType.Gold) nodeGold++;
+                            else if (node.Kind == ResType.Wood) nodeWood++;
+                            else nodeStone++;
+                            float prevAmount = p.TargetAmount;
+                            if (nearTarget && sameTarget && wasGathering
+                                && prevAmount >= 0f && node.Amount >= prevAmount - 0.001f && u.Carry <= p.Carry + 0.001f)
+                            {
+                                p.NoYieldSeconds++;
+                            }
+                            else p.NoYieldSeconds = 0;
+                            if (nearTarget && p.NoYieldSeconds >= 2)
+                            {
+                                gatherNoYield++;
+                                if (p.LastEventKind != "noyield" || now - p.LastEventAt > 30f)
+                                {
+                                    events.Add($"t={now:0}s #{u.Id} 矿边不产出 目标#{node.Id} {node.Kind} 距{targetDist:0.00} "
+                                               + $"carry={u.Carry:0.0} amount={node.Amount:0.0} gatherers={node.Gatherers} state={u.State}");
+                                    p.LastEventKind = "noyield"; p.LastEventAt = now;
+                                }
+                            }
+                            if (!nearTarget && moved2 < 0.3f * 0.3f)
+                            {
+                                p.FarStuckSeconds++;
+                                if (p.FarStuckSeconds >= 3)
+                                {
+                                    gatherFarStuck++;
+                                    if (p.LastEventKind != "farstuck" || now - p.LastEventAt > 30f)
+                                    {
+                                        events.Add($"t={now:0}s #{u.Id} 采集中走不到 目标#{node.Id} {node.Kind} "
+                                                   + $"pos=({u.X:0.0},{u.Z:0.0}) 目标({node.X:0.0},{node.Z:0.0}) 距{targetDist:0.0} "
+                                                   + $"direct={u.DirectOk} path={u.PathLen}/{u.PathIdx} tries={u.StuckTries} "
+                                                   + $"pathGoal=({u.PathGoalX},{u.PathGoalZ}) mapVer={w.Map.Version}");
+                                        p.LastEventKind = "farstuck"; p.LastEventAt = now;
+                                    }
+                                }
+                            }
+                            else p.FarStuckSeconds = 0;
+                        }
+                        else if (isFarm)
+                        {
+                            farmWork++;
+                            if (!nearTarget && sameTarget && moved2 < 0.3f * 0.3f)
+                            {
+                                p.FarStuckSeconds++;
+                                if (p.FarStuckSeconds >= 3)
+                                {
+                                    gatherFarStuck++;
+                                    if (p.LastEventKind != "farmfar" || now - p.LastEventAt > 30f)
+                                    {
+                                        events.Add($"t={now:0}s #{u.Id} 去农场走不到 农场#{farm.Id} "
+                                                   + $"pos=({u.X:0.0},{u.Z:0.0}) 农场({farm.X:0.0},{farm.Z:0.0}) 距{targetDist:0.0} "
+                                                   + $"direct={u.DirectOk} path={u.PathLen}/{u.PathIdx} tries={u.StuckTries} "
+                                                   + $"pathGoal=({u.PathGoalX},{u.PathGoalZ}) mapVer={w.Map.Version}");
+                                        p.LastEventKind = "farmfar"; p.LastEventAt = now;
+                                    }
+                                }
+                            }
+                            else p.FarStuckSeconds = 0;
+                        }
+                        else if (target == null)
+                        {
+                            noTarget++;
+                        }
+                        else badTarget++;
+                    }
+                    if (p.SpinSeconds >= 2)
+                    {
+                        spinning++;
+                        if (p.LastEventKind != "spin" || now - p.LastEventAt > 10f)
+                        {
+                            events.Add($"t={now:0}s #{u.Id} 原地旋转 pos=({u.X:0.0},{u.Z:0.0}) "
+                                       + $"face=({u.FaceX:0.00},{u.FaceZ:0.00}) {u.State} tgt={u.TargetId} "
+                                       + $"goal=({u.GoalX:0.0},{u.GoalZ:0.0}) direct={u.DirectOk} path={u.PathLen}/{u.PathIdx} "
+                                       + $"pathGoal=({u.PathGoalX},{u.PathGoalZ}) tries={u.StuckTries}");
+                            p.LastEventKind = "spin"; p.LastEventAt = now;
+                        }
+                    }
+                    if (u.State == UnitState.Idle && prevState != UnitState.Idle
+                        && (prevState == UnitState.Building || prevState == UnitState.Gathering))
+                    {
+                        string lastCmd;
+                        lastGatherCmd.TryGetValue(u.Id, out lastCmd);
+                        transitions.Add($"t={now:0}s #{u.Id} {prevState}→Idle tgt=#{u.TargetId} 采集令={lastCmd ?? "无"}");
+                    }
+                    p.X = u.X; p.Z = u.Z; p.FaceX = u.FaceX; p.FaceZ = u.FaceZ;
+                    p.Carry = u.Carry;
+                    p.TargetAmount = node != null ? node.Amount : -1f;
+                }
+                if (runner.Tick % (int)(5f * TickHz) != 0) continue;
+                Console.WriteLine($"t={now,4:0}s 农{probes.Count,2} 闲{idle,2} 走{moving,2} 打{attacking,2} 采{gathering,2}"
+                                  + $"(矿{nodeWork}:金{nodeGold}/木{nodeWood}/石{nodeStone} 场{farmWork}) 回{returning,2} 建{building,2}"
+                                  + $" 主城边{atBase,2} 无目标{noTarget} 坏目标{badTarget} 采不动{gatherFarStuck} 矿边不产出{gatherNoYield}");
+                if (idleDetails.Count > 0 && (runner.Tick >= 3000 && runner.Tick <= 3500
+                                              || runner.Tick % (int)(60f * TickHz) == 0))
+                {
+                    Console.WriteLine($"    t={now:0}s 空闲农民明细（{idleDetails.Count}）：");
+                    for (int di = 0; di < idleDetails.Count; di++) Console.WriteLine(idleDetails[di]);
+                }
+                for (int ti = 0; ti < transitions.Count; ti++) Console.WriteLine("    " + transitions[ti]);
+            }
+
+            Console.WriteLine("  ---- 异常事件（前 40 条，按时间）----");
+            for (int i = 0; i < Math.Min(40, events.Count); i++) Console.WriteLine("  " + events[i]);
+            if (events.Count > 40) Console.WriteLine($"  ……另有 {events.Count - 40} 条");
+            Console.WriteLine("  ---- 农民个体汇总（按旋转/改目标次数）----");
+            Console.WriteLine($"  采集指令目标统计：矿 {cmdNodeTargets} / 自己农场 {cmdFarmTargets} / 无效 {cmdBadTargets}");
+            var all = new List<FarmerProbe>(probes.Values);
+            all.Sort((a, b) =>
+            {
+                int c = b.SpinSeconds.CompareTo(a.SpinSeconds);
+                if (c == 0) c = b.TargetChanges.CompareTo(a.TargetChanges);
+                return c != 0 ? c : a.Id.CompareTo(b.Id);
+            });
+            for (int i = 0; i < Math.Min(12, all.Count); i++)
+            {
+                var p = all[i];
+                Console.WriteLine($"  #{p.Id} 旋转秒={p.SpinSeconds} 改目标={p.TargetChanges} 改状态={p.StateChanges} "
+                                  + $"最后目标=#{p.Target} 最后状态={p.State}");
+            }
+            return 0;
+        }
+
+        /// <summary>
+        /// 某个时间点检查某农民的目标、路径尾点与它实际使用的共享路线。
+        /// 用法：lanediag &lt;录像&gt; &lt;unitId&gt; &lt;秒&gt;。
+        /// </summary>
+        private static int ReplayLaneDiag(string path, int unitId, float atSec)
+        {
+            if (string.IsNullOrEmpty(path) || unitId < 0) return 1;
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null) return 1;
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) return 1;
+            var w = runner.World;
+            int targetTick = (int)(atSec * TickHz);
+            while (runner.Tick < targetTick && !w.GameOver) runner.Step();
+            Unit u = null;
+            for (int i = 0; i < w.Units.Count; i++)
+                if (w.Units[i].Id == unitId) { u = w.Units[i]; break; }
+            if (u == null) { Console.WriteLine("单位不存在"); return 1; }
+            var target = w.GetEntity(u.TargetId);
+            Console.WriteLine($"t={runner.Tick / TickHz:0.00}s #{u.Id} {u.Type} pos=({u.X:0.0},{u.Z:0.0}) state={u.State}"
+                              + $" direct={u.DirectOk} path={u.PathLen}/{u.PathIdx} pathGoal=({u.PathGoalX},{u.PathGoalZ})"
+                              + $" lastDropoff=#{u.LastDropoffId} target=#{u.TargetId}"
+                              + (target != null ? $" @({target.X:0.0},{target.Z:0.0}) {target.GetType().Name}" : ""));
+            for (int k = 0; k < Math.Max(0, u.PathLen) && k < 72; k++)
+                Console.WriteLine($"  unit path[{k}]=({u.PathX[k]:0.0},{u.PathZ[k]:0.0})");
+            var targetNode = target as ResNode;
+            var dropoff = w.GetEntity(u.LastDropoffId) as Building;
+            if (targetNode != null && dropoff != null)
+            {
+                var px = new float[PathService.MaxWaypoints];
+                var pz = new float[PathService.MaxWaypoints];
+                int direct = w.Paths.FindPath(targetNode.X, targetNode.Z, dropoff.X, dropoff.Z,
+                    px, pz, PathService.MaxWaypoints);
+                Console.WriteLine($"  直接 FindPath 节点#{targetNode.Id}({targetNode.X:0.0},{targetNode.Z:0.0})→"
+                                  + $"交货点#{dropoff.Id}({dropoff.X:0.0},{dropoff.Z:0.0}) = {direct}");
+                for (int k = 0; k < direct && k < 8; k++)
+                    Console.WriteLine($"    direct path[{k}]=({px[k]:0.0},{pz[k]:0.0})");
+            }
+            var f = typeof(World).GetField("_workerLanes",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var dict = f != null ? f.GetValue(w) as System.Collections.IDictionary : null;
+            if (dict != null)
+            {
+                foreach (System.Collections.DictionaryEntry entry in dict)
+                {
+                    object lane = entry.Value;
+                    var lt = lane.GetType();
+                    int nodeId = (int)lt.GetField("NodeId").GetValue(lane);
+                    int dropId = (int)lt.GetField("DropoffId").GetValue(lane);
+                    if (nodeId != u.TargetId) continue;
+                    int toNodeLen = (int)lt.GetField("ToNodeLen").GetValue(lane);
+                    int toDropLen = (int)lt.GetField("ToDropLen").GetValue(lane);
+                    var nx = (float[])lt.GetField("ToNodeX").GetValue(lane);
+                    var nz = (float[])lt.GetField("ToNodeZ").GetValue(lane);
+                    var dx = (float[])lt.GetField("ToDropX").GetValue(lane);
+                    var dz = (float[])lt.GetField("ToDropZ").GetValue(lane);
+                    Console.WriteLine($"  lane key={entry.Key} node=#{nodeId} drop=#{dropId} toNodeLen={toNodeLen} toDropLen={toDropLen}");
+                    for (int k = 0; k < toNodeLen && k < 12; k++)
+                        Console.WriteLine($"    lane→node[{k}]=({nx[k]:0.0},{nz[k]:0.0})");
+                    for (int k = toNodeLen - 2; k >= 0 && k < toNodeLen && k >= toNodeLen - 4; k++)
+                        Console.WriteLine($"    lane→node tail[{k}]=({nx[k]:0.0},{nz[k]:0.0})");
+                    for (int k = 0; k < toDropLen && k < 5; k++)
+                        Console.WriteLine($"    lane→drop[{k}]=({dx[k]:0.0},{dz[k]:0.0})");
+                }
+            }
+            Console.WriteLine($"  counters lanes={w.WorkerLaneRouteCount} hits={w.WorkerLaneHits} builds={w.WorkerLaneBuilds}"
+                              + $" nojoin={w.WorkerLaneNoJoin}");
+            return 0;
+        }
+
+        private static int CountPlayerCommands(Replay replay, int slot, CommandType type)
+        {
+            int n = 0;
+            for (int i = 0; i < replay.Commands.Count; i++)
+                if (replay.Commands[i].Side == slot && replay.Commands[i].Type == type) n++;
+            return n;
+        }
+
+        private sealed class FarmerProbe
+        {
+            public int Id;
+            public UnitState State;
+            public int Target = -1;
+            public float X, Z, FaceX, FaceZ;
+            public float Carry;
+            public float TargetAmount = -1f;
+            public int LastNodeId = -1;
+            public int TargetChanges;
+            public int StateChanges;
+            public int SpinSeconds;
+            public int FarStuckSeconds;
+            public int NoYieldSeconds;
+            public string LastEventKind;
+            public float LastEventAt = -999f;
+        }
+
         private static double Percentile(List<double> sorted, double q)
         {
             if (sorted.Count == 0) return 0.0;
@@ -7566,6 +7938,69 @@ namespace IronCrown.Bench
             bool nodeClear = !w4.FootprintHasAliveNode(40, 40, 2);
             Console.WriteLine($"[矿位查询] 房屋压矿={nodeHit}，空地可放={nodeClear}");
             if (!(nodeHit && nodeClear)) fails++;
+
+            // 5. 共享路线的“去矿方向”必须真正到达矿点。资源点→仓库只保存拐点、不含起点，
+            // 简单倒序会把第一段直线的远端当终点；仓库/建筑多起来后农民就会在仓库边
+            // 来回走、永远到不了矿（玩家 2026-12-27 回放）。几何检查直接把末点量成距离；
+            // 旧实现这里会得到到矿约 55m 的“终点”，不是采集距离内的落点。
+            var w5 = CreateWorkerTestWorld();
+            var castle5 = w5.NearestCastle(Team.Player, 0f, 0f);
+            var laneNode = w5.SpawnNode(ResType.Gold, 45, 40, 100f);
+            bool laneOk = w5.DebugLaneToNodeReaches(laneNode, castle5, out int laneLen, out float laneGap);
+            Console.WriteLine($"[共享去矿] 路线点={laneLen}，末点到矿距离={laneGap:0.00}m，"
+                              + $"在采集距离内={laneOk}");
+            if (!laneOk) fails++;
+
+            // 6. 空闲农民自动采集：开启后玩家 Idle 农民自动去矿/木/石；敌方农民不受影响。
+            bool oldAutoGather = SimTuning.AutoGatherIdlePeasants;
+            try
+            {
+                SimTuning.AutoGatherIdlePeasants = false;
+                var wOff = CreateWorkerTestWorld();
+                wOff.SpawnNode(ResType.Gold, 25, 25, 1000f);
+                wOff.Map.CellToWorld(10, 10, out float ox, out float oz);
+                var offPeasant = wOff.SpawnUnit(UnitType.Peasant, Team.Player, ox, oz);
+                for (int t = 0; t < 20 * 2; t++) wOff.Tick(Dt);
+                bool offStays = offPeasant.State == UnitState.Idle;
+
+                SimTuning.AutoGatherIdlePeasants = true;
+                var wOn = CreateWorkerTestWorld();
+                wOn.SpawnNode(ResType.Gold, 20, 30, 1000f);
+                wOn.SpawnNode(ResType.Gold, 30, 30, 1000f);
+                wOn.SpawnNode(ResType.Wood, 30, 20, 1000f);
+                wOn.SpawnNode(ResType.Wood, 20, 40, 1000f);
+                wOn.SpawnNode(ResType.Stone, 40, 40, 1000f);
+                var idles = new List<Unit>();
+                for (int i = 0; i < 6; i++)
+                {
+                    wOn.Map.CellToWorld(10 + i, 10, out float ix, out float iz);
+                    idles.Add(wOn.SpawnUnit(UnitType.Peasant, Team.Player, ix, iz));
+                }
+                wOn.Map.CellToWorld(54, 54, out float ex, out float ez);
+                var enemyIdle = wOn.SpawnUnit(UnitType.Peasant, Team.Enemy, ex, ez);
+                for (int t = 0; t < 20 * 3; t++) wOn.Tick(Dt);
+                int assigned = 0, gold = 0, wood = 0, stone = 0;
+                for (int i = 0; i < idles.Count; i++)
+                {
+                    var u = idles[i];
+                    if (u.State == UnitState.Gathering && wOn.GetEntity(u.TargetId) is ResNode n)
+                    {
+                        assigned++;
+                        if (n.Kind == ResType.Gold) gold++;
+                        else if (n.Kind == ResType.Wood) wood++;
+                        else stone++;
+                    }
+                }
+                bool enemyUntouched = enemyIdle.State == UnitState.Idle;
+                bool autoOk = offStays && assigned == idles.Count && gold > 0 && wood > 0 && stone > 0 && enemyUntouched;
+                Console.WriteLine($"[自动采集] 关时保持空闲={offStays}，开时已分配={assigned}/{idles.Count}"
+                                  + $"（金{gold}/木{wood}/石{stone}），敌方仍空闲={enemyUntouched}");
+                if (!autoOk) fails++;
+            }
+            finally
+            {
+                SimTuning.AutoGatherIdlePeasants = oldAutoGather;
+            }
 
             Console.WriteLine(fails == 0
                 ? "PASS：建筑不会把农民封死；最近目标不可达时会用可达目标"

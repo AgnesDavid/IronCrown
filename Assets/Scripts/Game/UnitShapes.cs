@@ -270,8 +270,13 @@ namespace IronCrown.Game
             s.BuildPart[(int)BuildingType.Wall] = cube;            // 墙顶压条
             s.BuildPart[(int)BuildingType.Warehouse] = sphere;     // 圆顶
 
-            s.BuildBody[(int)BuildingType.Farm] = cylinder;        // 圆田
-            s.BuildBodyScale[(int)BuildingType.Farm] = new Vector3(1f, 0.5f, 1f);
+            if (s.BuildStyle != BuildingStyle.Hd)
+            {
+                // 低模主画面保留圆田；高清档的建筑批只用来投阴影，
+                // 方形田地比圆盘更接近高清农场的轮廓（玩家嫌圆形影子难看）。
+                s.BuildBody[(int)BuildingType.Farm] = cylinder;
+                s.BuildBodyScale[(int)BuildingType.Farm] = new Vector3(1f, 0.5f, 1f);
+            }
 
             s.BuildBody[(int)BuildingType.Tower] = cylinder;       // 圆柱塔身
             s.BuildBodyScale[(int)BuildingType.Tower] = new Vector3(0.9f, 0.5f, 0.9f);

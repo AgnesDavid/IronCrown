@@ -86,6 +86,9 @@ namespace IronCrown.Game
         /// <summary>模态遮罩：整个界面唯一允许的纯黑（不透明度 0.55）。</summary>
         public static readonly Color Scrim = new Color(0f, 0f, 0f, 0.55f);
 
+        /// <summary>直接叠在战场上的状态/标题底板：深色半透明，亮色字在上面保持可读。</summary>
+        public static readonly Color HudPlate = new Color(0.035f, 0.045f, 0.06f, 0.62f);
+
         /// <summary>设置/规则这类高信息密度模态窗的遮罩，比普通模态再压暗一档。</summary>
         public static readonly Color WindowScrim = new Color(0f, 0f, 0f, 0.62f);
 

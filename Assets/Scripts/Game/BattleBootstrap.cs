@@ -296,8 +296,11 @@ namespace IronCrown.Game
         {
             Tunables.Load();
             GameSettings.Load();
+            SimTuning.AutoGatherIdlePeasants = GameSettings.AutoGatherIdlePeasants;
             PerformanceProfile.ApplyCommandLine(System.Environment.GetCommandLineArgs());
-            VisualQualityScaler.Enabled = PerformanceProfile.CliVisualScaler != 0;
+            VisualQualityScaler.Enabled = PerformanceProfile.CliVisualScaler >= 0
+                ? PerformanceProfile.CliVisualScaler != 0
+                : GameSettings.AutoVisualQuality;
             World.PathReuseEnabled = PerformanceProfile.CliPathReuse >= 0
                 ? PerformanceProfile.CliPathReuse != 0
                 : GameSettings.PathReuse;
@@ -319,6 +322,7 @@ namespace IronCrown.Game
             Tunables.Load();
             SimTuning.AutoFormation = GameSettings.AutoFormation;
             SimTuning.KiteMode = Mathf.Clamp(GameSettings.KiteMode, 0, 2);
+            SimTuning.AutoGatherIdlePeasants = GameSettings.AutoGatherIdlePeasants;
             PerformanceProfile.ApplyRulesToSim();
             Tunables.FreezeSim = frozen;
         }
@@ -1767,7 +1771,8 @@ namespace IronCrown.Game
                     float avgSimMs = _visSimMsSum / frames;
                     float avgVisualMs = Mathf.Max(0f, avgFrameMs - avgSimMs);
                     ResetVisualScalerSample();
-                    if (PerformanceProfile.ResolveCurrent().Requested == PerformanceProfile.Auto)
+                    if (VisualQualityScaler.Enabled
+                        && PerformanceProfile.ResolveCurrent().Requested == PerformanceProfile.Auto)
                         VisualQualityScaler.Observe(avgFrameMs, avgVisualMs);
                     else
                         VisualQualityScaler.Reset();
@@ -4104,6 +4109,9 @@ namespace IronCrown.Game
             // 对局中 Tunables.Apply() 只存 Value；本局回放时自然与开局快照一致。
             Tunables.FreezeSim = false;
             Tunables.Apply();
+            // 自动采集属于“设置”而不是 F4 数值表；它影响玩家槽位的模拟与录像快照，
+            // 对局中改设置只写 GameSettings，下一局在这里统一推给 Sim。
+            SimTuning.AutoGatherIdlePeasants = GameSettings.AutoGatherIdlePeasants;
 
             bool standard = GameSettings.IsStandardMode;
 
