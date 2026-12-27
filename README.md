@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.299](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.299) · 发布源提交 `9f084de9` · 2026-12-26
-> **本地最新构建：** 0.9.0.305（未推 GitHub、未发布；最新发布仍是 0.9.0.299）
+> **最新发布：** [IronCrown v0.9.0.305](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.305) · 发布源提交 `f01b8887` · 2026-12-27
+> **本地最新构建：** 0.9.0.305（已推 GitHub、已发布）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -5901,3 +5901,4 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **设置**：`设置 → 性能` 页新增 `路径复用`，默认 **开**；写入 `GameSettings.PathReuse` / `IronCrown.Settings.PathReuse`，恢复默认回到开，立即生效。页面说明：地图变化时复用仍通的工人旧路，减少寻路，会轻微改变 AI 经济节奏。`--path-reuse on|off` 命令line 仍可覆盖（测试 A/B）。
 - **行为提醒**：0.304 干净 Player A/B 显示 ON 的 A* 累计约少30%，但同 sim 时间单位/军队更多，运行 FPS 110.0 vs OFF116.4；这个开关让玩家在“更少 A*/更活跃 AI 经济”和“帧率”之间自选。默认按用户要求设为开。
 - **验证**：StartupCheck（设置往返/默认值）PASS；UiLayoutCheck（新增行/说明文字布局）PASS；SimBench42全 PASS；0.305 构建成功、Verify **188 files match**；本轮未重新做 Player 帧率实测。
+- **发布**：0.305 已推 GitHub 发布源提交 `f01b88870fceb3ccc530ac312cf1687cb4c20e28`，[Release v0.9.0.305](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.305)，附件 `IronCrown-0.9.0.305-win64.zip`（77,036,828 bytes，SHA256 `7E6644FB620C062B2E3CA1E35ADE8464B191A4031C897B5606D7729C416808E4`）。远端源码树1,282 blobs、无`STKAITI.ttf`/乱码；删除本地旧`Build\IronCrown-0.9.0.299-win64.zip`，保留当前0.305 zip。发布用PAT已在对话中明文出现，发布后应撤销/重建。

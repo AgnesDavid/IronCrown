@@ -9,11 +9,12 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
-## 0.9.0.305 (2026-12-27, 性能页路径复用开关，本地未发布)
+## 0.9.0.305 (2026-12-27, 性能页路径复用开关，已发布 GitHub Release)
 
 - 设置→性能新增“路径复用”，默认开并持久化；恢复默认回开；`--path-reuse`仍可覆盖；BattleBootstrap/SettingsPanel 运行时同步 World.PathReuseEnabled。
 - 页面说明注明会改变 AI 经济节奏；0.304 干净 Player A/B：OFF运行116.4FPS，ON110.0FPS（ON累计A*少约30%但单位更多）；由玩家选择。
 - StartupCheck/UiLayoutCheck/SimBench42 PASS；0.305构建Verify188。未推GitHub/未发布。
+- **发布**：发布源提交 `f01b88870fceb3ccc530ac312cf1687cb4c20e28`；[Release v0.9.0.305](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.305)，附件 `IronCrown-0.9.0.305-win64.zip`（77,036,828 bytes，SHA256 `7E6644FB620C062B2E3CA1E35ADE8464B191A4031C897B5606D7729C416808E4`）。删除本地旧0.299 zip，保留0.305 zip。
 
 ## 0.9.0.304 (2026-12-27, 路径复用可复现 Player A/B，本地未发布)
 
