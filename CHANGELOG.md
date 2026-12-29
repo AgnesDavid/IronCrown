@@ -24,6 +24,7 @@
 - 调研：RTS 界面交互文档移除科技树/研究树建议（本作只有升级），命令条“科技”分类改“升级”，补充 AoE/SC2 心智模型说明；用户已表示情境命令卡不错。
 - 验证：compile/UiLayoutCheck/StartupCheck/RenderCheck PASS；SimBench dotnet build + 31 次运行 exit 0（含 default/teams/teammatch/multimode/attacktarget/deadbase/.../multimatch；3v3 860s、1v1v1 528s、3v3v3 646s）；Android 构建守卫按预期 exit 1；未启动真实 Player。
 - 构建：Build\IronCrown-0.9.0.319-win64.zip = 79,457,787 bytes、89 条目、SHA-256 `8F8575E4AB53F0328CC22AD74B6BAFF7F514D502FB19AE0B8B0E732D17BF2EDD`；SHA256SUMS Verify 90 files match；无 PDB/preview；旧 0.318 zip 已删；未发布。
+- 已推 GitHub main：功能提交 `b2b4499acc9b3e1a9666ff66b36a6cb3d006a148`；未发布 Release（最新仍是 v0.9.0.307）。
 
 ## 0.9.0.318 (2026-12-29, 统一按钮悬停/按下/选中缩放动效，本地构建/未发布)
 

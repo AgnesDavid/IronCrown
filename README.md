@@ -12,7 +12,7 @@
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
 > **最新发布：** [IronCrown v0.9.0.307](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.307) · 发布源提交 `e1a13b0` · 2026-12-27
-> **本地最新构建：** 0.9.0.319（未发布；F4 表头改为略深于行、数值格变窄变浅，失败口号移到“败”字旁，性能上限数字改深墨；血条文字新增“仅选中/悬停”，回放槽位默认 100 且 F4 新增“其它”页，地图编辑器加分组并适配 1280 宽，窗口最小有效缩放 0.75，Android 配置与构建入口已准备（本机仍无 AndroidPlayer），修复主城被毁后 AI 仍涌向旧基地；升级区/命令条见 [HTML 预览](docs/preview/RTS-upgrade-command-preview.html)，调研见 [RTS 界面交互](docs/RTS界面交互调研-2026-12-29.md)；最新发布仍是 0.9.0.307）
+> **本地最新构建：** 0.9.0.319（已推 GitHub、未发布；F4 表头改为略深于行、数值格变窄变浅，失败口号移到“败”字旁，性能上限数字改深墨；血条文字新增“仅选中/悬停”，回放槽位默认 100 且 F4 新增“其它”页，地图编辑器加分组并适配 1280 宽，窗口最小有效缩放 0.75，Android 配置与构建入口已准备（本机仍无 AndroidPlayer），修复主城被毁后 AI 仍涌向旧基地；升级区/命令条见 [HTML 预览](docs/preview/RTS-upgrade-command-preview.html)，调研见 [RTS 界面交互](docs/RTS界面交互调研-2026-12-29.md)；最新发布仍是 0.9.0.307）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -6015,7 +6015,7 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
 
-## 第二百二十六轮：F4 色阶/血条新模式/槽位与「其它」页/地图编辑器整理/响应式与 Android 准备/AI 旧基地修复 + 预览，0.9.0.319（2026-12-29，本地构建，未发布）
+## 第二百二十六轮：F4 色阶/血条新模式/槽位与「其它」页/地图编辑器整理/响应式与 Android 准备/AI 旧基地修复 + 预览，0.9.0.319（2026-12-29，本地构建，已推 GitHub，未发布）
 
 - **用户要求**：F4 不要最亮纸色表头、要比其它行深一点（当前页签不变）、数字格变窄且略浅；失败战报把“兵败如山倒”放到“败”字旁突出；设置→性能两个上限数字看不清改黑；血条文字增加“仅选中/悬停、血条常驻”；强调没有科技树只有升级；升级区/命令条先做 HTML 预览、不改项目 UI；回放槽位加到 100 并把回放/地图槽位放进 F4 新“其它”页；地图编辑器 UI 再调整；按窗口自适应字号/布局并准备 Android；修 6v6v6 主城被毁后 AI 仍往旧基地跑；改完推 GitHub。
 - **F4 色阶**：当前页签仍用 `TabActiveFill=PaperLight`；表头与页签解耦，改 `TableHeaderFill=RowSurfaceAlt`（比数据行 RowSurface 深一档）；数值格改 `TableValueFill=SurfaceRaised`（比行浅一档），不再用 PaperLight。表格数值格宽 150→138，仍可直接输入。`TuningPanel.prefab` 重建；主题叠底 + TableHeader/TableValue 对比度通过。
@@ -6031,6 +6031,7 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **调研修正**：项目没有科技树，只有 4 个兵种等级升级 + 建筑升级；文档移除科技树/研究树建议，命令条“科技”分类改“升级”，并补充 AoE/SC2 心智模型说明（按选中对象切换命令、位置/热键形成肌肉记忆）。
 - **验证**：compile PASS；UiLayoutCheck PASS（主题叠底、155 参数/五页含“其它”、血条仅选中/悬停、失败口号、上限深墨字、响应式、1280 地图编辑器）；StartupCheck PASS（155 项往返、LabelMode=3 往返、性能档 clamp=3）；RenderCheck PASS；SimBench dotnet build + 31 次运行 exit 0（default/teams/teammatch/multimode/attacktarget/deadbase/grow/opening/smart/rush/replay/target/scout/raid/intel/persona/sustainedattack/assaultretarget/counter/attackmove/focustarget/allattack/allattackkite/pathfix/aistagger/growrich/economy/upgrade/trainup/allycastle/multimatch；3v3 860s，multimatch 1v1v1 528s / 3v3v3 646s）。Android 构建守卫按预期 exit 1。**未启动真实 Player**；截图仍是 0.316–0.317 的静态界面。用户偏好最终恢复：血条文字=关闭(2)、显示调试信息=关、正文字体=楷体、标签避让=开、结算战报=浅色、UiScale 索引=1；无 IronCrown/Tuanjie/dotnet 残留。
 - **构建**：`Build\IronCrown-0.9.0.319-win64.zip` = **79,457,787 bytes**、89 条目、SHA-256 `8F8575E4AB53F0328CC22AD74B6BAFF7F514D502FB19AE0B8B0E732D17BF2EDD`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。旧 0.318 zip 已删除，本地只留 0.319。最新发布仍是 v0.9.0.307。
+- **源码推送**：0.319 已推 GitHub `main`，功能提交 `b2b4499acc9b3e1a9666ff66b36a6cb3d006a148`（本地无 git，走 `Tools/Push.ps1` REST）；第二次提交只补记本条与交接文档。**未发布 Release**。
 
 ## 第二百二十五轮：显示/标签/字体/战报四个开关、头顶标签去底板与浅色战报 A/B，0.9.0.316–0.318（2026-12-29，本地构建，未发布）
 
