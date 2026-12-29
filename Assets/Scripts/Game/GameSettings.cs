@@ -15,6 +15,10 @@ namespace IronCrown.Game
         private const string KMinimap = "IronCrown.Settings.Minimap";
         private const string KMinimapRotate = "IronCrown.Settings.MinimapRotate";
         private const string KLabels = "IronCrown.Settings.Labels";
+        private const string KLabelAvoid = "IronCrown.Settings.LabelAvoid";
+        private const string KDebugInfo = "IronCrown.Settings.ShowDebugInfo";
+        private const string KClearBodyFont = "IronCrown.Settings.ClearBodyFont";
+        private const string KLightReport = "IronCrown.Settings.LightReport";
         private const string KSpeed = "IronCrown.Settings.SpeedIndex";
         private const string KSpeedValue = "IronCrown.Settings.SpeedValue";
         private const string KFullscreen = "IronCrown.Settings.Fullscreen";
@@ -84,8 +88,25 @@ namespace IronCrown.Game
         public static bool Minimap = true;
         /// <summary>小地图跟随镜头 yaw 旋转（关闭则固定北向，地图仍保持圆形外框）。</summary>
         public static bool MinimapRotate = true;
-        /// <summary>0 = 仅受伤/选中（Smart），1 = 全部，2 = 关闭。和 <see cref="LabelMode"/> 枚举一一对应。</summary>
+        /// <summary>0 = 仅受伤/选中（Smart），1 = 全部，2 = 关闭，3 = 仅选中/悬停（血条常驻）。和枚举一一对应。</summary>
         public static int LabelMode = 0;
+        /// <summary>
+        /// 头顶标签同屏避让（默认开）。开：按优先级用矩形避让 + 躲开 HUD 面板；
+        /// 关：允许所有符合条件的标签同时显示（“全部”模式下会重叠）。
+        /// </summary>
+        public static bool LabelAvoid = true;
+        /// <summary>
+        /// 顶栏下方第二行的 FPS / tick / 寻路诊断是否常驻。默认关闭，只保留第一行玩家统计；
+        /// 开关在设置→性能（2026-12-29 玩家要求）。
+        /// </summary>
+        public static bool ShowDebugInfo = false;
+        /// <summary>
+        /// 正文字体：false = 全局楷体；true = 20 号以下（正文/数值/说明）换无衬线，20 号及以上标题仍保留楷体。
+        /// 开关在设置→显示与系统（2026-12-29 玩家要求）。
+        /// </summary>
+        public static bool ClearBodyFont = false;
+        /// <summary>结算战报是否用浅色羊皮纸版（true）；false 保留原来的深色战报。</summary>
+        public static bool LightReport = true;
         /// <summary>
         /// 倍速档位下标（只用于顶栏那个 ×N 下拉的"当前是哪一档"）。
         /// 真正的数值是 <see cref="SpeedValue"/> —— 2026-12-11 玩家要求"速度能像别的参数一样自己填"，
@@ -485,7 +506,11 @@ namespace IronCrown.Game
             Shadows = PlayerPrefs.GetInt(KShadows, 1) == 1;
             Minimap = PlayerPrefs.GetInt(KMinimap, 1) == 1;
             MinimapRotate = PlayerPrefs.GetInt(KMinimapRotate, 1) == 1;
-            LabelMode = Mathf.Clamp(PlayerPrefs.GetInt(KLabels, 0), 0, 2);
+            LabelMode = Mathf.Clamp(PlayerPrefs.GetInt(KLabels, 0), 0, 3);
+            LabelAvoid = PlayerPrefs.GetInt(KLabelAvoid, 1) != 0;
+            ShowDebugInfo = PlayerPrefs.GetInt(KDebugInfo, 0) != 0;
+            ClearBodyFont = PlayerPrefs.GetInt(KClearBodyFont, 0) != 0;
+            LightReport = PlayerPrefs.GetInt(KLightReport, 1) != 0;
             SpeedIndex = Mathf.Clamp(PlayerPrefs.GetInt(KSpeed, 1), 0, SpeedValues.Length - 1);
             // 老版本只存了档位下标：没有浮点键时按档位回推，玩家的"默认 ×1"不会丢
             SpeedValue = Mathf.Clamp(PlayerPrefs.GetFloat(KSpeedValue,
@@ -576,6 +601,10 @@ namespace IronCrown.Game
             PlayerPrefs.SetInt(KMinimap, Minimap ? 1 : 0);
             PlayerPrefs.SetInt(KMinimapRotate, MinimapRotate ? 1 : 0);
             PlayerPrefs.SetInt(KLabels, LabelMode);
+            PlayerPrefs.SetInt(KLabelAvoid, LabelAvoid ? 1 : 0);
+            PlayerPrefs.SetInt(KDebugInfo, ShowDebugInfo ? 1 : 0);
+            PlayerPrefs.SetInt(KClearBodyFont, ClearBodyFont ? 1 : 0);
+            PlayerPrefs.SetInt(KLightReport, LightReport ? 1 : 0);
             PlayerPrefs.SetInt(KSpeed, SpeedIndex);
             PlayerPrefs.SetFloat(KSpeedValue, SpeedValue);
             PlayerPrefs.SetInt(KFullscreen, Fullscreen ? 1 : 0);
@@ -625,6 +654,10 @@ namespace IronCrown.Game
             Minimap = true;
             MinimapRotate = true;
             LabelMode = 0;
+            LabelAvoid = true;
+            ShowDebugInfo = false;
+            ClearBodyFont = false;
+            LightReport = true;
             SpeedIndex = 1;
             SpeedValue = 1f;
             Fullscreen = true;

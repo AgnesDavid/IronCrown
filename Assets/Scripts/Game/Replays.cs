@@ -18,8 +18,18 @@ namespace IronCrown.Game
         /// <summary>扩展名。故意不用 .txt：录像不是给人读的（虽然确实是纯文本）。</summary>
         public const string Ext = ".icr";
 
-        /// <summary>最多留多少份。超了删最旧的 —— 一份 10 分钟的对局才十几 KB，纯粹是怕列表太长。</summary>
-        public const int MaxFiles = 60;
+        /// <summary>出厂最多留多少份。超了删最旧的 —— 一份 10 分钟的对局才十几 KB。</summary>
+        public const int DefaultMaxFiles = 100;
+        /// <summary>槽位上限的硬上限（F4「其它」页可调，范围 10..500）。</summary>
+        public const int MaxAllowedFiles = 500;
+        private static int _maxFiles = DefaultMaxFiles;
+
+        /// <summary>当前最多保留的录像份数。2026-12-29 起由 F4「其它」页调整，立即生效。</summary>
+        public static int MaxFiles
+        {
+            get { return _maxFiles; }
+            set { _maxFiles = Mathf.Clamp(value, 1, MaxAllowedFiles); }
+        }
 
         /// <summary>自检用：把目录指到临时目录，避免碰到玩家真正的存档。</summary>
         public static string DirOverride;

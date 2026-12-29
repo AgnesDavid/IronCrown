@@ -22,6 +22,13 @@ namespace IronCrown.Game
         /// <summary>设置页的分页数。改布局时自检和界面共用这个数字。</summary>
         public const int TabCount = 4;
         public static readonly string[] TabTitles = { "显示与系统", "对局", "按键", "性能" };
+        private static readonly string[] TabSubtitles =
+        {
+            "画面、声音、界面与系统｜点一行展开选项 · Esc 关闭",
+            "开局条件、地图与对局规则｜点一行展开选项 · Esc 关闭",
+            "点击键位格重新绑定；Shift / Ctrl 组合与 F 键固定｜Esc 关闭",
+            "性能档、自动化与界面性能上限｜数值框可直接输入 · Esc 关闭",
+        };
 
         private Font _font;
         private UnitLabels _labels;
@@ -52,7 +59,14 @@ namespace IronCrown.Game
         private TextMeshProUGUI _volumePercent;
         private bool _volumeSync;
         private TextMeshProUGUI _profileSummary;
-        private TextMeshProUGUI _profilePath;
+        private TextMeshProUGUI _subtitleText;
+        private static readonly int[] CapTunableIds =
+        {
+            Tunables.IdBarracksListCap,
+            Tunables.IdSelectionRingCap,
+        };
+        private readonly TMP_InputField[] _capInputs = new TMP_InputField[2];
+        private readonly TextMeshProUGUI[] _capTexts = new TextMeshProUGUI[2];
 
         // ---- 对局设置：方数 / 每方人数 / 每方 AI 难度 ----
         private const float ModeLabelW = 100f;
@@ -95,10 +109,18 @@ namespace IronCrown.Game
         private static readonly string[] VolNames = { "0%", "20%", "40%", "60%", "80%", "100%" };
         private static readonly string[] OnOff = { "开", "关" };
         private static readonly string[] ShowHide = { "显示", "隐藏" };
-        // 顺序必须和 LabelMode 枚举一致：0 = 仅受伤/选中（Smart），1 = 全部（All），2 = 关闭。
+        // 枚举值 0 = 仅受伤/选中（Smart），1 = 全部（All），2 = 关闭，3 = 仅选中/悬停（血条常驻）。
+        // 下拉按“常用程度”排，所以名称数组和枚举值用 LabelModes 映射，不能按下标硬套。
             // 2026-12-11 修：以前这里写成 {"全部","仅受伤/选中","关闭"}，和枚举**反着**——
             // 玩家选「全部」其实设成了 Smart，所以只有受伤/选中的兵才有血条文字。
-            private static readonly string[] LabelNames = { "仅受伤 / 选中", "全部", "关闭" };
+        private static readonly string[] LabelNames = { "仅受伤 / 选中", "全部", "仅选中 / 悬停", "关闭" };
+        private static readonly LabelMode[] LabelModes =
+        {
+            LabelMode.Smart, LabelMode.All, LabelMode.SelectedOnly, LabelMode.Off,
+        };
+        private static readonly string[] ClearFontNames = { "楷体", "无衬线" };
+        private static readonly string[] MinimapNames = { "显示·旋转", "显示·固定", "隐藏" };
+        private static readonly string[] ReportNames = { "浅色", "深色" };
         private static readonly string[] DiffNames = { "简单", "普通", "困难" };
         private static readonly string[] ResNames = { "×0.5", "×1", "×2" };
         private static readonly string[] MapSizeNames =
@@ -231,11 +253,16 @@ namespace IronCrown.Game
                 if (_tabImages[i] != null)
                 {
                     _tabImages[i].color = i == CurrentTab
-                        ? UiTheme.Tinted(UiTheme.Accent, 0.42f)
+                        ? UiTheme.TabActiveFill
                         : UiTheme.PaperDeep;
                 }
                 if (_tabTexts[i] != null)
                     _tabTexts[i].fontStyle = i == CurrentTab ? FontStyles.Bold : FontStyles.Normal;
+            }
+            if (_subtitleText != null)
+            {
+                int t = Mathf.Clamp(CurrentTab, 0, TabSubtitles.Length - 1);
+                if (_subtitleText.text != TabSubtitles[t]) _subtitleText.text = TabSubtitles[t];
             }
         }
 
@@ -333,13 +360,13 @@ namespace IronCrown.Game
             var pshadow = panel.AddComponent<Shadow>();
             UiTheme.StylePanelShadow(pshadow, -8f);
 
-            var title = MakeText(panel.transform, "设  置", 30, new Vector2(0f, 292f), new Vector2(600f, 44f));
+            var title = MakeText(panel.transform, "设  置", UiTheme.FontDisplay, new Vector2(0f, 292f), new Vector2(600f, 44f));
             title.fontStyle = FontStyles.Bold;
             title.color = UiTheme.Heading;
 
-            var sub = MakeText(panel.transform, "点一行展开选项　·　Esc 关闭",
-                14, new Vector2(0f, 260f), new Vector2(900f, 24f));
-            sub.color = UiTheme.Subheading;
+        _subtitleText = MakeText(panel.transform, TabSubtitles[0],
+            UiTheme.FontCaption, new Vector2(0f, 260f), new Vector2(900f, 28f));
+        _subtitleText.color = UiTheme.Subheading;
 
             // 标题下的分隔线（金色，短，只做视觉分界）
             var headRule = new GameObject("HeadRule", typeof(RectTransform), typeof(Image));
@@ -359,7 +386,7 @@ namespace IronCrown.Game
                 int index = i;
                 var tabText = MakeButton(panel.transform, TabTitles[i],
                     new Vector2((i - (TabCount - 1) * 0.5f) * 214f, 210f), new Vector2(200f, 42f),
-                    UiTheme.PaperDeep, 18, () => ShowTab(index));
+                    UiTheme.PaperDeep, UiTheme.FontBody, () => ShowTab(index));
                 var tabGo = tabText.transform.parent.gameObject;
                 tabGo.name = "Tab." + TabTitles[i];
                 tabText.alignment = TextAlignmentOptions.Center;
@@ -384,8 +411,9 @@ namespace IronCrown.Game
             const float col = 320f;
             const float w = 580f;
             const float y0 = 120f;
-            // 2026-12-17：显示页加了“高清保护”第 7 行，行距 52→48；仍给底部按钮留余量。
-            const float step = 48f;
+            // 2026-12-29：显示页加“标签避让 / 正文字体”第 8 行，性能页加“显示调试信息”第 5 行；
+            // 行高 42 + 4px 缝 = 46（间距层级用 4 的倍数），底部按钮整体下移留出余量。
+            const float step = 46f;
 
             // ---- 第 1 页：显示与系统（左 7 行 / 右 7 行；全屏并入“窗口大小”）----
             SectionHeader(_pages[0].transform, -col, 162f, w, "音频 / 显示");
@@ -398,18 +426,27 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "阴影", -col, ay, w, () => GameSettings.ShadowQualityNames,
                 () => Mathf.Clamp(GameSettings.ShadowQualityIndex, 0, GameSettings.ShadowQualityNames.Length - 1),
                 i => GameSettings.ShadowQualityIndex = i); ay -= step;
-            AddRow(_pages[0].transform, "小地图", -col, ay, w, () => ShowHide,
-                () => GameSettings.Minimap ? 0 : 1,
-                i => GameSettings.Minimap = i == 0); ay -= step;
-            AddRow(_pages[0].transform, "小地图旋转", -col, ay, w, () => OnOff,
-                () => GameSettings.MinimapRotate ? 0 : 1,
-                i => GameSettings.MinimapRotate = i == 0); ay -= step;
+            // 2026-12-29：原来“小地图 + 小地图旋转”两行合并成一行三选，
+            // 给新增的“结算战报”腾出一行；三个状态仍写回原来的两个持久字段。
+            AddRow(_pages[0].transform, "小地图", -col, ay, w, () => MinimapNames,
+                () => !GameSettings.Minimap ? 2 : (GameSettings.MinimapRotate ? 0 : 1),
+                i =>
+                {
+                    GameSettings.Minimap = i != 2;
+                    GameSettings.MinimapRotate = i == 0;
+                }); ay -= step;
             AddRow(_pages[0].transform, "血条文字", -col, ay, w, () => LabelNames,
-                () => Mathf.Clamp(GameSettings.LabelMode, 0, 2),
-                i => GameSettings.LabelMode = i); ay -= step;
+                () => Mathf.Max(0, Array.IndexOf(LabelModes, (LabelMode)GameSettings.LabelMode)),
+                i => GameSettings.LabelMode = (int)LabelModes[Mathf.Clamp(i, 0, LabelModes.Length - 1)]); ay -= step;
             AddRow(_pages[0].transform, "界面大小", -col, ay, w, () => GameSettings.UiScaleNames,
                 () => Mathf.Clamp(GameSettings.UiScaleIndex, 0, GameSettings.UiScales.Length - 1),
-                i => GameSettings.UiScaleIndex = i);
+                i => GameSettings.UiScaleIndex = i); ay -= step;
+            AddRow(_pages[0].transform, "标签避让", -col, ay, w, () => OnOff,
+                () => GameSettings.LabelAvoid ? 0 : 1,
+                i => GameSettings.LabelAvoid = i == 0); ay -= step;
+            AddRow(_pages[0].transform, "结算战报", -col, ay, w, () => ReportNames,
+                () => GameSettings.LightReport ? 0 : 1,
+                i => GameSettings.LightReport = i == 0);
 
             ay = y0;
             AddRow(_pages[0].transform, "小兵外观", col, ay, w, () => RenderStyle.Names,
@@ -445,6 +482,10 @@ namespace IronCrown.Game
             AddRow(_pages[0].transform, "远程风筝", col, ay, w, () => GameSettings.KiteModeNames,
                 () => Mathf.Clamp(GameSettings.KiteMode, 0, GameSettings.KiteModeNames.Length - 1),
                 i => GameSettings.KiteMode = i);
+            ay -= step;
+            AddRow(_pages[0].transform, "正文字体", col, ay, w, () => ClearFontNames,
+                () => GameSettings.ClearBodyFont ? 1 : 0,
+                i => GameSettings.ClearBodyFont = i == 1);
             ay -= step;
 
             // ---- 第 2 页：对局与恢复（左右各 6 行）----
@@ -490,9 +531,9 @@ namespace IronCrown.Game
                 () => GameSettings.RecordReplays ? 0 : 1,
                 i => GameSettings.RecordReplays = i == 0);
 
-            var modeHint = MakeText(_pages[1].transform,
-                "1v1 / 2v2 / 3v3 用所选内置/自定义地图；其他人数 / 三方可用自动平衡图，或选编辑器存的自定义地图",
-                13, new Vector2(0f, -182f), new Vector2(1160f, 22f));
+        var modeHint = MakeText(_pages[1].transform,
+            "1v1 / 2v2 / 3v3 用所选内置/自定义地图；其他人数 / 三方可用自动平衡图，或选编辑器存的自定义地图",
+            15, new Vector2(0f, -182f), new Vector2(1160f, 24f));
             modeHint.alignment = TextAlignmentOptions.Center;
             modeHint.color = UiTheme.SubtleText;
 
@@ -514,7 +555,7 @@ namespace IronCrown.Game
 
                 var btn = MakeButton(_pages[2].transform, KeyBindings.LabelOf(a) + "  -",
                     new Vector2(keyX[colIndex], ky), new Vector2(keyW, 42f),
-                    UiTheme.PaperDeep, 15,
+                    UiTheme.PaperDeep, UiTheme.FontBody,
                     () =>
                     {
                         _capturing = a;
@@ -531,9 +572,9 @@ namespace IronCrown.Game
             var fixedKeys = MakeText(_pages[2].transform,
                 "固定组合：Shift+左键 加选 / 连续放置　·　Shift+按住方向键或 WASD 加速平移　·　"
                 + "Shift+点训练按钮一次排 5 个（Shift+1..9 排 5..45 个）　·　Ctrl+1-9 存编队\n"
-                + "F3 AI 情报　F4 自定义参数　F9 地图编辑　F12 截图　1/2/3 倍速　鼠标中键拖动　"
-                + "·　完整说明见「规则与数据」",
-                11, new Vector2(0f, -177f), new Vector2(1250f, 26f));
+            + "F3 AI 情报　F4 自定义参数　F9 地图编辑　F12 截图　1/2/3 倍速　鼠标中键拖动　"
+            + "·　完整说明见「规则与数据」",
+            15, new Vector2(0f, -171f), new Vector2(1250f, 46f));
             fixedKeys.alignment = TextAlignmentOptions.Center;
             fixedKeys.color = UiTheme.SubtleText;
 
@@ -560,6 +601,9 @@ namespace IronCrown.Game
             AddRow(_pages[3].transform, "自动画质", -col, ay - step * 3f, w, () => OnOff,
                 () => GameSettings.AutoVisualQuality ? 0 : 1,
                 i => GameSettings.AutoVisualQuality = i == 0);
+            AddRow(_pages[3].transform, "显示调试信息", -col, ay - step * 4f, w, () => OnOff,
+                () => GameSettings.ShowDebugInfo ? 0 : 1,
+                i => GameSettings.ShowDebugInfo = i == 0);
             AddRow(_pages[3].transform, "自动模拟减速", col, ay - step, w, () => OnOff,
                 () => GameSettings.AutoSimThrottle ? 0 : 1,
                 i => GameSettings.AutoSimThrottle = i == 0);
@@ -572,33 +616,21 @@ namespace IronCrown.Game
                 () => GameSettings.AutoGatherIdlePeasants ? 0 : 1,
                 i => GameSettings.AutoGatherIdlePeasants = i == 0);
 
-            _profileSummary = MakeText(_pages[3].transform, "", 15,
-                new Vector2(0f, -70f), new Vector2(1160f, 26f));
+        _profileSummary = MakeText(_pages[3].transform, "", 15,
+            new Vector2(0f, -101f), new Vector2(1160f, 26f));
             _profileSummary.alignment = TextAlignmentOptions.Center;
             _profileSummary.color = UiTheme.BodyStrong;
 
-            var profileHint = MakeText(_pages[3].transform,
-                "性能档=自动：低配自动降画面/worker，均衡/高档保留当前画面；性能模式改 AI 思考间隔并写入回放（下一局生效）。",
-                12, new Vector2(0f, -97f), new Vector2(1160f, 22f));
-            profileHint.alignment = TextAlignmentOptions.Center;
-            profileHint.color = UiTheme.SubtleText;
+        var perfHint = MakeText(_pages[3].transform,
+            "性能档=自动：按负载调画质/worker；性能模式改 AI 思考间隔（写入回放）；自动减速/自动画质默认开；路径复用改 AI 经济节奏；界面性能上限下一局生效。",
+            15, new Vector2(0f, -126f), new Vector2(1160f, 24f));
+            perfHint.alignment = TextAlignmentOptions.Center;
+            perfHint.color = UiTheme.SubtleText;
 
-            var ruleHint = MakeText(_pages[3].transform,
-                "最小化/失焦继续运行、路径复用默认开（路径复用会改 AI 经济节奏）；空闲农民自动采集默认开，自动去矿/树/石，下局生效。",
-                12, new Vector2(0f, -123f), new Vector2(1160f, 22f));
-            ruleHint.alignment = TextAlignmentOptions.Center;
-            ruleHint.color = UiTheme.SubtleText;
-
-            var runBackgroundHint = MakeText(_pages[3].transform,
-                "自动模拟减速（默认开）：tick 重时自动降速。自动画质（默认开）：仅性能档=自动且帧时间高时临时关阴影/收紧标签；关闭后按「阴影」设置。",
-                12, new Vector2(0f, -149f), new Vector2(1160f, 22f));
-            runBackgroundHint.alignment = TextAlignmentOptions.Center;
-            runBackgroundHint.color = UiTheme.SubtleText;
-
-            _profilePath = MakeText(_pages[3].transform, "", 12,
-                new Vector2(0f, -176f), new Vector2(1160f, 22f));
-            _profilePath.alignment = TextAlignmentOptions.Center;
-            _profilePath.color = UiTheme.SubtleText;
+            // 项目里这两项原来在 F4「基础 → 界面上限」。现在归设置→性能，但保留直接输入。
+            SectionHeader(_pages[3].transform, 0f, -151f, 1160f, "界面性能上限");
+            BuildCapRow(_pages[3].transform, 0, -col, -187f, w);
+            BuildCapRow(_pages[3].transform, 1, col, -187f, w);
 
             // ---- 底部：分隔线 + 四个按钮 ----
             var footRule = new GameObject("FootRule", typeof(RectTransform), typeof(Image));
@@ -607,13 +639,13 @@ namespace IronCrown.Game
             frRt.anchorMin = new Vector2(0.5f, 0.5f);
             frRt.anchorMax = new Vector2(0.5f, 0.5f);
             frRt.pivot = new Vector2(0.5f, 0.5f);
-            frRt.anchoredPosition = new Vector2(0f, -198f);
+            frRt.anchoredPosition = new Vector2(0f, -238f);
             frRt.sizeDelta = new Vector2(1250f, 1f);
             footRule.GetComponent<Image>().color = UiTheme.DividerSoft;
             footRule.GetComponent<Image>().raycastTarget = false;
 
             // 2026-12-12：新增「规则与数据」页（从 Defs/SimTuning 现算，不手抄数值）
-            MakeButton(panel.transform, "规则与数据", new Vector2(-281f, -234f), new Vector2(180f, 44f),
+            MakeButton(panel.transform, "规则与数据", new Vector2(-281f, -274f), new Vector2(180f, 44f),
                 UiTheme.ButtonNeutral, 17, () =>
                 {
                     // 父级用**设置面板的 Canvas 根**，不要挂到窗体 RectTransform 上：
@@ -622,13 +654,13 @@ namespace IronCrown.Game
                     RulesPage.Show(panel.transform.parent);
                 });
 
-            MakeButton(panel.transform, "自定义参数", new Vector2(-77f, -234f), new Vector2(200f, 44f),
+            MakeButton(panel.transform, "自定义参数", new Vector2(-77f, -274f), new Vector2(200f, 44f),
                 UiTheme.ButtonNeutral, 17, () =>
                 {
                     if (OnOpenTuning != null) OnOpenTuning();
                 });
 
-            MakeButton(panel.transform, "恢复默认", new Vector2(122f, -234f), new Vector2(170f, 44f),
+            MakeButton(panel.transform, "恢复默认", new Vector2(122f, -274f), new Vector2(170f, 44f),
                 UiTheme.ButtonMuted, 17, () =>
                 {
                     GameSettings.ResetToDefaults();
@@ -642,7 +674,7 @@ namespace IronCrown.Game
 
             // 只留「关闭」：它和「回主菜单」做的事在玩家眼里是一样的（都是退出这层面板），
             // 两个并排反而让人以为"关闭"是关设置、"回主菜单"是关游戏。
-            MakeButton(panel.transform, "关  闭", new Vector2(296f, -234f), new Vector2(150f, 44f),
+            MakeButton(panel.transform, "关  闭", new Vector2(296f, -274f), new Vector2(150f, 44f),
                 UiTheme.ButtonQuiet, 17, () => SetOpen(false));
 
             ShowTab(0);
@@ -832,13 +864,13 @@ namespace IronCrown.Game
 
             // 名称（左）
             float nameW = w - 18f - 200f;
-            var label = MakeText(go.transform, name, 17, new Vector2(-w * 0.5f + 18f + nameW * 0.5f, 0f),
+            var label = MakeText(go.transform, name, UiTheme.FontBody, new Vector2(-w * 0.5f + 18f + nameW * 0.5f, 0f),
                 new Vector2(nameW, 30f));
             label.alignment = TextAlignmentOptions.MidlineLeft;
             label.color = UiTheme.BodyStrong;
 
             // 当前值（右对齐，留出展开标记的位置）
-            var value = MakeText(go.transform, "", 16, new Vector2(w * 0.5f - 34f - 70f, 0f),
+            var value = MakeText(go.transform, "", UiTheme.FontValue, new Vector2(w * 0.5f - 34f - 70f, 0f),
                 new Vector2(140f, 28f));
             value.alignment = TextAlignmentOptions.MidlineRight;
             value.color = UiTheme.ValueText;
@@ -888,6 +920,138 @@ namespace IronCrown.Game
                     RefreshAll();
                 });
             });
+        }
+
+        /// <summary>
+        /// 直接把 Tunables 的界面上限参数做成可输入的设置行。
+        /// 这两项原来在 F4 的“界面上限”组，移到设置后仍保留 −/+ 与直接输入；
+        /// 保存走 Tunables（PlayerPrefs），下一局开始生效。
+        /// </summary>
+        private void BuildCapRow(Transform page, int index, float x, float y, float w)
+        {
+            int id = CapTunableIds[index];
+            var go = new GameObject("Btn." + Tunables.Labels[id], typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(page, false);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = new Vector2(x, y);
+            rt.sizeDelta = new Vector2(w, 42f);
+            var bg = go.GetComponent<Image>();
+            bg.sprite = HudUI.RoundedSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = UiTheme.RowSurface;
+            bg.raycastTarget = false;
+
+            const float labelRightGap = 12f;
+            float plusX = w * 0.5f - 33f;
+            float boxX = w * 0.5f - 106f;
+            float minusX = w * 0.5f - 179f;
+            float labelW = w - 18f - (minusX - 17f) - labelRightGap;
+
+            var label = MakeText(go.transform, Tunables.Labels[id], 17,
+                new Vector2(-w * 0.5f + 18f + labelW * 0.5f, 0f), new Vector2(labelW, 30f));
+            label.alignment = TextAlignmentOptions.MidlineLeft;
+            label.color = UiTheme.BodyStrong;
+
+            TuneTinyButtonLabel(MakeButton(go.transform, "−", new Vector2(minusX, 0f), new Vector2(34f, 30f),
+                UiTheme.PaperDeep, 18, () => StepCap(index, -1)));
+
+            var boxGo = new GameObject("ValueBox", typeof(RectTransform), typeof(Image));
+            boxGo.transform.SetParent(go.transform, false);
+            var brt = (RectTransform)boxGo.transform;
+            brt.anchorMin = new Vector2(0.5f, 0.5f);
+            brt.anchorMax = new Vector2(0.5f, 0.5f);
+            brt.pivot = new Vector2(0.5f, 0.5f);
+            brt.anchoredPosition = new Vector2(boxX, 0f);
+            brt.sizeDelta = new Vector2(100f, 34f);
+            var box = boxGo.GetComponent<Image>();
+            box.sprite = HudUI.RoundedSprite;
+            box.type = Image.Type.Sliced;
+            box.color = UiTheme.Paper;
+            box.raycastTarget = true;
+
+            var text = MakeText(boxGo.transform, Tunables.Format(id), UiTheme.FontBody,
+                Vector2.zero, new Vector2(84f, 28f));
+            text.gameObject.name = "Value";
+            // 2026-12-29：原来 MakeText 没设颜色，TMP 默认白字压浅纸根本看不清；改深墨。
+            text.color = UiTheme.Ink;
+            text.alignment = TextAlignmentOptions.Center;
+            text.raycastTarget = true;
+            var input = text.gameObject.GetComponent<TMP_InputField>();
+            if (input == null) input = text.gameObject.AddComponent<TMP_InputField>();
+            input.textViewport = text.rectTransform;
+            input.textComponent = text;
+            input.fontAsset = UiFont.Asset;
+            input.pointSize = UiTheme.FontBody;
+            input.lineType = TMP_InputField.LineType.SingleLine;
+            input.characterLimit = 8;
+            input.characterValidation = TMP_InputField.CharacterValidation.Integer;
+            input.caretWidth = 2;
+            input.customCaretColor = true;
+            UiTheme.StyleInput(input);
+            input.onSelect.AddListener(_ => box.color = UiTheme.InputFocusBg);
+            input.onDeselect.AddListener(_ => box.color = UiTheme.Paper);
+            input.onEndEdit.AddListener(s => CommitCap(index, s));
+            input.text = Tunables.Format(id);
+            _capTexts[index] = text;
+            _capInputs[index] = input;
+
+            TuneTinyButtonLabel(MakeButton(go.transform, "+", new Vector2(plusX, 0f), new Vector2(34f, 30f),
+                UiTheme.PaperDeep, 18, () => StepCap(index, +1)));
+        }
+
+        /// <summary>设置页的通用按钮给长文字留了 14px 内边距；30px 的 ± 小按钮要居中铺满。</summary>
+        private static void TuneTinyButtonLabel(TextMeshProUGUI label)
+        {
+            if (label == null) return;
+            label.alignment = TextAlignmentOptions.Center;
+            label.rectTransform.offsetMin = Vector2.zero;
+            label.rectTransform.offsetMax = Vector2.zero;
+        }
+
+        private void StepCap(int index, int direction)
+        {
+            int id = CapTunableIds[index];
+            Tunables.Value[id] = Mathf.Clamp(
+                Tunables.Value[id] + Tunables.Step[id] * direction,
+                Tunables.Min[id], Tunables.Max[id]);
+            SaveCapValue();
+        }
+
+        private void CommitCap(int index, string s)
+        {
+            int id = CapTunableIds[index];
+            int v;
+            if (int.TryParse(s, out v))
+            {
+                Tunables.Value[id] = Mathf.Clamp(v, Tunables.Min[id], Tunables.Max[id]);
+                SaveCapValue();
+            }
+            else
+            {
+                RefreshCapRows();
+            }
+        }
+
+        private void SaveCapValue()
+        {
+            Tunables.Save();
+            Tunables.Apply();
+            RefreshCapRows();
+        }
+
+        private void RefreshCapRows()
+        {
+            for (int i = 0; i < CapTunableIds.Length; i++)
+            {
+                int id = CapTunableIds[i];
+                var input = _capInputs[i];
+                if (input == null) continue;
+                string v = Tunables.Format(id);
+                if (!input.isFocused && input.text != v) input.text = v;
+            }
         }
 
         /// <summary>把全部展开箭头转回朝下（关下拉 / 打开另一行时调用）。</summary>
@@ -952,7 +1116,7 @@ namespace IronCrown.Game
         private Button MakeModeButton(Transform band, string name, Color bg, Action onClick,
                                       out TextMeshProUGUI text)
         {
-            text = MakeButton(band, name, Vector2.zero, new Vector2(ModeButtonW, 34f), bg, 16, onClick);
+                text = MakeButton(band, name, Vector2.zero, new Vector2(ModeButtonW, 34f), bg, UiTheme.FontBody, onClick);
             var btn = text.transform.parent.GetComponent<Button>();
             text.alignment = TextAlignmentOptions.Center;
             text.rectTransform.offsetMin = Vector2.zero;
@@ -963,7 +1127,7 @@ namespace IronCrown.Game
 
         private GameObject MakeModeV(Transform band)
         {
-            var t = MakeText(band, "V", 16, Vector2.zero, new Vector2(24f, 30f));
+                var t = MakeText(band, "V", UiTheme.FontBody, Vector2.zero, new Vector2(24f, 30f));
             t.alignment = TextAlignmentOptions.Center;
             t.color = UiTheme.InkSoft;
             return t.gameObject;
@@ -999,7 +1163,8 @@ namespace IronCrown.Game
                 _modeDiffTexts[i].text = hasAi
                     ? GameSettings.DifficultyNames[Mathf.Clamp(GameSettings.SideDifficulties[i], 0, 2)]
                     : "无 AI";
-                _modeDiffTexts[i].color = hasAi ? UiTheme.Ink : UiTheme.InkFaint;
+                // 禁用态由不透明、略压暗的按钮底表示；InkFaint 在禁用侧按钮上只有 3.7:1，改用 Ink（6.9:1）。
+                _modeDiffTexts[i].color = UiTheme.Ink;
             }
 
             for (int g = 0; g < 2; g++)
@@ -1065,7 +1230,7 @@ namespace IronCrown.Game
             bimg.color = UiTheme.SectionMark;
             bimg.raycastTarget = false;
 
-            var t = MakeText(panel.transform, title, 15, new Vector2(x - w * 0.5f + 16f + 60f, y),
+            var t = MakeText(panel.transform, title, UiTheme.FontBody, new Vector2(x - w * 0.5f + 16f + 60f, y),
                 new Vector2(120f, 22f));
             t.alignment = TextAlignmentOptions.MidlineLeft;
             t.fontStyle = FontStyles.Bold;
@@ -1110,14 +1275,13 @@ namespace IronCrown.Game
             RefreshKeys();
             SyncVolumeText();
             RefreshProfileSummary();
+            RefreshCapRows();
         }
 
         private void RefreshProfileSummary()
         {
             if (_profileSummary != null)
                 _profileSummary.text = "当前：" + PerformanceProfile.DescribeCurrent();
-            if (_profilePath != null)
-                _profilePath.text = "自定义配置：" + PerformanceProfile.CustomFilePath;
         }
 
         private void RefreshKeys()
@@ -1134,6 +1298,8 @@ namespace IronCrown.Game
         public void ApplyAll()
         {
             GameSettings.Save();
+            // 正文字体开关：改完立即把场景里所有 TMP 文本按字号重新分配字体。
+            UiFont.SetClearBody(GameSettings.ClearBodyFont);
 
             AudioListener.volume = GameSettings.Volume;
             QualitySettings.shadows = VisualQualityScaler.EffectiveShadows ? ShadowQuality.All : ShadowQuality.Disable;

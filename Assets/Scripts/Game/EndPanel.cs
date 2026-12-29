@@ -21,6 +21,9 @@ namespace IronCrown.Game
         private Font _font;
 
         private TextMeshProUGUI _title, _subtitle, _resultHint;
+        /// <summary>失败时贴在“败”字旁边的“兵败如山倒”徽章（2026-12-29 玩家要求）。</summary>
+        private GameObject _defeatSloganGo;
+        private TextMeshProUGUI _defeatSlogan;
         private Image _accentBar;
         private TextMeshProUGUI _mvpName, _mvpScore, _mvpDetail;
         private Image _mvpCard, _mvpBar;
@@ -57,20 +60,70 @@ namespace IronCrown.Game
             "击杀", "损失", "出兵", "拆建筑", "采回资源", "产出粮食", "采集 / 分", "剩余单位",
         };
 
-        // 结算页专用的“战报”深色视觉：与游戏内羊皮纸 HUD 拉开层级，像一局结束后的仪式感页面。
-        private static readonly Color DarkBg = UiTheme.ResultBg;
-        private static readonly Color DarkCard = UiTheme.ResultCard;
-        private static readonly Color DarkLine = UiTheme.ResultLine;
-        private static readonly Color LightText = UiTheme.ResultText;
-        private static readonly Color MutedText = UiTheme.ResultMuted;
-        private static readonly Color GoldText = UiTheme.ResultGold;
-        private static readonly Color WinColor = UiTheme.ResultWin;
-        private static readonly Color LoseColor = UiTheme.ResultLose;
-        private static readonly Color DrawColor = UiTheme.ResultDraw;
+        // 两套战报配色（2026-12-29 A/B）：
+        //   深色 = 原 Result* 视觉，像一局结束后的仪式感页面；
+        //   浅色 = 和 HUD / 设置一致的羊皮纸 + 深墨，默认开启（设置→显示与系统→结算战报）。
+        // 这些字段只在 EndPanel.Build 前由 ApplyPalette 写入；运行时只保留一个面板实例。
+        private static bool LightPalette;
+        private static Color DarkBg, DarkCard, DarkLine, LightText, MutedText, GoldText;
+        private static Color WinColor, LoseColor, DrawColor;
+        private static Color PrimaryButton, ResultQuit, ResultHeadBand;
+        private static Color ResultRowEven, ResultRowOdd, CardOutline, TextShadow, ResultInk;
+        private static Color32 CurveGrid;
+        private bool _builtLight;
+
+        private static void ApplyPalette(bool light)
+        {
+            LightPalette = light;
+            if (light)
+            {
+                DarkBg = UiTheme.Paper;
+                DarkCard = UiTheme.SurfaceRaised;
+                DarkLine = UiTheme.DividerSoft;
+                LightText = UiTheme.Ink;
+                MutedText = UiTheme.InkSoft;
+                GoldText = UiTheme.GoldText;
+                WinColor = UiTheme.GoldText;
+                LoseColor = UiTheme.Bad;
+                DrawColor = UiTheme.InkSoft;
+                PrimaryButton = UiTheme.Tinted(UiTheme.Ok, 0.35f);
+                ResultQuit = UiTheme.Tinted(UiTheme.Bad, 0.22f);
+                ResultHeadBand = UiTheme.Tinted(UiTheme.Accent, 0.16f);
+                ResultRowEven = UiTheme.A(UiTheme.Accent, 0.07f);
+                ResultRowOdd = UiTheme.A(UiTheme.Accent, 0.025f);
+                CardOutline = UiTheme.A(UiTheme.Edge, 0.55f);
+                TextShadow = UiTheme.ShadowSoft;
+                ResultInk = UiTheme.Ink;
+                CurveGrid = new Color32(43, 33, 20, 30);
+            }
+            else
+            {
+                DarkBg = UiTheme.ResultBg;
+                DarkCard = UiTheme.ResultCard;
+                DarkLine = UiTheme.ResultLine;
+                LightText = UiTheme.ResultText;
+                MutedText = UiTheme.ResultMuted;
+                GoldText = UiTheme.ResultGold;
+                WinColor = UiTheme.ResultWin;
+                LoseColor = UiTheme.ResultLose;
+                DrawColor = UiTheme.ResultDraw;
+                PrimaryButton = UiTheme.ResultGold;
+                ResultQuit = UiTheme.ResultQuit;
+                ResultHeadBand = UiTheme.ResultHeadBand;
+                ResultRowEven = UiTheme.ResultRowEven;
+                ResultRowOdd = UiTheme.ResultRowOdd;
+                CardOutline = UiTheme.A(UiTheme.ResultGold, 0.35f);
+                TextShadow = UiTheme.ResultShadow;
+                ResultInk = UiTheme.ResultInk;
+                CurveGrid = new Color32(255, 255, 255, 18);
+            }
+        }
 
         public void Init(Font font)
         {
             _font = font;
+            _builtLight = GameSettings.LightReport;
+            ApplyPalette(_builtLight);
             Build();
             _canvasGo.SetActive(false);
         }
@@ -84,7 +137,9 @@ namespace IronCrown.Game
         /// <summary>按当前局面填数据并打开。<paramref name="replayPath"/> 非空时多一个「再看一遍」。</summary>
         public void Show(World world, string replayPath = null)
         {
-            if (world == null || _canvasGo == null) return;
+            if (world == null) return;
+            if (_canvasGo == null || _builtLight != GameSettings.LightReport) Rebuild();
+            if (_canvasGo == null) return;
 
             // 最多三方：按联盟列出当前参战方（不是按"我方/敌方"两列硬分）。
             int[] sides = new int[3];
@@ -148,14 +203,20 @@ namespace IronCrown.Game
             }
             int mvpSide = sides[mvpIndex];
             _mvpName.text = SideDisplayName(mvpSide, sideCount, mvpIndex);
-            _mvpName.color = Color.Lerp(SideColor(mvpSide), Color.white, 0.35f);
+            // MVP 名称压在带队伍色的卡片上：深色版向白色提亮（0.35 时只有 4.28–4.45:1，提到 0.42）；
+            // 浅色版向墨色压深，保证浅纸卡片上的对比度。
+            _mvpName.color = LightPalette
+                ? Color.Lerp(SideColor(mvpSide), UiTheme.Ink, 0.15f)
+                : Color.Lerp(SideColor(mvpSide), Color.white, 0.42f);
             _mvpScore.text = "综合评分 " + Mathf.RoundToInt(mvpBest);
             _mvpDetail.text = "击杀 " + Sum(world, world.UnitsKilled, mvpSide)
                               + "   ·   拆建筑 " + Sum(world, world.BuildingsRazed, mvpSide)
                               + "   ·   采集 " + Mathf.RoundToInt(SumF(world, world.Gathered, mvpSide));
-            if (_mvpBar != null) _mvpBar.color = Color.Lerp(SideColor(mvpSide), Color.white, 0.25f);
+            if (_mvpBar != null) _mvpBar.color = LightPalette
+                ? Color.Lerp(SideColor(mvpSide), UiTheme.Ink, 0.10f)
+                : Color.Lerp(SideColor(mvpSide), Color.white, 0.25f);
             if (_mvpCard != null)
-                _mvpCard.color = Color.Lerp(DarkCard, SideColor(mvpSide), 0.24f);
+                _mvpCard.color = Color.Lerp(DarkCard, SideColor(mvpSide), LightPalette ? 0.16f : 0.24f);
 
             // 两方沿用"我方/敌方"；三方显示蓝/红/紫。数字列在窗体右侧动态排布。
             float center = 60f;
@@ -190,7 +251,9 @@ namespace IronCrown.Game
                 int side = sides[j];
                 string name = SideDisplayName(side, sideCount, j);
                 _sideNames[j].text = name;
-                _sideNames[j].color = Color.Lerp(SideColor(side), Color.white, 0.40f);
+                _sideNames[j].color = LightPalette
+                    ? Color.Lerp(SideColor(side), UiTheme.Ink, 0.15f)
+                    : Color.Lerp(SideColor(side), Color.white, 0.40f);
 
                 float x = firstX + j * spacing + shift;
                 ((RectTransform)_sideNames[j].transform).anchoredPosition = new Vector2(x, 64f);
@@ -206,7 +269,22 @@ namespace IronCrown.Game
             DrawKillCurves(world, sides, sideCount);
 
             _resultHint.text = draw ? "同归于尽。再来一局换换手气？"
-                : (win ? "打得好。要不要换个地图再来一局？" : "兵败如山倒");
+                : (win ? "打得好。要不要换个地图再来一局？" : "");
+            bool defeat = !draw && !win;
+            if (_resultHint != null) _resultHint.gameObject.SetActive(!defeat);
+            if (_defeatSloganGo != null)
+            {
+                _defeatSloganGo.SetActive(defeat);
+                if (defeat)
+                {
+                    // 紧跟标题实际文字宽度之后，放在“失 败”的“败”字右边；
+                    // 标题宽度取决于字体，不写死坐标，换字体也不会压字。
+                    float titleWidth = _title != null ? _title.GetPreferredValues(_title.text).x : 0f;
+                    float badgeW = 198f;
+                    var rt = (RectTransform)_defeatSloganGo.transform;
+                    rt.anchoredPosition = new Vector2(-520f + titleWidth + 16f + badgeW * 0.5f, 330f);
+                }
+            }
 
             if (_watchBtn != null) _watchBtn.SetActive(!string.IsNullOrEmpty(replayPath));
             _lastReplayPath = replayPath;
@@ -214,6 +292,28 @@ namespace IronCrown.Game
             _canvasGo.SetActive(true);
             _canvasGo.transform.SetAsLastSibling();
             IsOpen = true;
+        }
+
+        /// <summary>2026-12-29：设置里切换“结算战报浅色/深色”后，下一次打开前按新配色重建。</summary>
+        private void Rebuild()
+        {
+            if (_canvasGo != null)
+            {
+                _canvasGo.SetActive(false);
+                if (Application.isPlaying) Destroy(_canvasGo);
+                else DestroyImmediate(_canvasGo);
+                _canvasGo = null;
+            }
+            if (_curveTexture != null)
+            {
+                if (Application.isPlaying) Destroy(_curveTexture);
+                else DestroyImmediate(_curveTexture);
+                _curveTexture = null;
+            }
+            _builtLight = GameSettings.LightReport;
+            ApplyPalette(_builtLight);
+            Build();
+            if (_canvasGo != null) _canvasGo.SetActive(false);
         }
 
         private void Fill(TextMeshProUGUI[] target, World world, int alliance, float minutes)
@@ -266,7 +366,7 @@ namespace IronCrown.Game
             {
                 int gy = 2 + (CurveH - 5) * g / 3;
                 for (int x = 2; x < CurveW - 2; x++)
-                    _curvePixels[gy * CurveW + x] = new Color32(255, 255, 255, 18);
+                    _curvePixels[gy * CurveW + x] = CurveGrid;
             }
 
             float totalTime = Mathf.Max(1f, world.Time);
@@ -299,7 +399,7 @@ namespace IronCrown.Game
                     vals.Add(finalKills[j]);
                 }
 
-                Color32 c = Color.Lerp(SideColor(side), Color.white, 0.35f);
+                Color32 c = CurveLineColor(side);
                 c.a = 255;
                 int prevY = -1;
                 for (int x = 0; x < CurveW; x++)
@@ -319,7 +419,9 @@ namespace IronCrown.Game
                 if (j > 0) sb.Append("   ");
                 string name = sideCount == 2 ? (j == 0 ? "我方" : "敌方")
                     : GameSettings.SideNames[Mathf.Clamp(side, 0, 2)];
-                sb.Append("<color=#").Append(UiTheme.Hex(Color.Lerp(SideColor(side), Color.white, 0.35f)))
+                // UiTheme.Hex 已经带 #；旧代码又拼了一个 #，TMP 把 <color=##...> 当普通文字，
+                // 图例既没染色又超出 270 宽的框。这里只保留一个 #。
+                sb.Append("<color=").Append(UiTheme.Hex(CurveLineColor(side)))
                   .Append(">").Append(name).Append(" ").Append(finalKills[j]).Append("</color>");
             }
             if (_curveLegend != null) _curveLegend.text = sb.ToString();
@@ -357,6 +459,14 @@ namespace IronCrown.Game
         {
             return side == 0 ? UiTheme.TeamPlayer
                 : side == 1 ? UiTheme.TeamFoe : UiTheme.TeamFoe2;
+        }
+
+        /// <summary>曲线和图例用的队伍色：深色战报向白提亮，浅色战报向墨压深。</summary>
+        private static Color CurveLineColor(int side)
+        {
+            return LightPalette
+                ? Color.Lerp(SideColor(side), UiTheme.Ink, 0.15f)
+                : Color.Lerp(SideColor(side), Color.white, 0.35f);
         }
 
         private static float SideScore(World world, int alliance)
@@ -466,7 +576,7 @@ namespace IronCrown.Game
             UiTheme.Card(pimg, 0.99f);   // 纸卡片：圆角 + 纸色 + 深褐描边（模态窗体近乎不透明）
             pimg.color = DarkBg;
             var pOutline = pimg.GetComponent<Outline>();
-            if (pOutline != null) pOutline.effectColor = UiTheme.A(UiTheme.ResultGold, 0.35f);
+            if (pOutline != null) pOutline.effectColor = CardOutline;
             pimg.raycastTarget = true;
 
             // 顶部色条：胜/负/平一眼定位；比整块变色克制。
@@ -514,8 +624,44 @@ namespace IronCrown.Game
             _emblemText.fontStyle = FontStyles.Bold;
 
             _title = MakeText(panel.transform, "胜  利", 58, new Vector2(-305f, 332f), new Vector2(430f, 70f));
+            _title.gameObject.name = "ResultTitle";
             _title.fontStyle = FontStyles.Bold;
             _title.alignment = TextAlignmentOptions.MidlineLeft;
+
+            // 失败时才显示的“兵败如山倒”小徽章：不做在底部提示里，改为贴在“败”字旁。
+            var sloganGo = new GameObject("DefeatSlogan", typeof(RectTransform), typeof(Image));
+            sloganGo.transform.SetParent(panel.transform, false);
+            var srt = (RectTransform)sloganGo.transform;
+            srt.anchorMin = new Vector2(0.5f, 0.5f);
+            srt.anchorMax = new Vector2(0.5f, 0.5f);
+            srt.pivot = new Vector2(0.5f, 0.5f);
+            srt.anchoredPosition = new Vector2(-180f, 330f);
+            srt.sizeDelta = new Vector2(198f, 46f);
+            var simg = sloganGo.GetComponent<Image>();
+            simg.sprite = HudUI.RoundedSprite;
+            simg.type = Image.Type.Sliced;
+            simg.color = DarkCard;
+            simg.raycastTarget = false;
+            _defeatSloganGo = sloganGo;
+
+            var sbg = new GameObject("Bar", typeof(RectTransform), typeof(Image));
+            sbg.transform.SetParent(sloganGo.transform, false);
+            var sbrt = (RectTransform)sbg.transform;
+            sbrt.anchorMin = new Vector2(0f, 0.5f);
+            sbrt.anchorMax = new Vector2(0f, 0.5f);
+            sbrt.pivot = new Vector2(0f, 0.5f);
+            sbrt.anchoredPosition = new Vector2(12f, 0f);
+            sbrt.sizeDelta = new Vector2(5f, 30f);
+            var sbimg = sbg.GetComponent<Image>();
+            sbimg.color = LoseColor;
+            sbimg.raycastTarget = false;
+
+            _defeatSlogan = MakeText(sloganGo.transform, "兵败如山倒", UiTheme.FontSubheading,
+                new Vector2(0f, 0f), new Vector2(160f, 32f));
+            _defeatSlogan.fontStyle = FontStyles.Bold;
+            _defeatSlogan.color = LoseColor;
+            _defeatSlogan.alignment = TextAlignmentOptions.Center;
+            _defeatSloganGo.SetActive(false);
 
             _subtitle = MakeText(panel.transform, "", 17, new Vector2(-305f, 270f), new Vector2(430f, 26f));
             _subtitle.color = MutedText;
@@ -548,16 +694,16 @@ namespace IronCrown.Game
             _mvpBar.color = GoldText;
             _mvpBar.raycastTarget = false;
 
-            var mvpLabel = MakeText(panel.transform, "本局最佳", 14, new Vector2(380f, 366f),
+            var mvpLabel = MakeText(panel.transform, "本局最佳", 15, new Vector2(380f, 366f),
                 new Vector2(460f, 22f));
             mvpLabel.color = MutedText;
-            _mvpName = MakeText(panel.transform, "—", 28, new Vector2(380f, 340f),
+            _mvpName = MakeText(panel.transform, "—", UiTheme.FontDisplay, new Vector2(380f, 340f),
                 new Vector2(460f, 38f));
             _mvpName.fontStyle = FontStyles.Bold;
-            _mvpScore = MakeText(panel.transform, "", 16, new Vector2(380f, 310f),
+            _mvpScore = MakeText(panel.transform, "", UiTheme.FontBody, new Vector2(380f, 310f),
                 new Vector2(460f, 24f));
             _mvpScore.color = MutedText;
-            _mvpDetail = MakeText(panel.transform, "", 14, new Vector2(380f, 282f),
+            _mvpDetail = MakeText(panel.transform, "", 15, new Vector2(380f, 282f),
                 new Vector2(460f, 22f));
             _mvpDetail.color = MutedText;
 
@@ -595,10 +741,10 @@ namespace IronCrown.Game
                 cimg.color = DarkCard;
                 cimg.raycastTarget = false;
 
-                var name = MakeText(panel.transform, kpiNames[i], 14, new Vector2(x, 182f),
+                var name = MakeText(panel.transform, kpiNames[i], 15, new Vector2(x, 182f),
                     new Vector2(120f, 22f));
                 name.color = MutedText;
-                _kpiValues[i] = MakeText(panel.transform, "0", 26, new Vector2(x, 152f),
+                _kpiValues[i] = MakeText(panel.transform, "0", UiTheme.FontHeading, new Vector2(x, 152f),
                     new Vector2(120f, 38f));
                 _kpiValues[i].fontStyle = FontStyles.Bold;
                 _kpiValues[i].color = LightText;
@@ -619,12 +765,12 @@ namespace IronCrown.Game
             chartImg.color = DarkCard;
             chartImg.raycastTarget = false;
 
-            var chartTitle = MakeText(panel.transform, "累计击杀曲线", 12, new Vector2(160f, 190f),
-                new Vector2(200f, 20f));
+            var chartTitle = MakeText(panel.transform, "累计击杀曲线", 15, new Vector2(160f, 190f),
+                new Vector2(200f, 22f));
             chartTitle.alignment = TextAlignmentOptions.MidlineLeft;
             chartTitle.color = MutedText;
-            _curveLegend = MakeText(panel.transform, "", 11, new Vector2(445f, 190f),
-                new Vector2(270f, 20f));
+            _curveLegend = MakeText(panel.transform, "", 15, new Vector2(445f, 190f),
+                new Vector2(270f, 22f));
             _curveLegend.alignment = TextAlignmentOptions.MidlineRight;
             _curveLegend.color = MutedText;
 
@@ -664,7 +810,7 @@ namespace IronCrown.Game
             hbrt.pivot = new Vector2(0.5f, 0.5f);
             hbrt.anchoredPosition = new Vector2(0f, 64f);
             hbrt.sizeDelta = new Vector2(1240f, 32f);
-            headBand.GetComponent<Image>().color = UiTheme.ResultHeadBand;
+            headBand.GetComponent<Image>().color = ResultHeadBand;
             headBand.GetComponent<Image>().raycastTarget = false;
 
             for (int i = 0; i < RowNames.Length; i++)
@@ -678,7 +824,7 @@ namespace IronCrown.Game
                 brt.anchoredPosition = new Vector2(0f, 32f - i * 34f);
                 brt.sizeDelta = new Vector2(1240f, 30f);
                 var bimg = band.GetComponent<Image>();
-                bimg.color = i % 2 == 0 ? UiTheme.ResultRowEven : UiTheme.ResultRowOdd;
+                bimg.color = i % 2 == 0 ? ResultRowEven : ResultRowOdd;
                 bimg.raycastTarget = false;
             }
 
@@ -686,7 +832,7 @@ namespace IronCrown.Game
             for (int j = 0; j < 3; j++)
             {
                 _values[j] = new TextMeshProUGUI[RowNames.Length];
-                _sideNames[j] = MakeText(panel.transform, "", 19,
+                _sideNames[j] = MakeText(panel.transform, "", UiTheme.FontSubheading,
                     new Vector2(colX[j], 64f), new Vector2(200f, 28f));
                 _sideNames[j].gameObject.name = "SideName" + j;
             }
@@ -702,41 +848,42 @@ namespace IronCrown.Game
 
                 for (int j = 0; j < 3; j++)
                 {
-                    _values[j][i] = MakeText(panel.transform, "0", 22,
+                    _values[j][i] = MakeText(panel.transform, "0", UiTheme.FontSubheading,
                         new Vector2(colX[j], y), new Vector2(160f, 28f));
                     _values[j][i].fontStyle = FontStyles.Bold;
                     _values[j][i].color = LightText;
                 }
             }
 
-            _resultHint = MakeText(panel.transform, "", 16, new Vector2(0f, -252f), new Vector2(780f, 24f));
+            _resultHint = MakeText(panel.transform, "", UiTheme.FontBody, new Vector2(0f, -252f), new Vector2(780f, 24f));
+            _resultHint.gameObject.name = "ResultHint";
             _resultHint.color = MutedText;
 
             // 四个按钮等宽 180、间距 20；主操作最亮，返回菜单/退出更沉
             // 底色只用纸色深浅分主次（主操作最亮、破坏性操作最沉），字统一深墨
             _watchBtn = MakeButton(panel.transform, "再看一遍", new Vector2(-285f, -320f), new Vector2(180f, 52f),
-                DarkCard, 19, () =>
+                DarkCard, UiTheme.FontBody, () =>
                 {
                     Hide();
                     if (OnWatchReplay != null && _lastReplayPath != null) OnWatchReplay(_lastReplayPath);
                 });
 
             MakeButton(panel.transform, "再来一局", new Vector2(-95f, -320f), new Vector2(180f, 52f),
-                GoldText, 19, () =>
+                PrimaryButton, UiTheme.FontBody, () =>
                 {
                     Hide();
                     if (OnRestart != null) OnRestart();
                 });
 
             MakeButton(panel.transform, "返回主菜单", new Vector2(95f, -320f), new Vector2(180f, 52f),
-                DarkCard, 18, () =>
+                DarkCard, UiTheme.FontBody, () =>
                 {
                     Hide();
                     if (OnMainMenu != null) OnMainMenu();
                 });
 
             MakeButton(panel.transform, "退出", new Vector2(285f, -320f), new Vector2(180f, 52f),
-                UiTheme.ResultQuit, 19, () =>
+                ResultQuit, UiTheme.FontBody, () =>
                 {
                     if (OnQuit != null) OnQuit();
                 });
@@ -771,7 +918,7 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
 
             var sh = go.GetComponent<Shadow>();
-            sh.effectColor = UiTheme.ResultShadow;   // 深色战报上给一点干净的黑影
+            sh.effectColor = TextShadow;   // 深色战报用干净黑影；浅色战报用暖色软影
             sh.effectDistance = new Vector2(1f, -1f);
             return t;
         }
@@ -814,7 +961,7 @@ namespace IronCrown.Game
             t.text = label;
             t.alignment = TextAlignmentOptions.Center;
             float lum = color.r * 0.2126f + color.g * 0.7152f + color.b * 0.0722f;
-            t.color = lum > 0.55f ? UiTheme.ResultInk : LightText;
+            t.color = lum > 0.55f ? ResultInk : LightText;
             t.raycastTarget = false;
 
             return go;

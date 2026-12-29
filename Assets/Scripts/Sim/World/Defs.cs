@@ -313,7 +313,28 @@ namespace IronCrown.Sim
             d.Cooldown = SimTuning.UnitCooldown[(int)t];
             return d;
         }
-        public static BuildingDef Building(BuildingType t) { return Buildings[(int)t]; }
+        /// <summary>
+        /// 取某种建筑的定义；造价/生命/建造时间/人口/视野（以及箭塔的攻击/射程/冷却）
+        /// 会被 F4 建筑页的覆盖值替换。Size/Footprint/FoodRate 仍来自原始数值表。
+        /// </summary>
+        public static BuildingDef Building(BuildingType t)
+        {
+            var d = Buildings[(int)t];
+            int i = (int)t;
+            d.CostWood = SimTuning.BuildingCostWood[i];
+            d.CostStone = SimTuning.BuildingCostStone[i];
+            d.Hp = SimTuning.BuildingHp[i];
+            d.BuildTime = SimTuning.BuildingBuildTime[i];
+            d.PopCap = SimTuning.BuildingPopCap[i];
+            d.Vision = SimTuning.BuildingVision[i];
+            if (t == BuildingType.Tower)
+            {
+                d.Attack = SimTuning.TowerAttack;
+                d.Range = SimTuning.TowerRange;
+                d.Cooldown = SimTuning.TowerCooldown;
+            }
+            return d;
+        }
 
         // ---------------- 升级（没有科技树，纯花钱） ----------------
 

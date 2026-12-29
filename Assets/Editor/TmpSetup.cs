@@ -21,16 +21,29 @@ namespace IronCrown.EditorTools
     {
         public const string FontDir = "Assets/Resources/TMP";
         public const string FontPath = FontDir + "/Kaiti SDF.asset";
+        public const string SansFontPath = FontDir + "/Noto Sans SC SDF.asset";
 
         /// <summary>字体源文件（放进工程里，动态图集运行时还要用它按需光栅化汉字）。</summary>
         public const string SourceDir = "Assets/Art/Fonts";
         public const string SourcePath = SourceDir + "/STKAITI.ttf";
+        public const string SansSourcePath = SourceDir + "/NotoSansSC-Regular.otf";
 
         [MenuItem("IronCrown/准备 TMP（资源 + 楷体 SDF）")]
         public static void Run()
         {
             ImportEssentials();
             CreateKaitiAsset();
+        }
+
+        /// <summary>
+        /// 第二套字体：Noto Sans SC（OFL）。设置里的“正文字体=无衬线”使用它；
+        /// 字号 >= 24 的标题仍保留楷体。只需生成一次，和楷体资产并存。
+        /// </summary>
+        [MenuItem("IronCrown/准备 TMP（无衬线正文字体）")]
+        public static void RunSans()
+        {
+            ImportEssentials();
+            CreateSansAsset();
         }
 
         private static void ImportEssentials()
@@ -117,6 +130,55 @@ namespace IronCrown.EditorTools
                 : "[TMP] 字体资产保存失败：" + FontPath);
         }
 
+        private static void CreateSansAsset()
+        {
+            if (AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(SansFontPath) != null)
+                AssetDatabase.DeleteAsset(SansFontPath);
+
+            var font = EnsureSansSourceFont();
+            if (font == null)
+            {
+                Debug.LogError("[TMP] 拿不到无衬线源字体（" + SansSourcePath + "），字体资产没生成");
+                return;
+            }
+
+            var asset = TMP_FontAsset.CreateFontAsset(
+                font, 64, 8, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA,
+                1024, 1024, AtlasPopulationMode.Dynamic, true);
+            if (asset == null)
+            {
+                Debug.LogError("[TMP] CreateFontAsset 返回 null（无衬线源字体 " + font.name + "）");
+                return;
+            }
+
+            asset.name = "Noto Sans SC SDF";
+            if (!Directory.Exists(FontDir)) Directory.CreateDirectory(FontDir);
+            AssetDatabase.CreateAsset(asset, SansFontPath);
+
+            var atlas = asset.atlasTextures != null && asset.atlasTextures.Length > 0 ? asset.atlasTextures[0] : null;
+            if (atlas != null)
+            {
+                atlas.name = "Atlas";
+                AssetDatabase.AddObjectToAsset(atlas, asset);
+            }
+
+            if (asset.material != null)
+            {
+                var mat = new Material(asset.material) { name = "Noto Sans SC SDF Material" };
+                AssetDatabase.AddObjectToAsset(mat, asset);
+                asset.material = mat;
+            }
+
+            EditorUtility.SetDirty(asset);
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+
+            var saved = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(SansFontPath);
+            Debug.Log(saved != null
+                ? "[TMP] 字体资产 OK：" + SansFontPath + "（动态图集，源字体 " + font.name + "）"
+                : "[TMP] 字体资产保存失败：" + SansFontPath);
+        }
+
         /// <summary>把系统楷体拷进工程并导入成 Font 资源（已存在就直接用）。</summary>
         private static Font EnsureSourceFont()
         {
@@ -143,6 +205,31 @@ namespace IronCrown.EditorTools
             AssetDatabase.ImportAsset(SourcePath, ImportAssetOptions.ForceUpdate);
             AssetDatabase.Refresh();
             return AssetDatabase.LoadAssetAtPath<Font>(SourcePath);
+        }
+
+        private static Font EnsureSansSourceFont()
+        {
+            var imported = AssetDatabase.LoadAssetAtPath<Font>(SansSourcePath);
+            if (imported != null) return imported;
+
+            if (!Directory.Exists(SourceDir)) Directory.CreateDirectory(SourceDir);
+            string[] candidates =
+            {
+                @"C:\Windows\Fonts\Noto Sans SC (TrueType).otf",
+                @"C:\Windows\Fonts\NotoSansSC-VF.ttf",
+                @"C:\Windows\Fonts\msyh.ttc",
+            };
+            foreach (var src in candidates)
+            {
+                if (!File.Exists(src)) continue;
+                File.Copy(src, SansSourcePath, true);
+                break;
+            }
+
+            if (!File.Exists(SansSourcePath)) return null;
+            AssetDatabase.ImportAsset(SansSourcePath, ImportAssetOptions.ForceUpdate);
+            AssetDatabase.Refresh();
+            return AssetDatabase.LoadAssetAtPath<Font>(SansSourcePath);
         }
     }
 }

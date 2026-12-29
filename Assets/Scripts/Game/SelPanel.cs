@@ -84,7 +84,7 @@ namespace IronCrown.Game
                 // Prefab 是旧结构也强制这一套，避免要重生成资源才生效。
                 view.Title.enableWordWrapping = false;
                 view.Title.enableAutoSizing = true;
-                view.Title.fontSizeMin = 10f;
+                view.Title.fontSizeMin = 15f;
                 view.Title.fontSizeMax = 17f;
                 view.Title.overflowMode = TextOverflowModes.Overflow;
             }
@@ -132,7 +132,7 @@ namespace IronCrown.Game
             // 现在混合编队只写简称（HudUI），文字框不再换行/截断；太宽就自动缩字号。
             title.enableWordWrapping = false;
             title.enableAutoSizing = true;
-            title.fontSizeMin = 10f;
+            title.fontSizeMin = 15f;
             title.fontSizeMax = 17f;
             title.overflowMode = TextOverflowModes.Overflow;
 
@@ -166,16 +166,16 @@ namespace IronCrown.Game
             fill.raycastTarget = false;
             fill.fillAmount = 1f;
 
-            var hpText = MakeText(root, "SelHpText", "", 13, TextAnchor.MiddleRight, font,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(354f, -49f), new Vector2(112f, 20f));
+            var hpText = MakeText(root, "SelHpText", "", 15, TextAnchor.MiddleRight, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(354f, -49f), new Vector2(112f, 22f));
             hpText.color = Ink;
 
-            var stats = MakeText(root, "SelStats", "", 13, TextAnchor.UpperLeft, font,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -72f), new Vector2(452f, 22f));
+            var stats = MakeText(root, "SelStats", "", 15, TextAnchor.UpperLeft, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -73f), new Vector2(452f, 24f));
             stats.color = UiTheme.InkSoft;
 
-            var note = MakeText(root, "SelNote", "", 12, TextAnchor.UpperLeft, font,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -96f), new Vector2(452f, 20f));
+            var note = MakeText(root, "SelNote", "", 15, TextAnchor.UpperLeft, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -100f), new Vector2(452f, 22f));
             note.color = InkDim;
 
             // ---- 升级按钮（2026-12-12）----
@@ -188,7 +188,7 @@ namespace IronCrown.Game
             upRt.pivot = new Vector2(0f, 0f);
             upRt.anchoredPosition = new Vector2(14f, 10f);
             // 2026-12-12 玩家："字太多，左右两边都挤出去了，建议分成两行" ——
-            // 改成两行：第一行等级+价格，第二行收益；高度 46、字号 13、超长时自动缩。
+            // 改成两行：第一行等级+价格，第二行收益；高度 46、最小 15 号、超长时自动缩。
             upRt.sizeDelta = new Vector2(356f, 46f);
 
             var upImg = upGo.AddComponent<Image>();
@@ -201,13 +201,13 @@ namespace IronCrown.Game
             upBtn.targetGraphic = upImg;
             UiTheme.StyleButton(upBtn);
 
-            var upText = MakeText(upGo.transform, "SelUpgradeText", "升级 Lv2\n+50% 生命", 13,
+            var upText = MakeText(upGo.transform, "SelUpgradeText", "升级 Lv2\n+50% 生命", 15,
                 TextAnchor.MiddleCenter, font, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             upText.color = Ink;
             upText.fontStyle = FontStyles.Bold;
             upText.enableAutoSizing = true;
-            upText.fontSizeMin = 9f;
-            upText.fontSizeMax = 13f;
+            upText.fontSizeMin = 15f;
+            upText.fontSizeMax = 16f;
             upText.lineSpacing = -6f;
 
             upGo.SetActive(false);
@@ -233,13 +233,13 @@ namespace IronCrown.Game
             demBtn.targetGraphic = demImg;
             UiTheme.StyleButton(demBtn);
 
-            var demText = MakeText(demGo.transform, "SelDemolishText", "拆除", 13,
+            var demText = MakeText(demGo.transform, "SelDemolishText", "拆除", 15,
                 TextAnchor.MiddleCenter, font, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             demText.color = Ink;
             demText.fontStyle = FontStyles.Bold;
             demText.enableAutoSizing = true;
-            demText.fontSizeMin = 9f;
-            demText.fontSizeMax = 13f;
+            demText.fontSizeMin = 15f;
+            demText.fontSizeMax = 16f;
             demText.lineSpacing = -6f;
 
             demGo.SetActive(false);

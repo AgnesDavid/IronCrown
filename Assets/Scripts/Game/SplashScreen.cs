@@ -88,12 +88,14 @@ namespace IronCrown.Game
             MoveCorner(valGo.rectTransform, new Vector2(86f, -80f), new Vector2(760f, 62f), font);
             // 亮绿字压在亮云上时，暖金外沿对比不够：给绿字单独加一圈深墨绿底边，
             // 仍保留 Shadow，避免“Vici”末端和云糊在一起。
-            AddCrispEdge(valGo, UiTheme.SplashGreenEdge, 2.8f);
+            AddCrispEdge(valGo, UiTheme.SplashGreenEdge, 3.2f);
             AddEdge(valGo, UiTheme.SplashGoldEdge, 1.2f);
 
             var riseGo = MakeCornerText(root, "RiseTitle", "Rise of my Empire", 42, font,
                 UiTheme.SplashRose, FontStyles.Italic);
             MoveCorner(riseGo.rectTransform, new Vector2(86f, -148f), new Vector2(820f, 58f), font);
+            // 玫瑰色比亮云还暗；补一圈深墨绿底边（与上一行同法）后再加金边，避免大标题同云糊在一起。
+            AddCrispEdge(riseGo, UiTheme.SplashGreenEdge, 2.4f);
             AddEdge(riseGo, UiTheme.SplashGoldEdge, 2f);
             // 分隔线原来 -212 掉进身前云海，和背景融在一起；挪到第二行正下方 6px。
             MakeCornerRule(root, "TitleEdge", new Vector2(86f, -216f), 760f,
@@ -109,10 +111,13 @@ namespace IronCrown.Game
             title.rectTransform.anchoredPosition = new Vector2(0f, 232f);
             title.rectTransform.sizeDelta = new Vector2(1600f, 116f);
             title.fontSize = 96f;
+            // 2026-12-29：去掉深色底板，恢复原来的直接压美术；用深墨绿 + 金色双层描边保证清晰。
+            AddCrispEdge(title, UiTheme.SplashGreenEdge, 3.2f);
+            AddEdge(title, UiTheme.SplashGoldEdge, 2.0f);
             MakeRule(root, new Vector2(0f, 170f), 300f);
 
             // 本局配置放到标题下方，保持左上角信息块；不再占屏幕中央。
-            var summary = MakeCornerText(root, "Summary", "", 15, font,
+            var summary = MakeCornerText(root, "Summary", "", 16, font,
                 UiTheme.InkOnDark, FontStyles.Bold);
             _summary = summary;
             _summary.alignment = TextAlignmentOptions.Center;
@@ -121,6 +126,8 @@ namespace IronCrown.Game
             _summary.rectTransform.pivot = new Vector2(0.5f, 0.5f);
             _summary.rectTransform.anchoredPosition = new Vector2(0f, 166f);
             _summary.rectTransform.sizeDelta = new Vector2(1600f, 30f);
+            AddCrispEdge(_summary, UiTheme.SplashGreenEdge, 1.5f);
+            AddEdge(_summary, UiTheme.SplashGoldEdge, 0.9f);
 
             // ---- 按钮区：三行同宽 420，左边缘对齐成一条竖线 ----
             MakeButton(root, "开 始 游 戏", new Vector2(0f, 62f), new Vector2(420f, 74f), font,
@@ -474,7 +481,9 @@ namespace IronCrown.Game
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
-            UiTheme.StyleButtonOnDark(btn);
+            // 深色按钮（开始游戏）不能用 1.35× 的提亮：会把米白字的对比度从 5.45 拉低到 4.9 以下。
+            if (color.grayscale < 0.5f) UiTheme.StyleButton(btn);
+            else UiTheme.StyleButtonOnDark(btn);
             btn.onClick.AddListener(() => onClick());
 
             var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));

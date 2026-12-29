@@ -447,10 +447,9 @@ namespace IronCrown.Sim
         public int WorkerGatherFallbacks, WorkerDropoffFallbacks;
         public int WorkerLaneRouteCount { get { return _workerLanes.Count; } }
 
-        // 空闲农民自动采集：权重对应 ResType.Gold / Wood / Stone。
-        // 用“现有采集人数 / 权重”找最缺人的资源，最小比例者补人；只补 Idle，不重排已有命令。
+        // 空闲农民自动采集：金/木/石比例来自自定义参数（0 = 不自动去该类），
+        // 只补 Idle、不重排已有命令；选最近且不拥堵的可达矿点。
         private const float AutoGatherInterval = 0.25f;
-        private static readonly int[] AutoGatherWeight = { 4, 3, 1 };
         private readonly int[] _autoGatherCounts = new int[3];
         private readonly List<int> _autoGatherIds = new List<int>(1);
         private float _autoGatherTimer;
@@ -3444,7 +3443,10 @@ namespace IronCrown.Sim
             public int LastSeenTick;
         }
 
-        /// <summary>流场缓存：同一目的地 + 同一地图版本才复用（放建筑/拆墙会 Version+1）。</summary>
+        /// <summary>
+        /// 流场缓存：同一目的地 + 同一地图版本才直接复用（放建筑/拆墙会 Version+1）。
+        /// 换目标/版本时复用同一个 FlowField 的数组重建，避免每次构建都分配一套大数组触发 GC。
+        /// </summary>
         private FlowField _flow;
         private int _flowGx = -1, _flowGy = -1, _flowVersion = -1;
 
@@ -3457,7 +3459,10 @@ namespace IronCrown.Sim
             }
 
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            _flow = new FlowField(Map, gx, gy, Map.Version);
+            if (_flow == null || _flow.Size != Map.Size)
+                _flow = new FlowField(Map, gx, gy, Map.Version);
+            else
+                _flow.Rebuild(gx, gy, Map.Version);
             FlowBuilds++;
             _flowFieldMsTotal += (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
                                  / System.Diagnostics.Stopwatch.Frequency;
@@ -4038,9 +4043,10 @@ namespace IronCrown.Sim
 
         /// <summary>
         /// 设置里的「空闲农民自动采集」：每 0.25 秒只领走一个玩家 Idle 农民，
-        /// 按矿/木/石的当前人手做加权平衡，选最近且不拥堵的可达矿点。
-        /// 生成的指令是系统行为，不算玩家输入，所以不录进回放命令；开关本身进
-        /// SimTuning 快照，回放会按同一个开关重算。农场打工不在此列，仍由玩家指派。
+        /// 按 金/木/石 的当前采集人数 / 自定义比例 选最缺人的资源，再选最近且不拥堵的
+        /// 可达矿点。比例来自自定义参数（0 = 不自动去该类，全 0 则不采集）。
+        /// 生成的指令是系统行为，不算玩家输入，所以不录进回放命令；开关和比例都进
+        /// SimTuning 快照，回放会按同一组值重算。农场打工不在此列，仍由玩家指派。
         /// </summary>
         private void UpdateAutoGather(float dt)
         {
@@ -4081,6 +4087,7 @@ namespace IronCrown.Sim
                 for (int k = 0; k < 3; k++)
                 {
                     if ((tried & (1 << k)) != 0) continue;
+                    if (AutoGatherWeight(k) <= 0) continue;
                     if (best < 0 || AutoGatherRatioBetter(k, best)) best = k;
                 }
                 if (best < 0) break;
@@ -4106,12 +4113,21 @@ namespace IronCrown.Sim
             }
         }
 
+        private static int AutoGatherWeight(int kind)
+        {
+            var weights = SimTuning.AutoGatherWeight;
+            if (weights == null || kind < 0 || kind >= weights.Length) return 0;
+            return weights[kind] < 0 ? 0 : weights[kind];
+        }
+
         private bool AutoGatherRatioBetter(int a, int b)
         {
-            long lhs = (long)_autoGatherCounts[a] * AutoGatherWeight[b];
-            long rhs = (long)_autoGatherCounts[b] * AutoGatherWeight[a];
+            long wa = AutoGatherWeight(a);
+            long wb = AutoGatherWeight(b);
+            long lhs = (long)_autoGatherCounts[a] * wb;
+            long rhs = (long)_autoGatherCounts[b] * wa;
             if (lhs != rhs) return lhs < rhs;
-            if (AutoGatherWeight[a] != AutoGatherWeight[b]) return AutoGatherWeight[a] > AutoGatherWeight[b];
+            if (wa != wb) return wa > wb;
             return a < b;
         }
 

@@ -28,6 +28,8 @@ namespace IronCrown.Game
         public bool Locked;
 
         private GameObject _frameGo;
+        /// <summary>标签避让用：小地图外框会盖住右下角的头顶标签。</summary>
+        public RectTransform FrameRect { get { return _frameGo != null ? _frameGo.GetComponent<RectTransform>() : null; } }
         private Image _frameImg;
         private RawImage _view;
         private RectTransform _rect;

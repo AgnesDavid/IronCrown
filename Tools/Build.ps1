@@ -69,6 +69,16 @@ foreach ($target in $transient) {
         Write-Output ("      removed " + $target)
     }
 }
+# Managed debug symbols are not needed by the release player. Unity still emits
+# them for Mono builds; dropping them saves about 1.9 MB of raw payload and makes
+# the manifest verify only what actually ships. 0.310 still shipped them and
+# the zip carried 44 PDB files (~0.9 MB compressed); 0.311 removes 45 of them.
+$pdbs = Get-ChildItem -LiteralPath (Join-Path $projectFull 'Build') -Recurse -File -Filter '*.pdb' -ErrorAction SilentlyContinue
+if ($pdbs) {
+    $pdbBytes = ($pdbs | Measure-Object -Property Length -Sum).Sum
+    foreach ($pdb in $pdbs) { Remove-Item -LiteralPath $pdb.FullName -Force }
+    Write-Output ("      removed " + $pdbs.Count + " pdb files (" + [math]::Round($pdbBytes / 1MB, 2) + " MB)")
+}
 # The build log is useful only when the build fails; the running player writes its own log elsewhere.
 $buildLog = Join-Path $projectFull 'Build\build.log'
 if (Test-Path -LiteralPath $buildLog) {

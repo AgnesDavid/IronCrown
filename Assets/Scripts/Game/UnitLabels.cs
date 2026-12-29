@@ -15,6 +15,11 @@ namespace IronCrown.Game
         All = 1,
         /// <summary>全部关闭。</summary>
         Off = 2,
+        /// <summary>
+        /// 2026-12-29：名字只给选中/悬停的对象，血条常驻（含满血单位）。
+        /// 资源点的数值条也常驻，名字只在悬停时出现。
+        /// </summary>
+        SelectedOnly = 3,
     }
 
     /// <summary>
@@ -30,12 +35,15 @@ namespace IronCrown.Game
         private const int MaxLabels = 160;
         private const float BarWidth = 68f;
         private const float BarHeight = 9f;
+        private const float LabelWidth = BarWidth + 40f;
+        private const float LabelHeight = 48f;
 
         private static readonly Color NamePlayer = UiTheme.WorldNamePlayer;
         private static readonly Color NameEnemy = UiTheme.WorldNameEnemy;
         private static readonly Color NameEnemy2 = UiTheme.WorldNameEnemy2;
         private static readonly Color BarBack = UiTheme.WorldBarBack;
         private static readonly Color HpInk = UiTheme.WorldHpInk;
+        private static readonly Color LabelOutline = UiTheme.WorldLabelOutline;
 
         private World _world;
 
@@ -59,9 +67,12 @@ namespace IronCrown.Game
             get { return Mathf.Min(MaxLabels, VisualQualityScaler.LabelBudget); }
         }
 
-        /// <summary>本帧已经占用的屏幕位置，用来避免标注重叠糊成一片。</summary>
-        private readonly List<Vector2> _placed = new List<Vector2>(64);
-        private const float MinSpacingPixels = 26f;
+        /// <summary>本帧已经占用的标签矩形（本地坐标），开启避让时用来防止标注重叠糊成一片。</summary>
+        private readonly List<Rect> _placedRects = new List<Rect>(64);
+        /// <summary>会盖住标签的 HUD 面板（由 HudUI 提供，小地图由 BattleBootstrap 补进来）。</summary>
+        private readonly List<RectTransform> _occluders = new List<RectTransform>(24);
+        private readonly List<Rect> _occluderRects = new List<Rect>(24);
+        private readonly HashSet<int> _selectedDrawn = new HashSet<int>();
 
         private sealed class Label
         {
@@ -78,7 +89,7 @@ namespace IronCrown.Game
             public bool HasColor;
         }
 
-        /// <summary>默认全开；按 L 循环 全部 → 仅受伤/选中 → 关闭。</summary>
+        /// <summary>默认全开；按 L 循环 全部 → 仅受伤/选中 → 仅选中/悬停 → 关闭。</summary>
         public LabelMode Mode = LabelMode.All;
 
         public void Init(Transform canvasRoot, Camera cam, Font font)
@@ -103,13 +114,33 @@ namespace IronCrown.Game
 
         public void CycleMode()
         {
-            Mode = (LabelMode)(((int)Mode + 1) % 3);
+            // 枚举值要和 PlayerPrefs 的旧存档兼容（0/1/2 不变），所以循环顺序单独写。
+            int i = 0;
+            while (i < CycleOrder.Length && CycleOrder[i] != Mode) i++;
+            Mode = CycleOrder[(i + 1) % CycleOrder.Length];
         }
+
+        private static readonly LabelMode[] CycleOrder =
+        {
+            LabelMode.Smart, LabelMode.All, LabelMode.SelectedOnly, LabelMode.Off,
+        };
 
         /// <summary>外部直接指定模式（设置面板用）。</summary>
         public void SetMode(LabelMode mode)
         {
             Mode = mode;
+        }
+
+        public void SetOccluders(List<RectTransform> occluders)
+        {
+            _occluders.Clear();
+            if (occluders == null) return;
+            for (int i = 0; i < occluders.Count; i++) AddOccluder(occluders[i]);
+        }
+
+        public void AddOccluder(RectTransform rt)
+        {
+            if (rt != null) _occluders.Add(rt);
         }
 
         /// <summary>
@@ -133,11 +164,15 @@ namespace IronCrown.Game
             if (++_labelFrameSkip % 3 != 0) return;
 
             int used = 0;
-            _placed.Clear();
+            _placedRects.Clear();
+            _selectedDrawn.Clear();
+            CollectOccluderRects();
             if (Mode != LabelMode.Off)
             {
-                // 顺序 = 优先级：建筑 > 资源点 > 单位
-                // 建筑少、块头大，先占位；资源点是玩家最关心的"还能采多少"；单位最后
+                // 2026-12-29：选中单位先占位（玩家最需要看到自己点了谁），
+                // 其余优先级仍是 建筑 > 资源点 > 单位。
+                used = DrawSelectedUnits(used);
+                if (Mode == LabelMode.SelectedOnly) used = DrawHoveredUnit(used);
                 used = DrawBuildings(used);
                 used = DrawNodes(used);
                 used = DrawUnits(used);
@@ -150,25 +185,71 @@ namespace IronCrown.Game
             ActiveCount = used;
         }
 
+        private void CollectOccluderRects()
+        {
+            _occluderRects.Clear();
+            if (!GameSettings.LabelAvoid) return;
+            for (int i = 0; i < _occluders.Count; i++)
+            {
+                var rt = _occluders[i];
+                if (rt == null || !rt.gameObject.activeInHierarchy) continue;
+                Bounds b = RectTransformUtility.CalculateRelativeRectTransformBounds(_root, rt);
+                _occluderRects.Add(Rect.MinMaxRect(b.min.x, b.min.y, b.max.x, b.max.y));
+            }
+        }
+
+        /// <summary>选中单位先画：开启避让时它们优先占位，后面的标签只能绕开。</summary>
+        private int DrawSelectedUnits(int used)
+        {
+            if (_selection == null) return used;
+            for (int i = 0; i < _world.Units.Count && used < LabelLimit; i++)
+            {
+                var u = _world.Units[i];
+                if (!u.Alive || !IsSelected(u.Id)) continue;
+                if (GameSettings.Fog && !Friendly(u.Team) && !_world.IsVisible(u.X, u.Z)) continue;
+
+                // 不管这一次摆没摆下，后面普通单位那一轮都不再重复尝试它；
+                // 选中标签如果被 HUD/先占位的标签挡住，也不会被普通单位顶掉。
+                _selectedDrawn.Add(u.Id);
+                if (!TryPlace(u.X, u.Def.Height + 0.9f, u.Z, used, out var label)) continue;
+                Fill(label, Defs.Unit(u.Type).Name, u.Hp, u.MaxHp, u.Team, 1f, true);
+                used++;
+            }
+            return used;
+        }
+
+        /// <summary>新模式下先把鼠标悬停的兵名抬到建筑/资源之前占位，避免被避让挤掉。</summary>
+        private int DrawHoveredUnit(int used)
+        {
+            if (_selection == null || _selection.HoverEntity is not Unit hovered || !hovered.Alive) return used;
+            if (_selectedDrawn.Contains(hovered.Id)) return used;
+            if (GameSettings.Fog && !Friendly(hovered.Team) && !_world.IsVisible(hovered.X, hovered.Z)) return used;
+            _selectedDrawn.Add(hovered.Id);
+            if (!TryPlace(hovered.X, hovered.Def.Height + 0.9f, hovered.Z, used, out var label)) return used;
+            Fill(label, Defs.Unit(hovered.Type).Name, hovered.Hp, hovered.MaxHp, hovered.Team, 1f, true);
+            return used + 1;
+        }
+
         private int DrawUnits(int used)
         {
             for (int i = 0; i < _world.Units.Count && used < LabelLimit; i++)
             {
                 var u = _world.Units[i];
                 if (!u.Alive) continue;
+                if (_selectedDrawn.Contains(u.Id)) continue;
                 if (GameSettings.Fog && !Friendly(u.Team) && !_world.IsVisible(u.X, u.Z)) continue;
 
-                bool selected = false;
                 if (Mode == LabelMode.Smart)
                 {
                     bool hurt = u.Hp < u.MaxHp - 0.01f;
                     if (!hurt && !IsSelected(u.Id)) continue;
-                    selected = IsSelected(u.Id);
                 }
 
                 if (!TryPlace(u.X, u.Def.Height + 0.9f, u.Z, used, out var label)) continue;
 
-                Fill(label, Defs.Unit(u.Type).Name, u.Hp, u.MaxHp, u.Team, selected ? 1f : 0.82f);
+                // 浅纸签上不再用 0.82 alpha 淡化非选中标签：那会把深队色/深墨字压到 3.7–4.0:1。
+                Fill(label, Defs.Unit(u.Type).Name, u.Hp, u.MaxHp, u.Team, 1f,
+                    Mode != LabelMode.SelectedOnly || IsSelectedOrHovered(u.Id));
                 used++;
             }
             return used;
@@ -185,9 +266,9 @@ namespace IronCrown.Game
                 float height = BuildingHeight(b.Type) + 0.6f;
                 if (!TryPlace(b.X, height, b.Z, used, out var label)) continue;
 
-                bool selected = IsSelected(b.Id);
                 Fill(label, b.Def.Name + (b.Level > 1 ? " Lv" + b.Level : ""),
-                     b.Hp, b.MaxHp, b.Team, selected ? 1f : 0.85f);
+                     b.Hp, b.MaxHp, b.Team, 1f,
+                     Mode != LabelMode.SelectedOnly || IsSelectedOrHovered(b.Id));
                 used++;
             }
             return used;
@@ -209,7 +290,10 @@ namespace IronCrown.Game
                 if (!TryPlace(n.X, 1.6f, n.Z, used, out var label)) continue;
 
                 Color color = NodeColor(n.Kind);
+                Color fill = color;
                 string nodeName = NodeName(n.Kind);
+                label.Name.gameObject.SetActive(
+                    Mode != LabelMode.SelectedOnly || IsSelectedOrHovered(n.Id));
                 label.Name.text = nodeName;
                 label.Name.color = color;
                 // 这两个缓存必须同步更新：DrawNodes 以前直接写 TMP、不走 Fill，
@@ -221,7 +305,7 @@ namespace IronCrown.Game
 
                 float ratio = n.MaxAmount > 0.01f ? Mathf.Clamp01(n.Amount / n.MaxAmount) : 0f;
                 label.BarFill.fillAmount = ratio;
-                label.BarFill.color = color;
+                label.BarFill.color = fill;
                 string amountText = Mathf.CeilToInt(n.Amount).ToString();
                 label.Hp.text = amountText;
                 label.LastHp = amountText;
@@ -261,6 +345,18 @@ namespace IronCrown.Game
             return _selection != null && _selection.IsSelected(id);
         }
 
+        private bool IsHovered(int id)
+        {
+            return _selection != null && _selection.HoverEntity != null && _selection.HoverEntity.Id == id;
+        }
+
+        private bool IsSelectedOrHovered(int id)
+        {
+            return IsSelected(id)
+                   || (_selection != null && _selection.SelectedBuildingId == id)
+                   || IsHovered(id);
+        }
+
         private SelectionSystem _selection;
 
         public void SetSelection(SelectionSystem selection)
@@ -283,22 +379,28 @@ namespace IronCrown.Game
                     _root, new Vector2(sp.x, sp.y), null, out local))
                 return false;
 
-            // 和已有标注重叠就跳过：一堆兵挤在一起时，宁可少显示几个也不要糊成一团
-            for (int i = 0; i < _placed.Count; i++)
+            // 2026-12-29：设置里的“标签避让”开启时，用标签真实矩形做碰撞，
+            // 并躲开 HUD 面板；关闭时允许全部标签同时显示（由玩家自己决定是否接受重叠）。
+            if (GameSettings.LabelAvoid)
             {
-                float dx = _placed[i].x - sp.x;
-                float dy = _placed[i].y - sp.y;
-                if (dx * dx + dy * dy < MinSpacingPixels * MinSpacingPixels) return false;
+                var rect = new Rect(local.x - LabelWidth * 0.5f - 2f, local.y - 1f,
+                    LabelWidth + 4f, LabelHeight + 2f);
+                for (int i = 0; i < _occluderRects.Count; i++)
+                    if (rect.Overlaps(_occluderRects[i])) return false;
+                for (int i = 0; i < _placedRects.Count; i++)
+                    if (rect.Overlaps(_placedRects[i])) return false;
+                _placedRects.Add(rect);
             }
-            _placed.Add(new Vector2(sp.x, sp.y));
 
             label = Rent(used);
             label.Rect.anchoredPosition = local;
             return true;
         }
 
-        private void Fill(Label label, string name, float hp, float maxHp, Team team, float alpha)
+        private void Fill(Label label, string name, float hp, float maxHp, Team team, float alpha,
+            bool showName = true)
         {
+            label.Name.gameObject.SetActive(showName);
             Color color = NameEnemy;
             if (Friendly(team)) color = NamePlayer;
             else if (_world != null && (int)team >= 0 && (int)team < Teams.MaxSlots
@@ -342,6 +444,8 @@ namespace IronCrown.Game
 
             var label = new Label();
 
+            // 2026-12-29：按用户意见彻底去掉标签底板（连浅纸签也不要）。
+            // 文字改成亮色 + 深色四向描边，血条另加深色外框；不靠任何底牌遮挡地形。
             var rootGo = new GameObject("Label", typeof(RectTransform));
             rootGo.transform.SetParent(_root, false);
             label.Root = rootGo;
@@ -349,10 +453,10 @@ namespace IronCrown.Game
             label.Rect.anchorMin = new Vector2(0.5f, 0.5f);
             label.Rect.anchorMax = new Vector2(0.5f, 0.5f);
             label.Rect.pivot = new Vector2(0.5f, 0f);
-            label.Rect.sizeDelta = new Vector2(BarWidth, 34f);
+            label.Rect.sizeDelta = new Vector2(LabelWidth, LabelHeight);
 
-            // 名称
-            label.Name = MakeText(rootGo.transform, 13, new Vector2(0f, 18f), new Vector2(BarWidth + 40f, 18f));
+            // 名称 / 血量是实时压在战场上的字：13/10 号在 1080p 缩放下太小，统一提到 15。
+            label.Name = MakeText(rootGo.transform, 15, new Vector2(0f, 28f), new Vector2(LabelWidth, 20f));
             label.Name.fontStyle = FontStyles.Bold;
 
             // 血条底
@@ -368,6 +472,8 @@ namespace IronCrown.Game
             bgImg.sprite = WhiteSprite;   // 没有 sprite 时 Image 不认 fillAmount，必须给一张
             bgImg.color = BarBack;
             bgImg.raycastTarget = false;
+            // 血条外框：标准 RTS 读法（亮色填充 + 深色边），空血时也看得见整条长度。
+            UiTheme.AddTextOutline(bgGo, LabelOutline, 1.0f);
 
             // 血条填充
             var fillGo = new GameObject("BarFill", typeof(RectTransform), typeof(Image));
@@ -384,8 +490,8 @@ namespace IronCrown.Game
             label.BarFill.fillOrigin = (int)Image.OriginHorizontal.Left;
             label.BarFill.raycastTarget = false;
 
-            // 数值：贴在血条上方，白字带描边
-            label.Hp = MakeText(rootGo.transform, 10, new Vector2(0f, 10f), new Vector2(BarWidth + 40f, 12f));
+            // 数值：贴在血条上方，亮字带深色描边
+            label.Hp = MakeText(rootGo.transform, 15, new Vector2(0f, 10f), new Vector2(LabelWidth, 18f));
             label.Hp.color = HpInk;
 
             _pool.Add(label);
@@ -410,7 +516,7 @@ namespace IronCrown.Game
 
         private TextMeshProUGUI MakeText(Transform parent, int size, Vector2 pos, Vector2 sizeDelta)
         {
-            var go = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            var go = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI));
             go.transform.SetParent(parent, false);
 
             var rt = go.GetComponent<RectTransform>();
@@ -427,9 +533,8 @@ namespace IronCrown.Game
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow;
             t.raycastTarget = false;
 
-            var shadow = go.GetComponent<Shadow>();
-            shadow.effectColor = UiTheme.WorldTextShadow;
-            shadow.effectDistance = new Vector2(1f, -1f);
+            // 亮字压地形：四向深色描边，不再需要底板或投影。
+            UiTheme.AddTextOutline(go, LabelOutline, 1.25f);
 
             return t;
         }

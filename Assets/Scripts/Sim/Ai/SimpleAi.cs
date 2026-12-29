@@ -2506,10 +2506,15 @@ public sealed partial class SimpleAi
 		}
 	}
 
-	private Building PickAttackTarget(World w, Situation s)
-	{
-		Building building = NearestFoeCastle(w);
-		Team team = PrimaryFoe(w);
+		private Building PickAttackTarget(World w, Situation s)
+		{
+			Building building = NearestFoeCastle(w);
+			// 2026-12-29：6v6v6 里单个玩家的主城被毁后，它的农场/兵营还活着；AI 之前会
+			// 把这些“没有主城的队伍”的建筑当主攻目标，整支军队一直往旧基地跑。
+			// 只要敌方还有主城，目标就只从仍有主城的队伍里选；这样失城一方的剩余建筑
+			// 不再抢走主攻，AI 会转向剩下的敌方主城/有主城的队伍。
+			bool anyFoeCastle = building != null;
+			Team team = PrimaryFoe(w);
 		bool flag = s.EnemyArmyStrength < Math.Max(40f, s.MyStrength * 0.25f);
 		Building building2 = null;
 		float num = 0f;
@@ -2517,10 +2522,11 @@ public sealed partial class SimpleAi
 		float currentScore = 0f;
 		for (int i = 0; i < w.Buildings.Count; i++)
 		{
-			Building building3 = w.Buildings[i];
-			if (building3.Alive && building3.Complete && w.IsFoe(Team, building3.Team) && w.IsExploredTo(Team, building3.X, building3.Z))
-			{
-				float num2 = building3.Type switch
+				Building building3 = w.Buildings[i];
+				if (building3.Alive && building3.Complete && w.IsFoe(Team, building3.Team) && w.IsExploredTo(Team, building3.X, building3.Z))
+				{
+					if (anyFoeCastle && w.NearestCastle(building3.Team, 0f, 0f) == null) continue;
+					float num2 = building3.Type switch
 				{
 					BuildingType.Barracks => 3.2f, 
 					BuildingType.Warehouse => 2.6f, 
@@ -2563,9 +2569,10 @@ public sealed partial class SimpleAi
 		//   - 锁定时间内不换方向；
 		//   - 新目标评分必须比旧目标高 25% 以上才换。
 		// 旧目标被拆/丢失后立刻换，不拖。
-		Building current = currentId >= 0 ? w.GetEntity(currentId) as Building : null;
-		bool currentValid = current != null && current.Alive && current.Complete
-			&& w.IsFoe(Team, current.Team) && w.IsExploredTo(Team, current.X, current.Z);
+			Building current = currentId >= 0 ? w.GetEntity(currentId) as Building : null;
+			bool currentValid = current != null && current.Alive && current.Complete
+				&& w.IsFoe(Team, current.Team) && w.IsExploredTo(Team, current.X, current.Z)
+				&& (!anyFoeCastle || w.NearestCastle(current.Team, 0f, 0f) != null);
 		if (currentValid && currentScore > 0f)
 		{
 			if (building2 == null || building2.Id == currentId)

@@ -37,6 +37,8 @@
 |---|---|
 | `PanelFill` | 模态窗纸面（接近不透明） |
 | `RowSurface / RowSurfaceAlt` | 设置行、隔行、模式条 |
+| `TableHeaderFill = RowSurfaceAlt` | F4 表头：比数据行深一档；当前页签仍用 `TabActiveFill=PaperLight` |
+| `TableValueFill = SurfaceRaised` | F4 数值格：比所在行浅一档，不再用最亮纸色 |
 | `SurfaceRaised` | 下拉列表、浮起卡片 |
 | `RowTint / RowSelected` | 下拉未选中 / 当前项 |
 | `ScrollTrack / ScrollHandle` | 所有滚动条 |
@@ -48,7 +50,7 @@
 
 ### 2.3 特殊变体
 
-- **战报结算**：`ResultBg / ResultCard / ResultLine / ResultText / ResultMuted / ResultGold / ResultWin / ResultLose / ResultDraw / ResultHeadBand / ResultRowEven / ResultRowOdd / ResultQuit / ResultInk`。结算页是深色仪式感页面，与战场内羊皮纸 HUD 拉开层级。
+- **战报结算**：`ResultBg / ResultCard / ResultLine / ResultText / ResultMuted / ResultGold / ResultWin / ResultLose / ResultDraw / ResultHeadBand / ResultRowEven / ResultRowOdd / ResultQuit / ResultInk` 是深色保留版；默认浅色版改用 Paper/SurfaceRaised/Ink/GoldText/Ok/Bad，设置→显示与系统→“结算战报”可切。失败时“兵败如山倒”是贴“败”字右侧的 LoseColor 徽章。
 - **启动页**：`SplashGreen / SplashGreenEdge / SplashGoldEdge / SplashRose / SplashRule / SplashFallback / SplashButtonStart / SplashButton / SplashButtonQuiet / SplashButtonHint`。启动页按钮叠在美术图上，按钮反馈用提亮（`StyleButtonOnDark`）。
 - **启动占位/放置预览**：`LoadingBg / LoadingText`、`PlacementValid / PlacementInvalid`。
 - **地图/世界**：`MapGrass/Mountain/Water/Forest/Marsh/Road`、`WorldName* / WorldBarBack / WorldHp* / WorldRes* / WorldTextShadow`、`OverlaySelect / WorldSelectFill / WorldSelectLine`。这些颜色为了可读性可以比纸面色更亮，集中放在主题里但不参与纸底对比度规则。
@@ -59,12 +61,15 @@
 
 | 档位 | 值 | 场景 |
 |---|---:|---|
-| `FontTitle` | 30 | 设置/规则/回放标题 |
-| `FontSection` | 15 | 段落标题、下拉行、说明 |
-| `FontBody` | 17 | 设置行名、正文按钮 |
-| `FontValue` | 16 | 数值 |
-| `FontCaption` | 14 | 副标题、注释 |
-| `FontTiny` | 12 | 状态角标 |
+| `FontDisplay` / `FontTitle` | 30 | 模态标题 / 屏幕大标题 |
+| `FontHeading` | 24 | 页面标题 |
+| `FontSection` / `FontSubheading` | 20 | 分区标题、大数值 |
+| `FontBody` / `FontValue` | 17 | 设置行名、正文按钮、数值 |
+| `FontCaption` / `FontTiny` | 15 | 说明、状态、最小文字 |
+
+正文字体开关（设置→显示与系统→正文字体）开启后，`<20` 号改用 Noto Sans SC，`>=20` 仍保留楷体；
+阈值在 `UiFont.TitleMinSize`。窗口自适应只在有效 Canvas 缩放低于 0.75 时收紧参考分辨率，并受
+`1700×960` 的固定布局下限约束（见 `HudUI.ReferenceResolution`）。
 
 现有面板有各自的固定高/宽约束（例如设置行 42 高、按键格 380 宽）。**改字号前先看 `UiLayoutCheck` 的文本超框结果**；不要把“统一”理解成把每个文本都改成同一格。
 

@@ -1,8 +1,10 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using IronCrown.Game;
 using IronCrown.Sim;
 using UnityEditor;
@@ -95,6 +97,7 @@ namespace IronCrown.EditorTools
             problems += Step(log, "主界面", MainPass(log));
             problems += Step(log, "字形", FontGlyphPass(log));
             problems += Step(log, "主题", ThemePass(log));
+            problems += Step(log, "响应式", ResponsivePass(log));
             problems += Step(log, "选中面板", SelectionPass(log));
             problems += Step(log, "启动页", SplashPass(log));
             problems += Step(log, "回放", ReplayPass(log));
@@ -105,6 +108,45 @@ namespace IronCrown.EditorTools
             problems += Step(log, "结算面板", EndPass(log));
             problems += Step(log, "多阵营UI", MultiSideUiPass(log));
             problems += Step(log, "地图编辑器", EditorPass(log));
+            return problems;
+        }
+
+        /// <summary>
+        /// 2026-12-29：窗口过小时 CanvasScaler 会连字一起缩到看不清。
+        /// 这里在无窗口环境验证“最小有效比例 0.75 + 固定布局下限 1700×960”的参考分辨率计算。
+        /// </summary>
+        private static int ResponsivePass(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[响应式]";
+            Vector2[] screens =
+            {
+                new Vector2(1920f, 1080f), new Vector2(1280f, 720f),
+                new Vector2(1024f, 768f), new Vector2(2560f, 1440f),
+            };
+            foreach (var s in screens)
+            {
+                float match;
+                Vector2 r = HudUI.ReferenceResolution(s.x, s.y, 0.9f, out match);
+                float scale = Mathf.Pow(s.x / r.x, 1f - match) * Mathf.Pow(s.y / r.y, match);
+                if (s.x == 1280f && (scale < 0.74f || r.x < 1699f || r.y < 959f))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 1280×720 最小可读缩放不对：" + r + " scale=" + scale.ToString("0.000"));
+                }
+                if (r.x < 1699f || r.y < 959f)
+                {
+                    problems++;
+                    log.AppendLine(tag + " " + s.x + "×" + s.y + " 参考分辨率小于布局下限：" + r);
+                }
+                if (s.x == 1920f && (Mathf.Abs(r.x - 1920f / 0.9f) > 0.5f || Mathf.Abs(scale - 0.9f) > 0.001f))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 1920×1080 本来够清晰却被改动：" + r + " scale=" + scale.ToString("0.000"));
+                }
+                log.AppendLine(tag + " " + s.x + "×" + s.y + " → 参考 " + r.x.ToString("0") + "×" + r.y.ToString("0")
+                               + "，有效比例 " + scale.ToString("0.00") + "（默认 90%）");
+            }
             return problems;
         }
 
@@ -122,18 +164,35 @@ namespace IronCrown.EditorTools
                 ("Heading", UiTheme.Heading),
                 ("BodyStrong", UiTheme.BodyStrong),
                 ("ValueText", UiTheme.ValueText),
+                ("Subheading", UiTheme.Subheading),
+                ("SubtleText", UiTheme.SubtleText),
+                ("InkFaint", UiTheme.InkFaint),
+                ("Chevron", UiTheme.Chevron),
+                ("GoldText", UiTheme.GoldText),
+                ("SectionHeading", UiTheme.SectionHeading),
+                ("DirtyValue", UiTheme.DirtyValue),
                 ("Ok", UiTheme.Ok),
                 ("Warn", UiTheme.Warn),
                 ("Bad", UiTheme.Bad),
                 ("Info", UiTheme.Info),
             };
+            // 正文不仅出现在 Paper 上：设置行/多数卡片是 RowSurface（更暗，对比度更低）。
+            // 2026-12-28 用户要求“所有文字都检查”，这里把两种常见纸底一起守住。
+            var lightSurfaces = new (string Name, Color Color)[]
+            {
+                ("Paper", UiTheme.Paper),
+                ("RowSurface", UiTheme.RowSurface),
+            };
             for (int i = 0; i < textColors.Length; i++)
             {
-                float ratio = Contrast(textColors[i].Color, UiTheme.Paper);
-                if (ratio < 4.5f)
+                for (int s = 0; s < lightSurfaces.Length; s++)
                 {
-                    problems++;
-                    log.AppendLine($"[主题] {textColors[i].Name} / Paper 对比度 {ratio:0.00} < 4.5");
+                    float ratio = Contrast(textColors[i].Color, lightSurfaces[s].Color);
+                    if (ratio < 4.5f)
+                    {
+                        problems++;
+                        log.AppendLine($"[主题] {textColors[i].Name} / {lightSurfaces[s].Name} 对比度 {ratio:0.00} < 4.5");
+                    }
                 }
             }
             var resultColors = new (string Name, Color Color)[]
@@ -145,13 +204,19 @@ namespace IronCrown.EditorTools
                 ("ResultLose", UiTheme.ResultLose),
                 ("ResultDraw", UiTheme.ResultDraw),
             };
+            // 结算页的文字不只在 ResultBg 上，也落在 ResultCard（MVP/表格卡片）上。
             for (int i = 0; i < resultColors.Length; i++)
             {
-                float ratio = Contrast(resultColors[i].Color, UiTheme.ResultBg);
-                if (ratio < 4.5f)
+                for (int s = 0; s < 2; s++)
                 {
-                    problems++;
-                    log.AppendLine($"[主题] {resultColors[i].Name} / ResultBg 对比度 {ratio:0.00} < 4.5");
+                    Color bg = s == 0 ? UiTheme.ResultBg : UiTheme.ResultCard;
+                    string bgName = s == 0 ? "ResultBg" : "ResultCard";
+                    float ratio = Contrast(resultColors[i].Color, bg);
+                    if (ratio < 4.5f)
+                    {
+                        problems++;
+                        log.AppendLine($"[主题] {resultColors[i].Name} / {bgName} 对比度 {ratio:0.00} < 4.5");
+                    }
                 }
             }
             int resourceChecked = 0;
@@ -160,11 +225,120 @@ namespace IronCrown.EditorTools
                 Color c;
                 if (!ColorUtility.TryParseHtmlString(UiTheme.ResourceHex[i], out c)) continue;
                 resourceChecked++;
-                float ratio = Contrast(c, UiTheme.Paper);
+                for (int s = 0; s < lightSurfaces.Length; s++)
+                {
+                    float ratio = Contrast(c, lightSurfaces[s].Color);
+                    if (ratio < 4.5f)
+                    {
+                        problems++;
+                        log.AppendLine($"[主题] 资源色 {UiTheme.ResourceHex[i]} / {lightSurfaces[s].Name} 对比度 {ratio:0.00} < 4.5");
+                    }
+                }
+            }
+            // 亮字压在深色底上：F4「应用并重开」按钮（Ok）。2026-12-29 起 F4 表头改浅色（见 extraPairs）。
+            var darkPairs = new (string Name, Color Ink, Color Bg)[]
+            {
+                ("InkOnDark / Ok", UiTheme.InkOnDark, UiTheme.Ok),
+            };
+            for (int i = 0; i < darkPairs.Length; i++)
+            {
+                float ratio = Contrast(darkPairs[i].Ink, darkPairs[i].Bg);
                 if (ratio < 4.5f)
                 {
                     problems++;
-                    log.AppendLine($"[主题] 资源色 {UiTheme.ResourceHex[i]} / Paper 对比度 {ratio:0.00} < 4.5");
+                    log.AppendLine($"[主题] {darkPairs[i].Name} 对比度 {ratio:0.00} < 4.5");
+                }
+            }
+            // 实际界面里还大量使用“叠出来的底色”（半透明纸、强调带、选中行、禁用底、浅纸浮层、纸签）。
+            // 2026-12-29：所有深色底板改为浅纸浮层；这里守住对应的“深墨字 / 浅纸”配对。
+            Color summaryBand = Over(UiTheme.A(UiTheme.Accent, 0.07f), UiTheme.Paper);
+            Color headerBand = Over(UiTheme.A(UiTheme.PaperDeep, 0.55f), UiTheme.Paper);
+            Color hudOnDark = Over(UiTheme.HudPlate, Color.black);   // 最深地形/背景
+            Color hudOnBright = Over(UiTheme.HudPlate, Color.white); // 雪地/最亮地形
+            Color barWorst = Over(UiTheme.PaperA(UiTheme.BarPaperAlpha), Color.black);
+            Color disabledPaperDeep = Multiply(UiTheme.PaperDeep, UiTheme.ButtonDisabledTint);
+            Color badgePlayer = UiTheme.Tinted(UiTheme.OverlayTeamPlayer, 0.28f);
+            Color badgeFoe = UiTheme.Tinted(UiTheme.OverlayTeamFoe, 0.28f);
+            Color badgeFoe2 = UiTheme.Tinted(UiTheme.OverlayTeamFoe2, 0.28f);
+            Color reportLightCard = UiTheme.SurfaceRaised;
+            Color reportLightPrimary = UiTheme.Tinted(UiTheme.Ok, 0.35f);
+            Color reportLightQuit = UiTheme.Tinted(UiTheme.Bad, 0.22f);
+            Color reportLightHead = UiTheme.Tinted(UiTheme.Accent, 0.16f);
+            Color reportLightRow = Over(UiTheme.A(UiTheme.Accent, 0.07f), UiTheme.Paper);
+            var extraPairs = new (string Name, Color Ink, Color Bg)[]
+            {
+                ("Ink / SummaryBand", UiTheme.Ink, summaryBand),
+                ("InkSoft / SummaryBand", UiTheme.InkSoft, summaryBand),
+                ("Ok / SummaryBand", UiTheme.Ok, summaryBand),
+                ("Warn / SummaryBand", UiTheme.Warn, summaryBand),
+                ("Bad / SummaryBand", UiTheme.Bad, summaryBand),
+                ("Info / SummaryBand", UiTheme.Info, summaryBand),
+                ("SectionHeading / HeaderBand", UiTheme.SectionHeading, headerBand),
+                ("InkSoft / HeaderBand", UiTheme.InkSoft, headerBand),
+                ("InkFaint / HeaderBand", UiTheme.InkFaint, headerBand),
+                ("Ink / PaperDeep", UiTheme.Ink, UiTheme.PaperDeep),
+                ("BodyStrong / PaperDeep", UiTheme.BodyStrong, UiTheme.PaperDeep),
+                ("InkSoft / PaperDeep", UiTheme.InkSoft, UiTheme.PaperDeep),
+                ("InkFaint / PaperDeep", UiTheme.InkFaint, UiTheme.PaperDeep),
+                ("Ink / ButtonNeutral", UiTheme.Ink, UiTheme.ButtonNeutral),
+                ("BodyStrong / ButtonNeutral", UiTheme.BodyStrong, UiTheme.ButtonNeutral),
+                ("Ink / ButtonMuted", UiTheme.Ink, UiTheme.ButtonMuted),
+                ("BodyStrong / ButtonMuted", UiTheme.BodyStrong, UiTheme.ButtonMuted),
+                ("Ink / ButtonQuiet", UiTheme.Ink, UiTheme.ButtonQuiet),
+                ("BodyStrong / ButtonQuiet", UiTheme.BodyStrong, UiTheme.ButtonQuiet),
+                ("Ink / Disabled PaperDeep", UiTheme.Ink, disabledPaperDeep),
+                ("BodyStrong / Disabled PaperDeep", UiTheme.BodyStrong, disabledPaperDeep),
+                ("Ink / TabActiveFill", UiTheme.Ink, UiTheme.TabActiveFill),
+                ("Ink / TableHeaderFill", UiTheme.Ink, UiTheme.TableHeaderFill),
+                ("InkSoft / TableHeaderFill", UiTheme.InkSoft, UiTheme.TableHeaderFill),
+                ("Ink / TableValueFill", UiTheme.Ink, UiTheme.TableValueFill),
+                // 失败口号徽章：浅色版是 Bad 字压 SurfaceRaised；深色版 ResultLose/ResultCard 已有守卫。
+                ("Bad / TableValueFill", UiTheme.Bad, UiTheme.TableValueFill),
+                ("Ink / RowSelected", UiTheme.Ink, UiTheme.RowSelected),
+                ("InkOnDark / SplashButtonStart", UiTheme.InkOnDark, UiTheme.SplashButtonStart),
+                ("InkOnDark / ResultBg", UiTheme.InkOnDark, UiTheme.ResultBg),
+                ("Ink / SurfaceRaised", UiTheme.Ink, UiTheme.SurfaceRaised),
+                ("Ink / TeamBadgePlayer", UiTheme.Ink, badgePlayer),
+                ("Ink / TeamBadgeFoe", UiTheme.Ink, badgeFoe),
+                ("Ink / TeamBadgeFoe2", UiTheme.Ink, badgeFoe2),
+                ("Ink / Hud paper over dark", UiTheme.Ink, hudOnDark),
+                ("Ink / Hud paper over white", UiTheme.Ink, hudOnBright),
+                ("InkSoft / Hud paper over dark", UiTheme.InkSoft, hudOnDark),
+                ("InkSoft / Hud paper over white", UiTheme.InkSoft, hudOnBright),
+                ("Warn / Hud paper over dark", UiTheme.Warn, hudOnDark),
+                ("Ok / Hud paper over dark", UiTheme.Ok, hudOnDark),
+                ("Bad / Hud paper over dark", UiTheme.Bad, hudOnDark),
+                // 2026-12-29 去掉头顶标签底板：亮字 + 深色四向描边。这里守住“字/描边”对比度；
+                // 具体有没有底板由 UnitLabels 的结构自检和真实 Player 截图把关。
+                ("InkOnDark / WorldLabelOutline", UiTheme.InkOnDark, UiTheme.WorldLabelOutline),
+                ("WorldNamePlayer / WorldLabelOutline", UiTheme.WorldNamePlayer, UiTheme.WorldLabelOutline),
+                ("WorldNameEnemy / WorldLabelOutline", UiTheme.WorldNameEnemy, UiTheme.WorldLabelOutline),
+                ("WorldNameEnemy2 / WorldLabelOutline", UiTheme.WorldNameEnemy2, UiTheme.WorldLabelOutline),
+                ("WorldResGold / WorldLabelOutline", UiTheme.WorldResGold, UiTheme.WorldLabelOutline),
+                ("WorldResWood / WorldLabelOutline", UiTheme.WorldResWood, UiTheme.WorldLabelOutline),
+                ("WorldResOther / WorldLabelOutline", UiTheme.WorldResOther, UiTheme.WorldLabelOutline),
+                ("WorldHpOk / WorldLabelOutline", UiTheme.WorldHpOk, UiTheme.WorldLabelOutline),
+                // 2026-12-29：结算战报浅色版（和 HUD 同一套纸/墨），深色版的结果色仍由上面的 6×2 守卫。
+                ("Ink / Report light card", UiTheme.Ink, reportLightCard),
+                ("InkSoft / Report light card", UiTheme.InkSoft, reportLightCard),
+                ("GoldText / Report light card", UiTheme.GoldText, reportLightCard),
+                ("Ink / Report light primary", UiTheme.Ink, reportLightPrimary),
+                ("Ink / Report light quit", UiTheme.Ink, reportLightQuit),
+                ("Ink / Report light head band", UiTheme.Ink, reportLightHead),
+                ("Ink / Report light row", UiTheme.Ink, reportLightRow),
+                ("Ink / BarPaper over black", UiTheme.Ink, barWorst),
+                ("InkSoft / BarPaper over black", UiTheme.InkSoft, barWorst),
+                ("InkFaint / BarPaper over black", UiTheme.InkFaint, barWorst),
+                ("Ok / BarPaper over black", UiTheme.Ok, barWorst),
+                ("Warn / BarPaper over black", UiTheme.Warn, barWorst),
+            };
+            for (int i = 0; i < extraPairs.Length; i++)
+            {
+                float ratio = Contrast(extraPairs[i].Ink, extraPairs[i].Bg);
+                if (ratio < 4.5f)
+                {
+                    problems++;
+                    log.AppendLine($"[主题] {extraPairs[i].Name} 对比度 {ratio:0.00} < 4.5");
                 }
             }
 
@@ -208,7 +382,8 @@ namespace IronCrown.EditorTools
             }
             else
             {
-                log.AppendLine($"[主题] 纸底 {textColors.Length} 项 + 战报 {resultColors.Length} 项 + 资源色 {resourceChecked} 项对比度通过；"
+                log.AppendLine($"[主题] 纸底 {textColors.Length} 项 × {lightSurfaces.Length} 面 + 战报 {resultColors.Length} 项 × 2 底"
+                               + $" + 资源色 {resourceChecked} 项 + 深色底 {darkPairs.Length} 项 + 实际叠底 {extraPairs.Length} 项对比度通过；"
                                + $"UI 源码 {scanned} 个文件 0 处裸色");
             }
 
@@ -227,33 +402,95 @@ namespace IronCrown.EditorTools
                     problems++;
                     log.AppendLine($"[主题] TopBar.prefab 缺少资源色 #{hex}，可能没重跑 TopBarPrefabBuilder");
                 }
+                RequirePrefabFontFloor(topBar, "TopBar.prefab", log, ref problems);
                 prefabChecks++;
             }
             string tuningPath = Path.Combine(uiDir, "TuningPanel.prefab");
             if (File.Exists(tuningPath))
             {
                 string tuning = File.ReadAllText(tuningPath, Encoding.UTF8);
-                if (!tuning.Contains("m_fontColor: {r: 0.235, g: 0.396, b: 0.165"))
+                // 2026-12-29：F4 表头比行深一档（TableHeaderFill）、数值格比行浅一档（TableValueFill），
+                // 当前页签仍是 PaperLight；「应用并重开」仍是 Ok 底 + 米白字。
+                // 静态守卫盯住这些容易漏重建的颜色。
+                if (!tuning.Contains(ColorField("m_fontColor", UiTheme.InkOnDark)))
                 {
                     problems++;
-                    log.AppendLine("[主题] TuningPanel.prefab 的 Ok 文字色不是当前 token，可能没重跑 TuningPrefabBuilder");
+                    log.AppendLine("[主题] TuningPanel.prefab 缺少 InkOnDark 文字色，可能没重跑 TuningPrefabBuilder");
                 }
+                if (!tuning.Contains(ColorField("m_Color", UiTheme.TableHeaderFill)))
+                {
+                    problems++;
+                    log.AppendLine("[主题] TuningPanel.prefab 缺少表头底色（TableHeaderFill），可能没重跑 TuningPrefabBuilder");
+                }
+                if (!tuning.Contains(ColorField("m_Color", UiTheme.TableValueFill)))
+                {
+                    problems++;
+                    log.AppendLine("[主题] TuningPanel.prefab 缺少数值格底色（TableValueFill），可能没重跑 TuningPrefabBuilder");
+                }
+                if (!tuning.Contains(ColorField("m_Color", UiTheme.Ok)))
+                {
+                    problems++;
+                    log.AppendLine("[主题] TuningPanel.prefab 的「应用并重开」底色不是 UiTheme.Ok，可能没重跑 TuningPrefabBuilder");
+                }
+                RequirePrefabFontFloor(tuning, "TuningPanel.prefab", log, ref problems);
                 prefabChecks++;
             }
             string selPath = Path.Combine(uiDir, "SelPanel.prefab");
             if (File.Exists(selPath))
             {
                 string sel = File.ReadAllText(selPath, Encoding.UTF8);
-                if (!sel.Contains("m_Color: {r: 0.235, g: 0.396, b: 0.165"))
+                if (!sel.Contains(ColorField("m_Color", UiTheme.Ok)))
                 {
                     problems++;
                     log.AppendLine("[主题] SelPanel.prefab 的 Ok 填充不是当前 token，可能没重跑 SelPanelPrefabBuilder");
                 }
+                RequirePrefabFontFloor(sel, "SelPanel.prefab", log, ref problems);
                 prefabChecks++;
             }
             if (prefabChecks > 0)
                 log.AppendLine($"[主题] Prefab 颜色同步检查 {prefabChecks} 个通过");
             return problems;
+        }
+
+        /// <summary>把 Unity 序列化颜色写成当前 token 的样子，避免 guard 里再手抄一遍 RGB。</summary>
+        private static string ColorField(string field, Color c)
+        {
+            // Unity 把 Color 写成最多 5 位小数（0.7422 / 0.63256）。这里必须用同一精度：
+            // Lerp 出来的综合色（如 TabActiveFill）用 3 位小数永远匹配不上，会把正常 Prefab 误报成旧色。
+            return field + ": {r: " + c.r.ToString("0.#####", CultureInfo.InvariantCulture)
+                + ", g: " + c.g.ToString("0.#####", CultureInfo.InvariantCulture)
+                + ", b: " + c.b.ToString("0.#####", CultureInfo.InvariantCulture)
+                + ", a: " + c.a.ToString("0.#####", CultureInfo.InvariantCulture) + "}";
+        }
+
+        /// <summary>Prefab 里的字号是烘死的：任何场景文字都不得低于 15，否则重跑 Builder 后才发现就晚了。</summary>
+        private static void RequirePrefabFontFloor(string yaml, string name, StringBuilder log, ref int problems)
+        {
+            float min = float.MaxValue;
+            string worst = "字号";
+            foreach (Match m in Regex.Matches(yaml, @"m_fontSize(?:Min)?:\s*([0-9.]+)"))
+            {
+                float v;
+                if (!float.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) continue;
+                if (v < min) { min = v; worst = m.Value.Trim(); }
+            }
+            if (min < 15f)
+            {
+                problems++;
+                log.AppendLine($"[主题] {name} 里有低于 15 的字号（{worst}），可能没重跑 Builder 或新加了小字");
+            }
+        }
+
+        private static Color Over(Color fg, Color bg)
+        {
+            float a = fg.a;
+            return new Color(fg.r * a + bg.r * (1f - a), fg.g * a + bg.g * (1f - a),
+                fg.b * a + bg.b * (1f - a), 1f);
+        }
+
+        private static Color Multiply(Color a, Color b)
+        {
+            return new Color(a.r * b.r, a.g * b.g, a.b * b.b, 1f);
         }
 
         private static float Contrast(Color a, Color b)
@@ -394,6 +631,9 @@ namespace IronCrown.EditorTools
                     log.AppendLine(tag + " 首步文案不对：「" + step + "」");
                 }
 
+                // 13 步逐条都能放进提示框（其中第 13 步是两行快捷键）。
+                problems += CheckTextWidth(go, log, tag + "-第1步");
+
                 var skip = Find(panel, "Btn.跳过");
                 if (skip == null) { problems++; log.AppendLine(tag + " 找不到「跳过」"); }
                 else
@@ -418,6 +658,20 @@ namespace IronCrown.EditorTools
                     {
                         problems++;
                         log.AppendLine(tag + " 点「跳过这步」没有进到第 2 步：「" + after + "」");
+                    }
+
+                    problems += CheckTextWidth(go, log, tag + "-第2步");
+                    // 继续把后面的步骤跳到屏幕上逐条量宽度/字号；快捷键那一步（两行）也在这里被量到。
+                    for (int guard = 0; guard < Tutorial.StepCount - 2 && tutorial.IsOpen; guard++)
+                    {
+                        var skipNow = Find(panel, "Btn.跳过");
+                        if (skipNow == null) break;
+                        var skipBtn = skipNow.GetComponent<Button>();
+                        if (skipBtn == null) break;
+                        Click(skipBtn);
+                        Canvas.ForceUpdateCanvases();
+                        if (!tutorial.IsOpen) break;
+                        problems += CheckTextWidth(go, log, tag + "-第" + (guard + 3) + "步");
                     }
                 }
 
@@ -623,6 +877,8 @@ namespace IronCrown.EditorTools
                         log.AppendLine(tag + "「" + panelBoxes[i].Key + "」与「" + panelBoxes[j].Key + "」重叠");
                     }
 
+                problems += CheckTextWidth(go, log, tag + "-录像列表");
+
                 log.AppendLine(tag + " 12 份录像可列出、26 个活跃按钮、右侧滚动条 " + scrollWhy
                                + "；窗体 " + wr.width.ToString("0") + "×" + wr.height.ToString("0")
                                + " 内的按钮无重叠");
@@ -766,6 +1022,24 @@ namespace IronCrown.EditorTools
                         log.AppendLine(tag + " 还有压暗层（Dim / Band）—— 玩家要求撤掉");
                     }
 
+                    // 2026-12-29：用户要求去掉启动页的深色底板；中心标题和本局配置改回直接压美术，
+                    // 靠「深墨绿 + 金色」描边保证清晰。这里禁止深色底板回潮，并确认描边还在。
+                    if (Find(canvas, "TitlePlate") != null || Find(canvas, "SummaryPlate") != null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " " + label + " 出现了标题深色底板（玩家要求全部去掉）");
+                    }
+                    string[] outlined = { "Title", "Summary" };
+                    for (int oi = 0; oi < outlined.Length; oi++)
+                    {
+                        var t = Find(canvas, outlined[oi]);
+                        if (t == null || t.GetComponents<Outline>().Length < 1)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " " + label + "「" + outlined[oi] + "」缺深色/金色描边");
+                        }
+                    }
+
                     if (boxes.Count >= 5)
                     {
                         var play = boxes[0].Value;      // 开始：420 宽
@@ -862,9 +1136,9 @@ namespace IronCrown.EditorTools
                 {
                     new[]
                     {
-                        "音量", "音乐", "阴影", "小地图", "小地图旋转", "血条文字", "界面大小",
+                        "音量", "音乐", "阴影", "小地图", "血条文字", "界面大小", "标签避让", "结算战报",
                         "小兵外观", "建筑外观", "地形外观", "窗口大小", "战争迷雾",
-                        "高清保护", "远程风筝",
+                        "高清保护", "远程风筝", "正文字体",
                     },
                     new[]
                     {
@@ -875,7 +1149,8 @@ namespace IronCrown.EditorTools
                     new[]
                     {
                         "性能档", "性能模式", "最小化/失焦继续运行", "路径复用", "自动画质",
-                        "自动模拟减速", "减速下限", "空闲农民自动采集",
+                        "自动模拟减速", "减速下限", "空闲农民自动采集", "显示调试信息",
+                        "兵营面板上限", "选择光圈上限",
                     },
                 };
 
@@ -978,6 +1253,37 @@ namespace IronCrown.EditorTools
                         tag, SettingsPanel.TabTitles[p], boxes.Count, overlaps, bottom, wb.min.y, bottom - wb.min.y));
 
                     problems += CheckTextWidth(go, log, tag + "-" + SettingsPanel.TabTitles[p]);
+                }
+
+                // 性能页的两项界面上限：不是下拉，而是可直接输入的数值框。
+                {
+                    int[] caps = { Tunables.IdBarracksListCap, Tunables.IdSelectionRingCap };
+                    bool capsOk = true;
+                    bool capsInk = true;
+                    for (int i = 0; i < caps.Length; i++)
+                    {
+                        var row = Find(win, "Btn." + Tunables.Labels[caps[i]]) as RectTransform;
+                        var value = row != null ? Find(row, "Value") : null;
+                        var input = value != null ? value.GetComponent<TMP_InputField>() : null;
+                        if (input == null || input.text != Tunables.Format(caps[i]))
+                        {
+                            problems++;
+                            capsOk = false;
+                            log.AppendLine(tag + " 性能上限「" + Tunables.Labels[caps[i]] + "」不是可输入的数值框");
+                        }
+                        else if (input.textComponent != null
+                                 && input.textComponent.color != UiTheme.Ink)
+                        {
+                            capsInk = false;
+                            problems++;
+                            log.AppendLine(tag + " 性能上限「" + Tunables.Labels[caps[i]]
+                                           + "」数字不是深墨色（TMP 默认白字会看不清）");
+                        }
+                    }
+                    if (capsOk)
+                        log.AppendLine(tag + " 性能上限可直接输入：兵营面板上限 / 选择光圈上限");
+                    if (capsOk && capsInk)
+                        log.AppendLine(tag + " 性能上限数值文字：浅纸底 + 深墨字");
                 }
 
                 if (totalRows != expectedRows)
@@ -1110,6 +1416,62 @@ namespace IronCrown.EditorTools
                 panel.SetOpen(true);
                 panel.ShowTab(oldTab);
                 Canvas.ForceUpdateCanvases();
+
+                // 2026-12-29：正文字体开关——开时小字必须换成无衬线、20 号及以上标题仍保留楷体；
+                // 关时必须全部回到楷体。设置走 ApplyAll，和玩家点下拉后的路径一致。
+                {
+                    bool oldClear = GameSettings.ClearBodyFont;
+                    bool sansAvailable = UiFont.SansAvailable;
+                    int smallSans = 0, bigKaiti = 0, smallKaiti = 0;
+                    if (sansAvailable)
+                    {
+                        // 先把正文字体强制回楷体，保证下面 true 这一步一定发生一次真实切换
+                        // （静态 UiFont 可能被前面的 HUD 测试留在开启状态）。
+                        GameSettings.ClearBodyFont = false;
+                        panel.ApplyAll();
+                        Canvas.ForceUpdateCanvases();
+
+                        GameSettings.ClearBodyFont = true;
+                        panel.ApplyAll();
+                        Canvas.ForceUpdateCanvases();
+                        var allTexts = go.GetComponentsInChildren<TMP_Text>(true);
+                        for (int ti = 0; ti < allTexts.Length; ti++)
+                        {
+                            var tx = allTexts[ti];
+                            if (tx == null) continue;
+                            if (tx.fontSize >= UiFont.TitleMinSize)
+                            {
+                                if (tx.font == UiFont.Display) bigKaiti++;
+                            }
+                            else if (tx.font == UiFont.Sans) smallSans++;
+                        }
+
+                        GameSettings.ClearBodyFont = false;
+                        panel.ApplyAll();
+                        Canvas.ForceUpdateCanvases();
+                        var backTexts = go.GetComponentsInChildren<TMP_Text>(true);
+                        for (int ti = 0; ti < backTexts.Length; ti++)
+                        {
+                            var tx = backTexts[ti];
+                            if (tx != null && tx.fontSize < UiFont.TitleMinSize && tx.font == UiFont.Display)
+                                smallKaiti++;
+                        }
+
+                        GameSettings.ClearBodyFont = oldClear;
+                        panel.ApplyAll();
+                        Canvas.ForceUpdateCanvases();
+                    }
+
+                    bool fontOk = sansAvailable && smallSans >= 5 && bigKaiti >= 1 && smallKaiti >= 5;
+                    if (!fontOk)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 正文字体开关不通过（sans=" + sansAvailable + " 小字无衬线=" + smallSans
+                            + " 大标题楷体=" + bigKaiti + " 关后小字楷体=" + smallKaiti + "）");
+                    }
+                    else log.AppendLine(tag + " 正文字体开关：小字无衬线 " + smallSans + " 个，标题保留楷体 "
+                        + bigKaiti + " 个；关闭后小字回楷体 " + smallKaiti + " 个");
+                }
 
                 log.AppendLine(tag + " " + SettingsPanel.TabCount + " 页 / " + expectedRows + " 行 / " + keyFound + " 键位 / "
                                + footerRts.Count + " 底部按钮，逐页检查完毕");
@@ -1264,7 +1626,11 @@ namespace IronCrown.EditorTools
 
                 // 1920×1080（16:9）、1600×1200（4:3）和最窄的 1350×1080（5:4）都要放得下、不互相压住。
                 // 2026-12-15 玩家截图里槽位/主城压在一起；新布局按 1350 宽的安全区排。
-                Vector2[] sizes = { new Vector2(1920f, 1080f), new Vector2(1600f, 1200f), new Vector2(1350f, 1080f) };
+            Vector2[] sizes =
+            {
+                new Vector2(1920f, 1080f), new Vector2(1600f, 1200f),
+                new Vector2(1350f, 1080f), new Vector2(1280f, 720f),
+            };
                 for (int s = 0; s < sizes.Length; s++)
                 {
                     ForceCanvasSize(canvas, sizes[s].x, sizes[s].y);
@@ -1915,6 +2281,8 @@ namespace IronCrown.EditorTools
 
             var world = World.CreateDefault(96);
             var go = new GameObject("UiCheckEnd");
+            bool oldLightReport = GameSettings.LightReport;
+            GameSettings.LightReport = true;
             try
             {
                 var hud = go.AddComponent<HudUI>();
@@ -1976,6 +2344,45 @@ namespace IronCrown.EditorTools
                     }
                 }
 
+                problems += CheckTextWidth(go, log, tag);
+
+                // 2026-12-29：结算战报浅色/深色两套配色，用 Show 触发按当前设置重建。
+                var lightBgImg = canvas != null ? Find(canvas, "Panel")?.GetComponent<Image>() : null;
+                bool lightOk = lightBgImg != null && RelativeLuminance(lightBgImg.color) > 0.55f;
+                GameSettings.LightReport = false;
+                panel.Show(world);
+                var darkCanvas = Find(go.transform, "EndCanvas");
+                var darkBgImg = darkCanvas != null ? Find(darkCanvas, "Panel")?.GetComponent<Image>() : null;
+                bool darkOk = darkBgImg != null && RelativeLuminance(darkBgImg.color) < 0.2f;
+                GameSettings.LightReport = true;
+                panel.Show(world);
+                canvas = Find(go.transform, "EndCanvas");
+                if (!lightOk || !darkOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 战报 A/B 配色不通过（浅=" + lightOk + " 深=" + darkOk + "）");
+                }
+                else log.AppendLine(tag + " 战报 A/B：浅色羊皮纸 / 深色战报两套都能按设置重建");
+
+                // 2026-12-29：失败时“兵败如山倒”贴在“败”字右边并突出显示，不再留在底部提示里。
+                world.GameOver = true;
+                world.Winner = Team.Enemy;
+                panel.Show(world);
+                var defeatCanvas = Find(go.transform, "EndCanvas");
+                var slogan = defeatCanvas != null ? Find(defeatCanvas, "DefeatSlogan") : null;
+                var hint = defeatCanvas != null ? Find(defeatCanvas, "ResultHint") : null;
+                var resultTitle = defeatCanvas != null ? Find(defeatCanvas, "ResultTitle") : null;
+                bool sloganOk = DefeatSloganOk(slogan, hint, resultTitle, defeatCanvas);
+                if (!sloganOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 失败口号不通过：找不到 DefeatSlogan / 底部提示未隐藏 / 不在标题右边");
+                }
+                else log.AppendLine(tag + " 失败口号：兵败如山倒贴在败字右侧，底部提示已隐藏");
+                world.Winner = Team.Player;
+                panel.Show(world);
+                canvas = Find(go.transform, "EndCanvas");
+
                 var restartBtn = Find(canvas, "Btn.再来一局");
                 if (restartBtn == null)
                 {
@@ -2006,10 +2413,21 @@ namespace IronCrown.EditorTools
             }
             finally
             {
+                GameSettings.LightReport = oldLightReport;
                 UnityEngine.Object.DestroyImmediate(go);
             }
 
             return problems;
+        }
+
+        /// <summary>2026-12-29：失败口号必须在“败”字右侧、底部提示隐藏，且仍落在原标题框内。</summary>
+        private static bool DefeatSloganOk(Transform slogan, Transform hint, Transform title, Transform canvas)
+        {
+            if (slogan == null || hint == null || title == null || canvas == null) return false;
+            if (!slogan.gameObject.activeInHierarchy || hint.gameObject.activeInHierarchy) return false;
+            var sb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, slogan);
+            var tb = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, title);
+            return sb.min.x > tb.min.x + 60f && sb.max.x <= tb.max.x + 2f;
         }
 
         /// <summary>
@@ -2248,6 +2666,10 @@ namespace IronCrown.EditorTools
                     {
                         problems += CheckPopupInside(root, volRow, tag + " 音乐", log);
 
+                        var dropRoot = UiDropdown.CanvasRoot;
+                        if (dropRoot != null)
+                            problems += CheckTextWidth(dropRoot.gameObject, log, tag + "-音乐下拉");
+
                         var last = Find(root, "Item" + (UiDropdown.LastItemCount - 1));
                         if (last != null)
                         {
@@ -2294,6 +2716,24 @@ namespace IronCrown.EditorTools
                             log.AppendLine(tag + " 下拉滚到最后一项时选中下标=" + scrollPick + "，期望 24");
                         }
                     }
+                }
+
+                // 长选项回归（2026-12-28）：选项字号 16、选中行还要留 24px 给 ">" 标记。
+                // 旧实现按 15 号 + 40px 估宽，列表比文字窄，选中长选项会被裁掉。
+                var longOpts = new List<string> { "团结 Terrain 山体（实验）" };
+                UiDropdown.Show(volRow, longOpts, 0, idx => { });
+                Canvas.ForceUpdateCanvases();
+                if (!UiDropdown.IsOpen)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 长选项下拉没能打开");
+                }
+                else
+                {
+                    var longRoot = UiDropdown.CanvasRoot;
+                    if (longRoot != null)
+                        problems += CheckTextWidth(longRoot.gameObject, log, tag + "-长选项");
+                    UiDropdown.Close();
                 }
 
                 GameSettings.Volume = volumeBefore;
@@ -2466,6 +2906,7 @@ namespace IronCrown.EditorTools
                     over ? "[超出] " : "", t.text.Replace("\n", "\\n"), need, box));
             }
 
+            problems += CheckTextWidth(go, log, "[选中面板]");
             UnityEngine.Object.DestroyImmediate(go);
             UnityEngine.Object.DestroyImmediate(camGo);
             return problems;
@@ -2599,7 +3040,8 @@ namespace IronCrown.EditorTools
             problems += Probe(log, "按钮", CheckButtons(go, hud, log));
             problems += Probe(log, "暂停", CheckPauseLabel(root, hud, log));
             problems += Probe(log, "训练面板", CheckTrainPanel(root, go, world, sel, hud, log));
-            problems += Probe(log, "HUD可读性", CheckStatusReadability(root, log));
+            problems += Probe(log, "HUD可读性", CheckStatusReadability(root, hud, log));
+            problems += Probe(log, "头顶标签", CheckUnitLabels(go, root, hud, world, log));
             problems += Probe(log, "字体", CheckFonts(go, log));
             problems += Probe(log, "教程", CheckTutorialSteps(log));
 
@@ -2697,24 +3139,27 @@ namespace IronCrown.EditorTools
                     log.AppendLine(tag + " 缺少吃点击的全屏遮罩");
                 }
 
-                string[] tabNames = { "Tab.BaseTable", "Tab.UnitTable", "Tab.ProdTable", "Tab.UpTable" };
-                string[] pageNames = { "Page.BaseTable", "Page.UnitTable", "Page.ProdTable", "Page.UpTable" };
-                int[] expected = { 28, 25, 30, 16 };
+                string[] tabNames = { "Tab.BaseTable", "Tab.UnitTable", "Tab.BuildingTable", "Tab.UpTable", "Tab.OtherTable" };
+                string[] pageNames = { "Page.BaseTable", "Page.UnitTable", "Page.BuildingTable", "Page.UpTable", "Page.OtherTable" };
+        int[] expected = { 29, 55, 51, 16, 2 };
                 var tabs = new Button[tabNames.Length];
                 bool tabsOk = true;
                 for (int p = 0; p < tabNames.Length; p++)
                 {
-                    tabs[p] = FindButton(root, "Header", tabNames[p]);
+                tabs[p] = FindButton(root, "Tabs", tabNames[p]);
                     if (tabs[p] == null) tabsOk = false;
                 }
                 if (!tabsOk)
                 {
                     problems++;
-                    log.AppendLine(tag + " 缺少基础/单位/生产/升级页签");
+                    log.AppendLine(tag + " 缺少基础/单位/建筑/升级/其它页签");
                 }
                 else
                 {
                     var seen = new HashSet<int>();
+                    bool frameStable = true;
+                    bool contentFits = true;
+                    float firstWinW = -1f, firstWinH = -1f;
                     for (int p = 0; p < tabs.Length; p++)
                     {
                         Click(tabs[p]);
@@ -2725,6 +3170,34 @@ namespace IronCrown.EditorTools
                             problems++;
                             log.AppendLine(tag + " " + pageNames[p] + " 没显示");
                             continue;
+                        }
+                        var pageNow = RectTransformUtility.CalculateRelativeRectTransformBounds(root, win);
+                        if (firstWinW < 0f)
+                        {
+                            firstWinW = pageNow.size.x;
+                            firstWinH = pageNow.size.y;
+                        }
+                        else if (Mathf.Abs(pageNow.size.x - firstWinW) > 0.5f
+                                 || Mathf.Abs(pageNow.size.y - firstWinH) > 0.5f)
+                        {
+                            problems++;
+                            frameStable = false;
+                            log.AppendLine(tag + " 切换页签后窗体尺寸跳动：" + pageNow.size
+                                           + "（首张 " + firstWinW.ToString("0") + "×" + firstWinH.ToString("0") + "）");
+                        }
+                        var body = Find(win, "Body") as RectTransform;
+                        var pageRt = page as RectTransform;
+                        if (body != null && pageRt != null)
+                        {
+                            var pb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, pageRt);
+                            var bb = RectTransformUtility.CalculateRelativeRectTransformBounds(root, body);
+                            if (pb.size.y > bb.size.y + 0.5f)
+                            {
+                                problems++;
+                                contentFits = false;
+                                log.AppendLine(tag + " " + pageNames[p] + " 内容高 " + pb.size.y.ToString("0")
+                                               + "，超过固定正文高度 " + bb.size.y.ToString("0"));
+                            }
                         }
                         int cells = 0;
                         for (int i = 0; i < Tunables.Count; i++)
@@ -2756,25 +3229,39 @@ namespace IronCrown.EditorTools
                             log.AppendLine(tag + " " + pageNames[p] + "：" + cells + " 个可输入数值格");
                         }
                     }
-                    if (seen.Count != Tunables.Count)
+                    if (frameStable && contentFits)
+                        log.AppendLine(tag + " 五页窗体统一 " + firstWinW.ToString("0") + "×" + firstWinH.ToString("0")
+                                       + "，切页不跳，内容均在正文高度内");
+                    int visibleCount = Tunables.Count - 2;   // 两项界面上限已归设置→性能
+                    if (seen.Count != visibleCount)
                     {
                         problems++;
-                        log.AppendLine(tag + " 四张表只覆盖 " + seen.Count + "/" + Tunables.Count + " 项");
+                        log.AppendLine(tag + " 五张表只覆盖 " + seen.Count + "/" + visibleCount + " 项");
                     }
                     else
                     {
-                        log.AppendLine(tag + " 基础表+单位表+生产表+升级表覆盖全部 " + Tunables.Count + " 项");
+                        log.AppendLine(tag + " 基础表+单位表+建筑表+升级表+其它表覆盖全部 " + visibleCount + " 项（另 2 项在设置→性能）");
                     }
                 }
 
-                // 速度仍是独立一行（不属于 Tunables）
-                var speedRow = Find(panel.transform, "SpeedRow");
-                var sv = speedRow != null ? Find(speedRow, "Value") : null;
+        // 速度仍是独立一行（不属于 Tunables），只放在基础页里；先切回基础页再检查。
+        if (tabsOk)
+        {
+            Click(tabs[0]);
+            Canvas.ForceUpdateCanvases();
+        }
+        var speedRow = Find(panel.transform, "SpeedRow");
+        var sv = speedRow != null ? Find(speedRow, "Value") : null;
                 if (sv == null || sv.GetComponent<TMP_InputField>() == null)
                 {
-                    problems++;
-                    log.AppendLine(tag + " 游戏速度输入框缺失");
-                }
+            problems++;
+            log.AppendLine(tag + " 游戏速度输入框缺失");
+        }
+        else if (!speedRow.gameObject.activeInHierarchy)
+        {
+            problems++;
+            log.AppendLine(tag + " 游戏速度行没有跟随基础页显示");
+        }
 
                 // 直接改表格格子，再恢复默认
                 if (tabsOk)
@@ -2814,10 +3301,54 @@ namespace IronCrown.EditorTools
                         Click(reset);
                         bool allDefault = true;
                         for (int i = 0; i < Tunables.Count; i++)
+                        {
+                            if (i == Tunables.IdBarracksListCap || i == Tunables.IdSelectionRingCap)
+                                continue;   // 这两项已归设置→性能，F4 恢复默认不动它们
                             if (Mathf.Abs(Tunables.Value[i] - Tunables.Default[i]) > 0.0005f) allDefault = false;
+                        }
                         if (!allDefault) problems++;
-                        else log.AppendLine(tag + " 恢复默认：" + Tunables.Count + " 项全部复位");
+                        else log.AppendLine(tag + " 恢复默认：" + (Tunables.Count - 2) + " 项全部复位（2 项性能上限保留）");
                     }
+                }
+
+                // 2026-12-29：F4「其它」页两个槽位值必须真的写到 Replays / CustomMaps（立即生效）。
+                if (tabsOk)
+                {
+                    Click(tabs[4]);
+                    Canvas.ForceUpdateCanvases();
+                    int[] slotIds = { Tunables.IdReplaySlots, Tunables.IdCustomMapSlots };
+                    bool slotOk = true;
+                    for (int si = 0; si < slotIds.Length; si++)
+                    {
+                        int id = slotIds[si];
+                        var cell = Find(root, "Cell." + id);
+                        var input = cell != null ? Find(cell, "Value")?.GetComponent<TMP_InputField>() : null;
+                        if (input == null)
+                        {
+                            problems++;
+                            slotOk = false;
+                            log.AppendLine(tag + " 「" + Tunables.Labels[id] + "」没有输入框");
+                            continue;
+                        }
+                        int oldVal = Mathf.RoundToInt(Tunables.Value[id]);
+                        int probe = oldVal == 120 ? 130 : 120;
+                        input.text = probe.ToString();
+                        input.onEndEdit.Invoke(probe.ToString());
+                        bool applied = id == Tunables.IdReplaySlots
+                            ? Replays.MaxFiles == probe
+                            : CustomMaps.Slots == probe;
+                        if (!applied)
+                        {
+                            problems++;
+                            slotOk = false;
+                            log.AppendLine(tag + " 「" + Tunables.Labels[id] + "」写入 " + probe + " 没立即生效");
+                        }
+                        input.text = oldVal.ToString();
+                        input.onEndEdit.Invoke(oldVal.ToString());
+                    }
+                    if (slotOk)
+                        log.AppendLine(tag + " 其它页槽位：" + Replays.MaxFiles + " 份回放 / "
+                                       + CustomMaps.Slots + " 个地图槽位，输入后立即生效");
                 }
 
                 var apply = FindButton(root, "Footer", "Apply");
@@ -3738,7 +4269,7 @@ namespace IronCrown.EditorTools
             }
 
             // 5) 2026-12-27 玩家：训练面板收起后，重新展开按钮正好压在「部队升级」标题上。
-            // 收起后按钮应留在右侧按钮列下方，且标题/副标题换成亮字 + 深色底板。
+            // 2026-12-29：玩家说标题像按钮，改成无底板分节标题；标题/副标题用浅字 + 深描边。
             hud.SetTrainingPanelsHidden(true);
             go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
             Canvas.ForceUpdateCanvases();
@@ -3774,17 +4305,29 @@ namespace IronCrown.EditorTools
                 }
                 var headText = upHead.GetComponent<TextMeshProUGUI>();
                 var hintText = upHint.GetComponent<TextMeshProUGUI>();
+                var headOutlines = upHead.GetComponents<Outline>();
+                var hintOutlines = upHint.GetComponents<Outline>();
+                bool noPlate = upBg == null;   // 2026-12-29：圆角底板已删，标题不能看起来像按钮
+                bool notButton = upHead.GetComponent<Button>() == null && upHint.GetComponent<Button>() == null;
+                bool outlined = headOutlines.Length >= 2 && hintOutlines.Length >= 2
+                    && headOutlines[0].effectColor.a >= 0.8f && hintOutlines[0].effectColor.a >= 0.8f;
                 bool readable = headText != null && hintText != null
-                    && headText.fontSize >= 15f && hintText.fontSize >= 11f
+                    && headText.fontSize >= 15f && hintText.fontSize >= 15f
                     && headText.color.a >= 0.9f && hintText.color.a >= 0.9f
-                    && upBg != null && upBg.GetComponent<Image>() != null
-                    && upBg.GetComponent<Image>().color.a >= 0.35f;
+                    && noPlate && notButton && outlined;
+                if (readable)
+                {
+                    // 亮字与深色描边本身的对比度也要够，否则描边只是“看起来有”，字仍会糊。
+                    readable = Contrast(headText.color, headOutlines[0].effectColor) >= 4.5f
+                        && Contrast(hintText.color, hintOutlines[0].effectColor) >= 4.5f;
+                }
                 if (!readable)
                 {
                     problems++;
-                    log.AppendLine("[训练面板] FAIL 部队升级标题/副标题没有亮字+深色底板，仍会看不清");
+                    log.AppendLine("[训练面板] FAIL 部队升级标题仍是按钮样式或缺深色描边（noPlate="
+                        + noPlate + " notButton=" + notButton + " outlined=" + outlined + "）");
                 }
-                else log.AppendLine("[训练面板] 部队升级标题/副标题：亮字 + 深色底板");
+                else log.AppendLine("[训练面板] 部队升级标题/副标题：无底板分节标题 + 深色描边（不再像按钮）");
             }
             hud.SetTrainingPanelsHidden(false);
             go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
@@ -3793,16 +4336,162 @@ namespace IronCrown.EditorTools
             return problems;
         }
 
-        private static int CheckStatusReadability(RectTransform root, StringBuilder log)
+        /// <summary>
+        /// 头顶标签（2026-12-29 玩家要求）：彻底没有底板，文字是亮色 + 四向深描边；
+        /// 同时验证“标签避让”关闭后至少不会比开启时显示得更少。
+        /// </summary>
+        private static int CheckUnitLabels(GameObject host, RectTransform root, HudUI hud, World world, StringBuilder log)
+        {
+            int problems = 0;
+            bool oldAvoid = GameSettings.LabelAvoid;
+            bool oldFog = GameSettings.Fog;
+            var camGo = new GameObject("LabelCheckCamera");
+            var labelsGo = new GameObject("LabelCheckHost");
+            try
+            {
+                var cam = camGo.AddComponent<Camera>();
+                cam.fieldOfView = 55f;
+                cam.nearClipPlane = 0.3f;
+                cam.farClipPlane = 400f;
+                var home = world.NearestCastle(Team.Player, 0f, 0f);
+                float cx = home != null ? home.X : world.Map.Size * 0.5f;
+                float cz = home != null ? home.Z : world.Map.Size * 0.5f;
+                camGo.transform.position = new Vector3(cx, 24f, cz - 26f);
+                camGo.transform.rotation = Quaternion.LookRotation(new Vector3(cx, 0.5f, cz) - camGo.transform.position);
+
+                var labels = labelsGo.AddComponent<UnitLabels>();
+                labels.Init(root, cam, hud.Font);
+                labels.SetMode(LabelMode.All);
+                labels.SetOccluders(hud.LabelOccluders);
+                labels.Bind(world);
+
+                GameSettings.Fog = false;   // 让资源点的标签也进入测试视野
+                GameSettings.LabelAvoid = true;
+                // LateUpdate 是私有的，每 3 帧才真正刷新一次。
+                for (int i = 0; i < 3; i++) labels.SendMessage("LateUpdate", SendMessageOptions.DontRequireReceiver);
+                int onCount = labels.ActiveCount;
+
+                GameSettings.LabelAvoid = false;
+                for (int i = 0; i < 3; i++) labels.SendMessage("LateUpdate", SendMessageOptions.DontRequireReceiver);
+                int offCount = labels.ActiveCount;
+
+                var labelRoot = root.Find("UnitLabels");
+                int checkedLabels = 0, plateCount = 0, missingOutlines = 0;
+                if (labelRoot != null)
+                {
+                    for (int i = 0; i < labelRoot.childCount; i++)
+                    {
+                        var child = labelRoot.GetChild(i);
+                        if (!child.gameObject.activeSelf) continue;
+                        if (child.name != "Label") continue;
+                        checkedLabels++;
+                        if (child.GetComponent<Image>() != null) plateCount++;
+                        var texts = child.GetComponentsInChildren<TMP_Text>(true);
+                        for (int ti = 0; ti < texts.Length; ti++)
+                            if (texts[ti].GetComponents<Outline>().Length < 2) missingOutlines++;
+                    }
+                }
+
+                bool ok = offCount >= 1 && checkedLabels >= 1 && plateCount == 0 && missingOutlines == 0
+                          && offCount >= onCount;
+                if (!ok)
+                {
+                    problems++;
+                    log.AppendLine("[标签] FAIL 开启避让=" + onCount + " 关闭避让=" + offCount
+                        + " 检查标签=" + checkedLabels + " 带底板=" + plateCount
+                        + " 缺描边文字=" + missingOutlines);
+                }
+                else
+                {
+                    log.AppendLine("[标签] 无底板标签 " + checkedLabels + " 个，全部文字带双层描边；"
+                        + "避让开=" + onCount + " / 关=" + offCount);
+                }
+
+                // 2026-12-29：新增「仅选中/悬停（血条常驻）」：血条全显示，名字只给选中/悬停。
+                var homeBuilding = world.NearestCastle(Team.Player, 0f, 0f);
+                var selection = labelsGo.AddComponent<SelectionSystem>();
+                selection.Init(cam, world);
+                labels.SetSelection(selection);
+                labels.SetMode(LabelMode.SelectedOnly);
+                GameSettings.LabelAvoid = false;
+                selection.SelectBuilding(homeBuilding != null ? homeBuilding.Id : -1);
+                for (int i = 0; i < 3; i++) labels.SendMessage("LateUpdate", SendMessageOptions.DontRequireReceiver);
+                int selectedOnlyCount = labels.ActiveCount;
+
+                labelRoot = root.Find("UnitLabels");
+                int visibleRoots = 0, visibleNames = 0;
+                if (labelRoot != null)
+                {
+                    for (int i = 0; i < labelRoot.childCount; i++)
+                    {
+                        var child = labelRoot.GetChild(i);
+                        if (!child.gameObject.activeSelf || child.name != "Label") continue;
+                        visibleRoots++;
+                        if (child.childCount > 0 && child.GetChild(0).gameObject.activeSelf) visibleNames++;
+                    }
+                }
+                bool onlySelectedName = visibleRoots > 0 && visibleNames == 1;
+
+                Unit hoverUnit = null;
+                for (int i = 0; i < world.Units.Count; i++)
+                {
+                    var u = world.Units[i];
+                    if (u.Alive && u.Team == Team.Player) { hoverUnit = u; break; }
+                }
+                selection.DebugSetHover(hoverUnit);
+                for (int i = 0; i < 3; i++) labels.SendMessage("LateUpdate", SendMessageOptions.DontRequireReceiver);
+                int hoverNames = 0;
+                if (labelRoot != null)
+                {
+                    for (int i = 0; i < labelRoot.childCount; i++)
+                    {
+                        var child = labelRoot.GetChild(i);
+                        if (!child.gameObject.activeSelf || child.name != "Label") continue;
+                        if (child.childCount > 0 && child.GetChild(0).gameObject.activeSelf) hoverNames++;
+                    }
+                }
+                bool hoverName = hoverUnit != null && hoverNames == 2;
+                if (!onlySelectedName || !hoverName)
+                {
+                    problems++;
+                    log.AppendLine("[标签] 仅选中/悬停模式失败：常驻标签 " + selectedOnlyCount
+                                   + "，常驻显示根 " + visibleRoots + "，选中名字 " + visibleNames
+                                   + "，悬停后名字 " + hoverNames + "（悬停对象=" + (hoverUnit != null) + "）");
+                }
+                else
+                {
+                    log.AppendLine("[标签] 仅选中/悬停：血条常驻 " + selectedOnlyCount
+                                   + " 个；名字选中 1 个、悬停 1 个后共 2 个");
+                }
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine("[标签] 检查崩了：" + e.Message);
+            }
+            finally
+            {
+                GameSettings.LabelAvoid = oldAvoid;
+                GameSettings.Fog = oldFog;
+                var labelRoot = root != null ? root.Find("UnitLabels") : null;
+                if (labelRoot != null) UnityEngine.Object.DestroyImmediate(labelRoot.gameObject);
+                UnityEngine.Object.DestroyImmediate(labelsGo);
+                UnityEngine.Object.DestroyImmediate(camGo);
+            }
+            return problems;
+        }
+
+        private static int CheckStatusReadability(RectTransform root, HudUI hud, StringBuilder log)
         {
             int problems = 0;
             var bg = Find(root, "StatusBackdrop");
             var info = Find(root, "StatusInfo");
             var perf = Find(root, "StatusPerf");
-            if (bg == null || bg.GetComponent<Image>() == null || bg.GetComponent<Image>().color.a < 0.35f)
+            var bgImg = bg != null ? bg.GetComponent<Image>() : null;
+            if (bgImg == null || bgImg.color.a < 0.9f || RelativeLuminance(bgImg.color) <= 0.55f)
             {
                 problems++;
-                log.AppendLine("[HUD可读性] FAIL 顶部两行状态没有深色底板");
+                log.AppendLine("[HUD可读性] FAIL 顶部两行状态没有不透明浅纸底板");
             }
             if (info == null || perf == null)
             {
@@ -3813,14 +4502,75 @@ namespace IronCrown.EditorTools
             {
                 var it = info.GetComponent<TextMeshProUGUI>();
                 var pt = perf.GetComponent<TextMeshProUGUI>();
+                bool oldShow = GameSettings.ShowDebugInfo;
+
+                // 调试行打开：FPS(1s) 必须恢复，状态条仍是浅纸 + 深墨。
+                GameSettings.ShowDebugInfo = true;
+                hud.RefreshDebugInfo();
+                hud.SendMessage("RefreshTexts", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+                var bgRt = bg != null ? bg.GetComponent<RectTransform>() : null;
+                float shownHeight = bgRt != null ? bgRt.rect.height : 0f;
                 bool ok = it != null && pt != null && it.color.a >= 0.9f && pt.color.a >= 0.9f
-                    && pt.text.Contains("FPS(1s)");
+                    && perf.gameObject.activeSelf && pt.text.Contains("FPS(1s)");
+                if (ok && bgImg != null)
+                {
+                    Color dark = Over(bgImg.color, Color.black);
+                    Color bright = Over(bgImg.color, Color.white);
+                    ok = Contrast(it.color, dark) >= 4.5f && Contrast(it.color, bright) >= 4.5f
+                        && Contrast(pt.color, dark) >= 4.5f && Contrast(pt.color, bright) >= 4.5f;
+                }
                 if (!ok)
                 {
                     problems++;
-                    log.AppendLine("[HUD可读性] FAIL 顶部状态字亮度不够或 FPS 不是 1 秒均值");
+                    log.AppendLine("[HUD可读性] FAIL 调试信息打开时顶部状态字/ FPS 1 秒均值不通过");
                 }
-                else log.AppendLine("[HUD可读性] 顶部两行：深色底板 + 亮字；FPS(1s) 使用 1 秒均值");
+                else
+                {
+                    // 调试行关闭（设置→性能→显示调试信息）：只隐藏第二行，第一行玩家统计保留，
+                    // 浅纸底板自动缩成一行高度，不再占一整块 56px 的板。
+                    GameSettings.ShowDebugInfo = false;
+                    hud.RefreshDebugInfo();
+                    Canvas.ForceUpdateCanvases();
+                    float hiddenHeight = bgRt != null ? bgRt.rect.height : 0f;
+                    bool hiddenOk = !perf.gameObject.activeSelf && info.gameObject.activeSelf
+                        && hiddenHeight > 20f && hiddenHeight < shownHeight - 10f;
+                    if (!hiddenOk)
+                    {
+                        problems++;
+                        log.AppendLine("[HUD可读性] FAIL 隐藏调试信息后 StatusPerf 仍在/状态条没缩短（"
+                            + "perf=" + perf.gameObject.activeSelf + " info=" + info.gameObject.activeSelf
+                            + " shownH=" + shownHeight.ToString("0") + " hiddenH=" + hiddenHeight.ToString("0") + "）");
+                    }
+                    else
+                    {
+                        log.AppendLine("[HUD可读性] 状态条：浅纸 + 深墨；调试行开时 " + shownHeight.ToString("0")
+                            + "px、关时 " + hiddenHeight.ToString("0") + "px（FPS(1s) 使用 1 秒均值）");
+                    }
+                }
+
+                GameSettings.ShowDebugInfo = oldShow;
+                hud.RefreshDebugInfo();
+                hud.SendMessage("RefreshTexts", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+            }
+
+            // 2026-12-29：放置提示、浮动提示、胜负大字的底板由深色改成浅纸浮层。
+            // 必须仍是不透明浅纸（不能退回成"文字直接压地形"或深色板），文字色由 ThemePass 的
+            // Ink / InkSoft / Ok / Bad / HudPlate 叠底检查守住。
+            string[] plates =
+            {
+                "PlaceHintBackdrop", "ToastBackdrop", "VictoryBackdrop",
+            };
+            for (int i = 0; i < plates.Length; i++)
+            {
+                var plate = Find(root, plates[i]);
+                var img = plate != null ? plate.GetComponent<Image>() : null;
+                if (img == null || img.color.a < 0.9f || RelativeLuminance(img.color) <= 0.55f)
+                {
+                    problems++;
+                    log.AppendLine("[HUD可读性] FAIL " + plates[i] + " 缺失、太透明或不是浅纸底板（地形上的文字会读不清）");
+                }
             }
             return problems;
         }
@@ -4091,22 +4841,55 @@ namespace IronCrown.EditorTools
             return pattern == name;
         }
 
-        // ---------------- 4. 文本超出自己的框 ----------------
+        // ---------------- 4. 字号下限与文本超出自己的框 ----------------
 
+        /// <summary>
+        /// 2026-12-28 玩家要求检查“这个游戏所有的文字”。这里把两个能机器验的硬指标合在一起：
+        ///   1. 屏幕 UI 字号（含自动缩放下限、富文本 &lt;size&gt; 后缀）必须 ≥15；
+        ///   2. 文字需要的宽度不得超过它自己的框。
+        /// 字号检查覆盖所有子物体（含隐藏页签/面板），宽度只量当前激活的文本。
+        /// </summary>
         private static int CheckTextWidth(GameObject go, StringBuilder log, string tag)
         {
+            const float MinFont = 15f;
             var texts = go.GetComponentsInChildren<TMP_Text>(true);
-
+            int problems = 0;
+            int fontProblems = 0;
+            int fontLogged = 0;
             float worst = 0f;
             string worstDesc = null;
 
             for (int i = 0; i < texts.Length; i++)
             {
                 var t = texts[i];
-                if (!t.gameObject.activeInHierarchy) continue;
-
                 string s = t.text;
+
+                // 自动缩放的字号必须把下限也抬到 15；普通文字直接看 fontSize。
+                float floor = t.enableAutoSizing ? t.fontSizeMin : t.fontSize;
+                if (floor < MinFont - 0.01f)
+                {
+                    fontProblems++;
+                    if (fontLogged++ < 8)
+                        log.AppendLine("[字号] " + tag + "：" + PathOf(t.transform) + " 字号 "
+                                       + floor.ToString("0.#") + " < 15 「" + Trim(s) + "」");
+                }
+
                 if (string.IsNullOrEmpty(s)) continue;
+
+                // 富文本里的 <size=13> 不会体现在 TMP 的 fontSize 字段上，单独扫一遍。
+                foreach (Match m in Regex.Matches(s, @"<size\s*=\s*([0-9.]+)"))
+                {
+                    float rich;
+                    if (!float.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture,
+                            out rich)) continue;
+                    if (rich >= MinFont - 0.01f) continue;
+                    fontProblems++;
+                    if (fontLogged++ < 8)
+                        log.AppendLine("[字号] " + tag + "：" + PathOf(t.transform) + " 富文本字号 "
+                                       + rich.ToString("0.#") + " < 15 「" + Trim(s) + "」");
+                }
+
+                if (!t.gameObject.activeInHierarchy) continue;
 
                 // 这两行是刻意允许溢出的调试/帮助文字
                 if (s.Contains("左键框选")) continue;
@@ -4128,14 +4911,21 @@ namespace IronCrown.EditorTools
                 }
             }
 
-            if (worstDesc != null)
+            if (fontProblems > 0)
             {
-                log.AppendLine("[文本超出] " + tag + "：" + worstDesc);
-                return 1;
+                problems += fontProblems;
+                log.AppendLine("[字号] " + tag + "：共 " + fontProblems + " 个文字低于 15 号（应 ≥15，含隐藏页）");
             }
 
-            log.AppendLine("[文本宽度] " + tag + "：没有超出自己框的文本");
-            return 0;
+            if (worstDesc != null)
+            {
+                problems++;
+                log.AppendLine("[文本超出] " + tag + "：" + worstDesc);
+            }
+
+            if (problems == 0)
+                log.AppendLine("[文本宽度] " + tag + "：没有超出自己框的文本；字号全部 ≥15");
+            return problems;
         }
 
         // ---------------- 输出 ----------------

@@ -178,7 +178,8 @@ namespace IronCrown.Game
                 msg = hurtUnits == 1 ? "^ 我方 1 个兵在战斗" : "^ 我方 " + hurtUnits + " 个兵在战斗";
             }
 
-            _bannerText.text = msg + "　<size=13><color=" + UiTheme.Hex(UiTheme.Accent) + ">点击跳转</color></size>";
+            // 13 号太小；Accent 落在玫瑰纸底上只有 2.3–2.9:1，改 15 号深墨。
+            _bannerText.text = msg + "　<size=15><color=" + UiTheme.Hex(UiTheme.Ink) + ">点击跳转</color></size>";
 
             if (!_bannerShown) { _banner.SetActive(true); _bannerShown = true; }
 
@@ -226,7 +227,8 @@ namespace IronCrown.Game
             rt.anchorMax = new Vector2(0.5f, 1f);
             rt.pivot = new Vector2(0.5f, 1f);
             rt.anchoredPosition = new Vector2(0f, -94f);   // 让开顶部资源栏和下面那行调试信息
-            rt.sizeDelta = new Vector2(560f, 46f);
+            // 后缀升到 15 号后，最长文案需要更多宽度；加宽到 660（仍远小于 1350 最窄画布）。
+            rt.sizeDelta = new Vector2(660f, 46f);
 
             _bannerBg = go.GetComponent<Image>();
             _bannerBg.sprite = HudUI.RoundedSprite;

@@ -9,6 +9,125 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.319 (2026-12-29, F4 色阶/标签新模式/槽位与其它页/地图编辑器/响应式与 Android 准备/AI 旧基地修复/HTML 预览，本地构建/未发布)
+
+- F4：当前页签保持 `TabActiveFill=PaperLight`；表头改 `TableHeaderFill=RowSurfaceAlt`（略深于数据行 RowSurface）；数值格改 `TableValueFill=SurfaceRaised`（略浅于行）；表格数值格宽 150→138。Prefab 重建，主题对比度与固定布局通过。
+- 结算战报：失败时“兵败如山倒”移到底部之外的“失 败”标题右侧，198×46 徽章突出（DarkCard 底 + LoseColor 条/字，按标题实际宽度定位）；失败时底部 ResultHint 隐藏。
+- 设置性能上限：兵营面板上限/选择光圈上限的输入数字改 `UiTheme.Ink`（原来 TMP 默认白字）。
+- 血条文字：`LabelMode` 新增 SelectedOnly=3“仅选中 / 悬停”（血条、满血和资源量条常驻，名字只给选中/悬停；L 循环加入该档；SelectionSystem 12Hz HoverEntity）；设置下拉四项映射旧 0/1/2 不变；SettingsPanel/GameSettings/PerformanceProfile clamp 与 CLI 同步。
+- 槽位/回放：回放默认上限 60→100，地图槽位默认 100；二者均可调（10..500、步进 10）。F4 新第五页“其它”放回放槽位/自定义地图槽位，输入立即生效；Tunables 追加 153/154，共 155 项（F4 153 + 设置性能 2）。ReplayPanel 行按需创建（最多 500）；规则页“最多 60 份”改动态；地图编辑器槽位 clamp。
+- 地图编辑器：顶栏加“地表/资源/单位/建筑”组名，行按钮左移起点，主城位控件收紧，尺寸步进改“− 值 +”，标题 20/按钮 17；UiLayoutCheck 增 1280×720 档，1920/1600/1350/1280 通过。
+- 响应式：`HudUI.ReferenceResolution` 在小窗口有效比例低于 0.75 时收紧参考分辨率，受布局下限 1700×960 约束；UiLayoutCheck 新增 [响应式] 四档验证。
+- Android 准备：ProjectSettings 只允许横屏、androidRenderOutsideSafeArea=0、androidMaxAspectRatio=2.4、Android 包名、ARM64、IL2CPP、Android 裁剪 Medium；BuildPlayer 新增 BuildAndroid/BuildAndroidBatch（无 AndroidPlayer 时明确失败）。本机仍缺 AndroidPlayer 与 SDK/NDK/OpenJDK；触控/SafeArea UI 容器/48dp 命中/APK 未做。
+- AI：`SimpleAi.PickAttackTarget` 跳过已无主城队伍的建筑（只要敌方还有主城），旧目标在当前队伍失城后不保留锁定；附 `deadbase` 探针（红方失城主城+农场、紫方主城 → 选紫方主城）。
+- 预览：新增 docs/preview/RTS-upgrade-command-preview.html（现状/升级 A/升级 B/5×3 分类/情境卡/组合；无科技树，无外链；本轮不改游戏内升级区与命令条）。
+- 调研：RTS 界面交互文档移除科技树/研究树建议（本作只有升级），命令条“科技”分类改“升级”，补充 AoE/SC2 心智模型说明；用户已表示情境命令卡不错。
+- 验证：compile/UiLayoutCheck/StartupCheck/RenderCheck PASS；SimBench dotnet build + 31 次运行 exit 0（含 default/teams/teammatch/multimode/attacktarget/deadbase/.../multimatch；3v3 860s、1v1v1 528s、3v3v3 646s）；Android 构建守卫按预期 exit 1；未启动真实 Player。
+- 构建：Build\IronCrown-0.9.0.319-win64.zip = 79,457,787 bytes、89 条目、SHA-256 `8F8575E4AB53F0328CC22AD74B6BAFF7F514D502FB19AE0B8B0E732D17BF2EDD`；SHA256SUMS Verify 90 files match；无 PDB/preview；旧 0.318 zip 已删；未发布。
+
+## 0.9.0.318 (2026-12-29, 统一按钮悬停/按下/选中缩放动效，本地构建/未发布)
+
+- 新增 `UiButtonMotion`：悬停 1.015、按下 0.985、键盘/手柄选中 1.020 的缩放，约 100–160ms 指数过渡；鼠标点击产生的选中不进入焦点态，避免最后点过的按钮一直放大。
+- `UiTheme.StyleButton` / `StyleButtonOnDark` 自动挂组件；启动末尾 `UiButtonMotion.AttachToAllButtons()` 补预制体按钮（TopBar/SelPanel/F4）；颜色过渡 0.06→0.10s。
+- 仍未做：跨按钮的键盘/方向键焦点导航（方向键仍用于相机）。
+- 验证：compile PASS；`UiLayoutCheck` PASS（41 个 UI 源码文件 0 裸色、主题 56 项叠底、标签/字体/两套战报）；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。0.318 未再次启动 Player（静态画面同 0.317）。
+- 构建：`Build\IronCrown-0.9.0.318-win64.zip` = 79,452,692 bytes、89 条目、SHA-256 `B1FF27483E2BA12BAACA590417132FF48517921B38EB1A534D2DA5C42262B25C`；`SHA256SUMS` Verify 90 files match；无 PDB/preview；旧 0.317 zip 已删，本地只留 0.318；未推 GitHub、未发布。
+
+## 0.9.0.317 (2026-12-29, 可读性/标签/字体/战报四个开关、去底板标签、浅色战报 A/B，本地构建/未发布/随后被 0.318 取代)
+
+- 来源：用户要求设置→性能增加“显示调试信息”；F4 表头再减淡；单位/建筑/资源头顶标签彻底去底板并调研同类游戏；升级标题像按钮、升级竖栏奇怪，调研更好交互；标签避让做成可开关设置；正文字体做设置开关；命令条减压倒调研布局；统一字号/间距；结算战报浅色 A/B、可读性设置、动效与焦点继续推进。
+- 设置：显示与系统新增 标签避让（默认开）、正文字体（楷体/无衬线，默认楷体）、结算战报（浅色/深色，默认浅色）；小地图+小地图旋转合并为一行三选；性能页新增 显示调试信息（默认关）。设置行高 42+4=46，底部按钮下移，仍 4 页 40 行/40 按钮/余量 34。
+- HUD：调试行关闭时不生成 FPS/tick/寻路字符串，状态条自动 56→30px；第一行玩家统计保留；性能页开关即时生效。
+- 标签：彻底移除根 Image 底板；亮色字+双层四向 Outline；血条槽 1px 深色外框；选中单位优先占位，其余按建筑>资源>单位；矩形 AABB 避让并躲开 HUD 面板；可关闭。自检 87 标签无底板、双层描边，避让开 27/关 87。
+- 升级标题：删除圆角 UpgradeHeaderBg，改为无底板分节标题（20号浅字+深描边+金色短线）；非按钮；四个升级按钮不变。
+- F4：TabActiveFill 改为 PaperLight（最亮纸色）；表头与当前页签仍同色；Prefab 重建。
+- 字体：新增 Noto Sans SC（SIL OFL）源字体与 TMP SDF 资产；UiFont.SetClearBody/RefreshAll；<20号正文用无衬线、>=20号标题楷体；设置隐藏页/InputField/按需规则页均刷新；自检 135 小字切换/标题保留。
+- 类型/间距：UiTheme 新增 15/17/20/24/30 与 4/8/12/16/24/32；设置/F4/AI/教程/回放/规则/结算/下拉主要层级收敛。
+- 结算战报：支持浅色羊皮纸与深色两套 palette；Show 检测设置变化自动 Rebuild；自检两套背景；Player 两套截图。ThemePass 叠底 56 项。
+- 调研：新增 docs/RTS界面交互调研-2026-12-29.md（AoE4 血条更新、SC2/WC3 血条与命令卡网格、Total War 去边框旗帜、WoW 名牌堆叠、Warzone 2100 研究树、AoE4 铁匠铺图标布局）；升级区 A/B/C、命令条两套布局待实现。动效与焦点环未做。
+- 验证：compile/UI/Startup/Render/SimBench 默认场景 PASS；Sim 源码未改，未跑 42 项/maps/bigmap；Player 16 次 exit 0、无残留；用户“血条文字”最终恢复关闭，新开关恢复默认。
+- 0.317 构建：Build\IronCrown-0.9.0.317-win64.zip 79,451,913 bytes、89 条目、SHA-256 47E41E1222A15316CC537442DF80DA2635D2B8909966E0ED5A8392B96FEE5E79；Verify 90 files match；无 PDB/preview；旧 0.315 zip 已删；未推 GitHub、未发布。
+
+## 0.9.0.316 (2026-12-29, 显示/标签/字体/战报设置与去底板标签的首版中间构建，本地构建/未打包/已被 0.317 取代)
+
+- 同轮中间构建：已完成设置页三新行（显示调试信息后来移到性能页、标签避让、正文字体）、F4 PaperLight 表头、头顶标签去底板与矩形避让、升级标题去卡片、Noto Sans SC 字体、类型/间距层级首批收敛；随后补入结算战报浅色/深色 A/B、小地图设置合并与最终测试。0.316 未打包，最终包是 0.317。
+
+## 0.9.0.315 (2026-12-29, 去深色底板/浅纸浮层/启动页金色描边/UI 调研，本地构建/未发布)
+
+- 来源：用户要求 F4 表头与「基础」页签同色；启动页 TitlePlate/SummaryPlate 等深色底板全部去掉，中心标题和本局配置恢复直接压美术并加金色描边；其余深色底板改浅色或更好看的样式；联网调研 UI 优化方案。
+- F4：HeaderBg=TabActiveFill、HeaderInk=Ink，表头与当前页签同一浅色强调底；表身 RowSurface、数值框 PaperLight；Prefab 重建。
+- 启动页：删除 TitlePlate/SummaryPlate 与摘要底板宽度逻辑；Title/Summary 直接压美术，加深墨绿+暖金双层描边；左上两行装饰英文保留。
+- 浅纸浮层：新增 UiTheme.OverlayCard（九宫格纸色+细褐描边）；HudPlate 改 Paper@0.96；顶部状态条、升级标题、放置提示、浮动提示、胜负大字全部改浅纸+深墨/语义色并移除黑色硬投影；新增 TabActiveFill；RowSelected 改浅强调底；下拉选中行改深墨字。
+- 世界标签/地图编辑器：UnitLabels 改 PaperLight 浅纸签+深队色/深墨字，移除非选中 0.82 alpha，资源名用 GoldText/Ok/InkSoft；主城徽章改浅色队色纸签+深墨字；空闲农民用 Warn。
+- 自检：ThemePass 叠底配对 35→48（HudPlate 叠黑白、WorldLabelPaper 叠黑、浅表头、RowSelected、地图徽章等）；状态/训练标题校验改为浅纸+最坏背景 ≥4.5；Splash 禁止标题底板并要求描边；ColorField 改 5 位小数，修复综合色误报。
+- 调研文档 docs/UI设计调研-2026-12-29.md：来源为 W3C WCAG 1.4.3、Xbox Accessibility Guideline 102、Microsoft Clear Text、Unity Visual Design for Game UI；后续建议为无衬线正文、隐藏调试行、标签避让、命令条减法、统一字号间距、结算浅色 A/B 等。
+- 未改：模态遮罩与结算页深色战报；未换字体；Sim 源码未改，未跑 42 项全套/maps/bigmap。
+- 验证：compile、UiLayoutCheck、StartupCheck、RenderCheck、SimBench 默认场景 PASS；真实 Player 6 次截图（splash/f4/settings/ai/hud/labels）exit 0、无残留；labels 截图临时把血条文字设为全部并已恢复关闭。
+- 构建：Build\IronCrown-0.9.0.315-win64.zip 71,836,550 bytes、89 条目、SHA256 383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221；Verify 90 files match；无 PDB/preview；0.314 zip 已删；未推 GitHub、未发布。
+
+## 0.9.0.314 (2026-12-28, 全游戏文字字号/对比度审计与 F4 深色表头配色，本地构建/未发布)
+
+- 来源：用户要求重做 F4 表头/行底色层次，检查“这个游戏所有的文字”的字号与对比度，并在安装 Profile Analyzer 1.2.3 后进行前台验证；贴图压缩明确“算了”，本轮未做任何贴图压缩。
+- Profile Analyzer：`Packages/manifest.json` 增加 `com.unity.performance.profile-analyzer` 1.2.3，解析并编译通过；纯编辑器、不进 Player。
+- F4 配色：去掉逐行深浅交替；表头改 Edge 深褐底 + InkOnDark 米白字（5.41:1），表身统一 RowSurface，数值框 PaperLight，保留表标题色条；改过的值改深橙 DirtyValue（PaperLight 5.90:1），应用按钮 Ok 底 + InkOnDark（6.33:1）。F4 页标题 18/表标题与表头 16/行标签与数值 17/说明页脚 15–16；Prefab 重建，窗体 1200×871，四页仍 151 项。
+- 全界面字号下限：设置副标题 16、对局/性能说明 15、固定组合键 15、按键 16、分节标题 16；HUD 资源收入 15、资源数字自适应下限 15、状态第二行 15、升级副标题 15、训练队列/小按钮 15；选中面板血条/说明/升级/拆除 15；结算 MVP/KPI/曲线 15；AI 情报面板 12–14 → 15–16 并加宽到 700 重排；地图编辑器标签 15；警报“点击跳转”15；启动页配置 16；教程 17/22 并加宽到 1000；Prefab 最小字号由自检守卫。
+- 对比度：InkFaint/Ok/Warn/Info 压深；新增 GoldText；RowSelected 改深底 + InkOnDark（5.95:1）；SplashButtonStart 压深（5.45:1）；禁用按钮底改不透明且标签用 Ink；HudPlate α 0.62→0.70；TopBar/地图编辑器顶栏 PaperA 0.97；结算 ResultLose 压到各底 5.6:1；曲线图例双 # 修复；教程/AI 重复文案与下拉宽估算修正。
+- 地形文字底板：HUD 放置提示/浮动提示/胜负大字加局部底板；UnitLabels 名字/血量 15 号并加 80% 深底牌，标签间距 48；地图编辑器主城标签底牌压深；Splash IronCrown/本局配置加局部深色底板（不整屏压暗），两行装饰英文加强描边。
+- 自检：UiLayoutCheck 新增全局字号守卫（fontSize/fontSizeMin 与富文本 `<size>` ≥15，隐藏页也查）；CheckTextWidth 扩到教程 13 步、结算、回放、下拉、选中面板；ThemePass 扩到 16 文字色×2 面 + 6 战报色×2 底 + 资源色 + 35 项实际叠底配对；Prefab 颜色与最小字号守卫保留。compile、UiLayoutCheck、StartupCheck、RenderCheck、SimBench 默认场景 PASS；Sim 源码未改，未重跑 42 项全套与 maps/bigmap（0.312 全套记录仍有效）。
+- 前景验证：真实 Player 单实例 4 次（0.313 的启动页/F4/设置/HUD，0.314 的启动页），均 exit 0、无残留进程；测试 CLI 新增 `-shotpanel f4|settings|ai`（仅带 `-shot` 生效）。截图：`Tools\TestResults\final313_splash.png`、`final313_f4.png`、`final313_settings.png`、`final313_hud.png`、`final314_splash.png`。用户“血条文字”设置为关闭，世界标签没有出现在前景截图里。
+- 0.314 构建：`Build\IronCrown-0.9.0.314-win64.zip` 71,836,733 bytes、89 条目、SHA256 `C82825D1D4082A128AD69DC81FA15CAFD667A68D7583E685417849BE06E3C452`；无 PDB/preview；Verify 90 files match。0.313 是同轮中间构建，已删除 zip。未推 GitHub、未发布，最新 Release 仍 v0.9.0.307。
+
+## 0.9.0.313 (2026-12-28, 全游戏文字字号/对比度审计与 F4 深色表头配色首版，本地构建/未发布/已被 0.314 取代)
+
+- 同轮中间构建：完成 F4 配色、字号/对比度改造及自检，并完成启动页/F4/设置/HUD 的前台截图验证；随后发现 AI 情报面板“下一步”重复与启动页两行装饰英文描边偏弱，在 0.314 修正。0.313 zip 未保留。
+
+## 0.9.0.312 (2026-12-28, F4 四页定稿/建筑页/开局对比/固定窗体、设置页性能上限，本地构建/未发布)
+
+- 用户确认后的清理：`Build\preview` 52 张历史预览图（66MB，不在发布 zip 内）删除；按“没用的依赖包可删”恢复移除 17 个无代码/依赖使用的内置模块（`ai`、`androidjni`、`assetbundle`、`cloth`、`director`、`infinity`、`physics2d`、`tilemap`、`unityanalytics`、`unitywebrequestassetbundle`、`unitywebrequesttexture`、`unitywebrequestwww`、`vehicles`、`video`、`vr`、`wind`、`xr`）；保留全部 4 个直接包（glTFast/Collections/uGUI/TMP；Collections/Burst 被 HdVatRenderer 使用，glTFast 被 1,174 个 glb/gltf 资产与 SampleCheck 使用，test-framework/NUnit 被 Editor 自检使用），manifest 现为 4 包 + 14 模块。
+- 本机只读盘点：Profile Analyzer 1.2.3 在本地缓存（3.31MB、无依赖、纯编辑器，不进 Player）；未安装。Timeline/Visual Scripting/URP/HDRP/ShaderGraph/VFX/Streamer/Animation Graph/2D 与当前需求不匹配；本轮不安装。
+- 保真度结论：上一轮删重复贴图与 PDB 都是无损改动；zip 只是无损压缩，没有新增贴图压缩。建模贴图目前仍是项目既定的 Uncompressed 策略；若改用 DXT1/BC7，会有画质取舍，需要再次确认。
+- 建筑参数数据层：追加 51 项（建筑 8 种 × 木/石/生命/建造秒/人口/视野 + 箭塔攻击/射程/攻击间隔），ID 102–152；`SimTuning` 新增对应数组/标量，`Defs.Building()` 覆盖，`ResetDefaults()` 从 `Defs.Buildings` 抄默认；回放快照由反射自动包含，旧录像缺字段仍落默认。`Tunables` 共 153 项（F4 151 + 设置 2）。
+- F4 定稿：页签为 基础/单位/建筑/升级；基础 29 项（开局合并为同一表头下我方/AI 两行，去掉界面上限）；单位 55 项（战斗表 + 训练表）；建筑 51 项（建筑基础表 + 箭塔战斗表，瞭望塔只提供视野）；升级 16 项。窗体和正文固定高度，四页均 1200×869，切页不跳；表格单元格加大为 150×34、行高 42、字体 16，带隔行底色、表标题；默认打开基础页。Prefab 重建（RectTransform 520）。
+- 设置页精修：每页顶部改为该页的一句话说明；性能页压缩为一段说明 + 新增“界面性能上限”直接输入区（兵营面板上限 / 选择光圈上限，回写 Tunables，下一局生效）；不再显示自定义配置的内部路径；设置页底部按钮与页内条目仍无重叠（性能页 18 个可点项）。
+- 验证：compile、StartupCheck、UiLayoutCheck、RenderCheck PASS；UiLayoutCheck 断言：F4 四页统一 1200×869、内容不越界、基础/单位/建筑/升级 29/55/51/16 格共 151 项、设置页 4 页 37 行、两项性能上限为可输入数值框。SimBench 标准 42 项、maps 64/96/128、bigmap 160/192/224/256 全部 PASS；旧 6v6 回放 `perfmap6` 关键计数与 0.311 逐项一致。
+- 0.312 构建：zip `Build\IronCrown-0.9.0.312-win64.zip` 71,793,733 bytes（SHA256 `E6F1D798D2490FDCD570F6802968A993B4A9D9494EC69A31F322C979AFC3CDD1`），89 条目；无 PDB、无 Build\preview；SHA256SUMS Verify 90。与 0.311 基本持平（+29,622 bytes），新增建筑与界面参数抵消了删模块的缩减。未启动 Player/GUI，未推 GitHub，未发布，最新 Release 仍是 v0.9.0.307。
+
+## 0.9.0.311 (2026-12-28, 恢复引擎模块、包体瘦身、资源点实例化核对与 F4 页签重排，本地构建/未发布)
+
+- 纠正 0.310 的越界清理：按用户澄清，把 17 个误删的团结引擎内置模块全部恢复到 `Packages/manifest.json`，重新生成 `packages-lock.json` 并编译通过；以后不自行裁引擎依赖。
+- 本机包盘点（只读未安装）：编辑器自带 70 个内置包、本地缓存 28 个包版本；推荐候选是已下载的编辑器工具 `com.unity.performance.profile-analyzer@1.2.3` 和 IDE 集成；Timeline/Visual Scripting/2D/URP/HDRP/ShaderGraph/VFX/Streamer/Animation Graph 等与当前需求或渲染管线不匹配。
+- 包体瘦身：删除 `Res/{gold,stone}.fbm/*_albedo.png` 重复副本（SHA 相同、无 GUID 引用，FBX 依赖根目录贴图）；`Tools/Build.ps1` 构建后清理 45 个 `.pdb`（1.83MB）再由 `Version.ps1` 重建清单。0.311 zip 71,764,111 bytes / 90 条目，比 0.310 减少 5,276,397 bytes（6.85%）；`resources.assets.resS` 45.31→37.31MB。未改强制不压缩的模型贴图策略；进一步压缩贴图/音乐需画质取舍，等待确认。
+- 资源点实例化核对：树/金/石已经是三个 `RenderBatchLayout` 批次，`Graphics.DrawMeshInstanced` 每 1023 分块，材质启用 instancing，树用 alpha cutout + 摇树/倒树实例矩阵，已有视野距离和迷雾裁剪；地形自身 `drawInstanced=true`，没有每棵树 GameObject。
+- F4：页签改为独立一行（与设置面板一致）；游戏速度只留在基础页顶部；攻击间隔列从生产页移到单位页（30/25 项，总数 102）；AI 开局紧贴我方开局。重建 `TuningPanel.prefab`，`UiLayoutCheck` PASS（窗体 1200×863，31/30/25/16 格）。
+- 建筑页/性能页/设置面板重构尚未实施：建议 F4 最终为 基础/单位/建筑/升级，生产并入单位/建筑，UI 上限移到设置→性能；建筑页需要追加大量 Tunables 与 SimTuning 字段，需确认范围。
+- 地图尺寸覆盖：64/96/128（`maps`，6 图）与 160/192/224/256（`bigmap`）全部生成成功、能出兵；`FlowField` 按 `Map.Size` 守卫换尺寸时重建。寻路回归在 64×64，性能回放在 256×256。
+- 验证：compile、StartupCheck、UiLayoutCheck、RenderCheck PASS；SimBench 标准 42 项（含 pathcache 流场回归）PASS，另跑 maps / bigmap 七档尺寸 PASS；0.311 构建 Verify 143，无 PDB 残留；本地仅保留 `Build\IronCrown-0.9.0.311-win64.zip`。未启动 Player/GUI，未推 GitHub，未发布，最新 Release 仍是 v0.9.0.307。
+
+## 0.9.0.310 (2026-12-28, 流场复用回归、自定义参数整理与未用包清理，本地构建/未发布)
+
+- 流场复用回归：SimBench `pathcache` 新增 fresh-vs-rebuilt 逐格对比，覆盖换目标、换回目标、地图版本 +1，并检查每个可达格子的末航点落点；5 组 × 4096 格全 OK、末航点错 0。确认不存在“共享路线漏补终点”类错误。
+- 自定义参数审计：102 项全部有非 Tunables 引用、无重复映射、上下限合法，无可删的 dead 参数。`AI 农民` 移入 AI 开局；组名改为我方开局/采集与产出/自动采集比例/AI 开局/AI 策略/对局规则/治疗/界面上限；标签改为训练队列上限、AI 推兵门槛、AI 优势要求、AI 侦察间隔(秒)、治疗花费倍数、治疗半径(米)；重建 Prefab，UiLayoutCheck PASS。
+- 覆盖缺口：建筑基础属性与单位视野/半径未进入 F4；SimTuning 有 7 项不在面板（性能/设置/内部阈值）。是否新增建筑页待确认。
+- 移除 17 个无代码/依赖使用的 Unity 内置模块（ai、androidjni、assetbundle、cloth、director、infinity、physics2d、tilemap、unityanalytics、unitywebrequestassetbundle、unitywebrequesttexture、unitywebrequestwww、vehicles、video、vr、wind、xr）；保留 glTFast 等实际使用的包。compile/构建通过；Player 文件 187→185，zip 条目 135→133。
+- 性能继续：slowtick 增加寻路来源/状态/MapΔ 拆分；410.57s 的慢 tick 为 127 次单位寻路请求（Moving 75/Gathering 44/Building 7），MapΔ=0，属单位层 A* 批量重算。调研引用 Pathfinding Architecture Optimizations、Game AI Pro flow fields、HPA*、Unity GC 文档；下一步试每 tick A* 预算 + FIFO 分摊（需接受行为/回放差异）。A* 坐标预计算实验无收益，已回退。
+- 验证：SimBench 标准 42 项（含 pathcache 新回归）、StartupCheck/UiLayoutCheck/RenderCheck PASS；0.310 构建 Verify 188（含旧 zip），清理后 SHA256SUMS Verify 186；本地仅保留 `Build\IronCrown-0.9.0.310-win64.zip`（77,040,508 bytes，SHA256 `9889F1FEE413A503D4C778D3D76F4FC332453925CE1659CE1781C82F0B1DFD99`）。未启动 Player、未推 GitHub、未发布，最新 Release 仍是 v0.9.0.307。
+
+## 0.9.0.309 (2026-12-28, SimBench slowtick 探针 + 流场数组复用，本地构建/未发布)
+
+- 新增 `Tools/SimBench` 的 `slowtick` 模式：逐 tick 输出 Step/World.Tick 分位数、分段耗时、path 的 A*/LOS/流场细分、GC 分配/回收计数、慢 tick 阈值计数、按分钟趋势和 Top N 慢 tick（含寻路与单位/建筑数）；默认跳过开场 5 秒。
+- 0.308 基线（6v6v6 回放 1200s）：Step 平均 0.85ms、p95 2.44、p99 6.54、峰 32.62；寻路累计 9,383.5ms（A* 5,999.1、流场 1,672.6/289 次）；PathBuilds 1,110,778（零长度 681,169）。慢 tick 主因是 A* 批量搜索（单 tick 100 次 A*/111,939 展开/15.15ms），另有流场 29.06ms 级尖峰。
+- `FlowField` 增加 `Rebuild` 复用 `_next/_cost/_heap/_heapKey` 数组，`World.GetFlow` 换目标/地图版本时不再每次 new；behavior counts 与改动前逐项一致。
+- GC 对照：本线程分配 516.1→84.0MB，Gen2 回收 +48→+1；耗时受宿主/GC 波动影响，不能当作严格帧率 A/B。标准 42 项 + crowd/bigmove PASS；compile/StartupCheck/UiLayoutCheck/RenderCheck PASS；0.309 构建 Verify 189（当时 Build 内有两个旧 zip）；未启动 Player。
+- 本地包 `Build\IronCrown-0.9.0.309-win64.zip`（77,048,350 bytes，SHA256 `BC9CF050F0EF96ED9E5CD97DE39B8B30306FC33C344787F49E3CF4AB56CB0ADD`）；保留 0.307/0.308 旧包。未推 GitHub、未发布，最新 Release 仍是 v0.9.0.307。
+
+## 0.9.0.308 (2026-12-27, 自动采集金/木/石比例进自定义参数，本地构建/未发布)
+
+- 设置页「空闲农民自动采集」仍只有开/关（默认开、下一局生效）；金/木/石比例移到 F4「自定义参数 → 基础 → 自动采集比例」：金比例/木比例/石比例，范围 0–100、步长 1、默认 4:3:1；0 = 不自动去该类，三项全 0 = 不自动采集；按 Tunables 持久化、恢复默认回 4:3:1。
+- 模拟恢复 0.307 的加权平衡（按当前采集人数/权重补最缺的一类，再选最近且不拥堵的可达矿点），权重从 SimTuning 读取；权重进回放快照，0.307 旧录像缺字段时默认 4:3:1。
+- 自定义参数 99 → 102 项；TuningPanel 基础表新增「自动采集比例」行并重建 Prefab；UiLayoutCheck 基础表期望 28 → 31 格。StartupCheck 增加 AutoGatherWeight 快照/往返/旧录像默认检查。
+- SimBench 标准 42 项 PASS（[自动采集]：默认 6/6 = 金3/木2/石1；自定义仅石 6/6；全 0 保持空闲）；StartupCheck/UiLayoutCheck/RenderCheck PASS；0.308 构建 Verify 188；Player 0.308 加载 6v6v6 回放截图 exit 0；测试后无残留进程。
+- 本地包 `Build\IronCrown-0.9.0.308-win64.zip`（77,048,275 bytes，SHA256 `B9754D2580265C435A89B95ADAB833E6F0AA073610967267B85B025285FE9B9D`）；保留 0.307 发布包。本轮未推 GitHub、未发布，最新 Release 仍是 v0.9.0.307。
+
 ## 0.9.0.307 (2026-12-27, 空闲农民自动采集/回放命名/HUD 可读性/FPS 1 秒均值，已发布 GitHub Release)
 
 - 设置→性能→规则/自动化新增「空闲农民自动采集」，默认开、持久化、恢复默认开，下一局生效；只处理玩家槽位的 Idle 农民，只派往金/木/石矿点，不覆盖已有命令、不派农场；开关进入 SimTuning 快照与回放参数，旧录像缺字段默认关。

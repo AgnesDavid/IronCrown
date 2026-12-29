@@ -48,7 +48,8 @@ namespace IronCrown.Bench
             if (args.Length > 0 && args[0] == "kiteformation") return KiteFormationProbe();
             if (args.Length > 0 && args[0] == "sustainedattack") return SustainedAttackCheck();
             if (args.Length > 0 && args[0] == "assaultretarget") return AssaultRetargetCheck();
-            if (args.Length > 0 && args[0] == "attacktarget") return AttackTargetLockCheck();
+        if (args.Length > 0 && args[0] == "attacktarget") return AttackTargetLockCheck();
+        if (args.Length > 0 && args[0] == "deadbase") return DeadBaseTargetCheck();
             if (args.Length > 0 && args[0] == "focustarget") return FocusTargetLockCheck();
             if (args.Length > 0 && args[0] == "threat") return ThreatScoreReuseCheck();
             if (args.Length > 0 && args[0] == "threatscore") return ThreatViewerScoreProbe();
@@ -135,6 +136,12 @@ namespace IronCrown.Bench
                     args.Length > 3 ? int.Parse(args[3]) : -1,
                     args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : -1f,
                     args.Length <= 5 || args[5] != "rawcache=off");
+            if (args.Length > 0 && args[0] == "slowtick")
+                return ReplaySlowTickCheck(args.Length > 1 ? args[1] : null,
+                    args.Length > 2 ? float.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 1200f,
+                    args.Length > 3 ? int.Parse(args[3]) : 20,
+                    args.Length > 4 ? float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : 10f,
+                    args.Length > 5 ? float.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture) : 5f);
             if (args.Length > 0 && args[0] == "stuckdetail")
                 return ReplayStuckDetail(args.Length > 1 ? args[1] : null);
             if (args.Length > 0 && args[0] == "stucktrace")
@@ -3187,7 +3194,109 @@ namespace IronCrown.Bench
             Console.WriteLine(pass
                 ? "PASS：原始格缓存不改变路径/预算"
                 : "FAIL：原始格缓存改变了路径或预算计量");
+            if (!FlowFieldReuseProbe()) return 1;
             return pass ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 2026-12-28 回归：流场复用（换目标/换版本）必须与全新构建的 FlowField 逐格一致；
+        /// 额外检查每个可达格子 Bake 后的最后一个航点真的落在目标格，防止出现“少补终点”的路线错误。
+        /// </summary>
+        private static bool FlowFieldReuseProbe()
+        {
+            Console.WriteLine("=== 流场复用：fresh vs rebuilt（换目标/换版本/终点） ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            for (int y = 0; y < 64; y++)
+                if (y < 20 || y > 26) map.SetBlocked(32, y, true);
+            map.SetBlocked(15, 40, true);
+            map.SetBlocked(45, 15, true);
+
+            int ax = 44, ay = 22, bx = 20, by = 50;
+            var freshA = new FlowField(map, ax, ay, map.Version);
+            var freshB = new FlowField(map, bx, by, map.Version);
+            var reuse = new FlowField(map, ax, ay, map.Version);
+            bool ok = true;
+            ok &= FlowFieldSameGrid(map, freshA, reuse, "初始 A");
+            reuse.Rebuild(bx, by, map.Version);
+            ok &= FlowFieldSameGrid(map, freshB, reuse, "换目标 B");
+            reuse.Rebuild(ax, ay, map.Version);
+            ok &= FlowFieldSameGrid(map, freshA, reuse, "换回 A");
+
+            map.SetBlocked(10, 10, true);   // 地图版本 +1
+            var freshA2 = new FlowField(map, ax, ay, map.Version);
+            var freshB2 = new FlowField(map, bx, by, map.Version);
+            reuse.Rebuild(ax, ay, map.Version);
+            ok &= FlowFieldSameGrid(map, freshA2, reuse, "改地图版本后的 A");
+            reuse.Rebuild(bx, by, map.Version);
+            ok &= FlowFieldSameGrid(map, freshB2, reuse, "改地图版本后的 B");
+            Console.WriteLine(ok
+                ? "PASS：流场复用与全新构建逐格一致（含换目标/换版本/末航点落点）"
+                : "FAIL：流场复用与全新构建不一致");
+            return ok;
+        }
+
+        private static bool FlowFieldSameGrid(GridMap map, FlowField expected, FlowField actual, string label)
+        {
+            bool ok = expected.Size == actual.Size
+                      && expected.DestCell == actual.DestCell
+                      && expected.Version == actual.Version;
+            int checkedCells = 0, reachable = 0, endpointMismatch = 0;
+            int firstX = -1, firstY = -1;
+            const int max = PathService.MaxWaypoints;
+            var ex = new float[max];
+            var ez = new float[max];
+            var ax = new float[max];
+            var az = new float[max];
+            float destX, destZ;
+            map.CellToWorld(actual.DestCell % actual.Size, actual.DestCell / actual.Size, out destX, out destZ);
+
+            for (int y = 0; y < actual.Size; y++)
+            {
+                for (int x = 0; x < actual.Size; x++)
+                {
+                    checkedCells++;
+                    bool er = expected.Reachable(x, y);
+                    bool ar = actual.Reachable(x, y);
+                    if (er != ar)
+                    {
+                        ok = false;
+                        if (firstX < 0) { firstX = x; firstY = y; }
+                        continue;
+                    }
+                    if (!er) continue;
+                    reachable++;
+
+                    int en = expected.Bake(x, y, ex, ez, max);
+                    int an = actual.Bake(x, y, ax, az, max);
+                    if (en != an)
+                    {
+                        ok = false;
+                        if (firstX < 0) { firstX = x; firstY = y; }
+                        continue;
+                    }
+                    for (int i = 0; i < en; i++)
+                    {
+                        if (Math.Abs(ex[i] - ax[i]) > 0.001f || Math.Abs(ez[i] - az[i]) > 0.001f)
+                        {
+                            ok = false;
+                            if (firstX < 0) { firstX = x; firstY = y; }
+                            break;
+                        }
+                    }
+                    // 未截断的路线必须真的以目标格中心收尾（资源点→仓库那次漏终点的同类错误）。
+                    if (an > 0 && an < max
+                        && (Math.Abs(ax[an - 1] - destX) > 0.01f || Math.Abs(az[an - 1] - destZ) > 0.01f))
+                        endpointMismatch++;
+                }
+            }
+
+            ok &= endpointMismatch == 0;
+            Console.WriteLine($"  {label}：DestCell {actual.DestCell} / V{actual.Version}，检查 {checkedCells} 格"
+                              + $"（可达 {reachable}），末航点错 {endpointMismatch} → {(ok ? "OK" : "FAIL")}"
+                              + (firstX >= 0 ? $"（首个不一致格 {firstX},{firstY}）" : ""));
+            return ok;
         }
 
         /// <summary>
@@ -3861,6 +3970,49 @@ namespace IronCrown.Bench
 
             Console.WriteLine(ok ? "PASS：局部目标死后直接续攻攻坚建筑，不回阵位"
                                  : "FAIL：局部目标死后仍回阵位或没有继续攻城");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>
+        /// 2026-12-29：6v6v6 玩家主城被毁后，AI 仍整队往旧基地跑。
+        /// 根因：PickAttackTarget 把“已经没有主城的队伍”的农场/兵营也算高分目标。
+        /// 这里构造：红方主城已死但仍留一座农场，紫方主城还在；蓝方 AI 应选紫方主城。
+        /// </summary>
+        private static int DeadBaseTargetCheck()
+        {
+            Console.WriteLine("=== 失城主城的队伍不再吸引 AI 主攻 ===");
+            var map = new GridMap(64);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) map.SetTerrain(x, y, Terrain.Grass);
+            var w = new World(map);
+            w.PlayerCount = 3;
+            w.SetAlliance(Team.Player, 0);
+            w.SetAlliance(Team.Enemy, 1);
+            w.SetAlliance(Team.P2, 2);
+            AddCastleForProbe(w, Team.Player, 32, 32);
+            AddCastleForProbe(w, Team.Enemy, 12, 32);
+            AddCastleForProbe(w, Team.P2, 60, 32);
+            for (int i = 0; i < w.ExploredCells.Length; i++) w.ExploredCells[i] = true;
+
+            var enemyCastle = w.NearestCastle(Team.Enemy, 0f, 0f);
+            var p2Castle = w.NearestCastle(Team.P2, 0f, 0f);
+            var orphanFarm = w.PlaceBuilding(Team.Enemy, BuildingType.Farm, 22, 32, true);
+            if (orphanFarm != null) orphanFarm.SetProgress(1f);
+            if (enemyCastle != null) enemyCastle.Alive = false;   // 红方主城被毁，农场还活着
+            if (p2Castle == null || orphanFarm == null)
+            {
+                Console.WriteLine("FAIL：探针世界没造出来（红方农场或紫方主城缺失）");
+                return 1;
+            }
+
+            w.Time = 100f;
+            var ai = new SimpleAi(Team.Player, 2);
+            Building picked = ai.DebugPickAttackTarget(w);
+            bool ok = picked != null && picked.Team == Team.P2 && picked.Id == p2Castle.Id;
+            Console.WriteLine("红方失城后仍留农场：" + (picked != null
+                ? "AI 选中 #" + picked.Id + " Team=" + (int)picked.Team + " " + picked.Type
+                : "AI 没选中任何目标")
+                + "；期望紫方主城 #" + p2Castle.Id + " " + (ok ? "OK" : "FAIL"));
             return ok ? 0 : 1;
         }
 
@@ -7081,6 +7233,308 @@ namespace IronCrown.Bench
             return 0;
         }
 
+        private struct SlowTickSample
+        {
+            public int Tick;
+            public float Time;
+            public double StepMs, WorldMs, CmdMs;
+            public double PreMs, UnitsMs, SeparateMs, OtherMs, FogMs, AiMs, PostMs, PathMs;
+            public double AStarMs, SmoothMs, FlowMs;
+            public int UnitsAlive, BuildingsAlive;
+            public int FlowBuilds;
+            public int PathBuilds, PathSearches, PathExpanded, PathBudgetBlocked, PathNodeBlocked;
+            public long CallsUnit, CallsGroup, CallsWorker, CallsKite;
+            public int BuildMove, BuildAttack, BuildGather, BuildReturn, BuildBuilding;
+            public int AStarMove, AStarAttack, AStarGather, AStarReturn, AStarBuilding;
+            public int VersionDelta, BlockVersionDelta;
+        }
+
+        private struct SlowTickWindow
+        {
+            public int Ticks, SlowTicks;
+            public double StepSum, StepMax, PathSum, PathMax, AiSum, UnitsSum;
+        }
+
+        /// <summary>
+        /// 回放慢 tick 探针（2026-12-28）：不需要 Player/前台固定窗口，直接在同一份 Sim 源码上
+        /// 逐 tick 记录 Step 与 World.Tick 耗时，输出分位数、分段时间、慢 tick Top 列表和按分钟趋势。
+        /// 用来在没有 Player A/B 条件时定位“哪一 tick 慢、慢在哪一段”；它测不到 Unity 渲染/Mono/GC，
+        /// 最终结论仍需真实 Player 复核。
+        /// 参数：slowtick [录像路径] [最多秒(默认1200)] [TopN(默认20)] [慢阈值毫秒(默认10)] [跳过开场秒(默认5)]
+        /// </summary>
+        private static int ReplaySlowTickCheck(string path, float maxSeconds = 1200f, int topN = 20,
+                                               float slowMs = 10f, float warmupSeconds = 5f)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "DefaultCompany", "IronCrown", "replays");
+                if (!System.IO.Directory.Exists(dir))
+                {
+                    Console.WriteLine("FAIL：找不到录像目录 " + dir);
+                    return 1;
+                }
+                var files = System.IO.Directory.GetFiles(dir, "*.icr");
+                if (files.Length == 0) { Console.WriteLine("FAIL：目录里没有 .icr"); return 1; }
+                Array.Sort(files, (a, b) =>
+                    System.IO.File.GetLastWriteTime(b).CompareTo(System.IO.File.GetLastWriteTime(a)));
+                path = files[0];
+            }
+
+            var replay = Replay.Parse(System.IO.File.ReadAllText(path));
+            if (replay == null || replay.Header == null)
+            {
+                Console.WriteLine("FAIL：录像解析失败");
+                return 1;
+            }
+            var runner = ReplayRunner.Create(replay);
+            if (runner == null) { Console.WriteLine("FAIL：录像世界造不出来"); return 1; }
+
+            var w = runner.World;
+            // 与 perfmap6 默认口径一致：打开路径细分计时，把 path 拆成 A*/LOS/流场。
+            // 细分计时有少量 Stopwatch 开销，绝对毫秒略高于游戏内，但便于比较慢 tick 来源。
+            w.Paths.RawCacheEnabled = true;
+            w.Paths.ProfileBreakdown = true;
+            if (topN < 1) topN = 1;
+            if (slowMs < 0f) slowMs = 0f;
+            int maxTicks = maxSeconds > 0f ? (int)(maxSeconds * 20f) : int.MaxValue;
+            int cap = maxTicks == int.MaxValue ? 16384 : Math.Min(maxTicks, 65536);
+
+            var stepSamples = new List<double>(cap);
+            var worldSamples = new List<double>(cap);
+            var pathSamples = new List<double>(cap);
+            var unitsSamples = new List<double>(cap);
+            var sepSamples = new List<double>(cap);
+            var aiSamples = new List<double>(cap);
+            var fogSamples = new List<double>(cap);
+            var preSamples = new List<double>(cap);
+            var postSamples = new List<double>(cap);
+            var top = new List<SlowTickSample>(topN);
+            var windows = new List<SlowTickWindow>();
+            double[] thresholds = { 2.0, 5.0, 10.0, 20.0, 30.0 };
+            int[] thresholdCounts = new int[thresholds.Length];
+
+            int ticks = 0, allTicks = 0, slowTicks = 0, warmupTicks = 0;
+            double warmupStepMax = 0.0;
+            double stepSum = 0.0, worldSum = 0.0, pathSum = 0.0, unitsSum = 0.0, sepSum = 0.0;
+            double otherSum = 0.0, aiSum = 0.0, fogSum = 0.0, preSum = 0.0, postSum = 0.0;
+            double astarMsSum = 0.0, smoothMsSum = 0.0, flowMsSum = 0.0;
+            double slowStepSum = 0.0, slowPathSum = 0.0, slowAiSum = 0.0, slowUnitsSum = 0.0;
+            double slowSepSum = 0.0, slowCmdSum = 0.0;
+            double slowAStarSum = 0.0, slowSmoothSum = 0.0, slowFlowSum = 0.0;
+            long flowBuildsSum = 0, slowFlowBuilds = 0;
+            double prevFlowMs = w.PathFlowMsTotal, prevAStarMs = w.Paths.AStarMs;
+            double prevSmoothMs = w.Paths.SmoothMs;
+            long prevFlowBuilds = w.FlowBuilds;
+            long prevCallsUnit = w.PathCallsUnit, prevCallsGroup = w.PathCallsGroup;
+            long prevCallsWorker = w.PathCallsWorker, prevCallsKite = w.PathCallsKite;
+            long[] prevBuildState = (long[])w.PathBuildsByState.Clone();
+            long[] prevAStarState = (long[])w.PathAStarByState.Clone();
+            int prevMapVersion = w.Map.Version, prevMapBlockVersion = w.Map.PathBlockVersion;
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            int gc0Before = GC.CollectionCount(0), gc1Before = GC.CollectionCount(1), gc2Before = GC.CollectionCount(2);
+
+            while (runner.Tick < replay.TickCount && !w.GameOver && allTicks < maxTicks)
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                runner.Step();
+                allTicks++;
+                double stepMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                double worldMs = w.LastTickMs;
+                double cmdMs = Math.Max(0.0, stepMs - worldMs);
+                double preMs = w.MsPreMs, unitsMs = w.MsUnits, sepMs = w.MsSeparate;
+                double otherMs = w.MsOther, fogMs = w.MsFog, aiMs = w.MsAi;
+                double postMs = w.MsPostMs, pathMs = w.MsPath;
+                double flowMs = w.PathFlowMsTotal - prevFlowMs;
+                double aStarMs = w.Paths.AStarMs - prevAStarMs;
+                double smoothMs = w.Paths.SmoothMs - prevSmoothMs;
+                long flowBuilds = w.FlowBuilds - prevFlowBuilds;
+                prevFlowMs = w.PathFlowMsTotal;
+                prevAStarMs = w.Paths.AStarMs;
+                prevSmoothMs = w.Paths.SmoothMs;
+                prevFlowBuilds = w.FlowBuilds;
+                long callsUnit = w.PathCallsUnit - prevCallsUnit;
+                long callsGroup = w.PathCallsGroup - prevCallsGroup;
+                long callsWorker = w.PathCallsWorker - prevCallsWorker;
+                long callsKite = w.PathCallsKite - prevCallsKite;
+                prevCallsUnit = w.PathCallsUnit; prevCallsGroup = w.PathCallsGroup;
+                prevCallsWorker = w.PathCallsWorker; prevCallsKite = w.PathCallsKite;
+                int buildMove = (int)(w.PathBuildsByState[1] - prevBuildState[1]);
+                int buildAttack = (int)(w.PathBuildsByState[2] - prevBuildState[2]);
+                int buildGather = (int)(w.PathBuildsByState[3] - prevBuildState[3]);
+                int buildReturn = (int)(w.PathBuildsByState[4] - prevBuildState[4]);
+                int buildBuilding = (int)(w.PathBuildsByState[5] - prevBuildState[5]);
+                int astarMove = (int)(w.PathAStarByState[1] - prevAStarState[1]);
+                int astarAttack = (int)(w.PathAStarByState[2] - prevAStarState[2]);
+                int astarGather = (int)(w.PathAStarByState[3] - prevAStarState[3]);
+                int astarReturn = (int)(w.PathAStarByState[4] - prevAStarState[4]);
+                int astarBuilding = (int)(w.PathAStarByState[5] - prevAStarState[5]);
+                for (int si = 0; si < 6; si++)
+                {
+                    prevBuildState[si] = w.PathBuildsByState[si];
+                    prevAStarState[si] = w.PathAStarByState[si];
+                }
+                int versionDelta = w.Map.Version - prevMapVersion;
+                int blockVersionDelta = w.Map.PathBlockVersion - prevMapBlockVersion;
+                prevMapVersion = w.Map.Version;
+                prevMapBlockVersion = w.Map.PathBlockVersion;
+
+                if (w.Time <= warmupSeconds)
+                {
+                    warmupTicks++;
+                    if (stepMs > warmupStepMax) warmupStepMax = stepMs;
+                    continue;
+                }
+
+                ticks++;
+                stepSum += stepMs; worldSum += worldMs; pathSum += pathMs; unitsSum += unitsMs;
+                sepSum += sepMs; otherSum += otherMs; aiSum += aiMs; fogSum += fogMs;
+                preSum += preMs; postSum += postMs;
+                astarMsSum += aStarMs; smoothMsSum += smoothMs; flowMsSum += flowMs;
+                flowBuildsSum += flowBuilds;
+                stepSamples.Add(stepMs); worldSamples.Add(worldMs); pathSamples.Add(pathMs);
+                unitsSamples.Add(unitsMs); sepSamples.Add(sepMs); aiSamples.Add(aiMs);
+                fogSamples.Add(fogMs); preSamples.Add(preMs); postSamples.Add(postMs);
+
+                for (int ti = 0; ti < thresholds.Length; ti++)
+                    if (stepMs >= thresholds[ti]) thresholdCounts[ti]++;
+
+                int win = (runner.Tick - 1) / 1200;   // 20Hz × 60s
+                while (windows.Count <= win) windows.Add(new SlowTickWindow());
+                SlowTickWindow ws = windows[win];
+                ws.Ticks++;
+                ws.StepSum += stepMs;
+                if (stepMs > ws.StepMax) ws.StepMax = stepMs;
+                ws.PathSum += pathMs;
+                if (pathMs > ws.PathMax) ws.PathMax = pathMs;
+                ws.AiSum += aiMs;
+                ws.UnitsSum += unitsMs;
+                if (stepMs >= slowMs) ws.SlowTicks++;
+                windows[win] = ws;
+
+                if (stepMs >= slowMs)
+                {
+                    slowTicks++;
+                    slowStepSum += stepMs; slowPathSum += pathMs; slowAiSum += aiMs;
+                    slowUnitsSum += unitsMs; slowSepSum += sepMs; slowCmdSum += cmdMs;
+                    slowAStarSum += aStarMs; slowSmoothSum += smoothMs; slowFlowSum += flowMs;
+                    slowFlowBuilds += flowBuilds;
+                }
+
+                // top 按 Step 升序保存；列表满了以后只和最小的一项比较，才会留下真正的 TopN。
+                if (top.Count < topN || stepMs > top[0].StepMs)
+                {
+                    SlowTickSample s = new SlowTickSample();
+                    s.Tick = runner.Tick;
+                    s.Time = w.Time;
+                    s.StepMs = stepMs; s.WorldMs = worldMs; s.CmdMs = cmdMs;
+                    s.PreMs = preMs; s.UnitsMs = unitsMs; s.SeparateMs = sepMs;
+                    s.OtherMs = otherMs; s.FogMs = fogMs; s.AiMs = aiMs;
+                    s.PostMs = postMs; s.PathMs = pathMs;
+                    s.AStarMs = aStarMs; s.SmoothMs = smoothMs; s.FlowMs = flowMs;
+                    s.FlowBuilds = (int)Math.Min(int.MaxValue, flowBuilds);
+                    s.PathBuilds = w.PathBuildsTick;
+                    s.PathSearches = w.PathSearchesTick;
+                    s.PathExpanded = w.PathExpandedTick;
+                    s.PathBudgetBlocked = w.PathBudgetBlockedTick;
+                    s.PathNodeBlocked = w.PathNodeBlockedTick;
+                    s.CallsUnit = callsUnit; s.CallsGroup = callsGroup;
+                    s.CallsWorker = callsWorker; s.CallsKite = callsKite;
+                    s.BuildMove = buildMove; s.BuildAttack = buildAttack; s.BuildGather = buildGather;
+                    s.BuildReturn = buildReturn; s.BuildBuilding = buildBuilding;
+                    s.AStarMove = astarMove; s.AStarAttack = astarAttack; s.AStarGather = astarGather;
+                    s.AStarReturn = astarReturn; s.AStarBuilding = astarBuilding;
+                    s.VersionDelta = versionDelta;
+                    s.BlockVersionDelta = blockVersionDelta;
+                    for (int i = 0; i < w.Units.Count; i++) if (w.Units[i].Alive) s.UnitsAlive++;
+                    for (int i = 0; i < w.Buildings.Count; i++) if (w.Buildings[i].Alive) s.BuildingsAlive++;
+                    int at = top.Count;
+                    while (at > 0 && top[at - 1].StepMs > stepMs) at--;
+                    top.Insert(at, s);
+                    if (top.Count > topN) top.RemoveAt(0);
+                }
+            }
+
+            stepSamples.Sort(); worldSamples.Sort(); pathSamples.Sort();
+            unitsSamples.Sort(); sepSamples.Sort(); aiSamples.Sort();
+            fogSamples.Sort(); preSamples.Sort(); postSamples.Sort();
+            double q = Math.Max(1, ticks);
+            double avg = stepSum / q, worldAvg = worldSum / q;
+            double stepPeak = stepSamples.Count > 0 ? stepSamples[stepSamples.Count - 1] : 0.0;
+            double slowAvg = slowTicks > 0 ? slowStepSum / slowTicks : 0.0;
+            double slowShare = stepSum > 0.0 ? slowStepSum / stepSum * 100.0 : 0.0;
+
+            Console.WriteLine($"=== slowtick：{System.IO.Path.GetFileName(path)}  {w.PlayerCount} 槽  "
+                              + $"跑 {w.Time:0.#}s（{allTicks} tick，统计 {ticks} tick，GameOver={w.GameOver}） ===");
+            if (warmupTicks > 0)
+            Console.WriteLine($"  已跳过开场 {warmupSeconds:0.##}s（{warmupTicks} tick，Step 峰 {warmupStepMax:0.000} ms）");
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Console.WriteLine($"  GC：本线程分配 {allocated / 1048576.0:0.0} MB，"
+                              + $"Gen0 +{GC.CollectionCount(0) - gc0Before} / Gen1 +{GC.CollectionCount(1) - gc1Before}"
+                              + $" / Gen2 +{GC.CollectionCount(2) - gc2Before}");
+            Console.WriteLine($"  Step/tick：平均 {avg:0.000}，p50 {Percentile(stepSamples, 0.50):0.000}，"
+                              + $"p95 {Percentile(stepSamples, 0.95):0.000}，p99 {Percentile(stepSamples, 0.99):0.000}，"
+                              + $"峰 {stepPeak:0.000} ms");
+            Console.WriteLine($"  World.Tick：平均 {worldAvg:0.000}，p50 {Percentile(worldSamples, 0.50):0.000}，"
+                              + $"p95 {Percentile(worldSamples, 0.95):0.000}，p99 {Percentile(worldSamples, 0.99):0.000}；"
+                              + $"Step-World（回放指令/外部）平均 {Math.Max(0.0, avg - worldAvg):0.000} ms");
+            Console.WriteLine($"  分段平均：pre {preSum / q:0.000} / units {unitsSum / q:0.000}"
+                              + $"（sep {sepSum / q:0.000}，path {pathSum / q:0.000}）"
+                              + $" / other {otherSum / q:0.000}（fog {fogSum / q:0.000}）"
+                              + $" / post(含AI) {postSum / q:0.000} ms（AI {aiSum / q:0.000}）");
+            Console.WriteLine($"  分段尾部：path p95 {Percentile(pathSamples, 0.95):0.000} / p99 {Percentile(pathSamples, 0.99):0.000}"
+                              + $" / 峰 {Percentile(pathSamples, 1.0):0.000}；AI p95 {Percentile(aiSamples, 0.95):0.000}"
+                              + $" / p99 {Percentile(aiSamples, 0.99):0.000}；units p95 {Percentile(unitsSamples, 0.95):0.000}"
+                              + $" / p99 {Percentile(unitsSamples, 0.99):0.000}；sep p95 {Percentile(sepSamples, 0.95):0.000}"
+                              + $" / p99 {Percentile(sepSamples, 0.99):0.000}；fog p95 {Percentile(fogSamples, 0.95):0.000}"
+                              + $" / p99 {Percentile(fogSamples, 0.99):0.000}");
+            Console.WriteLine($"  Step 超阈值：≥2ms {thresholdCounts[0]} / ≥5ms {thresholdCounts[1]}"
+                              + $" / ≥10ms {thresholdCounts[2]} / ≥20ms {thresholdCounts[3]} / ≥30ms {thresholdCounts[4]}");
+            Console.WriteLine($"  慢 tick（Step≥{slowMs:0.##}ms）：{slowTicks}/{ticks} 个，占总 Step 时间 {slowShare:0.0}%；"
+                              + $"平均 step {slowAvg:0.000}（cmd {SlowAvg(slowCmdSum, slowTicks):0.000}）"
+                              + $"，path {SlowAvg(slowPathSum, slowTicks):0.000}，AI {SlowAvg(slowAiSum, slowTicks):0.000}"
+                              + $"，units {SlowAvg(slowUnitsSum, slowTicks):0.000}（sep {SlowAvg(slowSepSum, slowTicks):0.000}）ms");
+            Console.WriteLine($"  慢 tick path 细分（Step 内累计）：A* {SlowAvg(slowAStarSum, slowTicks):0.000}"
+                              + $" / LOS {SlowAvg(slowSmoothSum, slowTicks):0.000}"
+                              + $" / 流场 {SlowAvg(slowFlowSum, slowTicks):0.000} ms"
+                              + $"（构建 {(double)slowFlowBuilds / Math.Max(1, slowTicks):0.00} 次）；"
+                              + $"全局/tick：A* {astarMsSum / q:0.000} / LOS {smoothMsSum / q:0.000}"
+                              + $" / 流场 {flowMsSum / q:0.000} ms（共 {flowBuildsSum} 次）");
+            Console.WriteLine("  按分钟趋势：");
+            for (int wi = 0; wi < windows.Count; wi++)
+            {
+                var ws = windows[wi];
+                if (ws.Ticks == 0) continue;
+                Console.WriteLine($"    {wi * 60:0000}-{(wi + 1) * 60:0000}s：tick {ws.Ticks}，平均 {ws.StepSum / ws.Ticks:0.000}"
+                                  + $"，峰 {ws.StepMax:0.000}，path 均 {ws.PathSum / ws.Ticks:0.000}（峰 {ws.PathMax:0.000}）"
+                                  + $"，AI 均 {ws.AiSum / ws.Ticks:0.000}，units 均 {ws.UnitsSum / ws.Ticks:0.000}，慢 {ws.SlowTicks}");
+            }
+            Console.WriteLine($"  Top {top.Count} 慢 tick（按 Step 降序）：");
+            for (int i = top.Count - 1; i >= 0; i--)
+            {
+                var s = top[i];
+                Console.WriteLine($"    #{top.Count - i}  t={s.Time:0.00}s tick={s.Tick}  step={s.StepMs:0.000}"
+                                  + $" world={s.WorldMs:0.000} cmd={s.CmdMs:0.000} | pre {s.PreMs:0.00} / units {s.UnitsMs:0.00}"
+                                  + $"（sep {s.SeparateMs:0.00}，path {s.PathMs:0.00}） / other {s.OtherMs:0.00}（fog {s.FogMs:0.00}）"
+                                  + $" / post {s.PostMs:0.00}（AI {s.AiMs:0.00}） | path 细分 A* {s.AStarMs:0.00} / LOS {s.SmoothMs:0.00}"
+                                  + $" / 流场 {s.FlowMs:0.00}（构建 {s.FlowBuilds}） | PathBuilds {s.PathBuilds} A*次 {s.PathSearches}"
+                                  + $" 展开 {s.PathExpanded} block {s.PathBudgetBlocked}/{s.PathNodeBlocked}"
+                                  + $" | MapΔ {s.VersionDelta}/{s.BlockVersionDelta}"
+                                  + $" | 单位 {s.UnitsAlive} 建筑 {s.BuildingsAlive}");
+                Console.WriteLine($"       寻路来源：单位 {s.CallsUnit} / 集团 {s.CallsGroup} / 资源 {s.CallsWorker}"
+                                  + $" / 风筝 {s.CallsKite}；PathBuilds 状态 Moving {s.BuildMove} / Attacking {s.BuildAttack}"
+                                  + $" / Gathering {s.BuildGather} / Returning {s.BuildReturn} / Building {s.BuildBuilding}；"
+                                  + $"A* 状态 {s.AStarMove}/{s.AStarAttack}/{s.AStarGather}/{s.AStarReturn}/{s.AStarBuilding}");
+            }
+            return 0;
+        }
+
+        private static double SlowAvg(double sum, int count)
+        {
+            return count > 0 ? sum / count : 0.0;
+        }
+
         /// <summary>
         /// 回放里的卡住诊断：连续 2 秒没有前进 1.5 米、仍处于 Moving 的单位，
         /// 按连续时长排序。用来把“感觉卡了半天”变成具体时间、坐标、地形。
@@ -7951,8 +8405,10 @@ namespace IronCrown.Bench
                               + $"在采集距离内={laneOk}");
             if (!laneOk) fails++;
 
-            // 6. 空闲农民自动采集：开启后玩家 Idle 农民自动去矿/木/石；敌方农民不受影响。
+            // 6. 空闲农民自动采集：开启后玩家 Idle 农民按 金/木/石 比例自动分配；
+            //    比例可在自定义参数里改，0 = 不自动去该类；敌方农民不受影响。
             bool oldAutoGather = SimTuning.AutoGatherIdlePeasants;
+            int[] oldWeights = (int[])SimTuning.AutoGatherWeight.Clone();
             try
             {
                 SimTuning.AutoGatherIdlePeasants = false;
@@ -7964,6 +8420,9 @@ namespace IronCrown.Bench
                 bool offStays = offPeasant.State == UnitState.Idle;
 
                 SimTuning.AutoGatherIdlePeasants = true;
+                SimTuning.AutoGatherWeight[0] = 4;
+                SimTuning.AutoGatherWeight[1] = 3;
+                SimTuning.AutoGatherWeight[2] = 1;
                 var wOn = CreateWorkerTestWorld();
                 wOn.SpawnNode(ResType.Gold, 20, 30, 1000f);
                 wOn.SpawnNode(ResType.Gold, 30, 30, 1000f);
@@ -7992,14 +8451,58 @@ namespace IronCrown.Bench
                     }
                 }
                 bool enemyUntouched = enemyIdle.State == UnitState.Idle;
-                bool autoOk = offStays && assigned == idles.Count && gold > 0 && wood > 0 && stone > 0 && enemyUntouched;
-                Console.WriteLine($"[自动采集] 关时保持空闲={offStays}，开时已分配={assigned}/{idles.Count}"
-                                  + $"（金{gold}/木{wood}/石{stone}），敌方仍空闲={enemyUntouched}");
+                bool defaultOk = assigned == idles.Count && gold == 3 && wood == 2 && stone == 1 && enemyUntouched;
+
+                // 自定义比例：金/木权重设 0，空闲农民只会被派去石矿。
+                SimTuning.AutoGatherWeight[0] = 0;
+                SimTuning.AutoGatherWeight[1] = 0;
+                SimTuning.AutoGatherWeight[2] = 1;
+                var wStone = CreateWorkerTestWorld();
+                wStone.SpawnNode(ResType.Gold, 20, 30, 1000f);
+                wStone.SpawnNode(ResType.Wood, 30, 20, 1000f);
+                wStone.SpawnNode(ResType.Stone, 40, 40, 1000f);
+                var stoneIdles = new List<Unit>();
+                for (int i = 0; i < 6; i++)
+                {
+                    wStone.Map.CellToWorld(10 + i, 10, out float sx, out float sz);
+                    stoneIdles.Add(wStone.SpawnUnit(UnitType.Peasant, Team.Player, sx, sz));
+                }
+                for (int t = 0; t < 20 * 3; t++) wStone.Tick(Dt);
+                int stoneAssigned = 0, stoneOnStone = 0;
+                for (int i = 0; i < stoneIdles.Count; i++)
+                {
+                    var u = stoneIdles[i];
+                    if (u.State == UnitState.Gathering && wStone.GetEntity(u.TargetId) is ResNode sn)
+                    {
+                        stoneAssigned++;
+                        if (sn.Kind == ResType.Stone) stoneOnStone++;
+                    }
+                }
+                bool stoneOnlyOk = stoneAssigned == stoneIdles.Count && stoneOnStone == stoneIdles.Count;
+
+                // 三项全 0：设置虽然开着，但没有可去的资源 → 保持空闲，且不除零/死循环。
+                SimTuning.AutoGatherWeight[0] = 0;
+                SimTuning.AutoGatherWeight[1] = 0;
+                SimTuning.AutoGatherWeight[2] = 0;
+                var wZero = CreateWorkerTestWorld();
+                wZero.SpawnNode(ResType.Gold, 25, 25, 1000f);
+                wZero.Map.CellToWorld(10, 10, out float zx, out float zz);
+                var zeroPeasant = wZero.SpawnUnit(UnitType.Peasant, Team.Player, zx, zz);
+                for (int t = 0; t < 20 * 3; t++) wZero.Tick(Dt);
+                bool zeroOk = zeroPeasant.State == UnitState.Idle;
+
+                bool autoOk = offStays && defaultOk && stoneOnlyOk && zeroOk;
+                Console.WriteLine($"[自动采集] 关时保持空闲={offStays}，默认4:3:1已分配={assigned}/{idles.Count}"
+                                  + $"（金{gold}/木{wood}/石{stone}），自定义仅石={stoneAssigned}/{stoneIdles.Count}"
+                                  + $"（石{stoneOnStone}），全0仍空闲={zeroOk}，敌方仍空闲={enemyUntouched}");
                 if (!autoOk) fails++;
             }
             finally
             {
                 SimTuning.AutoGatherIdlePeasants = oldAutoGather;
+                SimTuning.AutoGatherWeight[0] = oldWeights[0];
+                SimTuning.AutoGatherWeight[1] = oldWeights[1];
+                SimTuning.AutoGatherWeight[2] = oldWeights[2];
             }
 
             Console.WriteLine(fails == 0

@@ -204,9 +204,13 @@ namespace IronCrown.Game
                 case "smart":
                     mode = (int)LabelMode.Smart;
                     return true;
-                case "all":
-                    mode = (int)LabelMode.All;
-                    return true;
+            case "all":
+                mode = (int)LabelMode.All;
+                return true;
+            case "selected":
+            case "names":
+                mode = (int)LabelMode.SelectedOnly;
+                return true;
                 case "off":
                     mode = (int)LabelMode.Off;
                     return true;
@@ -303,7 +307,7 @@ namespace IronCrown.Game
             if (_cliPerformanceMode >= 0) parts.Add("mode=" + ModeNames[_cliPerformanceMode]);
             if (_cliWorkers > 0) parts.Add("workers=" + _cliWorkers);
             if (_cliLabelMode >= 0)
-                parts.Add("label=" + ((LabelMode)Mathf.Clamp(_cliLabelMode, 0, 2)));
+            parts.Add("label=" + ((LabelMode)Mathf.Clamp(_cliLabelMode, 0, 3)));
             if (_cliTimeDilation >= 0) parts.Add("timeDilation=" + ModeNames[_cliTimeDilation]);
             if (_cliVisualScaler >= 0) parts.Add("visualScaler=" + ModeNames[_cliVisualScaler]);
             if (_cliRunInBackground >= 0)
@@ -464,7 +468,7 @@ namespace IronCrown.Game
             data.visual.renderStyle = IronCrown.Game.RenderStyle.Clamp(data.visual.renderStyle);
             data.visual.buildStyle = Mathf.Clamp(data.visual.buildStyle, 0, GameSettings.BuildStyleNames.Length - 1);
             data.visual.terrainLook = Mathf.Clamp(data.visual.terrainLook, 0, GameSettings.TerrainLookNames.Length - 1);
-            data.visual.labelMode = Mathf.Clamp(data.visual.labelMode, 0, 2);
+            data.visual.labelMode = Mathf.Clamp(data.visual.labelMode, 0, 3);
             data.visual.hdBudgetIndex = Mathf.Clamp(data.visual.hdBudgetIndex, 0, GameSettings.HdBudgetNames.Length - 1);
             data.execution.maxWorkers = Mathf.Clamp(data.execution.maxWorkers, 0, MaxCustomWorkers);
             data.rules.aiThinkInterval = Mathf.Clamp(data.rules.aiThinkInterval, MinAiThinkInterval, MaxAiThinkInterval);
@@ -618,7 +622,7 @@ namespace IronCrown.Game
         {
             if (visual == null) return;
             GameSettings.Shadows = visual.shadows;
-            GameSettings.LabelMode = Mathf.Clamp(visual.labelMode, 0, 2);
+            GameSettings.LabelMode = Mathf.Clamp(visual.labelMode, 0, 3);
             GameSettings.RenderStyle = IronCrown.Game.RenderStyle.Clamp(visual.renderStyle);
             GameSettings.HdBudgetIndex = Mathf.Clamp(visual.hdBudgetIndex, 0, GameSettings.HdBudgetNames.Length - 1);
             GameSettings.BuildStyle = Mathf.Clamp(visual.buildStyle, 0, GameSettings.BuildStyleNames.Length - 1);
@@ -647,7 +651,7 @@ namespace IronCrown.Game
             ResolvedPerformanceProfile r = ResolveCurrent();
             if (r.Requested == Custom || r.Requested == Low || (r.Requested == Auto && r.Tier == PerformanceHardwareTier.Low))
                 ApplyVisual(r.Data.visual);
-            if (_cliLabelMode >= 0) GameSettings.LabelMode = Mathf.Clamp(_cliLabelMode, 0, 2);
+            if (_cliLabelMode >= 0) GameSettings.LabelMode = Mathf.Clamp(_cliLabelMode, 0, 3);
         }
 
         public static void ApplyWorkers()

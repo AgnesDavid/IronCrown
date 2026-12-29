@@ -49,10 +49,18 @@ namespace IronCrown.Game
         /// <summary>次要文字：单位说明、时间、收入。</summary>
         public static readonly Color InkSoft = new Color(0.353f, 0.271f, 0.149f, 1f);
 
-        /// <summary>更淡：禁用、占位、提示。</summary>
-        public static readonly Color InkFaint = new Color(0.494f, 0.416f, 0.282f, 1f);
+        /// <summary>
+        /// 更淡：禁用、占位、提示。
+        /// 2026-12-28：旧值 0.494/0.416/0.282 在纸底只有 3.55:1，禁用字也看不清；
+        /// 压深后 Paper 5.81:1 / RowSurface 5.60:1 / PaperDeep 4.71:1。
+        /// 配套规则：用它标禁用态时不要再用半透明（会再掉到 4.2:1 以下）。
+        /// </summary>
+        public static readonly Color InkFaint = new Color(0.36f, 0.29f, 0.19f, 1f);
 
-        /// <summary>**只**用在 3D 场景里的文字（单位头顶、世界空间标注）：那里底色是地形，必须亮字 + 深描边。</summary>
+        /// <summary>
+        /// 浅色字：深色按钮、启动页美术、以及压在地形上但带深描边的文字。
+        /// 不再用来给世界标签配深色底板（2026-12-29 玩家要求去掉所有头顶底板）。
+        /// </summary>
         public static readonly Color InkOnDark = new Color(0.960f, 0.940f, 0.880f, 1f);
 
         // ---------------- 语义 ----------------
@@ -60,20 +68,23 @@ namespace IronCrown.Game
         /// <summary>标题、强调线、当前选中。</summary>
         public static readonly Color Accent = new Color(0.545f, 0.353f, 0.118f, 1f);
 
-        /// <summary>金币/高亮。</summary>
+        /// <summary>金币/高亮。仅作图形标记（小地图/教程圈/底线），不要当文字色。</summary>
         public static readonly Color Gold = new Color(0.690f, 0.486f, 0.118f, 1f);
 
         /// <summary>成功/满血/可造。</summary>
-        public static readonly Color Ok = new Color(0.235f, 0.396f, 0.165f, 1f);
+        // 2026-12-28：原值在 RowSurface 上只有 4.49:1；压深到 Paper 4.95 / RowSurface 4.78。
+        public static readonly Color Ok = new Color(0.22f, 0.38f, 0.15f, 1f);
 
         /// <summary>警告/将满/中等血量。</summary>
-        public static readonly Color Warn = new Color(0.510f, 0.320f, 0.042f, 1f);
+        // 2026-12-28：原值在 RowSurface 上只有 4.40:1；压深到 Paper 5.04 / RowSurface 4.87。
+        public static readonly Color Warn = new Color(0.48f, 0.295f, 0.03f, 1f);
 
         /// <summary>危险/残血/不可造。</summary>
         public static readonly Color Bad = new Color(0.592f, 0.196f, 0.122f, 1f);
 
         /// <summary>信息/我方。</summary>
-        public static readonly Color Info = new Color(0.184f, 0.361f, 0.525f, 1f);
+        // 2026-12-28：原值在 AI 情报摘要带（Accent@7% 叠 Paper）只有 4.42:1，压深到整页 ≥5.1。
+        public static readonly Color Info = new Color(0.16f, 0.32f, 0.47f, 1f);
 
         // ---------------- 队伍 ----------------
 
@@ -86,8 +97,11 @@ namespace IronCrown.Game
         /// <summary>模态遮罩：整个界面唯一允许的纯黑（不透明度 0.55）。</summary>
         public static readonly Color Scrim = new Color(0f, 0f, 0f, 0.55f);
 
-        /// <summary>直接叠在战场上的状态/标题底板：深色半透明，亮色字在上面保持可读。</summary>
-        public static readonly Color HudPlate = new Color(0.035f, 0.045f, 0.06f, 0.62f);
+        /// <summary>
+        /// 2026-12-29：叠在战场上的 HUD 卡片改用浅纸色（不再是深色底板）。
+        /// 透明度 0.96；配套深墨字，最坏情况（叠黑地形）对比度仍 ≥4.6。形状/描边用 OverlayCard。
+        /// </summary>
+        public static readonly Color HudPlate = A(Paper, 0.96f);
 
         /// <summary>设置/规则这类高信息密度模态窗的遮罩，比普通模态再压暗一档。</summary>
         public static readonly Color WindowScrim = new Color(0f, 0f, 0f, 0.62f);
@@ -96,6 +110,9 @@ namespace IronCrown.Game
 
         /// <summary>模态窗主体：接近不透明的纸色。</summary>
         public static readonly Color PanelFill = A(Paper, 0.99f);
+
+        /// <summary>顶栏/地图编辑器顶条这类“文字压在地形上”的纸条不透明度（2026-12-28：0.95→0.97，Ok 收入更稳）。</summary>
+        public const float BarPaperAlpha = 0.97f;
 
         /// <summary>设置行 / 模式条的普通底色。比主纸略暗，避免整块面板像一张白纸。</summary>
         public static readonly Color RowSurface = new Color(0.875f, 0.820f, 0.675f, 0.95f);
@@ -109,8 +126,26 @@ namespace IronCrown.Game
         /// <summary>下拉行未选中底色：极淡的暖墨。</summary>
         public static readonly Color RowTint = new Color(0.10f, 0.07f, 0.03f, 0.05f);
 
-        /// <summary>下拉当前项底色。</summary>
-        public static readonly Color RowSelected = new Color(0.62f, 0.44f, 0.20f, 0.95f);
+        /// <summary>
+        /// 当前页签 / 设置左页签的浅色底。未选中页签仍是 PaperDeep，靠明度差和粗体区分。
+        /// 2026-12-29：F4 表头不再跟当前页签同色（玩家要“比其它行深一点”），改看 TableHeaderFill。
+        /// </summary>
+        public static readonly Color TabActiveFill = PaperLight;
+
+        /// <summary>
+        /// F4 表头：只比数据行（RowSurface）深一档，能和行区分开，又不会像深色横条一样跳出来。
+        /// 2026-12-29 玩家明确说不要最亮纸色，也不要比行浅。
+        /// </summary>
+        public static readonly Color TableHeaderFill = RowSurfaceAlt;
+
+        /// <summary>
+        /// F4 数值格：比所在行（RowSurface）浅一档，但不能亮回 PaperLight。
+        /// 2026-12-29 玩家要求“数字格子颜色稍微比所在行浅一点”。
+        /// </summary>
+        public static readonly Color TableValueFill = SurfaceRaised;
+
+        /// <summary>下拉当前项底色：2026-12-29 改用浅色强调底配深墨字，不再使用深色选中块。</summary>
+        public static readonly Color RowSelected = Tinted(Accent, 0.32f);
 
         /// <summary>滚动条槽 / 滑块。</summary>
         public static readonly Color ScrollTrack = new Color(0.72f, 0.66f, 0.50f, 0.85f);
@@ -124,6 +159,11 @@ namespace IronCrown.Game
         public static readonly Color ButtonMuted = new Color(0.760f, 0.690f, 0.540f, 1f);
         /// <summary>“关闭”这类最弱按钮。</summary>
         public static readonly Color ButtonQuiet = new Color(0.720f, 0.620f, 0.420f, 1f);
+        /// <summary>
+        /// 按钮禁用时叠在目标 Graphic 上的乘色（2026-12-28：旧 0.78/0.76/0.72 + 0.55 alpha 会透出地形）。
+        /// 现在改为不透明、只轻微压暗：HUD 禁用标签用 Ink，对比仍 ≥5.5。
+        /// </summary>
+        public static readonly Color ButtonDisabledTint = new Color(0.86f, 0.86f, 0.84f, 1f);
 
         /// <summary>输入框聚焦时的纸色。</summary>
         public static readonly Color InputFocusBg = new Color(0.995f, 0.965f, 0.870f, 1f);
@@ -133,13 +173,19 @@ namespace IronCrown.Game
 
         /// <summary>标题、副标题、正文强标签、数值和箭头。</summary>
         public static readonly Color Heading = new Color(0.34f, 0.19f, 0.05f, 1f);
-        public static readonly Color Subheading = new Color(0.45f, 0.35f, 0.20f, 1f);
+        // 2026-12-28：旧 0.45/0.35/0.20 在 Paper 只有 4.48:1，压深到 5.43:1 / RowSurface 5.24:1。
+        public static readonly Color Subheading = new Color(0.40f, 0.30f, 0.16f, 1f);
         public static readonly Color SectionHeading = new Color(0.42f, 0.27f, 0.10f, 1f);
         public static readonly Color BodyStrong = new Color(0.20f, 0.14f, 0.07f, 1f);
         public static readonly Color ValueText = new Color(0.40f, 0.22f, 0.04f, 1f);
-        public static readonly Color SubtleText = new Color(0.45f, 0.35f, 0.20f, 0.95f);
-        public static readonly Color Chevron = new Color(0.45f, 0.35f, 0.22f, 1f);
-        public static readonly Color DirtyValue = new Color(0.72f, 0.36f, 0.04f, 1f);
+        public static readonly Color SubtleText = new Color(0.40f, 0.30f, 0.16f, 1f);
+        // 下拉三角是承载状态的图形；旧值 4.46:1，压深后 Paper 5.81 / PaperDeep 4.71。
+        public static readonly Color Chevron = new Color(0.36f, 0.29f, 0.19f, 1f);
+        /// <summary>纸底上的金色文字。Gold 只有 2.50:1，不能直接当文字色；这个值 Paper 5.17 / RowSurface 4.99。</summary>
+        public static readonly Color GoldText = new Color(0.45f, 0.30f, 0.05f, 1f);
+        // 2026-12-28：0.72/0.36/0.04 在 PaperLight 上只有 3.85:1，正文小字读不清。
+        // 保持“改过的值”这个暖色含义，但压到深橙，Paper 5.4:1 / PaperLight 5.9:1。
+        public static readonly Color DirtyValue = new Color(0.55f, 0.27f, 0.02f, 1f);
 
         /// <summary>面板投影 / 文字投影 / 分隔线。</summary>
         public static readonly Color ShadowPanel = new Color(0f, 0f, 0f, 0.65f);
@@ -159,7 +205,8 @@ namespace IronCrown.Game
         public static readonly Color ResultMuted = new Color(0.65f, 0.69f, 0.75f, 1f);
         public static readonly Color ResultGold = new Color(0.95f, 0.77f, 0.38f, 1f);
         public static readonly Color ResultWin = new Color(0.96f, 0.79f, 0.40f, 1f);
-        public static readonly Color ResultLose = new Color(0.84f, 0.37f, 0.31f, 1f);
+        // 2026-12-28：0.84/0.37/0.31 压在 ResultCard/行带上只有 4.36/3.73；提亮到行带也 ≥4.5。
+        public static readonly Color ResultLose = new Color(0.92f, 0.46f, 0.40f, 1f);
         public static readonly Color ResultDraw = new Color(0.66f, 0.69f, 0.73f, 1f);
         public static readonly Color ResultHeadBand = new Color(1f, 1f, 1f, 0.06f);
         public static readonly Color ResultRowEven = new Color(1f, 1f, 1f, 0.055f);
@@ -176,7 +223,8 @@ namespace IronCrown.Game
         public static readonly Color SplashRose = new Color(0.56f, 0.18f, 0.32f, 1f);
         public static readonly Color SplashRule = new Color(0.95f, 0.82f, 0.48f, 0.50f);
         public static readonly Color SplashFallback = new Color(0.10f, 0.12f, 0.16f, 1f);
-        public static readonly Color SplashButtonStart = new Color(0.34f, 0.54f, 0.33f, 0.97f);
+        // 2026-12-28：旧值上 InkOnDark 只有 3.57:1。压深后 5.45:1；该按钮用 StyleButton（轻微高亮），悬停仍 ≥4.99。
+        public static readonly Color SplashButtonStart = new Color(0.24f, 0.42f, 0.24f, 0.97f);
         public static readonly Color SplashButton = new Color(0.90f, 0.85f, 0.72f, 0.96f);
         public static readonly Color SplashButtonQuiet = new Color(0.86f, 0.80f, 0.66f, 0.96f);
         public static readonly Color SplashButtonHint = new Color(0.93f, 0.89f, 0.78f, 0.96f);
@@ -205,13 +253,16 @@ namespace IronCrown.Game
         public static readonly Color MapMarsh = new Color(0.48f, 0.44f, 0.32f);
         public static readonly Color MapRoad = new Color(0.62f, 0.57f, 0.44f);
 
-        // ---------------- 世界空间血条/名字（3D 地形底，必须亮字 + 深投影） ----------------
+        // ---------------- 世界标签（2026-12-29 去掉全部底板：亮字 + 深描边，不再用纸签） ----------------
 
-        public static readonly Color WorldNamePlayer = new Color(0.78f, 0.90f, 1.00f, 0.95f);
-        public static readonly Color WorldNameEnemy = new Color(1.00f, 0.74f, 0.70f, 0.95f);
-        public static readonly Color WorldNameEnemy2 = new Color(0.86f, 0.76f, 1.00f, 0.95f);
-        public static readonly Color WorldBarBack = new Color(0.04f, 0.05f, 0.07f, 0.80f);
-        public static readonly Color WorldHpInk = new Color(1f, 1f, 1f, 0.95f);
+        /// <summary>标签文字和血条的深色描边。亮字/亮血条压在任何地形上都靠这圈描边保持可读。</summary>
+        public static readonly Color WorldLabelOutline = A(Ink, 0.95f);
+        public static readonly Color WorldNamePlayer = new Color(0.78f, 0.90f, 1.00f, 1f);
+        public static readonly Color WorldNameEnemy = new Color(1.00f, 0.74f, 0.70f, 1f);
+        public static readonly Color WorldNameEnemy2 = new Color(0.86f, 0.74f, 1.00f, 1f);
+        /// <summary>血条槽：暖褐半透明细轨，外圈另加描边，不是标签底板。</summary>
+        public static readonly Color WorldBarBack = A(Edge, 0.55f);
+        public static readonly Color WorldHpInk = InkOnDark;
         public static readonly Color WorldHpOk = new Color(0.35f, 0.82f, 0.40f, 0.95f);
         public static readonly Color WorldHpWarn = new Color(0.92f, 0.72f, 0.28f, 0.95f);
         public static readonly Color WorldHpBad = new Color(0.90f, 0.32f, 0.28f, 0.95f);
@@ -220,14 +271,28 @@ namespace IronCrown.Game
         public static readonly Color WorldResOther = new Color(0.80f, 0.83f, 0.88f, 1f);
         public static readonly Color WorldTextShadow = new Color(0f, 0f, 0f, 0.90f);
 
-        // ---------------- 字号（只做语义档位，不强制每个面板都用整数档） ----------------
+        // ---------------- 字号 / 间距（2026-12-29 统一层级） ----------------
+        // 只用 5 档字号：15 / 17 / 20 / 24 / 30；间距用 4 的倍数：4 / 8 / 12 / 16 / 24 / 32。
+        // 标题（>=20）在使用“正文字体=无衬线”时仍保留楷体，见 UiFont。
 
-        public const int FontTitle = 30;
-        public const int FontSection = 15;
-        public const int FontBody = 17;
-        public const int FontValue = 16;
-        public const int FontCaption = 14;
-        public const int FontTiny = 12;
+        public const int FontDisplay = 30;      // 模态标题 / 屏幕大标题
+        public const int FontHeading = 24;      // 页面标题
+        public const int FontSubheading = 20;   // 分区标题 / 大字数值
+        public const int FontBody = 17;         // 正文、按钮、设置行
+        public const int FontCaption = 15;      // 说明、状态、最小文字
+
+        // 旧名保留给已有调用方，含义映射到上面 5 档。
+        public const int FontTitle = FontDisplay;
+        public const int FontSection = FontSubheading;
+        public const int FontValue = FontBody;
+        public const int FontTiny = FontCaption;
+
+        public const float Space1 = 4f;
+        public const float Space2 = 8f;
+        public const float Space3 = 12f;
+        public const float Space4 = 16f;
+        public const float Space6 = 24f;
+        public const float Space8 = 32f;
 
         /// <summary>
         /// 资源图标色（富文本用）。纸底上必须压暗，否则亮金/亮绿在米色纸上糊成一片。
@@ -276,7 +341,7 @@ namespace IronCrown.Game
         /// 描边用 uGUI 的 `Outline` 复制四个偏移顶点实现（1~2 px 就够），
         /// 比另外叠一个更大的深色 Image 省一层节点，也不会打乱现有布局。
         /// </summary>
-        public static void Card(Image img, float alpha = 0.96f, bool outline = true)
+    public static void Card(Image img, float alpha = 0.96f, bool outline = true)
         {
             if (img == null) return;
             img.sprite = HudUI.RoundedSprite;
@@ -288,8 +353,26 @@ namespace IronCrown.Game
             var edge = img.GetComponent<Outline>();
             if (edge == null) edge = img.gameObject.AddComponent<Outline>();
             edge.effectColor = A(Edge, 0.55f);
-            edge.effectDistance = new Vector2(1f, -1f);
-        }
+        edge.effectDistance = new Vector2(1f, -1f);
+    }
+
+    /// <summary>
+    /// 战场上的浮层卡片（状态条/升级标题/提示/单位标签）：浅纸色 + 圆角九宫格 + 细褐描边。
+    /// 2026-12-29 用户明确不要深色底板；这类东西改用纸色，和主界面保持同一套语言。
+    /// </summary>
+    public static void OverlayCard(Image img, bool outline = true)
+    {
+        if (img == null) return;
+        img.sprite = HudUI.RoundedSprite;
+        img.type = Image.Type.Sliced;
+        img.color = HudPlate;
+        img.raycastTarget = false;
+        if (!outline) return;
+        var edge = img.GetComponent<Outline>();
+        if (edge == null) edge = img.gameObject.AddComponent<Outline>();
+        edge.effectColor = A(Edge, 0.55f);
+        edge.effectDistance = new Vector2(1f, -1f);
+    }
 
         /// <summary>
         /// 按钮的统一过渡：常态白（不改变底图颜色）、悬停微亮、按下压深。
@@ -305,9 +388,12 @@ namespace IronCrown.Game
             c.highlightedColor = new Color(1.06f, 1.04f, 0.98f, 1f);
             c.pressedColor = new Color(0.86f, 0.82f, 0.74f, 1f);
             c.selectedColor = Color.white;
-            c.disabledColor = new Color(0.78f, 0.76f, 0.72f, 0.55f);
-            c.fadeDuration = 0.06f;
-            btn.colors = c;
+            // 2026-12-28：旧值 (0.78,0.76,0.72,0.55) 会让禁用按钮透出地形、InkFaint 最低只有 1.1:1。
+            // 改成不透明、轻微压暗的底；禁用标签走 Ink（见 HudUI / 设置页），不再用半透明字。
+        c.disabledColor = ButtonDisabledTint;
+        c.fadeDuration = 0.10f;
+        btn.colors = c;
+        if (btn.GetComponent<UiButtonMotion>() == null) btn.gameObject.AddComponent<UiButtonMotion>();
         }
 
         /// <summary>
@@ -322,9 +408,10 @@ namespace IronCrown.Game
             c.highlightedColor = new Color(1.35f, 1.35f, 1.40f, 1f);
             c.pressedColor = new Color(1.60f, 1.60f, 1.70f, 1f);
             c.selectedColor = Color.white;
-            c.disabledColor = new Color(0.68f, 0.68f, 0.68f, 0.50f);
-            c.fadeDuration = 0.06f;
-            btn.colors = c;
+        c.disabledColor = new Color(0.68f, 0.68f, 0.68f, 0.50f);
+        c.fadeDuration = 0.10f;
+        btn.colors = c;
+        if (btn.GetComponent<UiButtonMotion>() == null) btn.gameObject.AddComponent<UiButtonMotion>();
         }
 
         /// <summary>统一的输入框交互色：光标、选区、占位提示。</summary>
@@ -350,6 +437,21 @@ namespace IronCrown.Game
             if (shadow == null) return;
             shadow.effectColor = ShadowSoft;
             shadow.effectDistance = new Vector2(0.6f, -0.8f);
+        }
+
+        /// <summary>
+        /// 给压在美术/地形上的文字加一圈四向深色描边（两个相反方向的 Outline）。
+        /// SplashScreen 的两行英文和启动页标题用的是同一套做法。
+        /// </summary>
+        public static void AddTextOutline(GameObject go, Color color, float distance)
+        {
+            if (go == null) return;
+            var a = go.AddComponent<Outline>();
+            a.effectColor = color;
+            a.effectDistance = new Vector2(distance, -distance);
+            var b = go.AddComponent<Outline>();
+            b.effectColor = color;
+            b.effectDistance = new Vector2(-distance, distance);
         }
 
         /// <summary>深色战报 / 美术底上的干净投影。</summary>

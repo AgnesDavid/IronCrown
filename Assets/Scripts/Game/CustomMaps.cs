@@ -20,8 +20,18 @@ namespace IronCrown.Game
     /// </summary>
     public static class CustomMaps
     {
-        /// <summary>槽位数量。100 个；下拉列表由 UiDropdown 自动分页。</summary>
-        public const int Slots = 100;
+        /// <summary>出厂槽位数。下拉列表由 UiDropdown 自动分页。</summary>
+        public const int DefaultSlots = 100;
+        /// <summary>槽位上限的硬上限（F4「其它」页可调，范围 10..500）。</summary>
+        public const int MaxAllowedSlots = 500;
+        private static int _slots = DefaultSlots;
+
+        /// <summary>当前可用槽位数量。2026-12-29 起由 F4「其它」页调整，立即生效。</summary>
+        public static int Slots
+        {
+            get { return _slots; }
+            set { _slots = Mathf.Clamp(value, 1, MaxAllowedSlots); }
+        }
 
         /// <summary>自检用：把目录指到临时目录，避免碰到玩家真正的存档。</summary>
         public static string DirOverride;
@@ -105,7 +115,7 @@ namespace IronCrown.Game
 
         // ---------------- 列表 / 标签 ----------------
 
-        private static readonly Dictionary<int, string> _cache = new Dictionary<int, string>(Slots);
+        private static readonly Dictionary<int, string> _cache = new Dictionary<int, string>(DefaultSlots);
 
         // ---------------- 名字 ----------------
 

@@ -1,0 +1,2386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IronCrown · 部队升级区与命令条 · 交互视觉预览</title>
+<style>
+/* ============================================================
+   IronCrown · 部队升级区 × 命令条 · 交互视觉预览
+   离线单文件：无外部字体 / 图片 / 脚本。
+   页面外壳是评审界面；.game-root 是 1920×1080 参考画面的可缩放舞台。
+   ============================================================ */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+html { background: #E9DEC4; }
+body {
+  min-height: 100vh;
+  color: #2B2114;
+  font-family: var(--font-body);
+  font-size: 15.5px;
+  line-height: 1.65;
+  background:
+    radial-gradient(1100px 560px at 8% -8%, rgba(255, 248, 228, .85), transparent 62%),
+    radial-gradient(900px 520px at 96% 8%, rgba(214, 194, 150, .42), transparent 60%),
+    repeating-linear-gradient(0deg, rgba(91, 66, 31, .028) 0 1px, transparent 1px 4px),
+    #EFE4CC;
+  -webkit-font-smoothing: antialiased;
+}
+:root {
+  --paper-light: #F3EAD3;
+  --paper: #E2D5B1;
+  --paper-deep: #D4C39D;
+  --row: #DFD1AC;
+  --row-alt: #D7C8A3;
+  --ink: #2B2114;
+  --ink-soft: #5A4526;
+  --ink-faint: #5C4A30;
+  --ink-on-dark: #F5F0E0;
+  --edge: #7A5C2E;
+  --edge-soft: rgba(122, 92, 46, .38);
+  --accent: #8B5A1E;
+  --gold: #B07C1E;
+  --gold-text: #734D0D;
+  --ok: #385F26;
+  --bad: #97321F;
+  --info: #29527A;
+  --font-kai: "KaiTi", "STKaiti", "Kaiti SC", "楷体", "FangSong", serif;
+  --font-sans: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-body: var(--font-kai);
+  --outline-strong:
+    -1.5px -1.5px 0 #2B2114, 1.5px -1.5px 0 #2B2114,
+    -1.5px 1.5px 0 #2B2114, 1.5px 1.5px 0 #2B2114,
+    0 2px 3px rgba(28, 20, 8, .45);
+  --outline-soft:
+    -1px -1px 0 #2B2114, 1px -1px 0 #2B2114,
+    -1px 1px 0 #2B2114, 1px 1px 0 #2B2114,
+    0 1px 2px rgba(28, 20, 8, .45);
+  --shadow-card: 0 2px 5px rgba(60, 42, 15, .17), inset 0 1px 0 rgba(255, 255, 255, .38);
+}
+body.font-sans { --font-body: var(--font-sans); }
+[hidden] { display: none !important; }
+button { font-family: inherit; color: inherit; }
+button:focus-visible, [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- 页面外壳（评审用，不进舞台缩放） ---------- */
+.page { width: min(100%, 1840px); margin: 0 auto; padding: 20px clamp(12px, 2vw, 30px) 34px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px 28px; flex-wrap: wrap; }
+.head-main { min-width: 280px; flex: 1 1 620px; }
+.eyebrow { font-family: var(--font-sans); font-size: 11.5px; font-weight: 700; letter-spacing: .17em; color: var(--gold-text); }
+h1 { margin: 5px 0 7px; font-family: var(--font-kai); font-size: clamp(27px, 2.55vw, 38px); line-height: 1.2; letter-spacing: .025em; color: #2A1F10; }
+.lede { margin: 0; max-width: 92ch; color: #48371F; font-size: 15px; line-height: 1.75; }
+.head-hint { margin-top: 7px; display: flex; align-items: baseline; gap: 8px; color: #6A5534; font-size: 13.5px; line-height: 1.6; }
+.head-hint::before { content: ""; width: 18px; height: 2px; border-radius: 2px; background: var(--gold); flex: none; transform: translateY(-4px); }
+.head-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; padding-top: 6px; max-width: 470px; }
+.tag { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--edge-soft); background: rgba(243, 234, 211, .76); color: #5A4526; font-family: var(--font-sans); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+.tag.is-ok { color: var(--ok); border-color: rgba(56, 95, 38, .35); background: rgba(236, 240, 211, .72); }
+.tag.is-warn { color: var(--gold-text); border-color: rgba(176, 124, 30, .45); background: rgba(243, 234, 211, .82); }
+
+.view-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 16px; padding: 6px; width: fit-content; max-width: 100%; border: 1px solid var(--edge-soft); border-radius: 16px; background: rgba(243, 234, 211, .6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
+.view-tabs button { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 6px 13px; border: 1px solid transparent; border-radius: 11px; background: transparent; color: var(--ink-soft); font-family: var(--font-kai); font-size: 16.5px; line-height: 1.25; cursor: pointer; transition: transform .12s ease, background .12s ease, border-color .12s ease, box-shadow .12s ease; }
+.view-tabs button:hover { background: rgba(243, 234, 211, .9); border-color: var(--edge-soft); color: var(--ink); transform: translateY(-1px); }
+.view-tabs button[aria-selected="true"] { background: var(--paper-light); border-color: var(--edge); color: var(--ink); font-weight: 700; box-shadow: 0 2px 5px rgba(80, 55, 20, .16); }
+.view-tabs .tab-num { font-family: var(--font-sans); font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--gold-text); opacity: .9; }
+.rec-badge { display: inline-flex; align-items: center; height: 19px; padding: 0 7px; border-radius: 999px; background: var(--ok); color: #F5F0E0; font-family: var(--font-sans); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; }
+
+.preview-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 18px; margin-top: 11px; padding: 9px 13px; border: 1px solid var(--edge-soft); border-radius: 14px; background: rgba(243, 234, 211, .7); }
+.ctl-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.ctl-label { font-family: var(--font-sans); font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--gold-text); white-space: nowrap; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid rgba(122, 92, 46, .3); border-radius: 9px; background: #D9C8A3; }
+.seg button { min-width: 42px; min-height: 28px; padding: 3px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); font-family: var(--font-body); font-size: 13px; line-height: 1.35; cursor: pointer; transition: background .12s ease, color .12s ease, box-shadow .12s ease; }
+.seg button:hover { background: rgba(243, 234, 211, .78); color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--paper-light); color: var(--ink); font-weight: 700; box-shadow: 0 1px 2px rgba(60, 40, 15, .2); }
+.bar-reset { margin-left: auto; min-height: 32px; padding: 4px 12px; border: 1px solid var(--edge); border-radius: 9px; background: linear-gradient(180deg, #E9DBBA, #D8C6A1); color: var(--ink); font-family: var(--font-body); font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: transform .12s ease, box-shadow .12s ease, background .12s ease; }
+.bar-reset:hover { transform: translateY(-1px); background: linear-gradient(180deg, #F3EAD3, #E0D0AC); box-shadow: 0 3px 8px rgba(50, 35, 12, .16); }
+.bar-reset:active { transform: scale(.985); }
+
+.view-caption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; margin: 13px 2px 0; min-height: 30px; }
+.cap-title { font-family: var(--font-kai); font-size: 22px; font-weight: 700; line-height: 1.3; color: var(--ink); }
+.cap-text { flex: 1 1 480px; color: #4B3A22; font-size: 14px; line-height: 1.7; }
+
+/* ---------- 16:9 舞台 ---------- */
+.stage-frame { margin-top: 9px; position: relative; }
+.stage-fit {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  border: 0; border-radius: 16px; background: #C8B994;
+  box-shadow: 0 15px 36px rgba(50, 35, 12, .24), inset 0 0 0 1px var(--edge);
+}
+.game-root {
+  position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  transform-origin: top left; overflow: hidden;
+  color: var(--ink); font-family: var(--font-body); line-height: 1.35;
+  user-select: none; -webkit-user-select: none;
+  background: #97A66E;
+}
+.stage-meta { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; margin: 7px 4px 0; color: #6B5636; font-size: 12px; line-height: 1.5; }
+#stageMeta { font-family: var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- 舞台内的尺寸变量：三档逻辑宽度 ---------- */
+.game-root[data-width="1920"] {
+  --topbar-h: 56px; --hud-edge: 16px; --hud-bottom: 12px;
+  --hud-body: 17px; --hud-small: 14px; --title-size: 22px;
+  --mini-w: 212px; --mini-h: 168px; --mini-right: 16px; --mini-bottom: 14px; --mini-dot: 6px;
+  --zone-top: 64px; --zone-right: 16px;
+  --sel-w: 250px;
+  --ucard-w: 144px; --ucard-h: 100px; --ucard-name: 17px; --ucard-lv: 13px; --ucard-cost: 15px; --ucard-mid: 11.5px; --ucard-icon: 34px;
+  --pop-w: 348px;
+  --entry-w: 160px; --entry-h: 46px;
+  --cur-w: 150px; --cur-h: 58px; --cur-gap: 8px; --cur-label: 17px; --cur-sub: 14px;
+  --cell-w: 84px; --cell-h: 78px; --cell-gap: 8px; --cell-name: 15px; --cell-icon: 30px; --cell-key: 11px;
+  --panel-pad: 12px;
+  --bar-gap: 8px; --slab-px: 8px; --slab-py: 6px; --collapse-w: 28px;
+  --cmd-foot: 12px; --ctx-title: 18px; --meter-font: 12px; --dot-w: 4px; --dot-h: 9px;
+  --map-em: 12px;
+  --bob-dur: 2.8s;
+}
+.game-root[data-width="1600"] {
+  --topbar-h: 50px; --hud-edge: 14px; --hud-bottom: 12px;
+  --hud-body: 16px; --hud-small: 13px; --title-size: 20px;
+  --mini-w: 188px; --mini-h: 150px; --mini-right: 14px; --mini-bottom: 12px; --mini-dot: 5px;
+  --zone-top: 56px; --zone-right: 14px;
+  --sel-w: 230px;
+  --ucard-w: 132px; --ucard-h: 94px; --ucard-name: 16px; --ucard-lv: 12.5px; --ucard-cost: 14px; --ucard-mid: 11.5px; --ucard-icon: 32px;
+  --pop-w: 322px;
+  --entry-w: 150px; --entry-h: 42px;
+  --cur-w: 138px; --cur-h: 52px; --cur-gap: 7px; --cur-label: 16px; --cur-sub: 13px;
+  --cell-w: 74px; --cell-h: 68px; --cell-gap: 6px; --cell-name: 13.5px; --cell-icon: 26px; --cell-key: 10px;
+  --panel-pad: 11px;
+  --bar-gap: 7px; --slab-px: 7px; --slab-py: 5px; --collapse-w: 26px;
+  --cmd-foot: 11.5px; --ctx-title: 17px; --meter-font: 11.5px; --dot-w: 4px; --dot-h: 8px;
+  --map-em: 11px;
+  --bob-dur: 2.8s;
+}
+.game-root[data-width="1280"] {
+  --topbar-h: 44px; --hud-edge: 12px; --hud-bottom: 10px;
+  --hud-body: 15px; --hud-small: 13px; --title-size: 20px;
+  --mini-w: 160px; --mini-h: 128px; --mini-right: 12px; --mini-bottom: 10px; --mini-dot: 5px;
+  --zone-top: 50px; --zone-right: 12px;
+  --sel-w: 206px;
+  --ucard-w: 116px; --ucard-h: 88px; --ucard-name: 15px; --ucard-lv: 12px; --ucard-cost: 13px; --ucard-mid: 11px; --ucard-icon: 28px;
+  --pop-w: 286px;
+  --entry-w: 138px; --entry-h: 38px;
+  --cur-w: 124px; --cur-h: 48px; --cur-gap: 6px; --cur-label: 14px; --cur-sub: 11.5px;
+  --cell-w: 66px; --cell-h: 62px; --cell-gap: 5px; --cell-name: 12px; --cell-icon: 22px; --cell-key: 9px;
+  --panel-pad: 10px;
+  --bar-gap: 5px; --slab-px: 6px; --slab-py: 4px; --collapse-w: 24px;
+  --cmd-foot: 10.5px; --ctx-title: 16px; --meter-font: 10.5px; --dot-w: 3px; --dot-h: 7px;
+  --map-em: 9.5px;
+  --bob-dur: 2.8s;
+}
+.game-root[data-speed="2"] { --bob-dur: 1.5s; }
+.game-root[data-speed="4"] { --bob-dur: .8s; }
+
+/* ---------- 模拟战场 ---------- */
+.map { position: absolute; inset: 0; z-index: 0; overflow: hidden; font-size: var(--map-em); cursor: default; }
+.terrain {
+  position: absolute; inset: 0; z-index: 0;
+  background:
+    radial-gradient(ellipse 42% 38% at 18% 28%, rgba(228, 216, 160, .58), transparent 70%),
+    radial-gradient(ellipse 46% 42% at 74% 66%, rgba(198, 208, 148, .48), transparent 72%),
+    radial-gradient(ellipse 36% 34% at 46% 14%, rgba(112, 133, 79, .35), transparent 70%),
+    radial-gradient(ellipse 34% 40% at 88% 78%, rgba(111, 128, 80, .32), transparent 70%),
+    linear-gradient(148deg, #A9B679 0%, #98A66D 46%, #889861 100%);
+}
+.map-path {
+  position: absolute; left: 7%; top: 43%; width: 72%; height: 12%; z-index: 0;
+  transform: rotate(-6deg); border-radius: 50%; pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(198, 169, 112, .5), rgba(198, 169, 112, 0) 72%);
+}
+.map-grid {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: .8;
+  background-image:
+    linear-gradient(rgba(62, 76, 37, .12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(62, 76, 37, .12) 1px, transparent 1px);
+  background-size: 4em 4em;
+  -webkit-mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, .92), rgba(0, 0, 0, .34) 88%);
+  mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, .92), rgba(0, 0, 0, .34) 88%);
+}
+.map.is-placing { cursor: crosshair; }
+.map-deco-layer, .map-sites, .map-units, .placed-layer, .ping-layer { position: absolute; inset: 0; pointer-events: none; }
+.map-deco-layer { z-index: 1; }
+.map-sites { z-index: 2; }
+.map-units { z-index: 3; }
+.placed-layer { z-index: 4; }
+.ping-layer { z-index: 5; }
+.deco { position: absolute; transform: translate(-50%, -50%) scale(var(--s, 1)); line-height: 0; pointer-events: none; }
+.deco svg { display: block; width: 4em; height: auto; filter: drop-shadow(0 .22em .22em rgba(30, 22, 8, .22)); }
+.deco.is-rock svg { width: 3em; }
+.site {
+  position: absolute; z-index: 2; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: .08em;
+  pointer-events: auto; line-height: 1.2;
+}
+.site-art { line-height: 0; transition: transform .16s ease, filter .16s ease; filter: drop-shadow(0 .26em .24em rgba(30, 22, 8, .26)); }
+.site-art svg { display: block; width: 5.4em; height: auto; }
+.site-tag {
+  color: #F7F1E0; font-size: 1.09em; font-weight: 700; line-height: 1.25; white-space: nowrap;
+  letter-spacing: .01em; text-shadow: var(--outline-soft); margin-top: -.1em;
+}
+.site-hp { width: 4.2em; height: .32em; margin-top: .05em; border-radius: 999px; overflow: hidden; background: rgba(43, 33, 20, .7); box-shadow: 0 0 0 1px rgba(245, 240, 224, .52); }
+.site-hp i { display: block; height: 100%; width: 100%; border-radius: inherit; background: linear-gradient(90deg, #578236, #8EB75B); }
+.game-root[data-contextual="true"] .site[data-ctx] { cursor: pointer; }
+.game-root[data-contextual="true"] .site[data-ctx]:hover .site-art { transform: translateY(-.16em) scale(1.05); filter: drop-shadow(0 .3em .3em rgba(30, 22, 8, .3)) drop-shadow(0 0 .35em rgba(243, 204, 108, .5)); }
+.site.is-selected .site-art { transform: translateY(-.1em) scale(1.04); filter: drop-shadow(0 0 .55em rgba(243, 204, 108, .98)); }
+.site.is-selected::after {
+  content: ""; position: absolute; inset: -.55em -.7em; border: .17em dashed rgba(243, 204, 108, .97);
+  border-radius: 1.1em; pointer-events: none; animation: selPulse 1.9s ease-in-out infinite;
+}
+.site:focus-visible { outline: none; }
+.site:focus-visible::after { content: ""; position: absolute; inset: -.55em -.7em; border: .17em solid rgba(243, 234, 211, .98); border-radius: 1.1em; pointer-events: none; }
+.unit-group { position: absolute; z-index: 2; }
+.unit-dot {
+  position: absolute; width: .95em; height: 1.12em;
+  left: calc(var(--x, 0) * 1em); top: calc(var(--y, 0) * 1em);
+  margin-left: -.475em; margin-top: -.56em;
+  border-radius: 48% 48% 42% 42%;
+  background: linear-gradient(180deg, #4E7FAD, #27496E);
+  border: .09em solid #F3EAD3;
+  box-shadow: 0 0 0 .06em rgba(40, 30, 14, .55), 0 .23em .28em rgba(20, 14, 6, .3);
+  pointer-events: auto; animation: unitBob var(--bob-dur, 2.8s) ease-in-out infinite; animation-delay: var(--d, 0s);
+}
+.unit-dot::before {
+  content: ""; position: absolute; left: 50%; top: -.21em; width: .62em; height: .28em;
+  transform: translateX(-50%); border-radius: .15em .15em 0 0;
+  background: linear-gradient(180deg, #E3C36B, #C69C45); border: .06em solid rgba(60, 40, 14, .5);
+}
+.unit-dot.peasant { background: linear-gradient(180deg, #5A88AF, #34526F); }
+.unit-dot.red { background: linear-gradient(180deg, #BA5642, #7C2B1E); }
+.unit-dot.red::before { background: linear-gradient(180deg, #D8B15A, #AE7D37); }
+.game-root[data-contextual="true"] .unit-group[data-ctx] .unit-dot { cursor: pointer; }
+.game-root[data-contextual="true"] .unit-group[data-ctx]:hover .unit-dot { filter: brightness(1.12); }
+.unit-group.is-selected::before {
+  content: ""; position: absolute; pointer-events: none;
+  left: calc(var(--rw, 4) * -1em); top: calc(var(--rh, 2.6) * -1em);
+  width: calc(var(--rw, 4) * 2em); height: calc(var(--rh, 2.6) * 2em);
+  border: .17em dashed rgba(243, 204, 108, .96); border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(245, 226, 160, .22), rgba(245, 226, 160, 0));
+  animation: selPulse 1.9s ease-in-out infinite;
+}
+.placed { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: .08em; pointer-events: none; animation: dropIn .32s ease-out; }
+.placed .site-art svg { width: 4.7em; }
+.placed .site-tag { font-size: 1em; }
+.map-ping {
+  position: absolute; width: 2.2em; height: 2.2em; margin: -.1em; border: .17em solid var(--ping, rgba(243, 204, 108, .95));
+  border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  box-shadow: 0 0 1em var(--ping, rgba(243, 204, 108, .55)); animation: mapPing .95s ease-out forwards;
+}
+.game-root.is-paused .unit-dot,
+.game-root.is-paused .unit-group.is-selected::before,
+.game-root.is-paused .site.is-selected::after { animation-play-state: paused; }
+
+/* ---------- HUD 通用 ---------- */
+.hud { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+.hud button { pointer-events: auto; }
+.ico { display: block; }
+.topbar {
+  position: absolute; left: 0; right: 0; top: 0; height: var(--topbar-h); z-index: 60;
+  display: flex; align-items: center; gap: 12px; padding: 0 var(--hud-edge);
+  background: rgba(243, 234, 211, .965); border-bottom: 1px solid rgba(122, 92, 46, .5);
+  box-shadow: 0 2px 7px rgba(50, 35, 12, .18); pointer-events: auto; line-height: 1.2;
+}
+.top-res { display: flex; align-items: center; gap: 14px; min-width: 0; white-space: nowrap; }
+.res-chip { display: inline-flex; align-items: baseline; gap: 4px; line-height: 1.15; }
+.res-chip .rn { font-size: var(--hud-small); font-weight: 700; color: var(--ink-soft); }
+.res-chip .rv { font-size: var(--hud-body); font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.res-chip[data-res="gold"] .rn { color: #7A5A10; }
+.res-chip[data-res="wood"] .rn { color: #4F6427; }
+.res-chip[data-res="food"] .rn { color: #86561D; }
+.res-chip[data-res="stone"] .rn { color: #555A5C; }
+.res-chip[data-res="pop"] .rn { color: #29527A; }
+.top-clock { display: inline-flex; align-items: baseline; gap: 4px; margin-left: 3px; color: var(--ink-soft); font-family: var(--font-sans); font-size: var(--hud-small); line-height: 1.2; white-space: nowrap; }
+.top-clock .clock-v { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; font-size: var(--hud-body); }
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.top-btn {
+  min-height: 0; padding: calc(var(--topbar-h) * .17) 11px; border: 1px solid rgba(122, 92, 46, .52);
+  border-radius: 9px; background: linear-gradient(180deg, #EADDBE, #D5C29B); color: var(--ink);
+  font-family: var(--font-body); font-size: var(--hud-small); font-weight: 700; line-height: 1.2; cursor: pointer; white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 1px 2px rgba(50, 35, 12, .12);
+  transition: transform .12s ease, background .12s ease, border-color .12s ease, box-shadow .12s ease;
+}
+.top-btn:hover { transform: translateY(-1px) scale(1.015); background: linear-gradient(180deg, #F4EBD5, #E1D1AC); border-color: var(--accent); box-shadow: 0 3px 7px rgba(50, 35, 12, .16); }
+.top-btn:active { transform: scale(.985); }
+.top-btn.is-on { background: linear-gradient(180deg, #E3E4C8, #CCD3A9); border-color: rgba(56, 95, 38, .6); color: #2F4E1F; }
+.top-btn.is-paused-on { background: linear-gradient(180deg, #F0D8C4, #DFB99B); border-color: rgba(151, 50, 31, .5); color: #6C2316; }
+
+.status-strip {
+  position: absolute; left: var(--hud-edge); top: calc(var(--topbar-h) + 6px); z-index: 35;
+  max-width: calc(100% - var(--hud-edge) * 2); padding: 4px 11px; border-radius: 9px;
+  background: rgba(243, 234, 211, .93); border: 1px solid rgba(122, 92, 46, .4);
+  box-shadow: 0 2px 5px rgba(50, 35, 12, .13); color: var(--ink-soft);
+  font-size: var(--hud-small); line-height: 1.35; white-space: nowrap; pointer-events: auto;
+}
+.status-strip b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.status-strip .q { color: var(--info); font-weight: 700; }
+.status-strip .sep { margin: 0 .45em; color: rgba(122, 92, 46, .45); }
+
+/* ---------- 左侧选中信息（情境视图） ---------- */
+.selection-panel { position: absolute; left: var(--hud-edge); top: calc(var(--topbar-h) + 48px); z-index: 30; width: var(--sel-w); pointer-events: auto; }
+.sel-card { padding: 10px 12px; border: 1px solid rgba(122, 92, 46, .48); border-radius: 13px; background: rgba(243, 234, 211, .945); box-shadow: 0 5px 14px rgba(40, 28, 10, .2), inset 0 1px 0 rgba(255, 255, 255, .35); }
+.sel-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.sel-icon { flex: none; width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid rgba(122, 92, 46, .3); border-radius: 10px; background: rgba(139, 90, 30, .1); }
+.sel-icon .ico { width: 26px; height: 26px; }
+.sel-info { min-width: 0; display: flex; flex-direction: column; }
+.sel-name { font-family: var(--font-kai); font-size: calc(var(--title-size) - 3px); font-weight: 700; line-height: 1.25; white-space: nowrap; }
+.sel-sub { color: var(--ink-soft); font-size: var(--hud-small); line-height: 1.35; white-space: nowrap; }
+.sel-hp { height: 7px; margin: 8px 0 6px; border-radius: 999px; overflow: hidden; background: #C7B58D; box-shadow: inset 0 0 0 1px rgba(74, 52, 24, .38); }
+.sel-hp i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4E7C33, #7BA34D); }
+.sel-stats { color: var(--ink); font-size: var(--hud-small); line-height: 1.5; }
+.sel-note { margin-top: 3px; color: var(--ink-soft); font-size: calc(var(--hud-small) - 1px); line-height: 1.5; }
+
+/* ---------- 部队升级区 ---------- */
+.upgrade-zone { position: absolute; top: var(--zone-top); right: var(--zone-right); z-index: 50; display: flex; flex-direction: column; align-items: stretch; pointer-events: auto; }
+.upgrade-zone > * { pointer-events: auto; }
+.upgrade-zone.is-current { width: var(--cur-w); }
+.upgrade-zone.is-grid { width: calc(2 * var(--ucard-w) + 10px); }
+.upgrade-zone.is-button { width: var(--entry-w); }
+.upg-head { text-align: center; pointer-events: none; }
+.upg-head .ut { font-family: var(--font-kai); font-size: var(--title-size); font-weight: 700; line-height: 1.25; letter-spacing: .04em; color: var(--ink-on-dark); text-shadow: var(--outline-strong); }
+.upg-head .uh { margin-top: 1px; color: rgba(245, 240, 224, .96); font-size: var(--hud-small); line-height: 1.4; text-shadow: var(--outline-soft); white-space: nowrap; }
+.upg-rule { height: 2px; margin: 6px 0 8px; border-radius: 2px; background: rgba(176, 124, 30, .9); box-shadow: 0 1px 2px rgba(30, 20, 5, .3); pointer-events: none; }
+.upg-grid { display: grid; grid-template-columns: repeat(2, var(--ucard-w)); gap: 10px; }
+.upg-last { margin-top: 7px; padding: 3px 9px; border-radius: 8px; background: rgba(243, 234, 211, .9); border: 1px solid rgba(122, 92, 46, .35); color: var(--gold-text); font-size: calc(var(--hud-small) - 1px); line-height: 1.4; text-align: center; box-shadow: 0 2px 5px rgba(40, 28, 10, .12); }
+.unit-card {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 2px;
+  width: var(--ucard-w); height: var(--ucard-h); min-width: 0; padding: 7px 9px 6px;
+  border: 1px solid rgba(122, 92, 46, .5); border-radius: 12px; text-align: left;
+  background: linear-gradient(180deg, #F5ECD7, #E5D6B4);
+  box-shadow: var(--shadow-card); cursor: pointer;
+  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease, background .12s ease;
+}
+.unit-card:hover { transform: translateY(-1px) scale(1.015); border-color: var(--accent); box-shadow: 0 6px 14px rgba(50, 35, 12, .22); z-index: 1; }
+.unit-card:active { transform: scale(.985); }
+.unit-card.is-max { border-color: rgba(56, 95, 38, .55); }
+.unit-card.is-off { background: linear-gradient(180deg, #DACFB8, #D1C3A5); border-style: dashed; }
+.unit-card.is-off .uc-mid, .unit-card.is-off .uc-cost { color: var(--ink-faint); }
+.unit-card.is-off .uc-icon { filter: grayscale(.4); opacity: .85; }
+.unit-card.is-max .uc-cost { color: var(--ok); }
+.unit-card.just { border-color: var(--ok); box-shadow: 0 0 0 2px rgba(56, 95, 38, .28), 0 5px 14px rgba(50, 35, 12, .2); animation: cardGlow 1.1s ease; }
+.uc-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.uc-icon { flex: none; width: var(--ucard-icon); height: var(--ucard-icon); display: grid; place-items: center; border-radius: 9px; background: rgba(139, 90, 30, .1); }
+.uc-icon .ico { width: 76%; height: 76%; }
+.uc-title { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.uc-name { font-family: var(--font-body); font-size: var(--ucard-name); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uc-lv { margin-top: 1px; color: var(--gold-text); font-family: var(--font-sans); font-size: var(--ucard-lv); font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.unit-card.is-max .uc-lv { color: var(--ok); }
+.uc-key, .tt-key, .ck {
+  font-family: var(--font-sans); font-weight: 700; line-height: 1; white-space: nowrap;
+  border: 1px solid rgba(122, 92, 46, .4); border-radius: 5px; background: rgba(243, 234, 211, .78); color: var(--ink-soft);
+}
+.uc-key { flex: none; align-self: flex-start; margin-left: auto; padding: 3px 5px; font-size: var(--cell-key); }
+.uc-mid { color: var(--ink-soft); font-size: var(--ucard-mid); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uc-bottom { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--ucard-cost); font-weight: 700; line-height: 1.2; color: var(--gold-text); white-space: nowrap; }
+.uc-cost { overflow: hidden; text-overflow: ellipsis; }
+.uc-cost.is-bad { color: var(--bad); }
+.game-root[data-width="1600"] .uc-next,
+.game-root[data-width="1280"] .uc-next { display: none; }
+.uc-arrow { flex: none; color: var(--accent); font-size: .7em; line-height: 1; }
+.uc-flash {
+  position: absolute; top: 5px; right: 5px; z-index: 2; padding: 2px 6px; border-radius: 999px;
+  background: var(--ok); color: #F5F0E0; font-family: var(--font-sans); font-size: 10.5px; font-weight: 700; line-height: 1.35;
+  box-shadow: 0 2px 6px rgba(30, 20, 8, .25); animation: flashPop .6s ease; pointer-events: none;
+}
+.cu-flash {
+  position: absolute; top: -7px; right: -5px; z-index: 2; padding: 1px 6px; border-radius: 999px;
+  background: var(--ok); color: #F5F0E0; font-family: var(--font-sans); font-size: 10px; font-weight: 700; line-height: 1.45;
+  box-shadow: 0 2px 5px rgba(30, 20, 8, .22); pointer-events: none;
+}
+
+/* 现状：四个竖排升级按钮 */
+.current-up {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  width: 100%; height: var(--cur-h); margin-top: var(--cur-gap); padding: 3px 6px;
+  border: 1px solid rgba(122, 92, 46, .45); border-radius: 11px;
+  background: linear-gradient(180deg, #F4EBD5, #E5D6B4); color: var(--ink);
+  font-family: var(--font-body); cursor: pointer;
+  box-shadow: 0 2px 5px rgba(50, 35, 12, .16), inset 0 1px 0 rgba(255, 255, 255, .35);
+  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease, background .12s ease;
+}
+.current-up:hover { transform: translateY(-1px) scale(1.015); border-color: var(--accent); box-shadow: 0 5px 11px rgba(50, 35, 12, .2); }
+.current-up:active { transform: scale(.985); }
+.current-up.is-off { background: linear-gradient(180deg, #DACFB8, #D1C3A5); border-style: dashed; }
+.current-up.is-off .cu-l1, .current-up.is-off .cu-l2 { color: var(--ink-faint); }
+.current-up.is-max .cu-l2 { color: var(--ok); }
+.current-up.just { border-color: var(--ok); box-shadow: 0 0 0 2px rgba(56, 95, 38, .25), 0 4px 10px rgba(50, 35, 12, .18); }
+.cu-l1 { font-size: var(--hud-body); font-weight: 700; line-height: 1.15; white-space: nowrap; }
+.cu-l2 { color: var(--ink-soft); font-size: var(--hud-small); line-height: 1.2; white-space: nowrap; }
+
+/* 方案 B：单个入口 + 2×2 弹层 */
+.upgrade-entry {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: var(--entry-w); min-height: var(--entry-h); padding: 7px 10px;
+  border: 1px solid var(--edge); border-radius: 12px;
+  background: linear-gradient(180deg, #F4EBD5, #E5D6B4); color: var(--ink);
+  font-family: var(--font-kai); font-size: calc(var(--hud-body) + 1px); font-weight: 700; line-height: 1.2; cursor: pointer;
+  box-shadow: 0 3px 8px rgba(50, 35, 12, .2), inset 0 1px 0 rgba(255, 255, 255, .38);
+  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease, background .12s ease;
+}
+.upgrade-entry:hover { transform: translateY(-1px) scale(1.015); border-color: var(--accent); box-shadow: 0 6px 14px rgba(50, 35, 12, .24); }
+.upgrade-entry:active { transform: scale(.985); }
+.upgrade-entry.is-open { background: linear-gradient(180deg, #F3E7CD, #DCC9A4); border-color: var(--ok); }
+.ue-icon { flex: none; width: 24px; height: 24px; color: var(--gold-text); }
+.ue-icon .ico { width: 100%; height: 100%; }
+.ue-caret { color: var(--gold-text); font-size: 11px; line-height: 1; transform: translateY(1px); }
+.ue-caret.is-up { transform: translateY(1px) rotate(180deg); }
+.upgrade-popover {
+  position: absolute; top: calc(100% + 9px); right: 0; width: var(--pop-w); z-index: 55;
+  padding: 12px; border: 1px solid var(--edge); border-radius: 14px;
+  background: rgba(243, 234, 211, .985);
+  box-shadow: 0 18px 40px rgba(40, 28, 10, .32), inset 0 1px 0 rgba(255, 255, 255, .45);
+  animation: popIn .16s ease-out;
+}
+.upgrade-popover::before { content: ""; position: absolute; top: -7px; right: 26px; width: 12px; height: 12px; transform: rotate(45deg); background: var(--paper-light); border-left: 1px solid var(--edge); border-top: 1px solid var(--edge); }
+.pop-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.pop-title { font-family: var(--font-kai); font-size: calc(var(--title-size) + 1px); font-weight: 700; line-height: 1.25; }
+.pop-sub { margin-top: 2px; color: var(--ink-soft); font-size: var(--hud-small); line-height: 1.45; }
+.pop-close { flex: none; width: 29px; height: 29px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(122, 92, 46, .45); border-radius: 8px; background: var(--paper-light); color: var(--ink); font-family: var(--font-sans); font-size: 17px; line-height: 1; cursor: pointer; transition: transform .12s ease, background .12s ease, border-color .12s ease; }
+.pop-close:hover { background: #FBF4E3; border-color: var(--accent); transform: scale(1.04); }
+.pop-close:active { transform: scale(.95); }
+.pop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 9px; }
+.upgrade-popover .unit-card { width: auto; height: auto; min-height: calc(var(--ucard-h) - 6px); }
+.pop-foot { margin-top: 9px; color: var(--ink-soft); font-size: calc(var(--hud-small) - 1px); line-height: 1.5; }
+.pop-foot b { color: var(--gold-text); }
+
+/* ---------- 底部命令条：现状两行 ---------- */
+.command-area { position: absolute; z-index: 40; pointer-events: none; }
+.command-area.is-current { left: var(--hud-edge); right: calc(var(--mini-w) + var(--mini-right) + 12px); bottom: var(--hud-bottom); display: flex; flex-direction: column; gap: 5px; }
+.command-area.is-panel { left: var(--hud-edge); bottom: var(--hud-bottom); }
+.bar-slab {
+  display: flex; align-items: stretch; gap: 6px; min-width: 0;
+  padding: var(--slab-py) var(--slab-px); border: 1px solid rgba(122, 92, 46, .42); border-radius: 14px;
+  background: rgba(243, 234, 211, .925); box-shadow: 0 4px 12px rgba(40, 28, 10, .2);
+  pointer-events: auto;
+}
+.collapse-btn {
+  flex: none; width: var(--collapse-w); padding: 5px 2px; border: 1px solid rgba(122, 92, 46, .45); border-radius: 9px;
+  background: linear-gradient(180deg, #EADDBE, #D5C29B); color: var(--ink-soft);
+  font-family: var(--font-body); font-size: var(--cur-sub); font-weight: 700; line-height: 1.15; letter-spacing: 2px;
+  writing-mode: vertical-rl; text-orientation: upright; cursor: pointer; transition: transform .12s ease, background .12s ease, border-color .12s ease;
+}
+.collapse-btn:hover { background: linear-gradient(180deg, #F4EBD5, #E1D1AC); border-color: var(--accent); color: var(--ink); }
+.collapse-btn:active { transform: scale(.97); }
+.bar-slab.is-collapsed .collapse-btn { writing-mode: horizontal-tb; width: auto; padding: 4px 10px; letter-spacing: 0; }
+.bar-slab.is-collapsed .row-body { display: none; }
+.bar-summary { align-self: center; padding: 0 2px; color: var(--ink-soft); font-size: var(--hud-small); line-height: 1.35; white-space: nowrap; }
+.row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.row-label { padding-left: 2px; color: var(--ink-soft); font-size: var(--hud-small); line-height: 1.2; letter-spacing: .01em; }
+.row-grid { display: grid; gap: var(--bar-gap); }
+.row-grid.row1 { grid-template-columns: 1.12fr 1.12fr 1.12fr 1.3fr 1.12fr 1fr 1fr .93fr 1.02fr 1.02fr; }
+.row-grid.row2 { grid-template-columns: 1fr .9fr .9fr 1.08fr 1.1fr .9fr .86fr .82fr .72fr .95fr; }
+.bar-btn {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-width: 0; min-height: var(--cur-h); padding: 3px 5px;
+  border: 1px solid rgba(122, 92, 46, .42); border-radius: 11px;
+  background: linear-gradient(180deg, #F4EBD5, #E5D6B4); color: var(--ink);
+  font-family: var(--font-body); cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 1px 2px rgba(50, 35, 12, .12);
+  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease, background .12s ease;
+}
+.bar-btn:hover { transform: translateY(-1px) scale(1.015); border-color: var(--accent); box-shadow: 0 5px 11px rgba(50, 35, 12, .2); z-index: 1; }
+.bar-btn:active { transform: scale(.985); }
+.bar-btn .l1 { max-width: 100%; color: inherit; font-size: var(--cur-label); font-weight: 700; line-height: 1.15; white-space: nowrap; }
+.bar-btn .l2 { max-width: 100%; color: var(--ink-soft); font-size: var(--cur-sub); line-height: 1.15; white-space: nowrap; }
+.bar-btn .l2:empty { display: none; }
+.bar-btn.is-off { background: linear-gradient(180deg, #DBCFB7, #D1C3A5); border-style: dashed; }
+.bar-btn.is-off .l1, .bar-btn.is-off .l2 { color: var(--ink-faint); }
+.bar-btn.tint-ok { background: linear-gradient(180deg, #E5E6CC, #CBD3AA); }
+.bar-btn.tint-bad { background: linear-gradient(180deg, #EBD6C4, #DEC1A5); }
+.bar-btn.tint-info { background: linear-gradient(180deg, #D8E0E4, #C2CDD4); }
+.bar-btn.is-on { border-color: rgba(56, 95, 38, .6); box-shadow: inset 0 0 0 1px rgba(56, 95, 38, .22), 0 2px 5px rgba(50, 35, 12, .15); }
+.bar-btn.is-on .l2 { color: #2F4E1F; font-weight: 700; }
+.bar-btn.just { border-color: var(--ok); box-shadow: 0 0 0 2px rgba(56, 95, 38, .25), 0 4px 10px rgba(50, 35, 12, .18); animation: cardGlow 1.1s ease; }
+.bar-btn.is-picking,
+.cmd-cell.is-picking { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(176, 124, 30, .38), 0 3px 8px rgba(50, 35, 12, .18); }
+
+/* ---------- 底部命令卡面板（分类 / 情境） ---------- */
+.cmd-panel {
+  width: calc(5 * var(--cell-w) + 4 * var(--cell-gap) + 2 * var(--panel-pad) + 2px);
+  padding: var(--panel-pad); border: 1px solid rgba(122, 92, 46, .55); border-radius: 15px;
+  background: rgba(243, 234, 211, .965); box-shadow: 0 9px 24px rgba(40, 28, 10, .27), inset 0 1px 0 rgba(255, 255, 255, .35);
+  pointer-events: auto;
+}
+.cmd-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 5px; }
+.cmd-caption { color: var(--gold-text); font-family: var(--font-sans); font-size: calc(var(--hud-small) - 3px); font-weight: 700; letter-spacing: .06em; line-height: 1.4; }
+.cmd-hint { color: var(--ink-soft); font-size: calc(var(--hud-small) - 3px); line-height: 1.4; }
+.cmd-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
+.cmd-tab { padding: 4px 9px; border: 1px solid rgba(122, 92, 46, .35); border-radius: 9px 9px 7px 7px; background: linear-gradient(180deg, #D9CAA7, #CBB993); color: var(--ink-soft); font-family: var(--font-body); font-size: var(--hud-small); font-weight: 700; line-height: 1.2; cursor: pointer; transition: transform .12s ease, background .12s ease, border-color .12s ease, color .12s ease; }
+.cmd-tab:hover { background: var(--paper-light); color: var(--ink); transform: translateY(-1px); }
+.cmd-tab[aria-selected="true"] { background: var(--paper-light); color: var(--ink); border-color: var(--accent); box-shadow: 0 2px 4px rgba(40, 28, 10, .16); }
+.cmd-grid { display: grid; grid-template-columns: repeat(5, var(--cell-w)); grid-auto-rows: var(--cell-h); gap: var(--cell-gap); }
+.cmd-cell {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-width: 0; padding: 4px 2px 5px; border: 1px solid rgba(122, 92, 46, .42); border-radius: 11px;
+  background: linear-gradient(180deg, #F5ECD7, #E5D6B4); color: var(--ink); font-family: var(--font-body);
+  cursor: pointer; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), 0 1px 2px rgba(50, 35, 12, .12);
+  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease, background .12s ease;
+}
+.cmd-cell:hover { transform: translateY(-1px) scale(1.015); border-color: var(--accent); box-shadow: 0 5px 11px rgba(50, 35, 12, .2); z-index: 1; }
+.cmd-cell:active { transform: scale(.985); }
+.cmd-cell .ci { flex: none; width: var(--cell-icon); height: var(--cell-icon); display: grid; place-items: center; }
+.cmd-cell .ci .ico { width: 100%; height: 100%; }
+.cmd-cell .cn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: inherit; font-size: var(--cell-name); font-weight: 700; line-height: 1.15; white-space: nowrap; }
+.cmd-cell .cm { max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--gold-text); font-family: var(--font-sans); font-size: calc(var(--cell-name) - 2.5px); font-weight: 700; line-height: 1.1; white-space: nowrap; }
+.cmd-cell .ck { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; min-width: 15px; height: 15px; padding: 2px 4px; font-size: var(--cell-key); }
+.cmd-cell.is-empty { background: rgba(226, 213, 177, .34); border: 1px dashed rgba(122, 92, 46, .26); box-shadow: none; pointer-events: none; cursor: default; }
+.cmd-cell.is-off { background: linear-gradient(180deg, #DBCFB7, #D1C3A5); border-style: dashed; }
+.cmd-cell.is-off:hover { border-color: var(--bad); }
+.cmd-cell.is-off .ci, .cmd-cell.is-off .cn, .cmd-cell.is-off .cm { color: var(--ink-faint); }
+.cmd-cell.is-off .ci { filter: grayscale(.55); opacity: .72; }
+.cmd-cell.is-on { background: linear-gradient(180deg, #E4E6CB, #CDD5AC); border-color: rgba(56, 95, 38, .58); }
+.cmd-cell.is-on::after { content: ""; position: absolute; right: 6px; bottom: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(243, 234, 211, .9); }
+.cmd-cell.just { border-color: var(--ok); box-shadow: 0 0 0 2px rgba(56, 95, 38, .25), 0 3px 8px rgba(50, 35, 12, .18); animation: cardGlow 1.1s ease; }
+.cmd-cell .cell-check { position: absolute; top: 3px; left: 4px; z-index: 2; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 999px; background: var(--ok); color: #F5F0E0; font-family: var(--font-sans); font-size: 10px; font-weight: 700; line-height: 1; }
+.cmd-foot { margin-top: 7px; color: var(--ink-soft); font-size: var(--cmd-foot); line-height: 1.45; }
+.cmd-foot b { color: var(--gold-text); }
+.ctx-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 6px; }
+.ctx-title { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); font-family: var(--font-kai); font-size: var(--ctx-title); font-weight: 700; line-height: 1.25; white-space: nowrap; }
+.ctx-title .ci { flex: none; width: 22px; height: 22px; display: grid; place-items: center; }
+.ctx-title .ci .ico { width: 100%; height: 100%; }
+.ctx-title .ctx-kicker { margin-left: 2px; color: var(--gold-text); font-family: var(--font-sans); font-size: calc(var(--hud-small) - 3px); font-weight: 700; letter-spacing: .05em; }
+.meter { display: flex; align-items: center; gap: 6px; color: var(--ink-soft); font-size: var(--meter-font); line-height: 1.3; white-space: nowrap; }
+.meter b { color: var(--accent); font-family: var(--font-sans); font-size: calc(var(--meter-font) + .5px); font-weight: 700; font-variant-numeric: tabular-nums; }
+.meter-dots { display: inline-flex; align-items: center; gap: 2px; }
+.meter-dots i { display: block; width: var(--dot-w); height: var(--dot-h); border-radius: 1.5px; background: rgba(122, 92, 46, .22); }
+.meter-dots i.on { background: var(--accent); }
+
+/* ---------- 队列 / 小地图 / 提示 / 暂停 ---------- */
+.queue-panel {
+  position: absolute; right: var(--mini-right); bottom: calc(var(--mini-bottom) + var(--mini-h) + 10px); width: var(--mini-w); z-index: 43;
+  padding: 7px 10px 8px; border: 1px solid rgba(122, 92, 46, .45); border-radius: 11px;
+  background: rgba(243, 234, 211, .955); box-shadow: 0 4px 12px rgba(40, 28, 10, .2); pointer-events: auto;
+}
+.q-title { color: var(--ink); font-family: var(--font-kai); font-size: calc(var(--hud-body) - 1px); font-weight: 700; line-height: 1.3; }
+.q-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--ink-soft); font-size: var(--hud-small); line-height: 1.45; }
+.q-row b { color: var(--ink); font-weight: 700; text-align: right; }
+.minimap-panel {
+  position: absolute; right: var(--mini-right); bottom: var(--mini-bottom); width: var(--mini-w); height: var(--mini-h); z-index: 42;
+  padding: 6px; border: 1px solid rgba(122, 92, 46, .62); border-radius: 12px;
+  background: linear-gradient(180deg, #E9DDBF, #D8C8A2); box-shadow: 0 6px 15px rgba(40, 28, 10, .25), inset 0 1px 0 rgba(255, 255, 255, .35);
+  cursor: pointer; pointer-events: auto;
+}
+.minimap-panel:hover { border-color: var(--accent); }
+.minimap-panel:active { box-shadow: 0 3px 9px rgba(40, 28, 10, .24); }
+.minimap-inner { position: relative; width: 100%; height: 100%; overflow: hidden; border: 1px solid rgba(60, 45, 20, .35); border-radius: 7px; background: linear-gradient(150deg, #96A56B, #7D8D58); }
+.mm-terrain { position: absolute; inset: 0; background: radial-gradient(ellipse at 30% 40%, rgba(214, 205, 145, .5), transparent 55%), radial-gradient(ellipse at 72% 68%, rgba(108, 128, 78, .45), transparent 58%); }
+.mm-dot { position: absolute; width: var(--mini-dot); height: var(--mini-dot); border-radius: 50%; transform: translate(-50%, -50%); }
+.mm-dot.blue { background: #2E5C8A; box-shadow: 0 0 0 1px rgba(245, 240, 224, .72); }
+.mm-dot.red { background: #97321F; box-shadow: 0 0 0 1px rgba(245, 240, 224, .72); }
+.mm-dot.gold { background: #C7942E; box-shadow: 0 0 0 1px rgba(245, 240, 224, .55); }
+.mm-dot.stone { background: #85847A; box-shadow: 0 0 0 1px rgba(245, 240, 224, .55); }
+.mm-dot.tree { width: calc(var(--mini-dot) * .86); height: calc(var(--mini-dot) * .86); background: #4E6739; opacity: .86; }
+.mm-view { position: absolute; left: 32%; top: 25%; width: 34%; height: 38%; border: 2px solid rgba(245, 240, 224, .96); border-radius: 3px; background: rgba(245, 240, 224, .06); box-shadow: 0 0 0 1px rgba(43, 33, 20, .6), inset 0 0 0 1px rgba(43, 33, 20, .35); pointer-events: none; transition: left .14s ease, top .14s ease; }
+.place-hint {
+  position: absolute; left: 50%; bottom: calc(var(--hud-bottom) + 16px); z-index: 56; transform: translateX(-50%);
+  padding: 6px 14px; border: 1px solid var(--accent); border-radius: 10px;
+  background: rgba(243, 234, 211, .975); color: var(--ink); font-size: var(--hud-small); line-height: 1.4; white-space: nowrap;
+  box-shadow: 0 5px 14px rgba(40, 28, 10, .24); pointer-events: none;
+}
+.game-root[data-view="current"] .place-hint,
+.game-root[data-view="upgradeA"] .place-hint,
+.game-root[data-view="upgradeB"] .place-hint { bottom: calc(var(--hud-bottom) + 196px); }
+.pause-badge {
+  position: absolute; left: 50%; top: calc(var(--topbar-h) + 96px); z-index: 66; transform: translateX(-50%);
+  padding: 5px 14px; border-radius: 999px; background: rgba(43, 33, 20, .9); color: #F5F0E0;
+  font-size: var(--hud-small); line-height: 1.4; white-space: nowrap; box-shadow: 0 3px 10px rgba(20, 14, 6, .28); pointer-events: none;
+}
+
+/* ---------- 漂浮提示 ---------- */
+.tooltip {
+  position: fixed; left: 0; top: 0; z-index: 13000; width: min(334px, calc(100vw - 16px));
+  padding: 11px 14px 12px; border: 1px solid #8E6A32; border-radius: 12px;
+  background: #F8F0DC; color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.55; text-align: left;
+  box-shadow: 0 14px 32px rgba(40, 28, 10, .3), inset 0 1px 0 rgba(255, 255, 255, .6);
+  opacity: 0; visibility: hidden; transform: translateY(4px); pointer-events: none;
+  transition: opacity .12s ease, transform .12s ease, visibility .12s ease;
+}
+.tooltip.is-show { opacity: 1; visibility: visible; transform: translateY(0); }
+.tt-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tt-name { font-family: var(--font-kai); font-size: 18px; font-weight: 700; line-height: 1.25; }
+.tt-key { flex: none; padding: 3px 6px; font-size: 10.5px; }
+.tt-sub { margin-top: 2px; color: var(--gold-text); font-size: 12.5px; font-weight: 700; line-height: 1.45; }
+.tt-desc { margin: 7px 0 0; color: #3C2E1B; font-size: 13.5px; line-height: 1.6; }
+.tt-note { margin-top: 6px; color: var(--ink-soft); font-size: 12px; line-height: 1.55; }
+.tt-grid { display: grid; grid-template-columns: 3.4em 1fr auto; gap: 3px 8px; margin-top: 8px; padding: 7px 9px; border: 1px solid rgba(139, 90, 30, .16); border-radius: 8px; background: rgba(139, 90, 30, .08); font-size: 13px; line-height: 1.4; }
+.tt-grid .lbl { color: var(--ink-soft); }
+.tt-grid .val { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.tt-grid .gain { color: var(--ok); font-weight: 700; white-space: nowrap; }
+.tt-state { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 7px; border-top: 1px dashed rgba(139, 90, 30, .3); font-size: 12.5px; font-weight: 700; line-height: 1.45; }
+.tt-state .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.tt-state.ok { color: var(--ok); }
+.tt-state.bad { color: var(--bad); }
+.tt-state.neutral { color: var(--ink-soft); }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; z-index: 12000; max-width: min(88vw, 760px);
+  padding: 9px 15px; border: 1px solid rgba(245, 240, 224, .16); border-radius: 10px;
+  background: #2B2114; color: #F5F0E0; font-family: var(--font-body); font-size: 14px; line-height: 1.55;
+  box-shadow: 0 12px 28px rgba(30, 20, 5, .36); opacity: 0; pointer-events: none;
+  transform: translate(-50%, 14px); transition: opacity .18s ease, transform .18s ease;
+}
+.toast.is-show { opacity: 1; transform: translate(-50%, 0); }
+.toast::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: #D7B26A; vertical-align: 1px; }
+.toast.is-warn { background: #4A2B1E; }
+
+/* ---------- 页脚 ---------- */
+.page-foot { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 26px; margin-top: 22px; padding: 15px 4px 0; border-top: 1px solid var(--edge-soft); color: var(--ink-soft); font-size: 14px; line-height: 1.7; }
+.foot-main { color: var(--ink); font-size: 15px; }
+.foot-main b { font-family: var(--font-kai); font-size: 17px; }
+.foot-sub { max-width: 760px; font-size: 12px; color: #6A5534; }
+
+/* ---------- 动效 ---------- */
+@keyframes unitBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.14em); } }
+@keyframes selPulse { 0%, 100% { opacity: 1; } 50% { opacity: .58; } }
+@keyframes cardGlow { 0% { box-shadow: 0 0 0 0 rgba(56, 95, 38, .55); } 100% { box-shadow: 0 0 0 8px rgba(56, 95, 38, 0); } }
+@keyframes flashPop { 0% { transform: scale(.7); opacity: 0; } 55% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes popIn { from { opacity: 0; transform: translateY(-5px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes mapPing { 0% { opacity: .95; transform: translate(-50%, -50%) scale(.35); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.65); } }
+@keyframes dropIn { 0% { opacity: 0; transform: translate(-50%, -60%) scale(.8); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+
+/* ---------- 较小页面的外壳压缩 ---------- */
+@media (max-width: 1100px) {
+  .page { padding-left: 12px; padding-right: 12px; }
+  .view-tabs button { font-size: 15px; padding: 6px 10px; }
+  .head-tags { justify-content: flex-start; max-width: none; }
+  .preview-bar { gap: 8px 12px; }
+  .bar-reset { margin-left: 0; }
+  .cap-title { font-size: 20px; }
+}
+@media (max-width: 640px) {
+  body { font-size: 14.5px; }
+  .seg button { min-width: 36px; padding: 3px 7px; font-size: 12.5px; }
+  .view-tabs { width: 100%; }
+  .view-tabs button { flex: 1 1 auto; justify-content: center; }
+  .stage-meta { font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .unit-dot, .unit-group.is-selected::before, .site.is-selected::after, .map-ping { animation: none !important; }
+  .tooltip, .toast, .site-art, .unit-card, .bar-btn, .cmd-cell, .upgrade-entry { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <div class="head-main">
+      <div class="eyebrow">IRONCROWN · 界面交互视觉预览 · 2026-12-29</div>
+      <h1>部队升级区 × 命令条</h1>
+      <p class="lede">这是候选设计的离线交互预览，不是游戏内已实现的界面。命令、价格与升级增益都按当前版本核对：只有步兵、弓兵、长枪兵、骑兵四个兵种的「升级」，不设研究树；情境命令卡是推荐方案。</p>
+      <div class="head-hint">切页签对比方案，悬停任意卡片看价格 / 增益 / 不可用原因；点击命令会真的扣资源、升级或切换命令（只在页面内模拟）。</div>
+    </div>
+    <div class="head-tags" aria-label="预览说明">
+      <span class="tag is-warn">仅预览 · 非游戏内实装</span>
+      <span class="tag is-ok">无研究树 · 只有升级</span>
+      <span class="tag">单文件 · 离线可用</span>
+      <span class="tag">数据按 0.318 现状核对</span>
+    </div>
+  </header>
+
+  <nav class="view-tabs" id="viewTabs" role="tablist" aria-label="视图切换">
+    <button type="button" role="tab" aria-selected="true" aria-controls="stageFit" data-set-view="current"><span class="tab-num">01</span>现状对照</button>
+    <button type="button" role="tab" aria-selected="false" aria-controls="stageFit" data-set-view="upgradeA"><span class="tab-num">02</span>升级区 A · 2×2</button>
+    <button type="button" role="tab" aria-selected="false" aria-controls="stageFit" data-set-view="upgradeB"><span class="tab-num">03</span>升级区 B · 单按钮</button>
+    <button type="button" role="tab" aria-selected="false" aria-controls="stageFit" data-set-view="commandGrid"><span class="tab-num">04</span>命令条 · 5×3 分类</button>
+    <button type="button" role="tab" aria-selected="false" aria-controls="stageFit" data-set-view="contextual"><span class="tab-num">05</span>情境命令卡<span class="rec-badge">推荐</span></button>
+    <button type="button" role="tab" aria-selected="false" aria-controls="stageFit" data-set-view="combo"><span class="tab-num">06</span>组合演示</button>
+  </nav>
+
+  <section class="preview-bar" id="previewBar" aria-label="预览控制">
+    <div class="ctl-group" id="contextControls" hidden>
+      <span class="ctl-label">情境对象</span>
+      <div class="seg" role="group" aria-label="切换情境对象">
+        <button type="button" data-set-context="peasant" aria-pressed="false">农民</button>
+        <button type="button" data-set-context="barracks" aria-pressed="false">兵营</button>
+        <button type="button" data-set-context="castle" aria-pressed="false">主城</button>
+        <button type="button" data-set-context="army" aria-pressed="true">军队</button>
+        <button type="button" data-set-context="none" aria-pressed="false">无选中</button>
+      </div>
+    </div>
+    <div class="ctl-group" id="comboControls" hidden>
+      <span class="ctl-label">右侧升级区</span>
+      <div class="seg" role="group" aria-label="切换右侧升级区形态">
+        <button type="button" data-set-combo="button" aria-pressed="true">单按钮 + 弹层</button>
+        <button type="button" data-set-combo="grid" aria-pressed="false">常驻 2×2</button>
+      </div>
+    </div>
+    <div class="ctl-group" id="fontControls">
+      <span class="ctl-label">正文字体</span>
+      <div class="seg" role="group" aria-label="切换正文字体">
+        <button type="button" data-set-font="kai" aria-pressed="true">楷体</button>
+        <button type="button" data-set-font="sans" aria-pressed="false">无衬线</button>
+      </div>
+    </div>
+    <div class="ctl-group" id="widthControls">
+      <span class="ctl-label">模拟窗口宽度</span>
+      <div class="seg" role="group" aria-label="模拟窗口宽度">
+        <button type="button" data-set-width="1920" aria-pressed="true">1920</button>
+        <button type="button" data-set-width="1600" aria-pressed="false">1600</button>
+        <button type="button" data-set-width="1280" aria-pressed="false">1280</button>
+      </div>
+    </div>
+    <button type="button" class="bar-reset" id="resetDemo" title="重置预览中的资源、等级、队列与已放置建筑">↺ 重置演示</button>
+  </section>
+
+  <p class="view-caption" id="viewCaption" aria-live="polite"></p>
+
+  <div class="stage-frame">
+    <div class="stage-fit" id="stageFit">
+      <div class="game-root" id="gameRoot" data-view="current" data-width="1920" data-contextual="false">
+        <div class="map" id="map" aria-label="模拟战场"></div>
+        <div class="hud">
+          <div class="topbar" id="topbar">
+            <div class="top-res">
+              <span class="res-chip" data-res="gold"><span class="rn">金</span><span class="rv" data-bind="gold">520</span></span>
+              <span class="res-chip" data-res="wood"><span class="rn">木</span><span class="rv" data-bind="wood">180</span></span>
+              <span class="res-chip" data-res="food"><span class="rn">食</span><span class="rv" data-bind="food">420</span></span>
+              <span class="res-chip" data-res="stone"><span class="rn">石</span><span class="rv" data-bind="stone">100</span></span>
+              <span class="res-chip" data-res="pop"><span class="rn">人</span><span class="rv" data-bind="pop">24/30</span></span>
+            </div>
+            <div class="top-clock"><span>第</span><span class="clock-v" id="clock">07:32</span></div>
+            <div class="top-actions">
+              <button type="button" class="top-btn" data-ui="menu">主菜单</button>
+              <button type="button" class="top-btn" data-ui="ai">AI 情报</button>
+              <button type="button" class="top-btn" data-ui="settings">设置</button>
+              <button type="button" class="top-btn" data-ui="quit">退出</button>
+              <button type="button" class="top-btn" data-ui="speed" id="speedBtn">×1 v</button>
+              <button type="button" class="top-btn" data-ui="pause" id="pauseBtn">暂停</button>
+            </div>
+          </div>
+          <div class="status-strip" id="statusStrip"></div>
+          <div class="selection-panel" id="selectionPanel" hidden></div>
+          <div class="upgrade-zone" id="upgradeZone"></div>
+          <div class="command-area" id="commandArea"></div>
+          <div class="queue-panel" id="queuePanel" hidden></div>
+          <div class="minimap-panel" id="minimap" role="button" tabindex="0" aria-label="小地图；点击移动镜头（预览）"><div class="minimap-inner" id="minimapInner"></div></div>
+          <div class="place-hint" id="placeHint" hidden></div>
+          <div class="pause-badge" id="pauseBadge" hidden>已暂停 · 点右上角「继续」恢复</div>
+        </div>
+      </div>
+    </div>
+    <div class="stage-meta">
+      <span id="stageMeta">逻辑画面 1920 × 1080</span>
+      <span>本页是静态视觉预览；HUD 里的资源、训练、建造与升级只在页面内模拟。</span>
+    </div>
+  </div>
+
+  <footer class="page-foot">
+    <div class="foot-main"><b>本轮不改项目 UI，仅预览；你点选的情境模式会被优先考虑。</b></div>
+    <div class="foot-sub">数值与名称按当前版本核对：HudUI.cs（BuildCommandBar / BuildUpgradeColumn 附近）、Defs.cs、SimTuning.cs。此页不加载任何外部字体、图片或脚本，可离线打开。</div>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="tooltip" id="tooltip" role="tooltip"></div>
+<noscript><p style="padding:16px;color:#2B2114">此预览需要 JavaScript 才能切换视图与点击命令。</p></noscript>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ============================================================
+     1. 图标（全部内联 SVG，无外链）
+     ============================================================ */
+  const ICONS = {
+    none: '<circle cx="12" cy="12" r="7.5" stroke-dasharray="3 3"/><path d="M8.5 12h7"/>',
+    peasant: '<path d="M3.5 9.5C6 5.7 9.8 3.5 12 3.5s6.2 2.3 8.5 6z"/><path d="M8.4 9.5v3.3a3.6 3.6 0 0 0 7.2 0V9.5"/><path d="M5 20.5c.6-3.1 3.4-5 7-5s6.4 1.9 7 5"/>',
+    soldier: '<path d="M5.4 12.4a6.6 6.6 0 0 1 13.2 0v2H5.4z"/><path d="M12 3.4v2.6"/><path d="M8 14.4v2.9a4 4 0 0 0 8 0v-2.9"/><path d="M4.5 20.5h15"/>',
+    archer: '<path d="M7 4c7 3 7 13 0 16"/><path d="M7 4v16"/><path d="M3.5 12h13"/><path d="M14 9l3 3-3 3"/>',
+    spearman: '<path d="M4 20L18.5 5.5"/><path d="M17 3.5l3.5 3.5-4.2 1-1.2-4z" fill="currentColor" stroke="none"/><path d="M5 14.5l4.5 4.5"/><path d="M8 19l2.5-2.5"/>',
+    cavalry: '<path d="M6.5 20c.3-3.2 1.7-5.4 4.3-6.8L14.5 6l2.7 2.4-1.4 3.3c2.2.8 3.7 2.9 4.2 5.7h-3.3c-.3-1.4-1.2-2.4-2.6-2.8l-2.3 2.6C9.5 17.9 8.8 18.9 8.8 20z"/><path d="M14.5 6l-1.7-1.7 1.8-1.8 2 1.2"/>',
+    barracks: '<path d="M3.5 20L12 5.5 20.5 20z"/><path d="M12 5.5V2.5l4.2 1.4L12 5.5"/><path d="M9 20l3-5.2 3 5.2"/>',
+    house: '<path d="M3 11L12 4l9 7"/><path d="M5.2 10v9.5h13.6V10"/><path d="M10 19.5v-5.6h4v5.6"/>',
+    farm: '<path d="M12 20.5V8"/><path d="M12 8c-2.6-.3-3.4-2.8-2.4-4.8 2.6.3 3.4 2.8 2.4 4.8zM12 8c2.6-.3 3.4-2.8 2.4-4.8-2.6.3-3.4 2.8-2.4 4.8zM12 12.5c-2.6-.3-3.4-2.8-2.4-4.8 2.6.3 3.4 2.8 2.4 4.8zM12 12.5c2.6-.3 3.4-2.8 2.4-4.8-2.6.3-3.4 2.8-2.4 4.8zM12 17c-2.6-.3-3.4-2.8-2.4-4.8 2.6.3 3.4 2.8 2.4 4.8zM12 17c2.6-.3 3.4-2.8 2.4-4.8-2.6.3-3.4 2.8-2.4 4.8z"/><path d="M4 20.5h16"/>',
+    tower: '<path d="M7 20.5V8h10v12.5z"/><path d="M7 8V5h3v1.8h4V5h3v3"/><path d="M12 11v4"/><path d="M10 17.5v3M14 17.5v3"/>',
+    watchtower: '<path d="M9.2 20.5L10 9h4l.8 11.5z"/><path d="M8.2 9L12 3.5 15.8 9z"/><circle cx="12" cy="6.4" r=".9" fill="currentColor" stroke="none"/><path d="M9.6 13h4.8M9.4 16.5h5.2"/>',
+    warehouse: '<path d="M3.5 11.5L12 5l8.5 6.5"/><path d="M5.2 10.5v9.5h13.6v-9.5"/><path d="M9 20v-5.3h6V20"/><path d="M9 14.7l6-4.4"/>',
+    wall: '<path d="M3 7h18v4H3zM3 13h18v4H3z"/><path d="M8 7v4M14 7v4M11 13v4M17 13v4"/>',
+    castle: '<path d="M4 20.5V10h5v10zM15 20.5V10h5v10z"/><path d="M4 10V7h2v1.5h2V7h1v3M15 10V7h2v1.5h2V7h1v3"/><path d="M9 20.5V7h6v13.5z"/><path d="M12 7V3l3.2 1.1L12 7"/><path d="M11 19v-4h2v4"/>',
+    upgrade: '<path d="M5 12.5L12 5.5l7 7"/><path d="M5 19.5L12 12.5l7 7"/>',
+    upgradeBuilding: '<path d="M3 11L12 4l9 7"/><path d="M5.2 10v9.5h13.6V10"/><path d="M12 17.2v-5.4M9.6 14.4L12 12l2.4 2.4"/>',
+    move: '<path d="M5 3.5L18.2 10.6l-6 1.9-1.9 6z"/>',
+    stop: '<path d="M8 3.8h8l4.2 4.2v8L16 20.2H8L3.8 16V8z"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/>',
+    attackMove: '<circle cx="12" cy="12" r="5.8"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+    gather: '<path d="M12 3l7 5-3 11H8L5 8z"/><path d="M5 8h14"/><path d="M12 3v16"/><path d="M8.5 12.5h7"/>',
+    build: '<path d="M5 19l7.5-7.5"/><path d="M9.3 8.3l6.2 6.2"/><path d="M13.8 4.4l6 6-2.4 2.4-6-6z"/>',
+    allAttack: '<path d="M4 4l11 11"/><path d="M20 4L9 15"/><path d="M14 15l3 3M10 15l-3 3"/><path d="M15 18l3 3M9 18l-3 3"/>',
+    retreat: '<path d="M9 5L4 10l5 5"/><path d="M4 10h8.5c4.6 0 7.5 2.9 7.5 7.5"/>',
+    defend: '<path d="M12 3l7.5 3v5.4c0 4.1-3.2 7.5-7.5 8.9-4.3-1.4-7.5-4.8-7.5-8.9V6z"/><path d="M8.5 11.5l2.4 2.4 4.6-4.7"/>',
+    formation: '<circle cx="7" cy="7" r="1.35" fill="currentColor" stroke="none"/><circle cx="12" cy="7" r="1.35" fill="currentColor" stroke="none"/><circle cx="17" cy="7" r="1.35" fill="currentColor" stroke="none"/><circle cx="7" cy="12" r="1.35" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.35" fill="currentColor" stroke="none"/><circle cx="17" cy="12" r="1.35" fill="currentColor" stroke="none"/><circle cx="7" cy="17" r="1.35" fill="currentColor" stroke="none"/><circle cx="12" cy="17" r="1.35" fill="currentColor" stroke="none"/><circle cx="17" cy="17" r="1.35" fill="currentColor" stroke="none"/>',
+    sustained: '<path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/><path d="M10 8.3l5 3.7-5 3.7z" fill="currentColor" stroke="none"/>',
+    allArmy: '<path d="M6 21V4"/><path d="M6 5h12l-2.6 4L18 13H6"/>',
+    onscreen: '<path d="M3 12s3.2-5.5 9-5.5S21 12 21 12s-3.2 5.5-9 5.5S3 12 3 12z"/><circle cx="12" cy="12" r="2.5"/>',
+    sellFood: '<path d="M8 9c0-2 1.5-3.2 4-3.2S16 7 16 9l2 7.8A2.6 2.6 0 0 1 15.5 20h-7A2.6 2.6 0 0 1 6 16.8z"/><path d="M9 9h6"/><path d="M12 12v4.5"/><path d="M10.4 14.4c1.2 1 2.2 1 3.2 0"/>',
+    sellWood: '<path d="M4 8.5l4-3h11.5l-4 3z"/><path d="M4 8.5v7l11.5 3.5v-7"/><path d="M15.5 12l4-3.3v7l-4 3.3"/><ellipse cx="9.8" cy="12.1" rx="2.1" ry="1.6"/>',
+    back: '<path d="M9 5L4 10l5 5"/><path d="M4 10h8.3c4.8 0 7.7 2.8 7.7 7"/>',
+    restart: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v5h-5"/>'
+  };
+  const icon = (name) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.none}</svg>`;
+
+  /* ============================================================
+     2. 模拟战场美术（内联 SVG）
+     ============================================================ */
+  const MAP_ART = {
+    castle: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="35" ry="6" fill="rgba(35,28,12,.25)"/>
+      <rect x="17" y="50" width="66" height="30" rx="2" fill="#D2C4A4" stroke="#4A3418" stroke-width="2.5"/>
+      <path d="M17 50V42h9v5h9v-5h8v5h14v-5h8v5h9v-5h9v8" fill="#D2C4A4" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <rect x="32" y="27" width="36" height="53" rx="2" fill="#E2D8BE" stroke="#4A3418" stroke-width="2.5"/>
+      <path d="M32 27V19h9v5h7v-5h8v5h7v-5h5v8" fill="#E2D8BE" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M45 58V49a5 5 0 0 1 10 0v9z" fill="#5A4327"/>
+      <path d="M50 19V6l15 4-15 4" fill="#29527A" stroke="#1F3550" stroke-width="2" stroke-linejoin="round"/>
+      <rect x="22" y="59" width="8" height="13" rx="4" fill="#5A4327" opacity=".82"/>
+      <rect x="70" y="59" width="8" height="13" rx="4" fill="#5A4327" opacity=".82"/>
+      <path d="M17 80h66" stroke="#4A3418" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>`,
+    barracks: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="33" ry="6" fill="rgba(35,28,12,.25)"/>
+      <path d="M11 80L50 27l39 53z" fill="#C99A57" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M50 27v53" stroke="#8B5A1E" stroke-width="2" opacity=".65"/>
+      <path d="M36 80V59h16v21" fill="#57402A"/>
+      <path d="M50 27V10l17 5-17 5" fill="#29527A" stroke="#1F3550" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M14 80h72" stroke="#4A3418" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M22 58l8-11M78 58l-8-11" stroke="#F3EAD3" stroke-width="2" opacity=".45"/>
+    </svg>`,
+    house: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="15" ry="5" fill="rgba(35,28,12,.22)"/>
+      <path d="M12 44L50 15l38 29z" fill="#A36A2A" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <rect x="21" y="42" width="58" height="32" fill="#E2D5B1" stroke="#4A3418" stroke-width="2.5"/>
+      <rect x="42" y="54" width="16" height="20" fill="#5A4327"/>
+      <rect x="27" y="49" width="10" height="9" fill="#29527A" opacity=".72"/>
+      <rect x="63" y="49" width="10" height="9" fill="#29527A" opacity=".72"/>
+      <path d="M13 78h74" stroke="#4A3418" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>`,
+    farm: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="38" ry="6" fill="rgba(35,28,12,.22)"/>
+      <path d="M16 80V43h68v37z" fill="#D7C48A" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M22 52h56M22 60h56M22 68h56M22 76h56" stroke="#A98F4D" stroke-width="2" opacity=".75"/>
+      <path d="M33 45c-4-7-1-13 4-15M50 45c-4-7-1-13 4-15M67 45c-4-7-1-13 4-15" fill="none" stroke="#6F7D3A" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>`,
+    tower: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="26" ry="6" fill="rgba(35,28,12,.25)"/>
+      <path d="M31 81V33h38v48z" fill="#CFC2A2" stroke="#4A3418" stroke-width="2.5"/>
+      <path d="M26 33V19h10v6h8v-6h12v6h8v-6h10v14z" fill="#CFC2A2" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <rect x="43" y="42" width="14" height="19" rx="7" fill="#5A4327"/>
+      <path d="M50 19V5l13 4-13 4" fill="#29527A" stroke="#1F3550" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M38 76h24" stroke="#8B7C5D" stroke-width="2" opacity=".7"/>
+    </svg>`,
+    watchtower: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="20" ry="5" fill="rgba(35,28,12,.23)"/>
+      <path d="M35 82l6-44h18l6 44z" fill="#D6CAAC" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M40 38L50 13l10 25z" fill="#9A662A" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="50" cy="28" r="3" fill="#F3EAD3" stroke="#4A3418" stroke-width="1.5"/>
+      <path d="M40 52h20M39 64h22" stroke="#8B7C5D" stroke-width="2"/>
+      <path d="M50 13V5" stroke="#4A3418" stroke-width="2" stroke-linecap="round"/>
+    </svg>`,
+    warehouse: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="36" ry="6" fill="rgba(35,28,12,.23)"/>
+      <rect x="14" y="40" width="72" height="34" fill="#D5C29A" stroke="#4A3418" stroke-width="2.5"/>
+      <path d="M10 42L50 17l40 25z" fill="#9B6A30" stroke="#4A3418" stroke-width="2.5" stroke-linejoin="round"/>
+      <rect x="42" y="51" width="16" height="23" fill="#5A4327"/>
+      <path d="M22 50h12v24H22zM66 50h12v24H66z" fill="#E8DDBF" stroke="#4A3418" stroke-width="2"/>
+      <path d="M22 56h12M22 62h12M22 68h12M66 56h12M66 62h12M66 68h12" stroke="#B49765" stroke-width="1.5"/>
+      <path d="M13 79h74" stroke="#4A3418" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>`,
+    wall: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="30" ry="5" fill="rgba(35,28,12,.22)"/>
+      <rect x="16" y="46" width="68" height="34" rx="2" fill="#BDB8A6" stroke="#4A3418" stroke-width="2.5"/>
+      <path d="M16 52h68M16 60h68M16 68h68M33 46v6M50 46v6M67 46v6M24 52v8M41 52v8M58 52v8M75 52v8M33 60v8M50 60v8M67 60v8M24 68v12M41 68v12M58 68v12M75 68v12" fill="none" stroke="#4A3418" stroke-width="1.8" opacity=".8"/>
+      <path d="M12 80h76" stroke="#4A3418" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>`,
+    gold: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="31" ry="6" fill="rgba(35,28,12,.22)"/>
+      <path d="M25 76l8-20 15-7 9 8 14-5 10 17-8 12H33z" fill="#857C6B" stroke="#3F3A2E" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="42" cy="56" r="5" fill="#D7A62B" stroke="#7A5A10" stroke-width="1.5"/>
+      <circle cx="58" cy="50" r="4.5" fill="#E6BF4E" stroke="#7A5A10" stroke-width="1.5"/>
+      <circle cx="67" cy="62" r="4" fill="#D7A62B" stroke="#7A5A10" stroke-width="1.5"/>
+      <circle cx="48" cy="66" r="3.2" fill="#E6BF4E" stroke="#7A5A10" stroke-width="1.5"/>
+    </svg>`,
+    stone: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="31" ry="6" fill="rgba(35,28,12,.22)"/>
+      <path d="M28 74l6-18 16-7 12 6 12-2 10 12-5 14H35z" fill="#9C9A8C" stroke="#45453D" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M40 49l12 8-4 14-12-2z" fill="#B4B2A2" stroke="#45453D" stroke-width="2"/>
+      <path d="M60 55l10 5-3 11-9-2z" fill="#8A887C" stroke="#45453D" stroke-width="2"/>
+    </svg>`,
+    tree: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="84" rx="24" ry="5" fill="rgba(30,24,10,.22)"/>
+      <rect x="46" y="56" width="8" height="24" rx="2" fill="#6B4A25"/>
+      <circle cx="50" cy="40" r="21" fill="#6F8C4A" stroke="#3F5230" stroke-width="2"/>
+      <circle cx="34" cy="47" r="12" fill="#809C57" stroke="#3F5230" stroke-width="2"/>
+      <circle cx="66" cy="47" r="12" fill="#627D42" stroke="#3F5230" stroke-width="2"/>
+      <circle cx="48" cy="31" r="10" fill="#7F9B55" opacity=".8"/>
+    </svg>`,
+    rock: `<svg viewBox="0 0 100 92" aria-hidden="true">
+      <ellipse cx="50" cy="80" rx="30" ry="6" fill="rgba(30,24,10,.22)"/>
+      <path d="M18 76l10-22 16-9 14 7 9-3 13 17-5 12H27z" fill="#8F8D80" stroke="#44443C" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M39 45l10 10-5 12-9-5z" fill="#A7A596" opacity=".85"/>
+    </svg>`
+  };
+
+  /* ============================================================
+     3. 数值与文案（按 0.318 源码核对）
+     ============================================================ */
+  const UNITS = {
+    peasant: { name: '农民', icon: 'peasant', color: '#7A5A2A', trainHk: 'B', unitHk: '', time: 10, pop: 1, cost: { food: 40 }, base: null, desc: '主城训练。采集金 / 木 / 石，可建造；农民不参与部队升级。' },
+    soldier: { name: '步兵', icon: 'soldier', color: '#7A4E1D', trainHk: 'C', unitHk: 'U', time: 14, pop: 1, cost: { gold: 40, food: 15 }, base: { atk: 12, hp: 110, armor: 2 }, desc: '兵营训练。近战主力；对建筑 ×1.25，克长枪兵 ×1.25。' },
+    archer: { name: '弓兵', icon: 'archer', color: '#385F26', trainHk: 'F', unitHk: 'I', time: 15, pop: 1, cost: { wood: 25, food: 35 }, base: { atk: 9, hp: 70, armor: 0 }, desc: '兵营训练。射程 6 米；克步兵 ×1.35。' },
+    spearman: { name: '长枪兵', icon: 'spearman', color: '#29527A', trainHk: 'H', unitHk: 'O', time: 14, pop: 1, cost: { gold: 35, wood: 20, food: 15 }, base: { atk: 10, hp: 95, armor: 1 }, desc: '兵营训练。克骑兵 ×1.8。' },
+    cavalry: { name: '骑兵', icon: 'cavalry', color: '#97321F', trainHk: 'J', unitHk: 'Y', time: 20, pop: 1, cost: { gold: 70, food: 35 }, base: { atk: 14, hp: 155, armor: 3 }, desc: '兵营训练。移速最快；克弓兵 ×1.6。' }
+  };
+  const UPGRADE_IDS = ['soldier', 'archer', 'spearman', 'cavalry'];
+  const BUILDINGS = {
+    barracks: { name: '兵营', icon: 'barracks', hotkey: 'N', cost: { wood: 150 }, time: 20, popCap: 0, desc: '训练步兵、弓兵、长枪兵、骑兵；可升级。' },
+    house: { name: '房屋', icon: 'house', hotkey: 'K', cost: { wood: 50 }, time: 12, popCap: 10, desc: '人口上限 +10。' },
+    farm: { name: '农场', icon: 'farm', hotkey: 'F', cost: { wood: 60 }, time: 15, popCap: 0, desc: '产出食物，可派最多 2 名农民打工。' },
+    tower: { name: '箭塔', icon: 'tower', hotkey: 'Z', cost: { wood: 100, stone: 60 }, time: 18, popCap: 0, desc: '自动射击：12 攻 / 7 射程 / 1500 生命。' },
+    watchtower: { name: '瞭望塔', icon: 'watchtower', hotkey: 'Y', cost: { wood: 60, stone: 20 }, time: 10, popCap: 0, desc: '提供 18 视野，不攻击；每级 +3 视野。' },
+    warehouse: { name: '仓库', icon: 'warehouse', hotkey: 'U', cost: { wood: 60 }, time: 12, popCap: 0, desc: '采集队就近交货；12 米内农民采集 +25%。' },
+    wall: { name: '城墙', icon: 'wall', hotkey: 'I', cost: { stone: 5 }, time: 2, popCap: 0, desc: '1×1 阻挡段，便宜、快建。' }
+  };
+  const BLD_INFO = {
+    castle: { name: '主城', icon: 'castle', hotkey: 'N', baseHp: 2400, effect: '生命 +50% / 级 · 人口上限 +10 / 级' },
+    barracks: { name: '兵营', icon: 'barracks', hotkey: 'B', baseHp: 500, effect: '生命 +50% / 级 · 训练时间 −15% / 级' }
+  };
+  const CONTEXTS = {
+    peasant: { name: '农民', icon: 'peasant', color: '#7A5A2A' },
+    barracks: { name: '兵营', icon: 'barracks', color: '#8B5A1E' },
+    castle: { name: '主城', icon: 'castle', color: '#8B5A1E' },
+    army: { name: '军队', icon: 'allArmy', color: '#29527A' },
+    none: { name: '无选中', icon: 'none', color: '#5A4526' }
+  };
+  const RES_LABEL = { gold: '金', wood: '木', food: '食', stone: '石' };
+  const COST_ORDER = ['gold', 'wood', 'food', 'stone'];
+
+  // 无前缀命令的静态元数据；train_ / build_ / upgrade_ 由 getCmd 动态生成。
+  const CMD_META = {
+    sustained: { title: '持续进攻', label: '持续进攻', icon: 'sustained', color: '#385F26', hotkey: 'C', kind: 'sustained', desc: '开启后拆完当前目标自动打下一座；再点一次或下新指令取消。', tip: '当前没有默认热键；C 为候选。' },
+    all_attack: { title: '全军进攻', label: '全军进攻', icon: 'allAttack', color: '#8E3A24', hotkey: 'G', keyKind: 'existing', kind: 'allAttack', desc: '所有作战单位直接进攻敌方主城，不用先框选。', tip: '沿用现有默认键位 G。' },
+    all_retreat: { title: '全军撤退', label: '全军撤退', icon: 'retreat', color: '#29527A', hotkey: 'X', keyKind: 'existing', kind: 'allRetreat', desc: '所有作战单位回主城并取消攻击移动；被偷家或推不动时用。', tip: '沿用现有默认键位 X。' },
+    all_army: { title: '全军', label: '全军', icon: 'allArmy', color: '#29527A', hotkey: 'R', keyKind: 'existing', kind: 'allArmy', desc: '选中全部作战单位。', tip: '沿用现有默认键位 R。' },
+    onscreen_army: { title: '屏幕内军队', label: '屏幕内军队', icon: 'onscreen', color: '#29527A', hotkey: 'T', keyKind: 'existing', kind: 'onscreen', desc: '选中当前屏幕内可见的作战单位。', tip: '沿用现有默认键位 T。' },
+    sell_food: { title: '卖粮', label: '卖粮', icon: 'sellFood', color: '#8B5A1E', hotkey: 'Z', kind: 'sellFood', desc: '按 4 折把富余食物换成金：100 食 → 40 金。', tip: '食物至少 100 才能卖出。' },
+    sell_wood: { title: '卖木', label: '卖木', icon: 'sellWood', color: '#7A4E1D', hotkey: 'V', kind: 'sellWood', desc: '按 4 折把富余木材换成金：100 木 → 40 金。', tip: '木材至少 100 才能卖出。' },
+    move: { title: '移动', label: '移动', icon: 'move', color: '#29527A', hotkey: 'M', kind: 'move', desc: '右键点击地面移动。', tip: 'M 为候选快捷键，不占用现有镜头键位。' },
+    stop: { title: '停止', label: '停止', icon: 'stop', color: '#29527A', hotkey: 'H', kind: 'stop', desc: '原地停止，并取消攻击移动。', tip: '候选快捷键 H。' },
+    attack_move: { title: '攻击移动', label: '攻击移动', icon: 'attackMove', color: '#8E3A24', hotkey: 'V', kind: 'attackMove', desc: '向指定区域前进，并迎击途中遇到的敌人。', tip: '候选快捷键 V；现有模拟层已有攻击移动指令。' },
+    gather: { title: '采集', label: '采集', icon: 'gather', color: '#385F26', hotkey: 'C', kind: 'gather', desc: '右键点击金矿、树林或石矿采集。', tip: '当前有 2 个空闲农民；候选快捷键 C。' },
+    build_mode: { title: '建造', label: '建造', icon: 'build', color: '#8B5A1E', hotkey: 'B', kind: 'buildMode', desc: '展开 7 种建筑命令；选中后点地图放置。', tip: '候选快捷键 B；展开后按建筑卡选择。' },
+    back: { title: '返回', label: '返回', icon: 'back', color: '#5A4526', hotkey: 'Esc', keyKind: 'existing', kind: 'back', desc: '收起建造页，回到上一层情境命令。', tip: 'Esc 也可取消建造页。' },
+    defend: { title: '防守（回城）', label: '防守', icon: 'defend', color: '#29527A', hotkey: 'X', keyKind: 'existing', kind: 'defend', desc: '所有作战单位回防主城，并取消攻击移动；等同全军撤退。', tip: '沿用现有默认键位 X。' },
+    open_upgrade: { title: '部队升级', label: '部队升级', icon: 'upgrade', color: '#734D0D', hotkey: 'N', kind: 'openUpgrade', desc: '打开 2×2 部队升级弹层，集中升级四个兵种。', tip: '与右侧「部队升级」入口相同。' },
+    formation: { title: '阵型', label: '阵型', icon: 'formation', color: '#385F26', hotkey: 'F', kind: 'formation', desc: '自动列阵：控制新训练的作战单位是否按兵种自动列阵（对应设置项）。', tip: '点击切换开 / 关；候选快捷键 F。' },
+    restart: { title: '重开', label: '重开', icon: 'restart', color: '#5A4526', hotkey: '', kind: 'restart', desc: '重开本局。新方案里这是低频操作，不再常驻命令条。', tip: '预览中点击会重置演示状态。' }
+  };
+
+  const CATEGORY_TABS = [
+    { id: 'production', label: '生产', cells: ['train_peasant', 'train_soldier', 'train_archer', 'train_spearman', 'train_cavalry'], foot: '<b>生产</b>：Shift 点击一次连排 5 个；Shift+1..9 连排 5..45 个。' },
+    { id: 'build', label: '建造', cells: ['build_barracks', 'build_house', 'build_farm', 'build_tower', 'build_watchtower', 'build_warehouse', 'build_wall'], foot: '<b>建造</b>：左键选择后点地图落点，右键 / Esc 取消；「重开」等低频操作移出常驻条（可收进主菜单）。' },
+    { id: 'military', label: '军事', cells: ['sustained', 'all_attack', 'all_retreat', 'all_army', 'onscreen_army'], foot: '<b>军事</b>：G 全军进攻 · X 全军撤退 · R 全军 · T 屏幕内军队，沿用现有默认键位。' },
+    { id: 'logistics', label: '后勤', cells: ['sell_food', 'sell_wood'], foot: '<b>后勤</b>：100 食 / 木 → 40 金；不足 100 时按钮变灰，悬停看原因。' },
+    { id: 'upgrade', label: '升级', cells: ['upgrade_soldier', 'upgrade_archer', 'upgrade_spearman', 'upgrade_cavalry'], foot: '<b>升级</b>：每级 攻 +20% / 血 +15% / 甲 +2；立即作用于全场同类型单位。' }
+  ];
+
+  const CONTEXT_FOOT = {
+    peasant: '<b>农民</b>：左键点地图上的农民也可切换；右键资源点采集，建造展开 7 种建筑。',
+    barracks: '<b>兵营</b>：只训练 4 个作战兵种；农民由主城训练（与现行 CanTrain 一致）。',
+    castle: '<b>主城</b>：训练农民；建筑升级同类共享；防守 = 全军撤退回城。',
+    army: '<b>军队</b>：右键移动 / 攻击；四个升级格组成卡内 2×2，与右侧入口、弹层同步；点地图上的部队可切换。',
+    none: '<b>无选中</b>：通用命令；点地图上的建筑 / 部队，或用上方「选择对象」切换。',
+    build: '<b>建造</b>：左键点地图落点；右键 / Esc 取消；「返回」收起建造页。'
+  };
+
+  // 地图上可点选的两个建筑与两组可点选部队；坐标均按舞台百分比。
+  const MAP_SITES = [
+    { kind: 'castle', ctx: 'castle', siteId: 'castle', x: 39, y: 45, label: '主城', hp: true },
+    { kind: 'barracks', ctx: 'barracks', siteId: 'barracks', x: 55, y: 33, label: '兵营', hp: true },
+    { kind: 'house', x: 29, y: 24, label: '房屋', hp: true },
+    { kind: 'house', x: 48, y: 20, label: '房屋', hp: true },
+    { kind: 'farm', x: 23, y: 53, label: '农场', hp: true },
+    { kind: 'tower', x: 62, y: 50, label: '箭塔', hp: true },
+    { kind: 'warehouse', x: 67, y: 35, label: '仓库', hp: true },
+    { kind: 'watchtower', x: 46, y: 68, label: '瞭望塔', hp: true },
+    { kind: 'gold', x: 8, y: 33, label: '金矿 3000' },
+    { kind: 'gold', x: 62, y: 18, label: '金矿 3000' },
+    { kind: 'stone', x: 27, y: 39, label: '石矿 500' }
+  ];
+  const MAP_DECOS = [
+    { kind: 'tree', x: 4, y: 11, s: 1.15 }, { kind: 'tree', x: 10, y: 21, s: .86 }, { kind: 'tree', x: 31, y: 10, s: 1.0 },
+    { kind: 'tree', x: 37, y: 14, s: .82 }, { kind: 'tree', x: 70, y: 8, s: 1.08 }, { kind: 'tree', x: 83, y: 17, s: .92 },
+    { kind: 'tree', x: 94, y: 10, s: 1.0 }, { kind: 'tree', x: 94, y: 40, s: 1.0 }, { kind: 'tree', x: 78, y: 42, s: .82 },
+    { kind: 'tree', x: 53, y: 77, s: 1.0 }, { kind: 'tree', x: 66, y: 73, s: .88 }, { kind: 'tree', x: 79, y: 67, s: .95 },
+    { kind: 'rock', x: 23, y: 70, s: .8 }, { kind: 'rock', x: 33, y: 82, s: .75 }, { kind: 'rock', x: 57, y: 29, s: .62 },
+    { kind: 'rock', x: 88, y: 57, s: .78 }, { kind: 'rock', x: 7, y: 76, s: .7 }
+  ];
+  function makeDots(rows) {
+    const out = [];
+    const spacing = 1.25;
+    rows.forEach((n, r) => {
+      const start = -((n - 1) * spacing) / 2;
+      for (let i = 0; i < n; i++) out.push([start + i * spacing, -1.6 + r * 1.18]);
+    });
+    return out;
+  }
+  const UNIT_GROUPS = [
+    { id: 'peasants', ctx: 'peasant', cls: 'peasant', x: 16, y: 42, rw: 3.1, rh: 2.35, rows: [4, 3, 2] },
+    { id: 'army', ctx: 'army', cls: '', x: 49, y: 55, rw: 4.2, rh: 2.9, rows: [6, 4, 3, 2] },
+    { id: 'enemy', ctx: null, cls: 'red', x: 77, y: 52, rw: 3.0, rh: 2.0, rows: [3, 3] }
+  ];
+
+  /* ============================================================
+     4. 共享状态与基础工具
+     ============================================================ */
+  function createInitialState() {
+    return {
+      view: 'current',
+      font: 'kai',
+      width: 1920,
+      context: 'army',
+      contextTab: 'production',
+      contextBuildMode: false,
+      comboMode: 'button',
+      popoverOpen: false,
+      collapsed: { 1: false, 2: false },
+      resources: { gold: 520, wood: 180, food: 420, stone: 100 },
+      popCap: 30,
+      units: { peasant: 9, soldier: 6, archer: 4, spearman: 3, cavalry: 2 },
+      idlePeasant: 2,
+      queue: { peasant: 0, soldier: 0, archer: 0, spearman: 0, cavalry: 0 },
+      unitLevels: { soldier: 0, archer: 0, spearman: 0, cavalry: 0 },
+      buildings: { castle: 1, barracks: 1 },
+      placed: [],
+      sustained: false,
+      autoFormation: true,
+      paused: false,
+      speed: 1,
+      placing: null,
+      flash: null,
+      lastUpgrade: null,
+      clock: 7 * 60 + 32
+    };
+  }
+  let state = createInitialState();
+  let flashTimer = 0;
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function resetState() {
+    clearTimeout(flashTimer);
+    const keep = { view: state.view, font: state.font, width: state.width };
+    state = createInitialState();
+    state.view = keep.view;
+    state.font = keep.font;
+    state.width = keep.width;
+  }
+  function isContextualView(view = state.view) { return view === 'contextual' || view === 'combo'; }
+  function isCurrentBarView(view = state.view) { return view === 'current' || view === 'upgradeA' || view === 'upgradeB'; }
+  function actualPop() { return Object.values(state.units).reduce((a, b) => a + b, 0); }
+  function queueTotal() { return Object.values(state.queue).reduce((a, b) => a + b, 0); }
+  function totalPop() { return actualPop() + queueTotal(); }
+  function armyTotal() { return state.units.soldier + state.units.archer + state.units.spearman + state.units.cavalry; }
+  function producerOf(unit) { return unit === 'peasant' ? '主城' : '兵营'; }
+
+  function missingCostReason(cost) {
+    const parts = [];
+    COST_ORDER.forEach(k => {
+      if (cost[k] && state.resources[k] < cost[k]) parts.push(`${RES_LABEL[k]}不足，还差 ${cost[k] - state.resources[k]}`);
+    });
+    return parts.join('；');
+  }
+  function deduct(cost) {
+    COST_ORDER.forEach(k => { if (cost[k]) state.resources[k] -= cost[k]; });
+  }
+  function unitCostText(cost) {
+    return ['gold', 'wood', 'food', 'stone'].filter(k => cost[k]).map(k => `${cost[k]}${RES_LABEL[k]}`).join('') || '免费';
+  }
+  function buildingCostText(cost) {
+    return ['wood', 'stone', 'gold', 'food'].filter(k => cost[k]).map(k => `${cost[k]}${RES_LABEL[k]}`).join(' ') || '免费';
+  }
+  function priceLine(cmd) {
+    if (cmd.kind === 'train') { const d = UNITS[cmd.unit]; return `${unitCostText(d.cost)} · 训练 ${d.time} 秒 · 人口 ${d.pop}`; }
+    if (cmd.kind === 'build') { const d = BUILDINGS[cmd.bld]; return `${buildingCostText(d.cost)} · 建造 ${d.time} 秒`; }
+    if (cmd.kind === 'sellFood') return '100 食 → 40 金';
+    if (cmd.kind === 'sellWood') return '100 木 → 40 金';
+    if (cmd.kind === 'upgradeUnit' || cmd.kind === 'upgradeBuilding') return '';
+    return '无资源消耗';
+  }
+
+  function trainingAvailability(unitId) {
+    const d = UNITS[unitId];
+    const parts = [];
+    const miss = missingCostReason(d.cost);
+    if (miss) parts.push(miss);
+    const popNow = totalPop();
+    if (popNow + d.pop > state.popCap) parts.push(`人口已满（含队列 ${popNow}/${state.popCap}）`);
+    return { ok: parts.length === 0, reason: parts.join('；') };
+  }
+  function buildAvailability(bldId) {
+    const miss = missingCostReason(BUILDINGS[bldId].cost);
+    return { ok: !miss, reason: miss };
+  }
+  function upgradeCost(level) { return 100 + 150 * level; }
+  function upgradeAvailability(unitId) {
+    const lvl = state.unitLevels[unitId];
+    if (lvl >= 2) return { ok: false, reason: '已满级 Lv3' };
+    const cost = upgradeCost(lvl);
+    if (state.resources.gold < cost) return { ok: false, reason: `金不足，还差 ${cost - state.resources.gold}` };
+    return { ok: true, reason: '' };
+  }
+  function statsAt(unitId, level) {
+    const b = UNITS[unitId].base;
+    return {
+      atk: Math.round(b.atk * (1 + 0.2 * level) + 1e-9),
+      hp: Math.round(b.hp * (1 + 0.15 * level) + 1e-9),
+      armor: b.armor + 2 * level
+    };
+  }
+  function buildingMaxHp(bldId) { return Math.round(BLD_INFO[bldId].baseHp * (1 + 0.5 * (state.buildings[bldId] - 1))); }
+  function buildingUpgradeCost(bldId) {
+    const target = state.buildings[bldId] + 1;
+    return { wood: 80 + (target - 1) * 70, stone: 40 + (target - 1) * 40 };
+  }
+  function buildingUpgradeAvailability(bldId) {
+    if (state.buildings[bldId] >= 3) return { ok: false, reason: '已满级 Lv3' };
+    const miss = missingCostReason(buildingUpgradeCost(bldId));
+    return { ok: !miss, reason: miss };
+  }
+  function buildingEffectRows(bldId, targetLevel) {
+    const info = BLD_INFO[bldId];
+    const curHp = buildingMaxHp(bldId);
+    const nextHp = Math.round(info.baseHp * (1 + 0.5 * (targetLevel - 1)));
+    if (bldId === 'castle') {
+      return [
+        ['生命', `${curHp} → ${nextHp}`, '+50%'],
+        ['人口上限', `${state.popCap} → ${state.popCap + 10}`, '+10']
+      ];
+    }
+    return [
+      ['生命', `${curHp} → ${nextHp}`, '+50%'],
+      ['训练时间', '−15%', '每级']
+    ];
+  }
+  function getCmd(id) {
+    if (id.startsWith('train_')) {
+      const u = id.slice(6);
+      const d = UNITS[u];
+      if (d) return { title: '训练' + d.name, label: d.name, icon: d.icon, color: d.color, hotkey: d.trainHk, kind: 'train', unit: u, desc: d.desc, tip: 'Shift 点击一次连排 5 个（Shift+1..9 连排 5..45 个）。' };
+    }
+    if (id.startsWith('build_')) {
+      const b = id.slice(6);
+      const d = BUILDINGS[b];
+      if (d) return { title: d.name, label: d.name, icon: d.icon, color: '#8B5A1E', hotkey: d.hotkey, kind: 'build', bld: b, desc: d.desc, tip: '左键选择后点地图落点；右键 / Esc 取消。' };
+    }
+    if (id.startsWith('upgrade_')) {
+      const u = id.slice(8);
+      if (UNITS[u] && UPGRADE_IDS.includes(u)) {
+        const d = UNITS[u];
+        return { title: d.name + '升级', label: d.name + '升级', icon: d.icon, color: d.color, hotkey: d.unitHk, kind: 'upgradeUnit', unit: u, desc: '升级立即作用于场上所有同类型单位：每级攻击 +20%、生命 +15%、护甲 +2。', tip: '价格随等级递增：100 金 → 250 金；Lv3 满级。' };
+      }
+      if (BLD_INFO[u]) {
+        const d = BLD_INFO[u];
+        return { title: d.name + '升级', label: d.name + '升级', icon: 'upgradeBuilding', color: '#8B5A1E', hotkey: d.hotkey, kind: 'upgradeBuilding', bld: u, desc: '同类建筑升级：' + d.effect + '。', tip: '同类共享：只付一次升级费，现有与之后新建的同类建筑都到下一级。' };
+      }
+    }
+    return CMD_META[id] || { title: id, label: id, icon: 'none', color: '#5A4526', hotkey: '', kind: 'unknown', desc: '', tip: '' };
+  }
+  function cmdAvailable(id) {
+    const cmd = getCmd(id);
+    switch (cmd.kind) {
+      case 'train': return trainingAvailability(cmd.unit);
+      case 'build': return buildAvailability(cmd.bld);
+      case 'upgradeUnit': return upgradeAvailability(cmd.unit);
+      case 'upgradeBuilding': return buildingUpgradeAvailability(cmd.bld);
+      case 'sellFood': return state.resources.food >= 100 ? { ok: true, reason: '' } : { ok: false, reason: `食物不足 100（现有 ${state.resources.food}）` };
+      case 'sellWood': return state.resources.wood >= 100 ? { ok: true, reason: '' } : { ok: false, reason: `木材不足 100（现有 ${state.resources.wood}）` };
+      case 'allAttack': case 'allRetreat': case 'defend':
+        return armyTotal() > 0 ? { ok: true, reason: '' } : { ok: false, reason: '没有可用的作战单位' };
+      case 'gather': return state.idlePeasant > 0 ? { ok: true, reason: '' } : { ok: false, reason: '没有空闲农民' };
+      default: return { ok: true, reason: '' };
+    }
+  }
+  function cmdMetaText(id) {
+    const cmd = getCmd(id);
+    if (cmd.kind === 'upgradeUnit') { const lv = state.unitLevels[cmd.unit]; return lv >= 2 ? '满级' : `Lv${lv + 1}`; }
+    if (cmd.kind === 'upgradeBuilding') { const lv = state.buildings[cmd.bld]; return lv >= 3 ? '满级' : `Lv${lv}`; }
+    return '';
+  }
+  function flashMatches(kind, id) { return !!state.flash && state.flash.kind === kind && state.flash.id === id; }
+  function triggerFlash(kind, id) {
+    clearTimeout(flashTimer);
+    state.flash = { kind, id };
+    flashTimer = setTimeout(() => {
+      if (state.flash && state.flash.kind === kind && state.flash.id === id) {
+        state.flash = null;
+        render();
+      }
+    }, 1700);
+  }
+  function formatClock(seconds) {
+    const s = Math.max(0, Math.floor(seconds));
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  // 现状命令条：名称、副行文案与实际按钮一致（价格从数值表生成）。
+  function currentRows() {
+    return [
+      {
+        id: 1,
+        label: '训练单位（Shift 点 ×5）',
+        items: [
+          { cmd: 'train_peasant', l1: UNITS.peasant.name, l2: unitCostText(UNITS.peasant.cost) },
+          { cmd: 'train_soldier', l1: UNITS.soldier.name, l2: unitCostText(UNITS.soldier.cost) },
+          { cmd: 'train_archer', l1: UNITS.archer.name, l2: unitCostText(UNITS.archer.cost) },
+          { cmd: 'train_spearman', l1: UNITS.spearman.name, l2: unitCostText(UNITS.spearman.cost) },
+          { cmd: 'train_cavalry', l1: UNITS.cavalry.name, l2: unitCostText(UNITS.cavalry.cost) },
+          { cmd: 'sustained', l1: '持续进攻', l2: state.sustained ? '停止续攻' : '自动续攻', tint: 'ok' },
+          { cmd: 'all_attack', l1: '全军进攻', l2: 'G', tint: 'bad' },
+          { cmd: 'all_retreat', l1: '全军撤退', l2: '回城', tint: 'info' },
+          { cmd: 'sell_food', l1: '卖粮', l2: '100→40金' },
+          { cmd: 'sell_wood', l1: '卖木', l2: '100→40金' }
+        ]
+      },
+      {
+        id: 2,
+        label: '建造建筑（Shift 连放）',
+        items: [
+          { cmd: 'build_barracks', l1: BUILDINGS.barracks.name, l2: buildingCostText(BUILDINGS.barracks.cost) },
+          { cmd: 'build_house', l1: BUILDINGS.house.name, l2: buildingCostText(BUILDINGS.house.cost) },
+          { cmd: 'build_farm', l1: BUILDINGS.farm.name, l2: buildingCostText(BUILDINGS.farm.cost) },
+          { cmd: 'build_tower', l1: BUILDINGS.tower.name, l2: buildingCostText(BUILDINGS.tower.cost) },
+          { cmd: 'build_watchtower', l1: BUILDINGS.watchtower.name, l2: buildingCostText(BUILDINGS.watchtower.cost) },
+          { cmd: 'build_warehouse', l1: BUILDINGS.warehouse.name, l2: buildingCostText(BUILDINGS.warehouse.cost) },
+          { cmd: 'build_wall', l1: BUILDINGS.wall.name, l2: buildingCostText(BUILDINGS.wall.cost) },
+          { cmd: 'restart', l1: '重开', l2: '' },
+          { cmd: 'all_army', l1: '全军', l2: 'R' },
+          { cmd: 'onscreen_army', l1: '屏幕内军队', l2: 'T' }
+        ]
+      }
+    ];
+  }
+
+  function contextGrid() {
+    const ctx = state.context;
+    const buildMode = state.contextBuildMode && (ctx === 'peasant' || ctx === 'none');
+    if (buildMode) {
+      return {
+        title: '建造',
+        kicker: ctx === 'peasant' ? '农民' : '无选中',
+        iconName: 'build',
+        cells: ['build_barracks', 'build_house', 'build_farm', 'build_tower', 'build_watchtower', 'build_warehouse', 'build_wall', 'back'],
+        foot: CONTEXT_FOOT.build
+      };
+    }
+    switch (ctx) {
+      case 'army':
+        return {
+          title: '军队', kicker: '情境命令', iconName: CONTEXTS.army.icon, foot: CONTEXT_FOOT.army,
+          cells: ['attack_move', 'stop', 'formation', 'all_attack', 'all_retreat',
+            'upgrade_soldier', 'upgrade_archer', 'sustained', 'all_army', 'onscreen_army',
+            'upgrade_spearman', 'upgrade_cavalry']
+        };
+      case 'peasant':
+        return { title: '农民', kicker: '情境命令', iconName: CONTEXTS.peasant.icon, foot: CONTEXT_FOOT.peasant, cells: ['move', 'stop', 'attack_move', 'gather', 'build_mode', 'all_army', 'onscreen_army'] };
+      case 'barracks':
+        return { title: '兵营', kicker: '情境命令', iconName: CONTEXTS.barracks.icon, foot: CONTEXT_FOOT.barracks, cells: ['train_soldier', 'train_archer', 'train_spearman', 'train_cavalry', 'upgrade_barracks', 'all_army', 'onscreen_army'] };
+      case 'castle':
+        return { title: '主城', kicker: '情境命令', iconName: CONTEXTS.castle.icon, foot: CONTEXT_FOOT.castle, cells: ['train_peasant', 'upgrade_castle', 'defend', 'all_army', 'onscreen_army'] };
+      default:
+        return { title: '无选中', kicker: '通用命令', iconName: CONTEXTS.none.icon, foot: CONTEXT_FOOT.none, cells: ['build_mode', 'all_attack', 'all_retreat', 'all_army', 'onscreen_army', 'sustained', 'sell_food', 'sell_wood', 'open_upgrade'] };
+    }
+  }
+  function contextUpgradeEntryCount() {
+    if (state.view === 'combo' && state.comboMode === 'grid') return 4;
+    return 1;
+  }
+  function categoryById(id) { return CATEGORY_TABS.find(t => t.id === id) || CATEGORY_TABS[0]; }
+  function producerLabelQueueRows() {
+    const rows = [];
+    const groups = [
+      { producer: '主城', units: ['peasant'] },
+      { producer: '兵营', units: ['soldier', 'archer', 'spearman', 'cavalry'] }
+    ];
+    groups.forEach(g => {
+      const parts = g.units.filter(u => state.queue[u] > 0).map(u => `${UNITS[u].name} ×${state.queue[u]}`);
+      if (parts.length) rows.push({ producer: g.producer, text: parts.join(' · ') });
+    });
+    return rows;
+  }
+
+  const CAPTIONS = {
+    current: { title: '现状对照', text: '0.318 的 HUD：右上四个竖排升级按钮（兵种名 + 当前 Lv / 下一级金价），底部两行共 20 个常驻命令按钮（重开也在里面）。悬停看升级增益；点击升级或命令，后面的视图会同步同一份状态。' },
+    upgradeA: { title: '升级区 A · 2×2 卡片', text: '四个升级入口保留，改成 2×2 兵种卡：图标、名称、当前 Lv、下一级价格、候选热键。悬停看攻击 / 生命 / 护甲从当前到下一级的数值；点击立即升级，价格 100 → 250 金，Lv3 满级。' },
+    upgradeB: { title: '升级区 B · 单按钮 + 弹层', text: '右上常驻只留一个「部队升级」按钮；点击展开 2×2 弹层，点空白或按 Esc 关闭。升级状态与 A、现状共享，等级变化会立即反映到当前条与后续视图。' },
+    commandGrid: { title: '命令条 · 5×3 分类命令卡', text: '固定 5×3 格位，五个分类页签：生产 / 建造 / 军事 / 后勤 / 升级。每格是图标 + 名称 + 热键，价格、说明和不可用原因都在悬停提示里；重开等低频操作移出常驻条。新热键为候选，避开了镜头 WASD / QE 与编队数字键；G / X / R / T 沿用现有键位。' },
+    contextual: { title: '命令条 · 情境命令卡（推荐）', text: '先选对象，再只显示相关命令：农民、兵营、主城、军队、无选中各有一套 5×3 网格。军队选中时，卡内左下是 2×2 升级格，右侧升级栏收成单个「部队升级」按钮；常驻按钮最多从 24 个降到 13 个，其余对象更少。也可以直接点地图上的建筑或部队切换。' },
+    combo: { title: '组合演示 · 情境卡 × 升级区', text: '同一套情境命令卡：军队选中时卡内已有 2×2 升级格，右侧升级区还能在「单按钮 + 弹层」与「常驻 2×2」之间切换；卡内升级格、弹层、右侧卡片和现状按钮共享同一份等级与金价。' }
+  };
+
+  /* ============================================================
+     5. DOM 缓存、地图与缩放
+     ============================================================ */
+  const els = {
+    viewTabs: $('#viewTabs'),
+    previewBar: $('#previewBar'),
+    contextControls: $('#contextControls'),
+    comboControls: $('#comboControls'),
+    fontControls: $('#fontControls'),
+    widthControls: $('#widthControls'),
+    resetDemo: $('#resetDemo'),
+    viewCaption: $('#viewCaption'),
+    stageFit: $('#stageFit'),
+    gameRoot: $('#gameRoot'),
+    map: $('#map'),
+    stageMeta: $('#stageMeta'),
+    topbar: $('#topbar'),
+    statusStrip: $('#statusStrip'),
+    selectionPanel: $('#selectionPanel'),
+    upgradeZone: $('#upgradeZone'),
+    commandArea: $('#commandArea'),
+    queuePanel: $('#queuePanel'),
+    minimap: $('#minimap'),
+    minimapInner: $('#minimapInner'),
+    placeHint: $('#placeHint'),
+    pauseBadge: $('#pauseBadge'),
+    speedBtn: $('#speedBtn'),
+    pauseBtn: $('#pauseBtn'),
+    clock: $('#clock'),
+    toast: $('#toast'),
+    tooltip: $('#tooltip')
+  };
+
+  function siteHtml(s) {
+    const attrs = [];
+    if (s.ctx) attrs.push(`data-ctx="${s.ctx}"`);
+    if (s.siteId) attrs.push(`data-site-id="${s.siteId}"`);
+    return `<div class="site" ${attrs.join(' ')} data-kind="${s.kind}" style="left:${s.x}%;top:${s.y}%" role="img" tabindex="-1" aria-label="${s.label}">
+      <div class="site-art">${MAP_ART[s.kind] || ''}</div>
+      <div class="site-tag">${s.label}</div>${s.hp ? '<div class="site-hp"><i></i></div>' : ''}
+    </div>`;
+  }
+  function unitGroupHtml(g) {
+    const dots = makeDots(g.rows).map(([dx, dy], i) => `<i class="unit-dot ${g.cls}" style="--x:${dx};--y:${dy};--d:${(i % 5) * 0.22}s"></i>`).join('');
+    const attr = g.ctx ? `data-ctx="${g.ctx}"` : '';
+    return `<div class="unit-group" ${attr} style="left:${g.x}%;top:${g.y}%;--rw:${g.rw};--rh:${g.rh}">${dots}</div>`;
+  }
+  function buildMap() {
+    const decos = MAP_DECOS.map(d => `<div class="deco ${d.kind === 'rock' ? 'is-rock' : ''}" style="left:${d.x}%;top:${d.y}%;--s:${d.s}" aria-hidden="true">${MAP_ART[d.kind]}</div>`).join('');
+    const sites = MAP_SITES.map(siteHtml).join('');
+    const units = UNIT_GROUPS.map(unitGroupHtml).join('');
+    els.map.innerHTML = '<div class="terrain"></div><div class="map-path"></div><div class="map-grid"></div>'
+      + `<div class="map-deco-layer">${decos}</div>`
+      + `<div class="map-sites">${sites}</div>`
+      + `<div class="map-units">${units}</div>`
+      + '<div class="placed-layer" id="placedLayer"></div>'
+      + '<div class="ping-layer" id="pingLayer"></div>';
+  }
+  function buildMinimap() {
+    const dots = [];
+    [[6, 14], [17, 8], [31, 15], [74, 10], [88, 22], [9, 68], [23, 86], [68, 78], [84, 70]].forEach(([x, y]) => dots.push({ x, y, cls: 'tree' }));
+    MAP_SITES.forEach(s => {
+      if (s.kind === 'gold') dots.push({ x: s.x, y: s.y, cls: 'gold' });
+      else if (s.kind === 'stone') dots.push({ x: s.x, y: s.y, cls: 'stone' });
+      else dots.push({ x: s.x, y: s.y, cls: 'blue' });
+    });
+    dots.push({ x: 16, y: 42, cls: 'blue' }, { x: 49, y: 55, cls: 'blue' }, { x: 75, y: 50, cls: 'red' }, { x: 79, y: 54, cls: 'red' }, { x: 77, y: 57, cls: 'red' });
+    els.minimapInner.innerHTML = '<div class="mm-terrain"></div>'
+      + dots.map(d => `<span class="mm-dot ${d.cls}" style="left:${d.x}%;top:${d.y}%"></span>`).join('')
+      + '<div class="mm-view" id="mmView"></div>';
+    setMinimapViewport(49, 49);
+  }
+  function setMinimapViewport(xPct, yPct) {
+    const vw = 34, vh = 38;
+    const v = $('#mmView', els.minimapInner);
+    if (!v) return;
+    v.style.left = clamp(xPct - vw / 2, 0, 100 - vw) + '%';
+    v.style.top = clamp(yPct - vh / 2, 0, 100 - vh) + '%';
+  }
+  function pingAt(x, y, color = 'rgba(243,204,108,.95)') {
+    const layer = $('#pingLayer', els.map);
+    if (!layer) return;
+    const el = document.createElement('span');
+    el.className = 'map-ping';
+    el.style.left = x + '%';
+    el.style.top = y + '%';
+    el.style.setProperty('--ping', color);
+    layer.appendChild(el);
+    setTimeout(() => { el.remove(); }, 1100);
+  }
+
+  function resizeStage() {
+    const fitW = els.stageFit.clientWidth || els.stageFit.getBoundingClientRect().width;
+    const scale = fitW / state.width;
+    els.gameRoot.style.transform = 'scale(' + scale + ')';
+    els.stageMeta.textContent = `逻辑画面 ${state.width} × ${Math.round(state.width * 9 / 16)} · 16:9 舞台缩放 ${scale.toFixed(2)}×`;
+  }
+  function applyWidth() {
+    els.gameRoot.style.width = state.width + 'px';
+    els.gameRoot.style.height = Math.round(state.width * 9 / 16) + 'px';
+    els.gameRoot.dataset.width = String(state.width);
+    resizeStage();
+  }
+
+  /* ============================================================
+     6. 数据视图
+     ============================================================ */
+  function upgradeUnitView(unitId) {
+    const def = UNITS[unitId];
+    const level = state.unitLevels[unitId];
+    const maxed = level >= 2;
+    return {
+      id: unitId, def, level, maxed, lvText: 'Lv' + (level + 1),
+      cost: maxed ? 0 : upgradeCost(level),
+      cur: statsAt(unitId, level),
+      next: maxed ? null : statsAt(unitId, level + 1),
+      avail: upgradeAvailability(unitId)
+    };
+  }
+  function lastUpgradeText() {
+    const l = state.lastUpgrade;
+    if (!l) return '';
+    const name = l.kind === 'unit' ? UNITS[l.id].name : BLD_INFO[l.id].name;
+    return `${name} Lv${l.level}`;
+  }
+  function lastUpgradeHtml() {
+    const text = lastUpgradeText();
+    return text ? `<div class="upg-last">最近升级：${text}</div>` : '';
+  }
+  function selectionInfo() {
+    const ctx = state.context;
+    if (ctx === 'army') {
+      const lv = (id) => 'Lv' + (state.unitLevels[id] + 1);
+      return {
+        name: '军队', sub: `作战单位 ×${armyTotal()}`, icon: 'allArmy', color: '#29527A', hp: 100,
+        stats: `步 ${state.units.soldier} · 弓 ${state.units.archer} · 枪 ${state.units.spearman} · 骑 ${state.units.cavalry}`,
+        note: `等级：步 ${lv('soldier')} · 弓 ${lv('archer')} · 枪 ${lv('spearman')} · 骑 ${lv('cavalry')}`
+      };
+    }
+    if (ctx === 'peasant') {
+      return {
+        name: `农民 ×${state.units.peasant}`, sub: `空闲 ${state.idlePeasant} 人`, icon: 'peasant', color: '#7A5A2A', hp: 100,
+        stats: '攻 3 · 甲 0 · 移速 2.4', note: '采集金 / 木 / 石，可建造 7 种建筑；农民不参与部队升级。'
+      };
+    }
+    if (ctx === 'barracks' || ctx === 'castle') {
+      const info = BLD_INFO[ctx];
+      const lv = state.buildings[ctx];
+      const hp = buildingMaxHp(ctx);
+      const maxed = lv >= 3;
+      const cost = maxed ? null : buildingUpgradeCost(ctx);
+      return {
+        name: `${info.name} Lv${lv}`, sub: `${hp} / ${hp}`, icon: info.icon, color: '#8B5A1E', hp: 100,
+        stats: ctx === 'castle' ? `人口上限 ${state.popCap} · 训练农民` : '训练步兵、弓兵、长枪兵、骑兵',
+        note: maxed ? '同类建筑升级已满级 Lv3。' : `同类建筑升级：${cost.wood} 木 ${cost.stone} 石 → Lv${lv + 1}（同类共享）。`
+      };
+    }
+    return {
+      name: '未选中', sub: '无操作对象', icon: 'none', color: '#5A4526', hp: null,
+      stats: '命令卡显示通用命令', note: '点地图上的建筑 / 部队，或用上方「选择对象」切换。'
+    };
+  }
+
+  /* ============================================================
+     7. HUD 渲染
+     ============================================================ */
+  function renderTopbar() {
+    $$('[data-bind]', els.topbar).forEach(el => {
+      const k = el.dataset.bind;
+      el.textContent = k === 'pop' ? `${actualPop()}/${state.popCap}` : String(state.resources[k]);
+    });
+    els.speedBtn.textContent = '×' + state.speed + ' v';
+    els.pauseBtn.textContent = state.paused ? '继续' : '暂停';
+    els.pauseBtn.classList.toggle('is-on', state.paused);
+    els.pauseBtn.classList.toggle('is-paused-on', state.paused);
+  }
+  function renderStatus() {
+    const queue = queueTotal();
+    const parts = [
+      `空闲农民 <b>${state.idlePeasant}</b>`,
+      `人口 <b>${actualPop()}/${state.popCap}</b>${queue ? ` <span class="q">（+${queue} 在队列）</span>` : ''}`,
+      `农民 <b>${state.units.peasant}</b>`,
+      `步兵 <b>${state.units.soldier}</b>`,
+      `弓兵 <b>${state.units.archer}</b>`,
+      `长枪兵 <b>${state.units.spearman}</b>`,
+      `骑兵 <b>${state.units.cavalry}</b>`,
+      `建筑 <b>${8 + state.placed.length}</b>`
+    ];
+    els.statusStrip.innerHTML = parts.join('<span class="sep">·</span>');
+  }
+  function renderSelection() {
+    if (!isContextualView()) {
+      els.selectionPanel.hidden = true;
+      els.selectionPanel.innerHTML = '';
+      return;
+    }
+    const info = selectionInfo();
+    els.selectionPanel.hidden = false;
+    els.selectionPanel.innerHTML = `<div class="sel-card">
+      <div class="sel-head">
+        <span class="sel-icon" style="color:${info.color}">${icon(info.icon)}</span>
+        <span class="sel-info"><span class="sel-name">${info.name}</span><span class="sel-sub">${info.sub}</span></span>
+      </div>
+      ${info.hp !== null ? `<div class="sel-hp"><i style="width:${info.hp}%"></i></div>` : ''}
+      <div class="sel-stats">${info.stats}</div>
+      <div class="sel-note">${info.note}</div>
+    </div>`;
+  }
+  function renderQueue() {
+    const rows = producerLabelQueueRows();
+    if (!rows.length) {
+      els.queuePanel.hidden = true;
+      els.queuePanel.innerHTML = '';
+      return;
+    }
+    els.queuePanel.hidden = false;
+    els.queuePanel.innerHTML = '<div class="q-title">训练队列</div>'
+      + rows.map(r => `<div class="q-row"><span>${r.producer}</span><b>${r.text}</b></div>`).join('');
+  }
+  function renderPlaceHint() {
+    if (!state.placing) {
+      els.placeHint.hidden = true;
+      els.placeHint.textContent = '';
+      return;
+    }
+    const d = BUILDINGS[state.placing];
+    els.placeHint.hidden = false;
+    els.placeHint.textContent = `放置模式：${d.name}（${buildingCostText(d.cost)}）· 左键点地图落点 · 右键 / Esc 取消`;
+  }
+  function renderPauseBadge() {
+    els.pauseBadge.hidden = !state.paused;
+  }
+  function renderControls() {
+    $$('[data-set-view]', els.viewTabs).forEach(b => b.setAttribute('aria-selected', String(b.dataset.setView === state.view)));
+    els.contextControls.hidden = !isContextualView();
+    els.comboControls.hidden = state.view !== 'combo';
+    $$('[data-set-context]', els.contextControls).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.setContext === state.context)));
+    $$('[data-set-combo]', els.comboControls).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.setCombo === state.comboMode)));
+    $$('[data-set-font]', els.fontControls).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.setFont === state.font)));
+    $$('[data-set-width]', els.widthControls).forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.setWidth) === state.width)));
+  }
+  function renderCaption() {
+    const cap = CAPTIONS[state.view] || CAPTIONS.current;
+    els.viewCaption.innerHTML = `<span class="cap-title">${cap.title}</span><span class="cap-text">${cap.text}</span>`;
+  }
+  function updateClock() {
+    if (els.clock) els.clock.textContent = formatClock(state.clock);
+  }
+
+  function upgradeButtonHtml() {
+    const open = state.popoverOpen;
+    return `<button type="button" class="upgrade-entry ${open ? 'is-open' : ''}" data-open-upgrade aria-expanded="${open ? 'true' : 'false'}" aria-haspopup="dialog">
+      <span class="ue-icon">${icon('upgrade')}</span><span>部队升级</span><span class="ue-caret ${open ? 'is-up' : ''}" aria-hidden="true">▾</span>
+    </button>`;
+  }
+  function unitCardHtml(unitId) {
+    const v = upgradeUnitView(unitId);
+    const flash = flashMatches('unit', unitId);
+    const cls = ['unit-card', v.maxed ? 'is-max' : '', (!v.avail.ok && !v.maxed) ? 'is-off' : '', flash ? 'just' : ''].filter(Boolean).join(' ');
+    const costHtml = v.maxed ? '满级' : `<span class="uc-next">下一级 </span>${v.cost} 金`;
+    return `<button type="button" class="${cls}" data-tip="upg:${unitId}" data-upgrade="${unitId}" aria-label="升级${v.def.name}，当前 ${v.maxed ? 'Lv3 满级' : v.lvText}">
+      <span class="uc-top">
+        <span class="uc-icon" style="color:${v.def.color}">${icon(v.def.icon)}</span>
+        <span class="uc-title">
+          <span class="uc-name">${v.def.name}</span>
+          <span class="uc-lv">${v.maxed ? 'Lv3 · 满级' : v.lvText + ' / 3'}</span>
+        </span>
+        <span class="uc-key">${v.def.unitHk}</span>
+      </span>
+      <span class="uc-mid">攻${v.cur.atk} · 血${v.cur.hp} · 甲${v.cur.armor}</span>
+      <span class="uc-bottom">
+        <span class="uc-cost ${v.maxed ? '' : (v.avail.ok ? '' : 'is-bad')}">${costHtml}</span>
+        <span class="uc-arrow" aria-hidden="true">${v.maxed ? '★' : '▲'}</span>
+      </span>
+      ${flash ? '<span class="uc-flash">已升级</span>' : ''}
+    </button>`;
+  }
+  function popoverHtml() {
+    return `<div class="upgrade-popover" id="upgradePopover" role="dialog" aria-label="部队升级">
+      <div class="pop-head">
+        <div>
+          <div class="pop-title">部队升级</div>
+          <div class="pop-sub">每级 攻 +20% · 血 +15% · 甲 +2</div>
+        </div>
+        <button type="button" class="pop-close" data-close-upgrade aria-label="关闭部队升级弹层">×</button>
+      </div>
+      <div class="pop-grid">${UPGRADE_IDS.map(unitCardHtml).join('')}</div>
+      <div class="pop-foot">${state.lastUpgrade ? '最近升级：' + lastUpgradeText() + '<br>' : ''}点击卡片立即升级 · Esc 或点空白关闭 · 升级只补新增生命上限，不白送治疗。</div>
+    </div>`;
+  }
+  function currentUpgradeHtml() {
+    const head = `<div class="upg-head"><div class="ut">部队升级</div><div class="uh">攻 +20%　血 +15%</div></div><div class="upg-rule"></div>`;
+    const buttons = UPGRADE_IDS.map(unitId => {
+      const v = upgradeUnitView(unitId);
+      const cls = ['current-up', v.maxed ? 'is-max' : '', (!v.avail.ok && !v.maxed) ? 'is-off' : '', flashMatches('unit', unitId) ? 'just' : ''].filter(Boolean).join(' ');
+      return `<button type="button" class="${cls}" data-tip="upgcur:${unitId}" data-upgrade="${unitId}" aria-label="升级${v.def.name}，当前 ${v.lvText}">
+        <span class="cu-l1">${v.def.name} ${v.lvText}</span>
+        <span class="cu-l2">${v.maxed ? '满级' : v.cost + ' 金'}</span>
+        ${flashMatches('unit', unitId) ? '<span class="cu-flash">已升级</span>' : ''}
+      </button>`;
+    }).join('');
+    return head + buttons;
+  }
+  function upgradeGridHtml() {
+    return `<div class="upg-head"><div class="ut">部队升级</div><div class="uh">每级 攻 +20% · 血 +15% · 甲 +2</div></div><div class="upg-rule"></div>`
+      + `<div class="upg-grid">${UPGRADE_IDS.map(unitCardHtml).join('')}</div>`
+      + lastUpgradeHtml();
+  }
+  function renderUpgradeZone() {
+    const zone = els.upgradeZone;
+    zone.className = 'upgrade-zone';
+    if (state.view === 'current') {
+      zone.classList.add('is-current');
+      zone.innerHTML = currentUpgradeHtml();
+    } else if (state.view === 'upgradeA' || state.view === 'commandGrid') {
+      zone.classList.add('is-grid');
+      zone.innerHTML = upgradeGridHtml();
+    } else if (state.view === 'upgradeB' || state.view === 'contextual') {
+      zone.classList.add('is-button');
+      zone.innerHTML = upgradeButtonHtml() + (state.popoverOpen ? popoverHtml() : '');
+    } else if (state.view === 'combo' && state.comboMode === 'grid') {
+      zone.classList.add('is-grid');
+      zone.innerHTML = upgradeGridHtml();
+    } else {
+      zone.classList.add('is-button');
+      zone.innerHTML = upgradeButtonHtml() + (state.popoverOpen ? popoverHtml() : '');
+    }
+  }
+
+  function currentBarHtml() {
+    return currentRows().map(row => {
+      const collapsed = !!state.collapsed[row.id];
+      const items = row.items.map(item => {
+        const cmd = getCmd(item.cmd);
+        const av = cmdAvailable(item.cmd);
+        const isOn = item.cmd === 'sustained' && state.sustained;
+        const picking = item.cmd.startsWith('build_') && state.placing === item.cmd.slice(6);
+        const cls = ['bar-btn', av.ok ? '' : 'is-off', item.tint ? 'tint-' + item.tint : '', isOn ? 'is-on' : '', picking ? 'is-picking' : ''].filter(Boolean).join(' ');
+        return `<button type="button" class="${cls}" data-run="${item.cmd}" data-tip="curcmd:${item.cmd}" aria-label="${cmd.title}">
+          <span class="l1">${item.l1}</span><span class="l2">${item.l2}</span>
+        </button>`;
+      }).join('');
+      return `<section class="bar-slab ${collapsed ? 'is-collapsed' : ''}">
+        <button type="button" class="collapse-btn" data-collapse="${row.id}" aria-expanded="${!collapsed}" aria-label="${collapsed ? '展开' : '收起'}${row.label.replace(/（.*?）/, '')}">${collapsed ? '展开' : '收起'}</button>
+        <div class="row-body"><div class="row-label">${row.label}</div><div class="row-grid row${row.id}">${items}</div></div>
+        ${collapsed ? `<div class="bar-summary">${row.label.replace(/（.*?）/, '').trim()} · 已收起</div>` : ''}
+      </section>`;
+    }).join('');
+  }
+  function commandCellHtml(id) {
+    const cmd = getCmd(id);
+    const av = cmdAvailable(id);
+    const flash = cmd.kind === 'upgradeUnit' ? flashMatches('unit', cmd.unit) : cmd.kind === 'upgradeBuilding' ? flashMatches('building', cmd.bld) : false;
+    const isOn = (cmd.kind === 'sustained' && state.sustained) || (cmd.kind === 'formation' && state.autoFormation);
+    const picking = cmd.kind === 'build' && state.placing === cmd.bld;
+    const cls = ['cmd-cell', av.ok ? '' : 'is-off', isOn ? 'is-on' : '', picking ? 'is-picking' : '', flash ? 'just' : ''].filter(Boolean).join(' ');
+    const tip = cmd.kind === 'upgradeUnit' ? `upg:${cmd.unit}` : `cmd:${id}`;
+    const action = cmd.kind === 'upgradeUnit' ? `data-upgrade="${cmd.unit}"` : `data-run="${id}"`;
+    const meta = cmdMetaText(id);
+    return `<button type="button" class="${cls}" data-tip="${tip}" ${action} aria-label="${cmd.title}${cmd.hotkey ? '，热键 ' + cmd.hotkey : ''}">
+      <span class="ci" style="color:${cmd.color}">${icon(cmd.icon)}</span>
+      <span class="cn">${cmd.label}</span>
+      ${meta ? `<span class="cm">${meta}</span>` : ''}
+      <span class="ck" aria-hidden="true">${cmd.hotkey}</span>
+      ${flash ? '<span class="cell-check" aria-hidden="true">✓</span>' : ''}
+    </button>`;
+  }
+  function gridCellsHtml(ids) {
+    const arr = ids.slice();
+    while (arr.length < 15) arr.push(null);
+    return arr.map(id => id ? commandCellHtml(id) : '<span class="cmd-cell is-empty" aria-hidden="true"></span>').join('');
+  }
+  function categoryPanelHtml() {
+    const tab = categoryById(state.contextTab);
+    const tabs = CATEGORY_TABS.map(t => `<button type="button" class="cmd-tab" role="tab" aria-selected="${t.id === tab.id}" data-tab="${t.id}">${t.label}</button>`).join('');
+    return `<div class="cmd-panel" role="region" aria-label="分类命令卡">
+      <div class="cmd-top"><span class="cmd-caption">5×3 分类命令卡</span><span class="cmd-hint">图标 + 名称 + 热键 · 悬停看详情</span></div>
+      <div class="cmd-tabs" role="tablist" aria-label="命令分类">${tabs}</div>
+      <div class="cmd-grid">${gridCellsHtml(tab.cells)}</div>
+      <div class="cmd-foot">${tab.foot}</div>
+    </div>`;
+  }
+  function contextPanelHtml() {
+    const g = contextGrid();
+    const buildMode = state.contextBuildMode && (state.context === 'peasant' || state.context === 'none');
+    const total = g.cells.length + contextUpgradeEntryCount();
+    const color = buildMode ? '#8B5A1E' : CONTEXTS[state.context].color;
+    const dots = Array.from({ length: 24 }, (_, i) => `<i class="${i < Math.min(total, 24) ? 'on' : ''}"></i>`).join('');
+    return `<div class="cmd-panel" role="region" aria-label="情境命令卡">
+      <div class="ctx-head">
+        <div class="ctx-title"><span class="ci" style="color:${color}">${icon(g.iconName)}</span><span>${g.title}</span><span class="ctx-kicker">${g.kicker || ''}</span></div>
+        <div class="meter" title="与现状 24 个常驻按钮对比；数字包含右侧升级入口">常驻按钮 <b>24 → ${total}</b><span class="meter-dots" aria-hidden="true">${dots}</span></div>
+      </div>
+      <div class="cmd-grid">${gridCellsHtml(g.cells)}</div>
+      <div class="cmd-foot">${g.foot}</div>
+    </div>`;
+  }
+  function renderCommandArea() {
+    const area = els.commandArea;
+    area.className = 'command-area';
+    if (isCurrentBarView()) {
+      area.classList.add('is-current');
+      area.innerHTML = currentBarHtml();
+    } else if (state.view === 'commandGrid') {
+      area.classList.add('is-panel');
+      area.innerHTML = categoryPanelHtml();
+    } else {
+      area.classList.add('is-panel');
+      area.innerHTML = contextPanelHtml();
+    }
+  }
+  function updateMap() {
+    const contextual = isContextualView();
+    $$('.site[data-ctx]', els.map).forEach(el => {
+      el.classList.toggle('is-selected', contextual && el.dataset.ctx === state.context);
+      el.setAttribute('role', contextual ? 'button' : 'img');
+      el.setAttribute('tabindex', contextual ? '0' : '-1');
+    });
+    $$('.unit-group[data-ctx]', els.map).forEach(el => el.classList.toggle('is-selected', contextual && el.dataset.ctx === state.context));
+    const castle = $('[data-site-id="castle"]', els.map);
+    if (castle) {
+      const lv = state.buildings.castle;
+      $('.site-tag', castle).textContent = `主城 Lv${lv}`;
+      castle.setAttribute('aria-label', contextual ? `主城 Lv${lv}，生命 ${buildingMaxHp('castle')}，点击切换情境` : `主城 Lv${lv}，生命 ${buildingMaxHp('castle')}`);
+    }
+    const bar = $('[data-site-id="barracks"]', els.map);
+    if (bar) {
+      const lv = state.buildings.barracks;
+      $('.site-tag', bar).textContent = `兵营 Lv${lv}`;
+      bar.setAttribute('aria-label', contextual ? `兵营 Lv${lv}，生命 ${buildingMaxHp('barracks')}，点击切换情境` : `兵营 Lv${lv}，生命 ${buildingMaxHp('barracks')}`);
+    }
+    const layer = $('#placedLayer', els.map);
+    if (layer) {
+      layer.innerHTML = state.placed.map(p => {
+        const d = BUILDINGS[p.type];
+        return `<div class="placed" style="left:${p.x}%;top:${p.y}%"><div class="site-art">${MAP_ART[p.type] || ''}</div><div class="site-tag">${d.name}</div></div>`;
+      }).join('');
+    }
+    els.map.classList.toggle('is-placing', !!state.placing);
+  }
+
+  function render() {
+    hideTip();
+    els.gameRoot.dataset.view = state.view;
+    els.gameRoot.dataset.contextual = isContextualView() ? 'true' : 'false';
+    els.gameRoot.dataset.speed = String(state.speed);
+    els.gameRoot.dataset.paused = state.paused ? 'true' : 'false';
+    els.gameRoot.classList.toggle('is-paused', state.paused);
+    renderControls();
+    renderCaption();
+    renderTopbar();
+    renderStatus();
+    renderSelection();
+    renderUpgradeZone();
+    renderCommandArea();
+    renderQueue();
+    renderPlaceHint();
+    renderPauseBadge();
+    updateMap();
+    updateClock();
+  }
+
+  /* ============================================================
+     8. 漂浮提示
+     ============================================================ */
+  let tipTarget = null;
+  function tooltipKeyBadge(cmd, mode) {
+    if (!cmd.hotkey) return '';
+    if (mode === 'current' || mode === true) {
+      return cmd.keyKind === 'existing' ? `<span class="tt-key">键位 ${cmd.hotkey}</span>` : '';
+    }
+    return `<span class="tt-key">${cmd.keyKind === 'existing' ? '沿用 ' : '候选 '}${cmd.hotkey}</span>`;
+  }
+  function unitUpgradeTip(unitId, showKey) {
+    const v = upgradeUnitView(unitId);
+    const labels = [['攻击', 'atk', '+20%'], ['生命', 'hp', '+15%'], ['护甲', 'armor', '+2']];
+    const rows = labels.map(([label, key, gain]) => {
+      if (v.maxed) return `<span class="lbl">${label}</span><span class="val">${v.cur[key]}</span><span class="gain">—</span>`;
+      return `<span class="lbl">${label}</span><span class="val">${v.cur[key]} → ${v.next[key]}</span><span class="gain">${gain}</span>`;
+    }).join('');
+    const key = showKey ? `<span class="tt-key">候选 ${v.def.unitHk}</span>` : '';
+    const sub = v.maxed ? '当前 Lv3 · 已满级' : `${v.lvText} → Lv${v.level + 2} · ${v.cost} 金`;
+    const stateCls = v.maxed ? 'neutral' : (v.avail.ok ? 'ok' : 'bad');
+    const stateText = v.maxed ? '已满级' : (v.avail.ok ? '可升级，点击立即生效' : '不可用：' + v.avail.reason);
+    return `<div class="tt-head"><span class="tt-name">${v.def.name}升级</span>${key}</div>
+      <div class="tt-sub">${sub}</div>
+      <div class="tt-grid">${rows}</div>
+      <div class="tt-state ${stateCls}"><span class="dot"></span>${stateText}</div>
+      <div class="tt-note">每级：攻击 +20% · 生命 +15% · 护甲 +2。升级立即作用于场上所有同类型单位，只补新增生命上限，不白送治疗。</div>`;
+  }
+  function buildingUpgradeTip(bldId, showKey) {
+    const info = BLD_INFO[bldId];
+    const lv = state.buildings[bldId];
+    const maxed = lv >= 3;
+    const av = buildingUpgradeAvailability(bldId);
+    const key = showKey ? `<span class="tt-key">候选 ${info.hotkey}</span>` : '';
+    let sub, body, stateCls, stateText;
+    if (maxed) {
+      sub = '当前 Lv3 · 已满级';
+      const rows = bldId === 'castle'
+        ? `<span class="lbl">生命</span><span class="val">${buildingMaxHp(bldId)}</span><span class="gain">—</span><span class="lbl">人口上限</span><span class="val">${state.popCap}</span><span class="gain">—</span>`
+        : `<span class="lbl">生命</span><span class="val">${buildingMaxHp(bldId)}</span><span class="gain">—</span><span class="lbl">训练时间</span><span class="val">−15% / 级</span><span class="gain">—</span>`;
+      body = `<div class="tt-grid">${rows}</div>`;
+      stateCls = 'neutral';
+      stateText = '已满级';
+    } else {
+      const cost = buildingUpgradeCost(bldId);
+      sub = `同类建筑升级 · Lv${lv} → Lv${lv + 1} · ${cost.wood} 木 ${cost.stone} 石`;
+      const rows = buildingEffectRows(bldId, lv + 1)
+        .map(([label, change, gain]) => `<span class="lbl">${label}</span><span class="val">${change}</span><span class="gain">${gain}</span>`).join('');
+      body = `<div class="tt-grid">${rows}</div>`;
+      stateCls = av.ok ? 'ok' : 'bad';
+      stateText = av.ok ? '可升级，点击立即生效' : '不可用：' + av.reason;
+    }
+    return `<div class="tt-head"><span class="tt-name">${info.name}升级</span>${key}</div>
+      <div class="tt-sub">${sub}</div>${body}
+      <div class="tt-state ${stateCls}"><span class="dot"></span>${stateText}</div>
+      <div class="tt-note">同类共享：只付一次升级费，现有及以后新建的同类建筑都到下一级；选中面板里原有的升级按钮仍保留。</div>`;
+  }
+  function commandTip(id, mode) {
+    const cmd = getCmd(id);
+    const av = cmdAvailable(id);
+    const key = tooltipKeyBadge(cmd, mode);
+    const sub = priceLine(cmd);
+    const desc = cmd.desc ? `<p class="tt-desc">${cmd.desc}</p>` : '';
+    let tipText = cmd.tip || '';
+    if (id === 'open_upgrade' && state.view === 'combo' && state.comboMode === 'grid') {
+      tipText = '当前右侧已常驻 2×2 部队升级；点击只提示，不再打开弹层。';
+    }
+    const tip = tipText ? `<div class="tt-note">${tipText}</div>` : '';
+    let stateHtml;
+    if (cmd.kind === 'sustained') {
+      stateHtml = `<div class="tt-state ${state.sustained ? 'ok' : 'neutral'}"><span class="dot"></span>${state.sustained ? '已开启 · 再点一次关闭' : '未开启 · 点击开启'}</div>`;
+    } else if (cmd.kind === 'formation') {
+      stateHtml = `<div class="tt-state ${state.autoFormation ? 'ok' : 'neutral'}"><span class="dot"></span>当前：自动列阵 ${state.autoFormation ? '开' : '关'}</div>`;
+    } else if (!av.ok) {
+      stateHtml = `<div class="tt-state bad"><span class="dot"></span>不可用：${av.reason}</div>`;
+    } else {
+      let label = '可用';
+      if (cmd.kind === 'train') label = `可用 · ${producerOf(cmd.unit)}训练`;
+      else if (cmd.kind === 'build') label = '可建造';
+      else if (cmd.kind === 'allAttack' || cmd.kind === 'allRetreat' || cmd.kind === 'defend') label = `可用 · ${armyTotal()} 个作战单位`;
+      stateHtml = `<div class="tt-state ok"><span class="dot"></span>${label}</div>`;
+    }
+    return `<div class="tt-head"><span class="tt-name">${cmd.title}</span>${key}</div>
+      <div class="tt-sub">${sub}</div>${desc}${tip}${stateHtml}`;
+  }
+  function buildTipHtml(tip) {
+    const cut = tip.indexOf(':');
+    const kind = cut < 0 ? tip : tip.slice(0, cut);
+    const id = cut < 0 ? '' : tip.slice(cut + 1);
+    if (kind === 'upg') return unitUpgradeTip(id, true);
+    if (kind === 'upgcur') return unitUpgradeTip(id, false);
+    if (kind === 'curcmd') return commandTip(id, true);
+    if (kind === 'cmd') {
+      const cmd = getCmd(id);
+      if (cmd.kind === 'upgradeUnit') return unitUpgradeTip(cmd.unit, true);
+      if (cmd.kind === 'upgradeBuilding') return buildingUpgradeTip(cmd.bld, true);
+      return commandTip(id, false);
+    }
+    return '';
+  }
+  function positionTip(el) {
+    const r = el.getBoundingClientRect();
+    const tr = els.tooltip.getBoundingClientRect();
+    const margin = 8;
+    let left = r.left + r.width / 2 - tr.width / 2;
+    left = clamp(left, margin, Math.max(margin, window.innerWidth - tr.width - margin));
+    let top = r.top - tr.height - 10;
+    if (top < margin) top = r.bottom + 10;
+    if (top + tr.height > window.innerHeight - margin) top = Math.max(margin, window.innerHeight - tr.height - margin);
+    els.tooltip.style.left = left + 'px';
+    els.tooltip.style.top = top + 'px';
+  }
+  function showTip(el) {
+    const tip = el && el.dataset ? el.dataset.tip : '';
+    if (!tip) return;
+    const html = buildTipHtml(tip);
+    if (!html) return;
+    tipTarget = el;
+    els.tooltip.innerHTML = html;
+    els.tooltip.classList.add('is-show');
+    positionTip(el);
+  }
+  function hideTip() {
+    tipTarget = null;
+    if (els.tooltip) els.tooltip.classList.remove('is-show');
+  }
+  function bindTipEvents() {
+    document.addEventListener('mouseover', (e) => {
+      const t = e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (!t || t === tipTarget) return;
+      showTip(t);
+    });
+    document.addEventListener('mouseout', (e) => {
+      const t = e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (!t) return;
+      if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+      if (t === tipTarget) hideTip();
+    });
+    document.addEventListener('focusin', (e) => {
+      const t = e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (t) showTip(t);
+    });
+    document.addEventListener('focusout', (e) => {
+      const t = e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (t && t === tipTarget) hideTip();
+    });
+  }
+
+  /* ============================================================
+     9. Toast 与动作
+     ============================================================ */
+  let toastTimer = 0;
+  function showToast(text, kind = 'info') {
+    els.toast.textContent = text;
+    els.toast.classList.toggle('is-warn', kind === 'warn');
+    els.toast.classList.add('is-show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => els.toast.classList.remove('is-show'), 2400);
+  }
+  function setView(view) {
+    if (!CAPTIONS[view]) return;
+    if (view !== state.view) state.contextBuildMode = false;
+    state.view = view;
+    state.popoverOpen = false;
+    state.placing = null;
+    hideTip();
+    render();
+  }
+  function setContext(ctx) {
+    if (!CONTEXTS[ctx]) return;
+    state.context = ctx;
+    state.contextBuildMode = false;
+    state.placing = null;
+    hideTip();
+    render();
+  }
+  function setTab(tab) {
+    state.contextTab = categoryById(tab).id;
+    state.placing = null;
+    hideTip();
+    render();
+  }
+  function setComboMode(mode) {
+    state.comboMode = mode === 'grid' ? 'grid' : 'button';
+    state.popoverOpen = false;
+    hideTip();
+    render();
+  }
+  function setFont(font) {
+    state.font = font === 'sans' ? 'sans' : 'kai';
+    document.body.classList.toggle('font-sans', state.font === 'sans');
+    hideTip();
+    renderControls();
+  }
+  function setWidth(width) {
+    const w = Number(width);
+    state.width = [1920, 1600, 1280].includes(w) ? w : 1920;
+    hideTip();
+    applyWidth();
+    renderControls();
+  }
+  function resetDemo(message) {
+    resetState();
+    document.body.classList.toggle('font-sans', state.font === 'sans');
+    hideTip();
+    applyWidth();
+    render();
+    showToast(message || '演示状态已重置');
+  }
+  function handleUi(kind) {
+    if (kind === 'speed') {
+      state.speed = state.speed === 1 ? 2 : state.speed === 2 ? 4 : 1;
+      hideTip(); render();
+      showToast('游戏速度 ×' + state.speed + '（预览）');
+    } else if (kind === 'pause') {
+      state.paused = !state.paused;
+      hideTip(); render();
+      showToast(state.paused ? '已暂停（预览）' : '继续（预览）');
+    } else if (kind === 'menu') {
+      showToast('主菜单：预览中不跳转（游戏内入口）');
+    } else if (kind === 'ai') {
+      showToast('AI 情报：预览中不展开（游戏内为 F3）');
+    } else if (kind === 'settings') {
+      showToast('设置：预览中不展开');
+    } else if (kind === 'quit') {
+      showToast('退出：预览中不离开此页');
+    }
+  }
+  function doUpgrade(unitId) {
+    if (!UNITS[unitId] || !UPGRADE_IDS.includes(unitId)) return;
+    const v = upgradeUnitView(unitId);
+    if (!v.avail.ok) {
+      showToast(v.def.name + '升级不可用：' + v.avail.reason, 'warn');
+      return;
+    }
+    state.resources.gold -= v.cost;
+    state.unitLevels[unitId] = v.level + 1;
+    state.lastUpgrade = { kind: 'unit', id: unitId, level: v.level + 2 };
+    triggerFlash('unit', unitId);
+    hideTip(); render();
+    showToast(`已升级：${v.def.name} Lv${v.level + 2}（-${v.cost} 金）`);
+  }
+  function doBuildingUpgrade(bldId) {
+    const info = BLD_INFO[bldId];
+    if (!info) return;
+    const av = buildingUpgradeAvailability(bldId);
+    if (!av.ok) {
+      showToast(info.name + '升级不可用：' + av.reason, 'warn');
+      return;
+    }
+    const cost = buildingUpgradeCost(bldId);
+    deduct(cost);
+    state.buildings[bldId] += 1;
+    if (bldId === 'castle') state.popCap += 10;
+    state.lastUpgrade = { kind: 'building', id: bldId, level: state.buildings[bldId] };
+    triggerFlash('building', bldId);
+    hideTip(); render();
+    showToast(`已升级：${info.name} Lv${state.buildings[bldId]}（-${cost.wood} 木 -${cost.stone} 石）`);
+  }
+  function finishPlacement(xPct, yPct) {
+    const bldId = state.placing;
+    if (!bldId) return;
+    const d = BUILDINGS[bldId];
+    const av = buildAvailability(bldId);
+    if (!av.ok) {
+      state.placing = null;
+      hideTip(); render();
+      showToast(d.name + '不可用：' + av.reason, 'warn');
+      return;
+    }
+    deduct(d.cost);
+    state.placed.push({ type: bldId, x: xPct, y: yPct });
+    if (d.popCap) state.popCap += d.popCap;
+    state.placing = null;
+    hideTip(); render();
+    showToast(`已建造：${d.name}（${buildingCostText(d.cost)}）` + (d.popCap ? ` · 人口上限 +${d.popCap}` : ''));
+  }
+  function cancelPlacing(message) {
+    if (!state.placing) return;
+    state.placing = null;
+    hideTip(); render();
+    if (message) showToast(message);
+  }
+  function runCommand(id) {
+    const cmd = getCmd(id);
+    const av = cmdAvailable(id);
+    if (!av.ok) {
+      showToast(cmd.title + '不可用：' + av.reason, 'warn');
+      return;
+    }
+    switch (cmd.kind) {
+      case 'restart':
+        resetDemo('已重开本局：演示状态已重置');
+        return;
+      case 'train': {
+        const d = UNITS[cmd.unit];
+        deduct(d.cost);
+        state.queue[cmd.unit] += 1;
+        hideTip(); render();
+        showToast(`已排队：${d.name}（${unitCostText(d.cost)}）· ${producerOf(cmd.unit)}队列 +1`);
+        return;
+      }
+      case 'build': {
+        const d = BUILDINGS[cmd.bld];
+        if (state.placing === cmd.bld) {
+          state.placing = null; hideTip(); render();
+          showToast('已取消放置：' + d.name);
+          return;
+        }
+        state.placing = cmd.bld;
+        hideTip(); render();
+        showToast(`放置模式：${d.name}（${buildingCostText(d.cost)}）· 左键点地图落点`);
+        return;
+      }
+      case 'sustained':
+        state.sustained = !state.sustained;
+        hideTip(); render();
+        showToast(state.sustained ? '持续进攻：开（拆完当前目标自动打下一座）' : '持续进攻：关');
+        return;
+      case 'formation':
+        state.autoFormation = !state.autoFormation;
+        hideTip(); render();
+        showToast('自动列阵：' + (state.autoFormation ? '开' : '关'));
+        return;
+      case 'sellFood':
+        state.resources.food -= 100;
+        state.resources.gold += 40;
+        hideTip(); render();
+        showToast('卖出 100 食 → +40 金');
+        return;
+      case 'sellWood':
+        state.resources.wood -= 100;
+        state.resources.gold += 40;
+        hideTip(); render();
+        showToast('卖出 100 木 → +40 金');
+        return;
+      case 'allAttack': {
+        const was = state.sustained;
+        state.sustained = false;
+        pingAt(77, 52, 'rgba(220,120,90,.95)');
+        hideTip(); render();
+        showToast('全军进攻：所有作战单位向敌方主城推进（G）' + (was ? ' · 持续进攻已关闭' : ''));
+        return;
+      }
+      case 'allRetreat':
+      case 'defend': {
+        const was = state.sustained;
+        state.sustained = false;
+        pingAt(39, 45, 'rgba(120,170,220,.95)');
+        hideTip(); render();
+        showToast((cmd.kind === 'defend' ? '回城防守' : '全军撤退') + '：所有作战单位回主城并取消攻击移动（X）' + (was ? ' · 持续进攻已关闭' : ''));
+        return;
+      }
+      case 'allArmy':
+      case 'onscreen': {
+        const label = cmd.kind === 'onscreen' ? '屏幕内军队' : '全军';
+        if (isContextualView()) {
+          state.context = 'army';
+          state.contextBuildMode = false;
+          state.placing = null;
+        }
+        pingAt(49, 55, 'rgba(120,170,220,.95)');
+        hideTip(); render();
+        showToast(`${label}：已选中 ${armyTotal()} 个作战单位（${cmd.kind === 'onscreen' ? 'T' : 'R'}）`);
+        return;
+      }
+      case 'move':
+        state.sustained = false;
+        pingAt(61, 62, 'rgba(120,170,220,.9)');
+        hideTip(); render();
+        showToast('移动：右键点击地面下达移动令（候选 M）');
+        return;
+      case 'stop':
+        state.sustained = false;
+        hideTip(); render();
+        showToast('停止：已取消当前动作与攻击移动（候选 H）');
+        return;
+      case 'attackMove':
+        state.sustained = false;
+        pingAt(69, 57, 'rgba(220,120,90,.95)');
+        hideTip(); render();
+        showToast('攻击移动：向目标区域前进，并迎击途中敌人（候选 V）');
+        return;
+      case 'gather':
+        pingAt(8, 33, 'rgba(224,186,86,.95)');
+        hideTip(); render();
+        showToast('采集：右键点击金矿 / 树林 / 石矿（候选 C）');
+        return;
+      case 'buildMode':
+        state.contextBuildMode = true;
+        state.placing = null;
+        hideTip(); render();
+        showToast('建造：展开 7 种建筑命令');
+        return;
+      case 'back':
+        state.contextBuildMode = false;
+        state.placing = null;
+        hideTip(); render();
+        showToast('建造页已收起');
+        return;
+      case 'openUpgrade':
+        if (state.view === 'combo' && state.comboMode === 'grid') {
+          showToast('部队升级：右侧已是常驻 2×2');
+          return;
+        }
+        state.popoverOpen = true;
+        hideTip(); render();
+        return;
+      case 'upgradeBuilding':
+        doBuildingUpgrade(cmd.bld);
+        return;
+      default:
+        showToast('预览：' + cmd.title);
+        return;
+    }
+  }
+
+  /* ============================================================
+     10. 输入事件
+     ============================================================ */
+  function handleMapClick(e) {
+    if (state.placing) {
+      const r = els.map.getBoundingClientRect();
+      const xPct = clamp(((e.clientX - r.left) / r.width) * 100, 4, 96);
+      const yPct = clamp(((e.clientY - r.top) / r.height) * 100, 7, 93);
+      finishPlacement(xPct, yPct);
+      return;
+    }
+    if (!isContextualView()) return;
+    const sel = e.target.closest('.site[data-ctx], .unit-group[data-ctx]');
+    if (sel) {
+      setContext(sel.dataset.ctx);
+    } else if (state.context !== 'none') {
+      setContext('none');
+    }
+  }
+  function handleMinimapClick(e) {
+    const r = els.minimapInner.getBoundingClientRect();
+    const x = clamp(((e.clientX - r.left) / r.width) * 100, 0, 100);
+    const y = clamp(((e.clientY - r.top) / r.height) * 100, 0, 100);
+    setMinimapViewport(x, y);
+    showToast('小地图：镜头已移动（预览）');
+  }
+  function onGameClick(e) {
+    hideTip();
+    const inPopover = e.target.closest('#upgradePopover');
+    const openBtn = e.target.closest('[data-open-upgrade]');
+    const runEl = e.target.closest('[data-run]');
+    if (inPopover || openBtn || (runEl && runEl.dataset.run === 'open_upgrade')) e.stopPropagation();
+
+    const closeBtn = e.target.closest('[data-close-upgrade]');
+    if (closeBtn) {
+      state.popoverOpen = false;
+      hideTip(); render();
+      return;
+    }
+    if (openBtn) {
+      state.popoverOpen = !state.popoverOpen;
+      hideTip(); render();
+      return;
+    }
+    if (runEl) {
+      runCommand(runEl.dataset.run);
+      return;
+    }
+    const upgEl = e.target.closest('[data-upgrade]');
+    if (upgEl) {
+      doUpgrade(upgEl.dataset.upgrade);
+      return;
+    }
+    const tabEl = e.target.closest('[data-tab]');
+    if (tabEl) {
+      setTab(tabEl.dataset.tab);
+      return;
+    }
+    const collEl = e.target.closest('[data-collapse]');
+    if (collEl) {
+      const n = Number(collEl.dataset.collapse);
+      state.collapsed[n] = !state.collapsed[n];
+      hideTip(); render();
+      return;
+    }
+    const uiEl = e.target.closest('[data-ui]');
+    if (uiEl) {
+      handleUi(uiEl.dataset.ui);
+      return;
+    }
+    if (e.target.closest('#minimap')) {
+      handleMinimapClick(e);
+      return;
+    }
+    if (e.target.closest('#map')) {
+      handleMapClick(e);
+      return;
+    }
+  }
+  function onDocClick(e) {
+    hideTip();
+    if (!state.popoverOpen) return;
+    const t = e.target;
+    const inPop = t && t.closest ? t.closest('#upgradePopover') : null;
+    const opener = t && t.closest ? t.closest('[data-open-upgrade]') : null;
+    if (!inPop && !opener) {
+      state.popoverOpen = false;
+      render();
+    }
+  }
+  function onDocKeyDown(e) {
+    if (e.key !== 'Escape') return;
+    if (state.popoverOpen) {
+      state.popoverOpen = false;
+      hideTip(); render();
+      e.preventDefault();
+      return;
+    }
+    if (state.placing) {
+      cancelPlacing('已取消放置');
+      e.preventDefault();
+      return;
+    }
+    if (state.contextBuildMode && isContextualView()) {
+      state.contextBuildMode = false;
+      hideTip(); render();
+      e.preventDefault();
+      return;
+    }
+    hideTip();
+  }
+  function bindEvents() {
+    els.viewTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-set-view]');
+      if (btn) setView(btn.dataset.setView);
+    });
+    els.viewTabs.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const views = ['current', 'upgradeA', 'upgradeB', 'commandGrid', 'contextual', 'combo'];
+      const idx = views.indexOf(state.view);
+      const next = views[(idx + (e.key === 'ArrowRight' ? 1 : views.length - 1)) % views.length];
+      e.preventDefault();
+      setView(next);
+      const btn = $(`[data-set-view="${next}"]`, els.viewTabs);
+      if (btn) btn.focus();
+    });
+    els.previewBar.addEventListener('click', (e) => {
+      const fontBtn = e.target.closest('[data-set-font]');
+      if (fontBtn) { setFont(fontBtn.dataset.setFont); return; }
+      const widthBtn = e.target.closest('[data-set-width]');
+      if (widthBtn) { setWidth(widthBtn.dataset.setWidth); return; }
+      const ctxBtn = e.target.closest('[data-set-context]');
+      if (ctxBtn) { setContext(ctxBtn.dataset.setContext); return; }
+      const comboBtn = e.target.closest('[data-set-combo]');
+      if (comboBtn) { setComboMode(comboBtn.dataset.setCombo); return; }
+      if (e.target.closest('#resetDemo')) {
+        resetDemo('演示状态已重置（资源、等级、队列与建筑）');
+      }
+    });
+    els.gameRoot.addEventListener('click', onGameClick);
+    els.gameRoot.addEventListener('contextmenu', (e) => {
+      if (!state.placing) return;
+      e.preventDefault();
+      cancelPlacing('已取消放置');
+    });
+    els.gameRoot.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const t = e.target;
+      if (t.closest && t.closest('#minimap')) {
+        e.preventDefault();
+        setMinimapViewport(50, 50);
+        showToast('小地图：镜头已居中（预览）');
+        return;
+      }
+      if (state.placing || !isContextualView()) return;
+      const site = t.closest ? t.closest('.site[data-ctx]') : null;
+      if (site) {
+        e.preventDefault();
+        setContext(site.dataset.ctx);
+      }
+    });
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onDocKeyDown);
+    bindTipEvents();
+    window.addEventListener('resize', () => { hideTip(); resizeStage(); });
+    window.addEventListener('scroll', () => hideTip(), { passive: true });
+  }
+
+  function init() {
+    buildMap();
+    buildMinimap();
+    bindEvents();
+    document.body.classList.toggle('font-sans', state.font === 'sans');
+    applyWidth();
+    render();
+    updateClock();
+    setInterval(() => {
+      if (!state.paused) state.clock += state.speed;
+      updateClock();
+    }, 1000);
+    if ('ResizeObserver' in window) {
+      const ro = new ResizeObserver(() => resizeStage());
+      ro.observe(els.stageFit);
+    }
+  }
+  init();
+})();
+
+
+
+</script>
+</body>
+</html>

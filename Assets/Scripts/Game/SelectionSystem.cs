@@ -31,6 +31,19 @@ namespace IronCrown.Game
         private BuildingType _placeType;
         private bool _placing;
 
+        /// <summary>
+        /// 2026-12-29：鼠标当前悬停的世界对象（单位/建筑/资源点）。
+        /// 用于「仅选中/悬停时显示名字」的标签模式，也方便以后做悬停提示。
+        /// </summary>
+        public Entity HoverEntity { get; private set; }
+        private float _hoverNext;
+
+        /// <summary>自检用：模拟鼠标悬停对象（正常运行时由 UpdateHover 每 0.08 秒更新）。</summary>
+        public void DebugSetHover(Entity entity)
+        {
+            HoverEntity = entity;
+        }
+
         private Texture2D _white;
         private Plane _ground = new Plane(Vector3.up, Vector3.zero);
 
@@ -71,6 +84,8 @@ namespace IronCrown.Game
                 if (_groups[i] != null) _groups[i].Clear();
             SelectedBuildingId = -1;
             _placing = false;
+            HoverEntity = null;
+            _hoverNext = 0f;
             if (_white == null)
             {
                 _white = new Texture2D(1, 1);
@@ -129,6 +144,8 @@ namespace IronCrown.Game
         private void Update()
         {
             if (Cam == null || World == null) return;
+            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            UpdateHover(overUi);
             if (BattleBootstrap.InputLocked)
             {
                 _dragging = false;
@@ -144,10 +161,6 @@ namespace IronCrown.Game
                 if (ctrl) SaveGroup(i);
                 else RecallGroup(i);
             }
-
-            // 指针在 UI 上时不要动世界：否则点"步兵"会同时触发一次框选/取消选择，
-            // 看起来就像按钮"又生效又没生效"。
-            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 
             if (Input.GetMouseButtonDown(0) && !overUi)
             {
@@ -170,6 +183,25 @@ namespace IronCrown.Game
         }
 
         // ---------------- 选择 ----------------
+
+        /// <summary>以约 12 Hz 更新悬停对象；UI 上不探测，避免标签从按钮缝里透出来。</summary>
+        private void UpdateHover(bool overUi)
+        {
+            if (overUi)
+            {
+                HoverEntity = null;
+                return;
+            }
+            if (Time.unscaledTime < _hoverNext) return;
+            _hoverNext = Time.unscaledTime + 0.08f;
+            Vector3 p;
+            if (!TryGroundPoint(Input.mousePosition, out p))
+            {
+                HoverEntity = null;
+                return;
+            }
+            HoverEntity = PickEntity(p, true);
+        }
 
         private void ApplyDrag(Vector3 from, Vector3 to)
         {
@@ -299,7 +331,7 @@ namespace IronCrown.Game
             }
         }
 
-        private Entity PickEntity(Vector3 world)
+        private Entity PickEntity(Vector3 world, bool includeAllUnits = false)
         {
             Entity best = null;
             float bestScore = float.MaxValue;
@@ -324,7 +356,7 @@ namespace IronCrown.Game
             {
                 var u = World.Units[i];
                 // 队友也不能当成攻击目标（2v2/3v3）
-                if (!u.Alive || World.IsAlly(Team.Player, u.Team)) continue;
+                if (!u.Alive || (!includeAllUnits && World.IsAlly(Team.Player, u.Team))) continue;
                 float d = Vector2.Distance(new Vector2(u.X, u.Z), new Vector2(world.x, world.z)) - u.Radius;
                 if (d < 0.6f && d < bestScore) { bestScore = d; best = u; }
             }

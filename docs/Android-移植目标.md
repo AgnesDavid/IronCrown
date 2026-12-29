@@ -4,6 +4,11 @@
 > 这份文件只回答两件事：真要做的话需要改什么、哪些地方一定会卡住。
 > 结论先说：**能移植**，但工作量约等于"重做一遍输入层 + 界面层"；
 > 模拟层（`Assets/Scripts/Sim`，纯 C#、能在引擎外跑 SimBench）和渲染层基本不用动。
+>
+> **2026-12-29 更新**：不是“尚未开工”了——配置与入口已准备：只允许横屏、close safe-area、
+> ARM64/IL2CPP、Android 裁剪 Medium、Android 包名；`BuildPlayer.BuildAndroidBatch` 已加。
+> 本机仍无 AndroidPlayer/SDK/NDK/OpenJDK，触控层/手机布局/APK/真机都未做；
+> 最新状态以 [Android-可验证范围.md](Android-可验证范围.md) 为准。
 
 ---
 
@@ -15,7 +20,7 @@
 | 渲染（`DrawMeshInstanced` 批次） | ⚠️ 要真机验证 | GLES3 支持实例化，但部分 Mali/Adreno 老驱动 `SystemInfo.supportsInstancing = false`，代码里有逐次绘制的回退，但 200 单位会掉帧 |
 | 输入 | ❌ 全部要重写 | 现在是 `Input.GetKey/GetMouseButton/mouseScrollDelta` 散在各处 |
 | 界面 | ❌ 要重排 | 1920×1080 参考分辨率下按像素写死的坐标，手机上字会小到看不清 |
-| 打包 | ❌ 换链路 | 必须 IL2CPP + ARM64 + NDK，Mono 后端在 Android 上不存在 |
+| 打包 | ❌ 换链路 | ARM64 与商店发布必须 IL2CPP + NDK；Mono 只在部分旧架构/测试路径可用，本项目不用。本机仍缺 AndroidPlayer |
 
 ---
 
@@ -23,7 +28,7 @@
 
 | 项 | 现状 | Android 上必须 |
 |---|---|---|
-| 脚本后端 | Mono（`MonoBleedingEdge` 8.9 MB） | **IL2CPP**（Android 不支持 Mono），需要 NDK，构建从 45 秒变成 3~10 分钟 |
+| 脚本后端 | Windows 用 Mono（`MonoBleedingEdge` 8.9 MB） | **IL2CPP**（ARM64/发布必须；旧说法“Android 不支持 Mono”不准确），需要 NDK，构建从 45 秒变成 3~10 分钟；ProjectSettings 已设 Android=IL2CPP、ARM64 |
 | 输入 | 鼠标 + 键盘 | 触摸手势层：点选 / 框选 / 长按=右键 / 双指缩放 / 双指平移 |
 | 界面 | 1920×1080 固定像素 | SafeArea（刘海/挖孔）+ 横屏锁定 + 手机 DPI，按钮 ≥44 dp，HUD 要紧凑版 |
 
@@ -33,12 +38,12 @@
 
 | 文件 | 现在 | 要改成什么 | 风险 |
 |---|---|---|---|
-| `Assets/Editor/BuildPlayer.cs` | 只有 `StandaloneWindows64` | 加一个 `BuildAndroid()`：`BuildTarget.Android` + `ScriptingImplementation.IL2CPP` + `AndroidArchitecture.ARM64` + 包名/最小 API 24/目标 API 34 + 横屏锁定 + AAB | 低，但第一次要装 NDK |
+| `Assets/Editor/BuildPlayer.cs` | 原先只有 `StandaloneWindows64`；0.319 已加 `BuildAndroid/BuildAndroidBatch` 与缺模块守卫 | 装 AndroidPlayer 后验证 IL2CPP/ARM64/横屏出包；最小 API/目标 API/签名/AAB 仍要在首次真机构建时确认 | 低，但第一次要装 NDK |
 | `Assets/Scripts/Game/KeyBindings.cs` | 11 个动作绑键位 | 键位表在手机上没意义；建议加"手势动作"枚举，或整层旁路 | 中（会影响设置面板的按键栏） |
 | `CameraRig.cs` | `Input.GetKey` / `mouseScrollDelta` / 中键拖动 | 触摸：单指拖=平移、双指捏合=缩放（缩放到两指中心）、双指旋转=转 45°、Home 对应"双击两指回正" | 中 |
 | `SelectionSystem.cs` | `Input.GetMouseButton` 点选/框选 | 轻点=选择、单指拖=框选（或平移，二选一）、长按=右键命令 | **高**（RTS 的误操作大多出在这里） |
 | `HudUI.cs` | `sizeDelta` 全写死像素 | 一套"手机紧凑布局"：资源栏并成一行、命令条收成两行、迷你地图缩到 140 px | 高（400+ UI 物体） |
-| `SettingsPanel` / `TuningPanel` | 1440×900 / 1020×849 窗体 | 手机上这两块要改成**全屏滚动列表**（触屏点不中 26 px 高的按钮） | 中 |
+| `SettingsPanel` / `TuningPanel` | 当前 1320×660 / 1200×871 窗体（旧文里的 1440×900 / 1020×849 已过时） | 手机上这两块要改成**全屏滚动列表**（触屏点不中 42 高行里的 30 高按钮） | 中 |
 | `WindowFit.cs` + 「窗口大小」设置 | 桌面窗口概念 | 手机上隐藏这几行设置 | 低 |
 | `MusicPlayer` / `BgmSynth` | 现场合成 4 分轨 | 手机 CPU 吃不住，默认改成"只用内置曲"（`BgmPcmCache` 缓存仍可用） | 低 |
 | `FogOfWar` | 每 0.2 s 上传一张 size² 纹理 | 手机上改成 0.3~0.5 s；地图默认降到 64~96 | 低 |
@@ -93,7 +98,7 @@
 
 | 平台 | 上限 | 我们的现状 |
 |---|---|---|
-| Google Play（AAB） | 单包 150 MB | Win64 未压缩 148 MB / zip 56.7 MB |
+| Google Play（AAB） | 单包 150 MB | Win64 当前 zip 约 79.5 MB（旧文 56.7 MB 已过时；Build 目录约 245 MB） |
 | Google Play（APK） | 100 MB | 同上 |
 
 Android 会额外带 IL2CPP 运行时（每架构 ~10 MB）和 NDK 产物，所以**必须先做体积优化**：
@@ -125,7 +130,7 @@ Android 会额外带 IL2CPP 运行时（每架构 ~10 MB）和 NDK 产物，所�
 
 ## 9. 不要做的事
 
-- 不要用 Mono 后端打 Android（引擎不支持，构建直接失败）；
+- 不要用 Mono 后端打 ARM64 Android/发布包（ARM64 需要 IL2CPP；旧说法“引擎完全不支持 Mono”不准确）；
 - 不要指望 1920 参考分辨率原封不动搬到手机上（字会小到看不清）；
 - 不要在没真机的情况下承诺"能跑" —— `supportsInstancing` 和帧率只能真机验证；
 - 不要为了手机把桌面操作改差（`KeyBindings` 和鼠标逻辑保留，触摸走旁路）。

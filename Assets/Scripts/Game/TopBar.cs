@@ -96,7 +96,8 @@ namespace IronCrown.Game
             var bg = root.gameObject.GetComponent<Image>();
             if (bg == null) bg = root.gameObject.AddComponent<Image>();
             // 2026-12-12 羊皮纸：整条顶栏是一张纸，不再是 0.30 的深褐板
-            bg.color = UiTheme.PaperA(0.95f);
+        // 0.95 透明时，黑地形上的 Ok 收入字只有 4.46:1；0.97 后 ≥4.64。
+        bg.color = UiTheme.PaperA(UiTheme.BarPaperAlpha);
             bg.raycastTarget = false;   // 顶条不能挡住下面的点击
 
             // 底边 1px 深褐线：纸和亮草地之间需要一道"装订线"
@@ -145,7 +146,7 @@ namespace IronCrown.Game
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(x, -6f);
-            rt.sizeDelta = new Vector2(ChipW, 46f);
+        rt.sizeDelta = new Vector2(ChipW, 50f);
 
             var amount = MakeText(go.transform, "Amount", HtmlLabel(index), 20, TextAnchor.UpperLeft, font,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
@@ -155,9 +156,10 @@ namespace IronCrown.Game
 
             if (ShowIncome[index])
             {
-                var inc = MakeText(go.transform, "Income", "", 11, TextAnchor.UpperLeft, font,
-                    new Vector2(0f, 1f), new Vector2(0f, 1f),
-                    new Vector2(0f, -26f), new Vector2(ChipW, 16f));
+            // 2026-12-28：收入原来是 11 号，实际窗口缩放下只有 8–9 像素高。统一最小 15。
+            var inc = MakeText(go.transform, "Income", "", 15, TextAnchor.UpperLeft, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(0f, -28f), new Vector2(ChipW, 20f));
                 inc.color = InkDim;
             }
 

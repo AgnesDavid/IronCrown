@@ -15,9 +15,10 @@ namespace IronCrown.Game
     /// </summary>
     public sealed class ReplayPanel : MonoBehaviour
     {
-        /// <summary>一屏显示 8 行、可以滚完全部 60 份录像（2026-12-15 玩家要求支持滚动）。</summary>
+        /// <summary>一屏显示 8 行、可以滚完全部录像（2026-12-15 玩家要求支持滚动）。</summary>
         private const int VisibleRows = 8;
-        private const int Rows = Replays.MaxFiles;
+        /// <summary>预分配上限；面板只按当前 Replays.MaxFiles 创建/显示行，槽位设置可在 F4 改。</summary>
+        private const int MaxRows = Replays.MaxAllowedFiles;
         private const float RowPitch = 56f;
         private const float RowHeight = 46f;
         private const float RowWidth = 790f;
@@ -28,9 +29,10 @@ namespace IronCrown.Game
         private RectTransform _content;
         private ScrollRect _scroll;
         private readonly List<Replays.Entry> _entries = new List<Replays.Entry>();
-        private readonly Button[] _rowBtn = new Button[Rows];
-        private readonly Button[] _rowDel = new Button[Rows];
-        private readonly TextMeshProUGUI[] _rowText = new TextMeshProUGUI[Rows];
+        private readonly Button[] _rowBtn = new Button[MaxRows];
+        private readonly Button[] _rowDel = new Button[MaxRows];
+        private readonly TextMeshProUGUI[] _rowText = new TextMeshProUGUI[MaxRows];
+        private int _builtRows;
         private TextMeshProUGUI _empty;
         private TextMeshProUGUI _usage;
 
@@ -64,12 +66,14 @@ namespace IronCrown.Game
 
         private void Refresh()
         {
+            int rows = Mathf.Clamp(Replays.MaxFiles, 1, MaxRows);
             _entries.Clear();
-            _entries.AddRange(Replays.List(Rows));
+            _entries.AddRange(Replays.List(rows));
+            EnsureRows(rows);
 
-            for (int i = 0; i < Rows; i++)
+            for (int i = 0; i < _builtRows; i++)
             {
-                bool has = i < _entries.Count;
+                bool has = i < rows && i < _entries.Count;
                 if (_rowBtn[i] != null) _rowBtn[i].gameObject.SetActive(has);
                 if (_rowDel[i] != null) _rowDel[i].gameObject.SetActive(has);
                 if (!has) continue;
@@ -160,11 +164,11 @@ namespace IronCrown.Game
             var pshadow = panel.AddComponent<Shadow>();
             UiTheme.StylePanelShadow(pshadow, -8f);
 
-            var title = MakeText(panel.transform, "回  放", 34, new Vector2(0f, 292f), new Vector2(600f, 48f));
+            var title = MakeText(panel.transform, "回  放", UiTheme.FontDisplay, new Vector2(0f, 292f), new Vector2(600f, 48f));
             title.fontStyle = FontStyles.Bold;
             title.color = UiTheme.Heading;
 
-            MakeText(panel.transform, "每局打完自动存一份（设置里可关）。点一行重看，右侧「删」删这一份。", 18,
+            MakeText(panel.transform, "每局打完自动存一份（设置里可关）。点一行重看，右侧「删」删这一份。", UiTheme.FontBody,
                      new Vector2(0f, 252f), new Vector2(860f, 30f))
                 .color = UiTheme.InkSoft;
 
@@ -254,13 +258,41 @@ namespace IronCrown.Game
             _scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
             _scroll.verticalScrollbarSpacing = 8f;
 
-            for (int i = 0; i < Rows; i++)
+            EnsureRows(Replays.MaxFiles);
+
+            _empty = MakeText(panel.transform, "还没有录像 —— 打完一局就会出现在这里。", UiTheme.FontHeading,
+                              new Vector2(0f, -4f), new Vector2(860f, 40f));
+            _empty.color = UiTheme.InkFaint;
+
+            // 占用统计：玩家问过"回放会占多少空间"，那就直接把数字摆在脸上
+            _usage = MakeText(panel.transform, "", UiTheme.FontCaption, new Vector2(0f, -250f), new Vector2(860f, 24f));
+            _usage.color = UiTheme.InkSoft;
+
+            MakeButton(panel.transform, "清空", new Vector2(-110f, -290f), new Vector2(160f, 54f),
+                UiTheme.Tinted(UiTheme.Bad, 0.34f), UiTheme.FontBody, () =>
+                {
+                    Replays.DeleteAll();
+                    Refresh();
+                });
+
+            MakeButton(panel.transform, "关  闭", new Vector2(90f, -290f), new Vector2(180f, 54f),
+                UiTheme.PaperDeep, UiTheme.FontSubheading, () => SetOpen(false));
+        }
+
+        /// <summary>
+        /// 2026-12-29：槽位上限可在 F4「其它」页修改。行按钮按需创建，不把 500 行一次性塞进内存；
+        /// 减少槽位时多出来的行只隐藏，下次调大直接复用。
+        /// </summary>
+        private void EnsureRows(int count)
+        {
+            count = Mathf.Clamp(count, 1, MaxRows);
+            for (int i = _builtRows; i < count; i++)
             {
                 int index = i;
                 float y = -i * RowPitch;
 
                 var row = MakeButton(_content, "", new Vector2(0f, y), new Vector2(RowWidth, RowHeight),
-                    UiTheme.PaperLight, 20, () => Play(index));
+                    UiTheme.PaperLight, UiTheme.FontBody, () => Play(index));
                 _rowBtn[i] = row;
                 _rowText[i] = LabelOf(row);
                 // MakeButton 返回的是 Button 本身（不是文本）；按钮的 RectTransform 就是 row.transform。
@@ -272,7 +304,7 @@ namespace IronCrown.Game
                 rowRt.anchoredPosition = new Vector2(0f, y);
 
                 var del = MakeButton(_content, "删", new Vector2(DeleteX, y), new Vector2(70f, RowHeight),
-                    UiTheme.Tinted(UiTheme.Bad, 0.30f), 20, () => Delete(index));
+                    UiTheme.Tinted(UiTheme.Bad, 0.30f), UiTheme.FontBody, () => Delete(index));
                 LabelOf(del).alignment = TextAlignmentOptions.Center;
                 _rowDel[i] = del;
                 var delRt = (RectTransform)del.transform;
@@ -280,24 +312,7 @@ namespace IronCrown.Game
                 delRt.pivot = new Vector2(0f, 1f);
                 delRt.anchoredPosition = new Vector2(DeleteX, y);
             }
-
-            _empty = MakeText(panel.transform, "还没有录像 —— 打完一局就会出现在这里。", 22,
-                              new Vector2(0f, -4f), new Vector2(860f, 40f));
-            _empty.color = UiTheme.InkFaint;
-
-            // 占用统计：玩家问过"回放会占多少空间"，那就直接把数字摆在脸上
-            _usage = MakeText(panel.transform, "", 16, new Vector2(0f, -250f), new Vector2(860f, 24f));
-            _usage.color = UiTheme.InkSoft;
-
-            MakeButton(panel.transform, "清空", new Vector2(-110f, -290f), new Vector2(160f, 54f),
-                UiTheme.Tinted(UiTheme.Bad, 0.34f), 20, () =>
-                {
-                    Replays.DeleteAll();
-                    Refresh();
-                });
-
-            MakeButton(panel.transform, "关  闭", new Vector2(90f, -290f), new Vector2(180f, 54f),
-                UiTheme.PaperDeep, 22, () => SetOpen(false));
+            if (count > _builtRows) _builtRows = count;
         }
 
         // ---------------- 小工具 ----------------

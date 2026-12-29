@@ -35,6 +35,7 @@ namespace IronCrown.Game
             _root.SetActive(true);
             _root.transform.SetAsLastSibling();
             Refresh();
+            UiFont.RefreshAll();   // 规则页是按需新建的：按当前正文字体开关重刷一次标题/正文
             Debug.Log("[规则页] 打开（父级 " + parent.name + "）");
             return true;
         }
@@ -316,14 +317,16 @@ namespace IronCrown.Game
             var sb = new StringBuilder(1200);
             sb.Append("<b>八、存档与数据位置</b>\n");
             sb.Append("  应用数据目录（本机）：").Append(app).Append('\n');
-            sb.Append("  自定义地图：").Append(Path.Combine(app, "custom_maps")).Append("\\mapN.txt\n");
-            sb.Append("  回放：").Append(Path.Combine(app, "replays")).Append("\\*.icr（最多 60 份）\n");
+            sb.Append("  自定义地图：").Append(Path.Combine(app, "custom_maps")).Append("\\mapN.txt（槽位 ")
+              .Append(CustomMaps.Slots).Append(" 个，F4→其它可调）\n");
+            sb.Append("  回放：").Append(Path.Combine(app, "replays")).Append("\\*.icr（最多 ")
+              .Append(Replays.MaxFiles).Append(" 份，F4→其它可调）\n");
             sb.Append("  外部音乐：").Append(Path.Combine(app, "Music")).Append("\\ 或 游戏 exe 同级 Music\\（mp3/ogg/wav）\n");
             sb.Append("  合成音乐缓存：").Append(Path.Combine(app, "bgm_v1.pcm")).Append("（可删，自动重建）\n");
             sb.Append("  截图：").Append(Path.Combine(app, "Screenshots")).Append("\\\n");
             sb.Append("  日志：").Append(Path.Combine(app, "Player.log")).Append(" / Player-prev.log\n");
             sb.Append("  设置/参数/键位：PlayerPrefs（Windows 注册表 HKCU\\Software\\DefaultCompany\\IronCrown）\n");
-            sb.Append("  字体资产：打包在 release 的 Resources/TMP/Kaiti SDF；旧 uGUI 字体取系统字体\n");
+            sb.Append("  字体资产：Resources/TMP/Kaiti SDF 与 Noto Sans SC SDF（正文字体开关）\n");
             sb.Append("  release 不带玩家自定义地图、回放、外部音乐和个人设置。\n");
             return sb.ToString();
         }
@@ -374,7 +377,7 @@ namespace IronCrown.Game
 
         private static float AddProse(float y, string text)
         {
-            var t = MakeText(_content, text, 18, Vector2.zero, new Vector2(Width, 10f), false);
+            var t = MakeText(_content, text, UiTheme.FontBody, Vector2.zero, new Vector2(Width, 10f), false);
             t.alignment = TextAlignmentOptions.TopLeft;
             t.enableWordWrapping = true;
             t.lineSpacing = 8f;
@@ -435,7 +438,7 @@ namespace IronCrown.Game
 
                 var t = cell.GetComponent<TextMeshProUGUI>();
                 t.font = UiFont.Asset;
-                t.fontSize = 16;
+            t.fontSize = UiTheme.FontCaption;
                 t.text = cells[c] ?? "";
                 t.alignment = TextAlignmentOptions.Left;
                 t.color = UiTheme.Ink;
@@ -509,7 +512,7 @@ namespace IronCrown.Game
             UiTheme.StyleButton(btn);
             btn.onClick.AddListener(() => onClick());
 
-            var text = MakeText(go.transform, label, 18, Vector2.zero, Vector2.zero, false);
+            var text = MakeText(go.transform, label, UiTheme.FontBody, Vector2.zero, Vector2.zero, false);
             var trt = text.rectTransform;
             trt.anchorMin = Vector2.zero;
             trt.anchorMax = Vector2.one;

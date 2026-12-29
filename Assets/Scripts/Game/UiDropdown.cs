@@ -261,13 +261,18 @@ namespace IronCrown.Game
                     if (pick != null) pick(picked);
                 });
 
-                MakeLabel(row.transform, options[idx], UiTheme.FontSection, UiTheme.Ink, TextAnchor.MiddleLeft,
-                    new Vector2(12f, 0f), new Vector2(-12f, 0f));
+                // 2026-12-29：选中行改浅色强调底（不再是深色块），文字和右侧标记都用深墨。
+                // 选中行的文字框给标记留出 24px，避免长选项压到箭头。
+                bool selected = idx == current;
+                MakeLabel(row.transform, options[idx], UiTheme.FontBody,
+                    UiTheme.Ink, TextAnchor.MiddleLeft,
+                    new Vector2(12f, 0f), new Vector2(selected ? -36f : -12f, 0f));
 
-                if (idx != current) continue;
+                if (!selected) continue;
 
-                var mark = MakeLabel(row.transform, "", UiTheme.FontCaption, UiTheme.Ok, TextAnchor.MiddleRight,
-                    new Vector2(12f, 0f), new Vector2(-10f, 0f));
+                // 字体没有 ✓/✔（U+2713/2714），也别拿 √ 赌动态字体；用字体里一定有的 ASCII > 表示当前项。
+                var mark = MakeLabel(row.transform, ">", UiTheme.FontCaption, UiTheme.Ink, TextAnchor.MiddleRight,
+                    new Vector2(12f, 0f), new Vector2(-18f, 0f));
                 mark.raycastTarget = false;
             }
         }
@@ -318,7 +323,7 @@ namespace IronCrown.Game
                         int close = s.IndexOf('>', k);
                         if (close > k) { k = close; continue; }
                     }
-                    w += c < 128 ? 15f * 0.52f : 15f;
+                w += c < 128 ? UiTheme.FontBody * 0.52f : UiTheme.FontBody;
                 }
                 if (w > best) best = w;
             }
@@ -338,7 +343,9 @@ namespace IronCrown.Game
             Vector3 localTr = _canvasRt.InverseTransformPoint(corners[2]);
 
             float width = Mathf.Max(MinWidth, localTr.x - localBl.x);
-            width = Mathf.Max(width, LongestOptionWidth() + 40f);
+            // 标签实际可用宽度 = 列表宽 - 64（List→Viewport 28 + Row 12 + Label 24）。
+            // 选中行还要为右侧 24px 的 ">" 标记让位；旧值 15f/40f 在 16 号选项下必定裁字。
+            width = Mathf.Max(width, LongestOptionWidth() + 88f);
             float x = localBl.x;
             float y = localBl.y - 4f;
 

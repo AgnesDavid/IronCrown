@@ -20,6 +20,7 @@ namespace IronCrown.EditorTools
         private const string SceneFolder = "Assets/Scenes";
         private const string ScenePath = "Assets/Scenes/Main.unity";
         private const string OutputPath = "Build/IronCrown.exe";
+        private const string AndroidOutputPath = "Build/Android/IronCrown.apk";
 
         [MenuItem("IronCrown/构建 Windows 版")]
         public static void BuildWindows()
@@ -82,6 +83,63 @@ namespace IronCrown.EditorTools
                 // 编辑器进程里对刚产出的 exe 调 UpdateResource 会返回 1359）。
                 Debug.Log("[IronCrown] 下一步记得跑 Tools\\Version.ps1 把版本写进 exe 属性页");
             }
+            return ok;
+        }
+
+        // ---------------- Android 准备（2026-12-29） ----------------
+
+        /// <summary>
+        /// 安卓构建入口。当前机器没有 AndroidPlayer 模块时只给出明确失败信息，不假装能打。
+        /// 装了与 Tuanjie 2022.3.62t10 匹配的 Android Build Support 后可直接用：
+        ///   Tuanjie.exe -batchmode -nographics -projectPath &lt;项目&gt; \
+        ///       -executeMethod IronCrown.EditorTools.BuildPlayer.BuildAndroidBatch -logFile android.log
+        /// 这会用 IL2CPP + ARM64 + 横屏 + 安全区（ProjectSettings 里已设）出 APK。
+        /// </summary>
+        [MenuItem("IronCrown/构建 Android 版（需 AndroidPlayer）")]
+        public static void BuildAndroid()
+        {
+            bool ok = TryBuildAndroid(out string reason);
+            if (!ok) Debug.LogError("[IronCrown] Android 构建未完成：" + reason);
+        }
+
+        public static void BuildAndroidBatch()
+        {
+            bool ok = TryBuildAndroid(out string reason);
+            if (!ok) Debug.LogError("[IronCrown] Android 构建未完成：" + reason);
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
+        private static bool TryBuildAndroid(out string reason)
+        {
+            reason = string.Empty;
+            if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Android, BuildTarget.Android))
+            {
+                reason = "本机没有 AndroidPlayer 模块（PlaybackEngines 只有 WebGL/微信小游戏/Windows），"
+                         + "请先安装对应版本的 Android Build Support + SDK/NDK/OpenJDK";
+                return false;
+            }
+
+            EnsureScene();
+            EnsureRuntimeShaders();
+            PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.DefaultCompany.IronCrown");
+            PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Android, ManagedStrippingLevel.Medium);
+            System.IO.Directory.CreateDirectory("Build/Android");
+
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = AndroidOutputPath,
+                target = BuildTarget.Android,
+                options = BuildOptions.None,
+            };
+            var report = BuildPipeline.BuildPlayer(options);
+            bool ok = report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded;
+            Debug.Log(string.Format("[IronCrown] Android 构建 {0}：{1}，{2} 字节 → {3}",
+                report.summary.result, report.summary.totalErrors, report.summary.totalSize,
+                report.summary.outputPath));
+            if (!ok) reason = "BuildPipeline 失败（看上面的 summary / 编辑器日志）";
             return ok;
         }
 

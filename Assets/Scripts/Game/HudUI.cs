@@ -22,6 +22,15 @@ namespace IronCrown.Game
     {
         private const int RefWidth = 1920;
         private const int RefHeight = 1080;
+        /// <summary>
+        /// 2026-12-29：小窗口下 CanvasScaler 会把整张界面（含字）缩得太小。
+        /// 先设一个最小有效比例 0.75（默认 90% 时 1280×720 原本只有 0.60）；
+        /// 但参考分辨率不能小于当前固定布局能放下的最小设计尺寸，否则顶栏/命令条会溢出。
+        /// 1700×960 来自当前最宽固定布局（顶栏约 1650、命令条约 1576、F4 高约 871）。
+        /// </summary>
+        private const float MinEffectiveUiScale = 0.75f;
+        private const float MinDesignWidth = 1700f;
+        private const float MinDesignHeight = 960f;
 
         // 羊皮纸主题（2026-12-12）：色值统一在 UiTheme.cs，这里只留 HUD 用的四个别名。
         // 以前是"暖深色"（0.30 的深褐底 + 米白字），玩家反馈"游戏界面也不要那么黑暗"，
@@ -42,6 +51,8 @@ namespace IronCrown.Game
         private TextMeshProUGUI _hintText;
         private TextMeshProUGUI _overText;
         private TextMeshProUGUI _toastText;
+        private Image _overBg;
+        private Image _toastBg;
         private float _toastTimer;
         private Font _font;
         private float _refresh;
@@ -94,6 +105,11 @@ namespace IronCrown.Game
         private RectTransform _speedButton;
         private float _speedValue = 1f;
         private RectTransform _root;
+        private RectTransform _topBarRoot;
+        private RectTransform _statusBackRt;
+        private RectTransform _upgradeHeaderRt;
+        private RectTransform _upgradeHintRt;
+        private readonly List<RectTransform> _labelOccluders = new List<RectTransform>(24);
 
         // 训练进度面板：主城（农民）与兵营（军事单位）分成两块，互不抢占。
         private GameObject _trainPanel;
@@ -146,6 +162,7 @@ namespace IronCrown.Game
         private readonly int[] _trainQueueCounts = new int[5];
 
         private TextMeshProUGUI _placeHint;
+        private Image _placeHintBg;
 
         // AI 情报面板（F3）：视觉在 AiInfoPanel.cs，这里只留开关
         private AiInfoPanel _aiInfo;
@@ -179,20 +196,53 @@ namespace IronCrown.Game
             // 参考分辨率 = 1080 / 界面大小：界面调大 → 参考变小 → 100 UI 单位占更多像素。
             // 换成 TMP（SDF 字形）之后缩放不再糊，所以这里可以放心让玩家自己调大小。
             float uiScale = Mathf.Clamp(GameSettings.UiScale, 0.5f, 2f);
-            scaler.referenceResolution = new Vector2(RefWidth / uiScale, RefHeight / uiScale);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
 
+            float referenceMatch;
+            Vector2 reference = ReferenceResolution(Screen.width, Screen.height, uiScale, out referenceMatch);
+            scaler.referenceResolution = reference;
+            scaler.matchWidthOrHeight = referenceMatch;
+            float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 16f / 9f;
+            _lastAspect = aspect;
+        }
+
+        /// <summary>
+        /// 由屏幕尺寸算出参考分辨率与 matchWidthOrHeight。
+        /// 正常时和旧逻辑完全相同（1920×1080 / UiScale，按 4:3→16:9 过渡 match）；
+        /// 只有小窗口的有效比例低于 0.75 时，才把参考分辨率往下收，直到 1700×960 的布局下限。
+        /// 公开出来是为了让 UiLayoutCheck 在无窗口环境测各档窗口，而不是靠猜。
+        /// </summary>
+        public static Vector2 ReferenceResolution(float screenW, float screenH, float uiScale,
+            out float match)
+        {
+            uiScale = Mathf.Clamp(uiScale, 0.5f, 2f);
+            float refW = RefWidth / uiScale;
+            float refH = RefHeight / uiScale;
             const float aspect43 = 4f / 3f;
             const float aspect169 = 16f / 9f;
-            float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : aspect169;
-            scaler.matchWidthOrHeight = Mathf.Clamp01((aspect - aspect43) / (aspect169 - aspect43));
-            _lastAspect = aspect;
+            float aspect = screenH > 0f ? screenW / screenH : aspect169;
+            match = Mathf.Clamp01((aspect - aspect43) / (aspect169 - aspect43));
+            if (screenW <= 0f || screenH <= 0f) return new Vector2(refW, refH);
+
+            // Unity ScaleWithScreenSize 的几何平均：scale = (screenW / refW)^(1-match) * (screenH / refH)^match
+            float scale = Mathf.Pow(screenW / refW, 1f - match) * Mathf.Pow(screenH / refH, match);
+            if (scale >= MinEffectiveUiScale) return new Vector2(refW, refH);
+
+            float weighted = Mathf.Pow(screenW, 1f - match) * Mathf.Pow(screenH * aspect169, match);
+            float newW = weighted / MinEffectiveUiScale;
+            float newH = newW * 9f / 16f;
+            if (newW < MinDesignWidth) { newW = MinDesignWidth; newH = newW * 9f / 16f; }
+            if (newH < MinDesignHeight) { newH = MinDesignHeight; newW = newH * 16f / 9f; }
+            return new Vector2(newW, newH);
         }
 
         private static float _lastAspect = -1f;
 
         /// <summary>HUD 的根节点，单位标注要挂进来。</summary>
         public Transform CanvasRoot { get { return _root; } }
+
+        /// <summary>会盖住头顶标签的 HUD 面板（命令条、顶栏、状态条、训练/选中/AI 面板、升级按钮）。</summary>
+        public List<RectTransform> LabelOccluders { get { return _labelOccluders; } }
 
         public Font Font { get { return _font; } }
 
@@ -256,6 +306,7 @@ namespace IronCrown.Game
             if (_built)
             {
                 if (_overText != null) _overText.gameObject.SetActive(false);
+                if (_overBg != null) _overBg.gameObject.SetActive(false);
                 if (_aiInfo != null) _aiInfo.Bind(world);
                 RefreshTexts();
                 return;
@@ -294,6 +345,8 @@ namespace IronCrown.Game
             BuildTrainingPanel();
             BuildUpgradeColumn(onUpgradeUnit);
             BuildOverlayText();
+            CollectLabelOccluders();
+            RefreshDebugInfo();
         }
 
         /// <summary>
@@ -374,11 +427,11 @@ namespace IronCrown.Game
             // 它们不属于任何一行，所以永远不被收起；每行收起来之后除它以外什么都不留。
             _row1Toggle = MakeSmallButton(_root, "收\n起", new Vector2(26f, 148f), new Vector2(30f, 56f),
                 () => ToggleRow(true));
-            _row1Toggle.fontSize = 14;
+            _row1Toggle.fontSize = 15;
 
             _row2Toggle = MakeSmallButton(_root, "收\n起", new Vector2(26f, 56f), new Vector2(30f, 56f),
                 () => ToggleRow(false));
-            _row2Toggle.fontSize = 14;
+            _row2Toggle.fontSize = 15;
 
             TintToggle(_row1Toggle);
             TintToggle(_row2Toggle);
@@ -492,6 +545,26 @@ namespace IronCrown.Game
         }
 
         /// <summary>
+        /// 压在 3D 地形上的文字用浅纸色浮层卡片：2026-12-29 按用户意见去掉深色底板。
+        /// 卡片初始隐藏，由对应文字一起开关。
+        /// </summary>
+        private static Image MakeOverlayPlate(Transform parent, string name, Vector2 pos, Vector2 size)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            var img = go.GetComponent<Image>();
+            UiTheme.OverlayCard(img);
+            go.SetActive(false);
+            return img;
+        }
+
+        /// <summary>
         /// 顶栏 = 底色条 + 五个资源格 + 时钟 + 右上角五个按钮。
         /// 结构来自 `Assets/Resources/UI/TopBar.prefab`（见 TopBar.cs），这里只做三件事：
         /// 取引用、接回调、放两块"跟着顶栏走"的调试文字。
@@ -499,12 +572,13 @@ namespace IronCrown.Game
         private void BuildResourcePanel()
         {
             var v = TopBar.Create(_root, _font);
+            _topBarRoot = v.Root != null ? v.Root.GetComponent<RectTransform>() : null;
 
             // 放进 Hierarchy 的第 2 个位置：底条要在命令条之上、但要在其它面板之下
             if (v.Root != null && _root.childCount > 1) v.Root.transform.SetSiblingIndex(1);
 
             // 顶栏下面两行状态字以前直接压在草地上，亮地图/建筑上读不清（玩家 2026-12-27）。
-            // 给它们一块深色半透明底板，右侧留 190px 给「部队升级」标题，不互相压。
+            // 2026-12-29：底板改成浅纸色浮层卡片 + 深墨字，右侧留 190px 给「部队升级」标题，不互相压。
             var statusBack = new GameObject("StatusBackdrop", typeof(RectTransform), typeof(Image));
             statusBack.transform.SetParent(_root, false);
             var sbRt = (RectTransform)statusBack.transform;
@@ -514,10 +588,8 @@ namespace IronCrown.Game
             sbRt.offsetMin = new Vector2(0f, -(TopBar.BarHeight + 58f));
             sbRt.offsetMax = new Vector2(-190f, -(TopBar.BarHeight + 2f));
             var statusImg = statusBack.GetComponent<Image>();
-            statusImg.sprite = RoundedSprite;
-            statusImg.type = Image.Type.Sliced;
-            statusImg.color = UiTheme.HudPlate;
-            statusImg.raycastTarget = false;
+            UiTheme.OverlayCard(statusImg);
+            _statusBackRt = sbRt;
 
             for (int i = 0; i < 5; i++)
             {
@@ -535,13 +607,14 @@ namespace IronCrown.Game
 
             // 资源数字自动缩字（2026-12-11）：上限一直显示之后，字符串会变成
             // "金 9919/1000" 这种 14 字的长串，格子只有 108 宽，20 号字必然压到下一格。
-            // 交给 TMP 自适应（10~20 号），数字再长也不会糊在一起。
+            // 交给 TMP 自适应（15~20 号）：2026-12-28 用户要求所有文字可读，下限从 10 提到 15。
+            // 正常值（金/木/食/石/人口，含 3–4 位上限）仍保持 20 号；只有极长的数字才会缩。
             for (int i = 0; i < _resAmount.Length; i++)
             {
                 var t = _resAmount[i];
                 if (t == null) continue;
                 t.enableAutoSizing = true;
-                t.fontSizeMin = 10f;
+                t.fontSizeMin = 15f;
                 t.fontSizeMax = 20f;
             }
 
@@ -562,30 +635,28 @@ namespace IronCrown.Game
                 v.AiButton.onClick.AddListener(ToggleAiPanel);
 
             // 调试信息放到条下面两行：资源栏占满整条高度；第一行是玩家统计，第二行是分段/寻路诊断。
-            // 字号 13 → 15、颜色提高不透明度：玩家反馈"我方的统计不方便看"。
+            // 字号 13 → 15；2026-12-29 起落在浅纸色浮层上，改用深墨字（不再用亮字 + 深色板）。
             _infoText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
                 new Vector2(14f, -(TopBar.BarHeight + 4f)), new Vector2(1800f, 24f));
             _infoText.name = "StatusInfo";
-            _infoText.color = UiTheme.InkOnDark;
+            _infoText.color = UiTheme.Ink;
             _infoText.richText = true;
-            DarkShadow(_infoText);
 
-            // 第二行：分段耗时、每 tick 寻路计数、绘制和全局单位数。12pt 压在地形上，
-            // 与第一行同一套字体/深投影，不改版式 token；FPS 仍在本次调试行里。
-            _perfText = MakeText(_root, "", 13, TextAnchor.UpperLeft,
+            // 第二行：分段耗时、每 tick 寻路计数、绘制和全局单位数。和第一行一样是浅纸底上的深墨字。
+            _perfText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(14f, -(TopBar.BarHeight + 30f)), new Vector2(1800f, 22f));
+                new Vector2(14f, -(TopBar.BarHeight + 30f)), new Vector2(1800f, 24f));
             _perfText.name = "StatusPerf";
-            _perfText.color = UiTheme.A(UiTheme.InkOnDark, 0.94f);
+            _perfText.color = UiTheme.InkSoft;
             _perfText.richText = true;
-            DarkShadow(_perfText);
 
             _hintText = MakeText(_root,
                 "左键框选 · 右键 移动/攻击/采集 · G 全军进攻 · R 全军 · T 屏幕内军队 · L 文字 · F3 AI 情报 · P 暂停 · 数字 编队 · 滚轮缩放到光标 · Q/E 转视角 · Home 回正",
                 15, TextAnchor.LowerLeft,
                 new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(26f, 14f), new Vector2(1500f, 26f));
-            _hintText.color = UiTheme.A(UiTheme.InkSoft, 0.92f);
+            // 半透明文字叠半透明纸时，极暗地形上只有 4.49:1；用全不透明 InkSoft（5.24–6.41）。
+            _hintText.color = UiTheme.InkSoft;
 
             SetSpeed(GameSettings.Speed);   // 倍速按钮上的字（"×1  v"）
         }
@@ -611,7 +682,7 @@ namespace IronCrown.Game
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(x, -6f);
-            rt.sizeDelta = new Vector2(chipW, 46f);
+            rt.sizeDelta = new Vector2(chipW, 50f);
 
             // 标签直接写进文字里（富文本上色），不再画色块 —— 没有形状反而更干净
             _resLabel[index] = "<color=#" + hex + ">" + glyph + "</color> ";
@@ -624,9 +695,9 @@ namespace IronCrown.Game
 
             if (showIncome)
             {
-                _resIncome[index] = MakeText(go.transform, "", 11, TextAnchor.UpperLeft,
+                _resIncome[index] = MakeText(go.transform, "", 15, TextAnchor.UpperLeft,
                     new Vector2(0f, 1f), new Vector2(0f, 1f),
-                    new Vector2(0f, -26f), new Vector2(chipW, 16f));
+                    new Vector2(0f, -28f), new Vector2(chipW, 20f));
                 _resIncome[index].color = InkDim;
             }
 
@@ -656,7 +727,7 @@ namespace IronCrown.Game
 
             var incColor = perMin > 0
                 ? UiTheme.Ok
-                : UiTheme.A(UiTheme.InkFaint, 0.85f);
+                : UiTheme.InkFaint;
             if (inc.color != incColor) inc.color = incColor;
         }
 
@@ -798,10 +869,11 @@ namespace IronCrown.Game
             // 原来那两行文字在 1080p 下挤在一起，也放不下血条。
 
             // 放置模式提示（原来用 IMGUI 画，现在统一到 UGUI）
-            _placeHint = MakeText(_root, "放置模式：左键确认 · 按住 Shift 连续放置 · 右键 / Esc 取消", 19, TextAnchor.MiddleCenter,
+            _placeHintBg = MakeOverlayPlate(_root, "PlaceHintBackdrop", new Vector2(0f, -170f),
+                new Vector2(840f, 36f));
+            _placeHint = MakeText(_root, "放置模式：左键确认 · 按住 Shift 连续放置 · 右键 / Esc 取消", UiTheme.FontSubheading, TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -170f), new Vector2(800f, 30f));
-            _placeHint.color = UiTheme.PaperLight;   // 压在草地上，跟着主题用米白（带深色投影）
-            DarkShadow(_placeHint);
+            _placeHint.color = UiTheme.Ink;   // 浅纸底上的深墨字
             _placeHint.gameObject.SetActive(false);
 
             // 2026-12-12 修重叠：训练按钮从 x=78 起、5 个宽 158+缝 9，第 5 个到 904；
@@ -865,34 +937,37 @@ namespace IronCrown.Game
             // （数值从 Defs 的常量来，不在界面里写死）。
             // 2026-12-13：上一版这行写全 "+20% 攻 · +15% 生命 · +2 护甲"，150 宽的列放不下、
 // 挤到相邻按钮上。现在只留最短的两项，护甲在规则页里查。
-            // 标题和副标题都压在战场上：配深色底板和亮色字。以前副标题是 10pt 深墨色，
-            // 玩家反馈完全看不清；拆成两个独立标签，字号不再被富文本挤小。
-            var headerBg = new GameObject("UpgradeHeaderBg", typeof(RectTransform), typeof(Image));
-            headerBg.transform.SetParent(_root, false);
-            var hbRt = (RectTransform)headerBg.transform;
-            hbRt.anchorMin = new Vector2(1f, 1f);
-            hbRt.anchorMax = new Vector2(1f, 1f);
-            hbRt.pivot = new Vector2(1f, 1f);
-            hbRt.anchoredPosition = new Vector2(-8f, -64f);
-            hbRt.sizeDelta = new Vector2(166f, 54f);
-            var hbImg = headerBg.GetComponent<Image>();
-            hbImg.sprite = RoundedSprite;
-            hbImg.type = Image.Type.Sliced;
-            hbImg.color = UiTheme.HudPlate;
-            hbImg.raycastTarget = false;
-
+            // 2026-12-29 玩家：标题像按钮但其实不可点。去掉整块圆角底板，改成“分节标题”
+            // —— 无卡片、无圆角、不可点，只有浅色字 + 深描边和一条金色短线。
+            // 真正可点的四个升级按钮仍然保留在下面。
             var header = MakeText(_root, "部队升级", 17, TextAnchor.UpperCenter,
                 new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -68f), new Vector2(150f, 24f));
             header.name = "UpgradeHeader";
+            header.fontSize = UiTheme.FontSubheading;
             header.color = UiTheme.InkOnDark;
             header.fontStyle = FontStyles.Bold;
-            DarkShadow(header);
+            UiTheme.AddTextOutline(header.gameObject, UiTheme.WorldLabelOutline, 1.7f);
+            _upgradeHeaderRt = header.rectTransform;
 
-            var headerHint = MakeText(_root, "攻 +20%　血 +15%", 12, TextAnchor.UpperCenter,
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -94f), new Vector2(150f, 18f));
+            var headerHint = MakeText(_root, "攻 +20%　血 +15%", 15, TextAnchor.UpperCenter,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -94f), new Vector2(150f, 20f));
             headerHint.name = "UpgradeHeaderHint";
             headerHint.color = UiTheme.A(UiTheme.InkOnDark, 0.94f);
-            DarkShadow(headerHint);
+            UiTheme.AddTextOutline(headerHint.gameObject, UiTheme.WorldLabelOutline, 1.25f);
+            _upgradeHintRt = headerHint.rectTransform;
+
+            // 一条短线把标题和下方四个可点按钮分开：标题是标签，按钮是按钮。
+            var ruleGo = new GameObject("UpgradeRule", typeof(RectTransform), typeof(Image));
+            ruleGo.transform.SetParent(_root, false);
+            var ruleRt = (RectTransform)ruleGo.transform;
+            ruleRt.anchorMin = new Vector2(1f, 1f);
+            ruleRt.anchorMax = new Vector2(1f, 1f);
+            ruleRt.pivot = new Vector2(1f, 1f);
+            ruleRt.anchoredPosition = new Vector2(-20f, -114f);
+            ruleRt.sizeDelta = new Vector2(142f, 2f);
+            var ruleImg = ruleGo.GetComponent<Image>();
+            ruleImg.color = UiTheme.A(UiTheme.Gold, 0.80f);
+            ruleImg.raycastTarget = false;
 
             for (int i = 1; i < 5; i++)
             {
@@ -990,9 +1065,9 @@ namespace IronCrown.Game
             bg.raycastTarget = true;
 
             var hint = MakeText(go.transform,
-                "倍速 " + GameSettings.SpeedMin.ToString("0.##") + " – " + GameSettings.SpeedMax.ToString("0.##") + "（回车确认）",
-                13, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(10f, -8f), new Vector2(190f, 20f));
+                "倍速 " + GameSettings.SpeedMin.ToString("0.##") + "–" + GameSettings.SpeedMax.ToString("0.##") + " · 回车确认",
+                15, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(10f, -8f), new Vector2(190f, 22f));
             hint.color = UiTheme.InkSoft;
 
             var boxGo = new GameObject("Box", typeof(RectTransform), typeof(Image));
@@ -1100,15 +1175,64 @@ namespace IronCrown.Game
 
         private void BuildOverlayText()
         {
+            // 胜负大字/浮动提示都压在战场正中；浅纸色浮层 + 深色大字，不再用深色底板。
+            _overBg = MakeOverlayPlate(_root, "VictoryBackdrop", new Vector2(0f, 96f),
+                new Vector2(720f, 150f));
             _overText = MakeText(_root, "", 72, TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 96f), new Vector2(1200f, 160f));
-            DarkShadow(_overText);
             _overText.gameObject.SetActive(false);
 
+            _toastBg = MakeOverlayPlate(_root, "ToastBackdrop", new Vector2(0f, -215f),
+                new Vector2(940f, 40f));
             _toastText = MakeText(_root, "", 20, TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -215f), new Vector2(900f, 30f));
-            _toastText.color = Warn;
+            // 浮动提示在战场正中；浅纸色底板上用深墨字，不再依赖硬投影。
+            _toastText.color = UiTheme.Ink;
+            _toastText.fontStyle = FontStyles.Bold;
             _toastText.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// 收集会盖住头顶标签的 HUD 面板。设置→性能的「显示调试信息」只控制 FPS/寻路那行；
+        /// 第一行玩家统计仍保留，所以状态条在调试行收起时自动缩成一行高度。
+        /// </summary>
+        private void CollectLabelOccluders()
+        {
+            _labelOccluders.Clear();
+            AddLabelOccluder(_topBarRoot);
+            AddLabelOccluder(_statusBackRt);
+            if (_cmdBar != null) AddLabelOccluder((RectTransform)_cmdBar.transform);
+            if (_selPanel != null) AddLabelOccluder((RectTransform)_selPanel.transform);
+            if (_trainPanel != null) AddLabelOccluder((RectTransform)_trainPanel.transform);
+            if (_castleTrainPanel != null) AddLabelOccluder((RectTransform)_castleTrainPanel.transform);
+            if (_aiInfo != null) AddLabelOccluder(_aiInfo.Root);
+            for (int i = 0; i < _upgradeButtons.Count; i++)
+                if (_upgradeButtons[i].Button != null)
+                    AddLabelOccluder((RectTransform)_upgradeButtons[i].Button.transform);
+            AddLabelOccluder(_upgradeHeaderRt);
+            AddLabelOccluder(_upgradeHintRt);
+        }
+
+        private void AddLabelOccluder(RectTransform rt)
+        {
+            if (rt != null) _labelOccluders.Add(rt);
+        }
+
+        /// <summary>
+        /// 应用设置里的调试信息开关。公开给自检和设置面板立即调用，避免等 0.1 秒的 HUD 刷新节拍。
+        /// </summary>
+        public void RefreshDebugInfo()
+        {
+            bool show = GameSettings.ShowDebugInfo;
+            if (_perfText != null && _perfText.gameObject.activeSelf != show)
+                _perfText.gameObject.SetActive(show);
+            if (_statusBackRt != null)
+            {
+                float top = -(TopBar.BarHeight + 2f);
+                float bottom = show ? -(TopBar.BarHeight + 58f) : -(TopBar.BarHeight + 32f);
+                _statusBackRt.offsetMin = new Vector2(0f, bottom);
+                _statusBackRt.offsetMax = new Vector2(-190f, top);
+            }
         }
 
         /// <summary>一闪而过的提示（2 秒）。用于"没有可出击的部队"这类一次性反馈。</summary>
@@ -1117,6 +1241,7 @@ namespace IronCrown.Game
             if (_toastText == null) return;
             _toastText.text = msg;
             _toastText.gameObject.SetActive(true);
+            if (_toastBg != null) _toastBg.gameObject.SetActive(true);
             _toastTimer = 2f;
         }
 
@@ -1127,7 +1252,8 @@ namespace IronCrown.Game
                 rightAnchored ? new Vector2(1f, 1f) : new Vector2(0f, 0f),
                 rightAnchored ? new Vector2(1f, 1f) : new Vector2(0f, 0f),
                 pos, new Vector2(width, 26f));
-            t.color = UiTheme.Accent;
+            // Accent 在 Paper 上只有 4.01:1（PaperA 0.92 的底板上更低）；分区标题用深一档的 SectionHeading（5.77:1）。
+            t.color = UiTheme.SectionHeading;
             t.fontStyle = FontStyles.Bold;
 
             // 名字必须和标题文字一致：命令区收起时按名字找对象，名字不对就收不掉标题
@@ -1163,6 +1289,7 @@ namespace IronCrown.Game
             if (_refresh <= 0f)
             {
                 _refresh = 0.1f;
+                RefreshDebugInfo();
                 RefreshTexts();
                 ApplyCommandVisibility();
                 RefreshButtonStates();
@@ -1176,13 +1303,19 @@ namespace IronCrown.Game
             if (_toastTimer > 0f)
             {
                 _toastTimer -= Time.unscaledDeltaTime;
-                if (_toastTimer <= 0f && _toastText != null) _toastText.gameObject.SetActive(false);
+                if (_toastTimer <= 0f)
+                {
+                    if (_toastText != null) _toastText.gameObject.SetActive(false);
+                    if (_toastBg != null) _toastBg.gameObject.SetActive(false);
+                }
             }
 
             if (_placeHint != null && _selection != null)
             {
                 bool placing = _selection.IsPlacing;
                 if (_placeHint.gameObject.activeSelf != placing) _placeHint.gameObject.SetActive(placing);
+                if (_placeHintBg != null && _placeHintBg.gameObject.activeSelf != placing)
+                    _placeHintBg.gameObject.SetActive(placing);
             }
 
             if (_world.GameOver && !_overText.gameObject.activeSelf)
@@ -1190,12 +1323,10 @@ namespace IronCrown.Game
                 // 胜负按**联盟**判：2v2 里赢的是队友（1 号槽）也算你赢
                 bool won = _world.IsAlly(Team.Player, _world.Winner);
                 _overText.gameObject.SetActive(true);
+                if (_overBg != null) _overBg.gameObject.SetActive(true);
                 _overText.text = won ? "胜  利" : "失  败";
-                // 这条 72 号大字压在**战场**上（不是纸底），所以要亮色 + 深投影；
-                // 直接用 UiTheme.Ok/Bad 的深墨版会看不清，往白色提亮。
-                _overText.color = won
-                    ? Color.Lerp(UiTheme.Ok, Color.white, 0.55f)
-                    : Color.Lerp(UiTheme.Bad, Color.white, 0.42f);
+                // 2026-12-29：胜负大字现在落在浅纸色浮层上，直接用语义深色，不再往白色提亮。
+                _overText.color = won ? UiTheme.Ok : UiTheme.Bad;
             }
         }
 
@@ -1270,7 +1401,8 @@ namespace IronCrown.Game
             if (b != null && b.interactable != ok) b.interactable = ok;
             if (label != null)
             {
-                var c = ok ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
+                // 禁用态现在靠不透明、略压暗的按钮底表示；标签保持深墨，避免半透明底上的低对比。
+                var c = Ink;
                 if (label.color != c) label.color = c;
             }
         }
@@ -1287,14 +1419,14 @@ namespace IronCrown.Game
             if (_attackButton.interactable != ok) _attackButton.interactable = ok;
             if (_attackLabel != null)
             {
-                var target = ok ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
+                var target = Ink;
                 if (_attackLabel.color != target) _attackLabel.color = target;
             }
 
             if (_retreatButton != null && _retreatButton.interactable != ok) _retreatButton.interactable = ok;
             if (_retreatLabel != null)
             {
-                var target = ok ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
+                var target = Ink;
                 if (_retreatLabel.color != target) _retreatLabel.color = target;
             }
 
@@ -1312,7 +1444,7 @@ namespace IronCrown.Game
                 _sustainedAttackButton.interactable = sustainedOk;
             if (_sustainedAttackLabel != null)
             {
-                var target = sustainedOk ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
+                var target = Ink;
                 if (_sustainedAttackLabel.color != target) _sustainedAttackLabel.color = target;
             }
         }
@@ -1325,7 +1457,7 @@ namespace IronCrown.Game
             // 变灰要连文字一起灰：只灰面板、文字还亮着，看着像"能点但没反应"。
             if (b.Label != null)
             {
-                var target = enabled ? Ink : UiTheme.A(UiTheme.InkFaint, 0.85f);
+                var target = Ink;
                 if (b.Label.color != target) b.Label.color = target;
             }
         }
@@ -1666,8 +1798,9 @@ namespace IronCrown.Game
             _world.UpgradeAllCost(Team.Player, b.Type, target, out wood, out stone, out count);
             if (count <= 0) { SetSelUpgrade(false, null, false); return; }
 
-            _selNote.text = "升级同类型建筑 Lv" + target + "（现有 " + count + " 座，后续同享）："
-                            + UpgradeGain(b.Type);
+            // 452px 的说明框在 15 号字下放不下"升级同类型建筑"的整句；"同类"语义不变，省出的 30px 留给数值。
+            _selNote.text = "升级同类建筑 Lv" + target + "（现有 " + count + " 座，后续同享）："
+                + UpgradeGain(b.Type);
 
             // 按钮直接长在面板里：玩家点开建筑就能看到"升级要多少、加了什么"
             SetSelUpgrade(true,
@@ -1762,7 +1895,7 @@ namespace IronCrown.Game
             // 每个兵种都列，不只是步兵/弓兵 —— 以前长枪兵和骑兵根本没统计，所以永远看不到它们。
             var sb = new System.Text.StringBuilder(160);
             sb.Append(idlePeasants > 0
-                ? "<color=#F0C86A>空闲农民 " + idlePeasants + "</color>"
+                ? "<color=" + UiTheme.Hex(UiTheme.Warn) + ">空闲农民 " + idlePeasants + "</color>"
                 : "空闲农民 0");
             sb.Append("   人口 ").Append(p.Pop).Append('/').Append(p.PopCap);
             if (queued > 0) sb.Append("（+").Append(queued).Append(" 在队列）");
@@ -1779,36 +1912,41 @@ namespace IronCrown.Game
 
             if (_infoText.text != sb.ToString()) _infoText.text = sb.ToString();
 
-            var perf = new System.Text.StringBuilder(256);
-            if (VisualQualityScaler.Level > 0)
-                perf.Append("画质L").Append(VisualQualityScaler.Level).Append("  ");
-            if (SimulationPacing.Dilation < 0.995f)
+            // FPS/tick/寻路诊断行默认不显示（设置→性能→显示调试信息）。关闭时连字符串都不拼，
+            // 避免为了看不见的字继续付 StringBuilder 和 TMP 网格重建。
+            if (GameSettings.ShowDebugInfo)
             {
-                perf.Append("模拟 ×").Append((_speedValue * SimulationPacing.Dilation).ToString("0.00"))
-                    .Append("（设定 ×").Append(_speedValue.ToString("0.##")).Append("）  ");
+                var perf = new System.Text.StringBuilder(256);
+                if (VisualQualityScaler.Level > 0)
+                    perf.Append("画质L").Append(VisualQualityScaler.Level).Append("  ");
+                if (SimulationPacing.Dilation < 0.995f)
+                {
+                    perf.Append("模拟 ×").Append((_speedValue * SimulationPacing.Dilation).ToString("0.00"))
+                        .Append("（设定 ×").Append(_speedValue.ToString("0.##")).Append("）  ");
+                }
+                float hudFps = _fpsWindowValue > 0f ? _fpsWindowValue : 1f / Mathf.Max(0.0001f, Time.smoothDeltaTime);
+                perf.Append("FPS(1s) ").Append(hudFps.ToString("0"))
+                    .Append("  tick ").Append(_world.LastTickMs.ToString("0.00")).Append(" ms")
+                    .Append("  分段 pre ").Append(_world.MsPreMs.ToString("0.0"))
+                    .Append(" / 单 ").Append(_world.MsUnits.ToString("0.0"))
+                    .Append("（分 ").Append(_world.MsSeparate.ToString("0.0"))
+                    .Append(" 路 ").Append(_world.MsPath.ToString("0.0")).Append("）")
+                    .Append(" / 余 ").Append(_world.MsOther.ToString("0.0"))
+                    .Append(" / AI ").Append(_world.MsAi.ToString("0.0"))
+                    .Append("   寻路 请求 ").Append(_world.PathBuildsTick)
+                    .Append(" 挡 ").Append(_world.PathBudgetBlockedTick)
+                    .Append(" 节点挡 ").Append(_world.PathNodeBlockedTick)
+                    .Append(" A* ").Append(_world.PathSearchesTick)
+                    .Append(" 展开 ").Append(_world.PathExpandedTick)
+                    .Append("   绘制 ").Append(RenderStats.LastInstancedCalls)
+                    .Append(" + 单次 ").Append(RenderStats.LastMeshCalls)
+                    .Append("（实例 ").Append(RenderStats.LastInstances).Append("）")
+                    .Append("   总单位 ").Append(totalUnits)
+                    .Append(" 弓 ").Append(totalArchers)
+                    .Append(" 风筝 ").Append(kitingUnits)
+                    .Append(" 建筑 ").Append(totalBuildings);
+                if (_perfText != null && _perfText.text != perf.ToString()) _perfText.text = perf.ToString();
             }
-            float hudFps = _fpsWindowValue > 0f ? _fpsWindowValue : 1f / Mathf.Max(0.0001f, Time.smoothDeltaTime);
-            perf.Append("FPS(1s) ").Append(hudFps.ToString("0"))
-                .Append("  tick ").Append(_world.LastTickMs.ToString("0.00")).Append(" ms")
-                .Append("  分段 pre ").Append(_world.MsPreMs.ToString("0.0"))
-                .Append(" / 单 ").Append(_world.MsUnits.ToString("0.0"))
-                .Append("（分 ").Append(_world.MsSeparate.ToString("0.0"))
-                .Append(" 路 ").Append(_world.MsPath.ToString("0.0")).Append("）")
-                .Append(" / 余 ").Append(_world.MsOther.ToString("0.0"))
-                .Append(" / AI ").Append(_world.MsAi.ToString("0.0"))
-                .Append("   寻路 请求 ").Append(_world.PathBuildsTick)
-                .Append(" 挡 ").Append(_world.PathBudgetBlockedTick)
-                .Append(" 节点挡 ").Append(_world.PathNodeBlockedTick)
-                .Append(" A* ").Append(_world.PathSearchesTick)
-                .Append(" 展开 ").Append(_world.PathExpandedTick)
-                .Append("   绘制 ").Append(RenderStats.LastInstancedCalls)
-                .Append(" + 单次 ").Append(RenderStats.LastMeshCalls)
-                .Append("（实例 ").Append(RenderStats.LastInstances).Append("）")
-                .Append("   总单位 ").Append(totalUnits)
-                .Append(" 弓 ").Append(totalArchers)
-                .Append(" 风筝 ").Append(kitingUnits)
-                .Append(" 建筑 ").Append(totalBuildings);
-            if (_perfText != null && _perfText.text != perf.ToString()) _perfText.text = perf.ToString();
 
             for (int i = 1; i < 5; i++)
             {
@@ -1819,7 +1957,7 @@ namespace IronCrown.Game
                 if (label == null) continue;
 
                 if (lvl >= Defs.MaxUnitLevel)
-                    label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n<color=" + UiTheme.Hex(UiTheme.InkFaint) + ">满级</color>";
+            label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n<color=" + UiTheme.Hex(UiTheme.Ink) + ">满级</color>";
                 else
                     label.text = Defs.Unit(ut).Name + " Lv" + (lvl + 1) + "\n"
                                  + Defs.UnitUpgradeGold(lvl) + " 金";
@@ -1861,7 +1999,7 @@ namespace IronCrown.Game
             bg.color = Panel;
             bg.raycastTarget = false;
 
-            _trainTitle = MakeText(go.transform, "", 16, TextAnchor.UpperLeft,
+            _trainTitle = MakeText(go.transform, "", UiTheme.FontBody, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(300f, 24f));
             _trainTitle.color = Ink;
 
@@ -1904,7 +2042,7 @@ namespace IronCrown.Game
             _trainBarFill.raycastTarget = false;
             _trainBarFill.fillAmount = 0f;
 
-            _trainQueueText = MakeText(go.transform, "", 14, TextAnchor.UpperLeft,
+            _trainQueueText = MakeText(go.transform, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -62f), new Vector2(272f, 22f));
             _trainQueueText.color = InkDim;
             _trainQueueRt = (RectTransform)_trainQueueText.transform;
@@ -2012,7 +2150,7 @@ namespace IronCrown.Game
                 btn.onClick.AddListener(() => OnTrainOtherClicked(slot));
 
                 // 一个物体只能有一个 Graphic：底板是 Image，文字必须是子物体（这个坑踩过）
-                var label = MakeText(chip.transform, "", 12, TextAnchor.MiddleCenter,
+                var label = MakeText(chip.transform, "", 15, TextAnchor.MiddleCenter,
                     Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
                 label.color = Ink;
                 label.raycastTarget = false;
@@ -2055,7 +2193,7 @@ namespace IronCrown.Game
             bg.color = Panel;
             bg.raycastTarget = false;
 
-            var title = MakeText(go.transform, "", 16, TextAnchor.UpperLeft,
+            var title = MakeText(go.transform, "", UiTheme.FontBody, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(280f, 24f));
             title.color = Ink;
             var time = MakeText(go.transform, "", 15, TextAnchor.UpperRight,
@@ -2093,7 +2231,7 @@ namespace IronCrown.Game
             fill.raycastTarget = false;
             fill.fillAmount = 0f;
 
-            var queue = MakeText(go.transform, "", 14, TextAnchor.LowerLeft,
+            var queue = MakeText(go.transform, "", 15, TextAnchor.LowerLeft,
                 new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16f, 14f), new Vector2(272f, 24f));
             queue.color = InkDim;
 
@@ -2502,21 +2640,10 @@ namespace IronCrown.Game
             text.raycastTarget = false;
 
             var shadow = go.GetComponent<Shadow>();
-            // 默认是"纸上写字"的淡暖影；压在地形上的那几条（状态行/放置提示/胜负大字）
-            // 由 DarkShadow() 换成深色硬投影。
+            // 2026-12-29：压在地形上的状态行/提示/胜负大字也改落在浅纸浮层上，统一用淡暖影。
             UiTheme.StyleSoftTextShadow(shadow);
 
             return text;
-        }
-
-        /// <summary>给压在 3D 地形上的文字加重投影（纸底上的字反而不能用它，会显脏）。</summary>
-        private static void DarkShadow(TextMeshProUGUI t)
-        {
-            if (t == null) return;
-            var sh = t.GetComponent<Shadow>();
-            if (sh == null) return;
-            sh.effectColor = UiTheme.ShadowDeep;
-            sh.effectDistance = new Vector2(1.2f, -1.2f);
         }
 
         // ---------------- 自动化测试用 ----------------

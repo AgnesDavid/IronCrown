@@ -129,7 +129,11 @@ namespace IronCrown.EditorTools
                 GameSettings.Shadows = false;
                 GameSettings.Minimap = false;
                 GameSettings.MinimapRotate = false;
-                GameSettings.LabelMode = 2;
+                GameSettings.LabelMode = 3;
+            GameSettings.LabelAvoid = false;
+            GameSettings.ShowDebugInfo = true;
+            GameSettings.ClearBodyFont = true;
+            GameSettings.LightReport = false;
                 GameSettings.SpeedValue = 3.25f;
                 GameSettings.SpeedIndex = GameSettings.NearestSpeedIndex(3.25f);
                 GameSettings.Fullscreen = false;
@@ -176,7 +180,11 @@ namespace IronCrown.EditorTools
                 SameBool(bad, "阴影", GameSettings.Shadows, false);
                 SameBool(bad, "小地图", GameSettings.Minimap, false);
                 SameBool(bad, "小地图旋转", GameSettings.MinimapRotate, false);
-                SameInt(bad, "血条文字", GameSettings.LabelMode, 2);
+                SameInt(bad, "血条文字", GameSettings.LabelMode, 3);
+            SameBool(bad, "标签避让", GameSettings.LabelAvoid, false);
+            SameBool(bad, "显示调试信息", GameSettings.ShowDebugInfo, true);
+            SameBool(bad, "正文字体", GameSettings.ClearBodyFont, true);
+            SameBool(bad, "结算战报浅色", GameSettings.LightReport, false);
                 SameInt(bad, "倍速档位", GameSettings.SpeedIndex, 3);
                 SameFloat(bad, "倍速", GameSettings.SpeedValue, 3.25f);
                 SameBool(bad, "全屏", GameSettings.Fullscreen, false);
@@ -241,15 +249,23 @@ namespace IronCrown.EditorTools
                 PlayerPrefs.DeleteKey("IronCrown.Settings.AutoGatherIdle");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottle");
                 PlayerPrefs.DeleteKey("IronCrown.Settings.SimThrottleMin");
-                PlayerPrefs.DeleteKey("IronCrown.Settings.UnitShadow");
-                BattleBootstrap.LoadSettingsForStartup();
+            PlayerPrefs.DeleteKey("IronCrown.Settings.UnitShadow");
+            PlayerPrefs.DeleteKey("IronCrown.Settings.LabelAvoid");
+            PlayerPrefs.DeleteKey("IronCrown.Settings.ShowDebugInfo");
+            PlayerPrefs.DeleteKey("IronCrown.Settings.ClearBodyFont");
+            PlayerPrefs.DeleteKey("IronCrown.Settings.LightReport");
+            BattleBootstrap.LoadSettingsForStartup();
                 SameBool(bad, "最小化/失焦继续运行默认", GameSettings.RunInBackground, true);
                 SameBool(bad, "路径复用默认", GameSettings.PathReuse, true);
                 SameBool(bad, "自动画质默认", GameSettings.AutoVisualQuality, true);
                 SameBool(bad, "自动画质默认启用 scaler", VisualQualityScaler.Enabled, true);
-                SameBool(bad, "空闲农民自动采集默认", GameSettings.AutoGatherIdlePeasants, true);
-                SameBool(bad, "空闲农民自动采集默认进Sim", SimTuning.AutoGatherIdlePeasants, true);
-                SameBool(bad, "自动模拟减速默认", GameSettings.AutoSimThrottle, true);
+            SameBool(bad, "空闲农民自动采集默认", GameSettings.AutoGatherIdlePeasants, true);
+            SameBool(bad, "空闲农民自动采集默认进Sim", SimTuning.AutoGatherIdlePeasants, true);
+            SameBool(bad, "自动模拟减速默认", GameSettings.AutoSimThrottle, true);
+            SameBool(bad, "标签避让默认", GameSettings.LabelAvoid, true);
+            SameBool(bad, "显示调试信息默认", GameSettings.ShowDebugInfo, false);
+            SameBool(bad, "正文字体默认", GameSettings.ClearBodyFont, false);
+            SameBool(bad, "结算战报默认浅色", GameSettings.LightReport, true);
                 SameInt(bad, "减速下限默认", GameSettings.SimThrottleMinIndex, 1);
                 SameInt(bad, "单位阴影默认", GameSettings.UnitShadowIndex, 0);
 
@@ -448,6 +464,7 @@ namespace IronCrown.EditorTools
         /// 它决定 IssueGroupMove 是否自动列阵；录像是关着它录的，回放时如果按当前设置跑，
         /// 阵位/移动轨迹就会分叉。2026-12-25 加 KiteMode（默认仅 AI）后一起验证入快照、
         /// 旧录像缺字段时的默认值，以及离开回放能把玩家自己的参数同步回来。
+        /// 2026-12-27 再加空闲农民自动采集开关与金/木/石比例。
         /// </summary>
         private static void CheckReplayTuning()
         {
@@ -456,8 +473,15 @@ namespace IronCrown.EditorTools
             int oldKite = GameSettings.KiteMode;
             bool oldGatherSetting = GameSettings.AutoGatherIdlePeasants;
             bool oldGatherSim = SimTuning.AutoGatherIdlePeasants;
+            int[] oldWeights = (int[])SimTuning.AutoGatherWeight.Clone();
             int kiteTarget = oldKite == 2 ? 0 : 2;
             bool gatherTarget = !oldGatherSim;
+            int[] weightTarget =
+            {
+                oldWeights[0] == 9 ? 8 : 9,
+                oldWeights[1] == 2 ? 3 : 2,
+                oldWeights[2] == 5 ? 4 : 5,
+            };
             bool crashed = false;
             bool included = false, roundTrip = false, synced = false, legacyDefault = false;
             try
@@ -465,15 +489,25 @@ namespace IronCrown.EditorTools
                 SimTuning.AutoFormation = !oldAuto;
                 SimTuning.KiteMode = kiteTarget;
                 SimTuning.AutoGatherIdlePeasants = gatherTarget;
+                SimTuning.AutoGatherWeight[0] = weightTarget[0];
+                SimTuning.AutoGatherWeight[1] = weightTarget[1];
+                SimTuning.AutoGatherWeight[2] = weightTarget[2];
                 string snap = SimTuning.Snapshot();
                 included = snap.IndexOf("AutoFormation=") >= 0 && snap.IndexOf("KiteMode=") >= 0
-                           && snap.IndexOf("AutoGatherIdlePeasants=") >= 0;
+                           && snap.IndexOf("AutoGatherIdlePeasants=") >= 0
+                           && snap.IndexOf("AutoGatherWeight#0=") >= 0;
                 SimTuning.AutoFormation = oldAuto;
                 SimTuning.KiteMode = oldKite;
                 SimTuning.AutoGatherIdlePeasants = oldGatherSim;
+                SimTuning.AutoGatherWeight[0] = oldWeights[0];
+                SimTuning.AutoGatherWeight[1] = oldWeights[1];
+                SimTuning.AutoGatherWeight[2] = oldWeights[2];
                 SimTuning.Restore(snap);
                 roundTrip = SimTuning.AutoFormation == !oldAuto && SimTuning.KiteMode == kiteTarget
-                            && SimTuning.AutoGatherIdlePeasants == gatherTarget;
+                            && SimTuning.AutoGatherIdlePeasants == gatherTarget
+                            && SimTuning.AutoGatherWeight[0] == weightTarget[0]
+                            && SimTuning.AutoGatherWeight[1] == weightTarget[1]
+                            && SimTuning.AutoGatherWeight[2] == weightTarget[2];
 
                 // 模拟退出回放：Sim 里是录像的参数，玩家设置仍是 oldAuto。
                 GameSettings.AutoFormation = oldAuto;
@@ -489,8 +523,14 @@ namespace IronCrown.EditorTools
                 // 0.241 之前录的录像没有 KiteMode 字段，回放必须落到新默认值"仅 AI"。
                 SimTuning.KiteMode = 0;
                 SimTuning.AutoGatherIdlePeasants = true;
+                SimTuning.AutoGatherWeight[0] = 0;
+                SimTuning.AutoGatherWeight[1] = 0;
+                SimTuning.AutoGatherWeight[2] = 0;
                 SimTuning.Restore("AutoFormation=1;");
                 legacyDefault = SimTuning.KiteMode == 1 && !SimTuning.AutoGatherIdlePeasants;
+                legacyDefault &= SimTuning.AutoGatherWeight[0] == 4
+                                 && SimTuning.AutoGatherWeight[1] == 3
+                                 && SimTuning.AutoGatherWeight[2] == 1;
             }
             catch (Exception e)
             {
@@ -503,12 +543,15 @@ namespace IronCrown.EditorTools
                 GameSettings.AutoFormation = oldAuto;
                 GameSettings.KiteMode = oldKite;
                 GameSettings.AutoGatherIdlePeasants = oldGatherSetting;
+                SimTuning.AutoGatherWeight[0] = oldWeights[0];
+                SimTuning.AutoGatherWeight[1] = oldWeights[1];
+                SimTuning.AutoGatherWeight[2] = oldWeights[2];
                 SimTuning.Restore(before);
             }
 
             if (crashed) return;
             if (included && roundTrip && synced && legacyDefault)
-                Debug.Log("[启动自检] OK   回放参数：AutoFormation/KiteMode/AutoGatherIdlePeasants 入快照、往返、离开回放同步、旧录像默认值正确");
+                Debug.Log("[启动自检] OK   回放参数：AutoFormation/KiteMode/AutoGatherIdlePeasants/AutoGatherWeight 入快照、往返、离开回放同步、旧录像默认值正确");
             else
             {
                 _fail++;
@@ -607,7 +650,7 @@ namespace IronCrown.EditorTools
                 customClamp = custom.visual.renderStyle == 2
                            && custom.visual.buildStyle == 2
                            && custom.visual.terrainLook == 3
-                           && custom.visual.labelMode == 2
+                && custom.visual.labelMode == 3
                            && custom.visual.hdBudgetIndex == 2
                            && !custom.visual.shadows
                            && custom.execution.maxWorkers == PerformanceProfile.MaxCustomWorkers
@@ -830,6 +873,7 @@ namespace IronCrown.EditorTools
             public bool AutoVisualQuality;
             public bool AutoGatherIdlePeasants;
             public bool AutoSimThrottle;
+            public bool LabelAvoid, ShowDebugInfo, ClearBodyFont, LightReport;
             public int SimThrottleMinIndex;
             public int RenderStyle, BuildStyle, TerrainLook, MusicMode, WindowSizeIndex, UiScaleIndex;
             public int HdBudgetIndex;
@@ -843,7 +887,11 @@ namespace IronCrown.EditorTools
                     Shadows = GameSettings.Shadows,
                     Minimap = GameSettings.Minimap,
                     MinimapRotate = GameSettings.MinimapRotate,
-                    LabelMode = GameSettings.LabelMode,
+                LabelMode = GameSettings.LabelMode,
+                LabelAvoid = GameSettings.LabelAvoid,
+                ShowDebugInfo = GameSettings.ShowDebugInfo,
+                ClearBodyFont = GameSettings.ClearBodyFont,
+                LightReport = GameSettings.LightReport,
                     SpeedIndex = GameSettings.SpeedIndex,
                     SpeedValue = GameSettings.SpeedValue,
                     Fullscreen = GameSettings.Fullscreen,
@@ -887,6 +935,10 @@ namespace IronCrown.EditorTools
                 GameSettings.Minimap = Minimap;
                 GameSettings.MinimapRotate = MinimapRotate;
                 GameSettings.LabelMode = LabelMode;
+                GameSettings.LabelAvoid = LabelAvoid;
+                GameSettings.ShowDebugInfo = ShowDebugInfo;
+                GameSettings.ClearBodyFont = ClearBodyFont;
+                GameSettings.LightReport = LightReport;
                 GameSettings.SpeedIndex = SpeedIndex;
                 GameSettings.SpeedValue = SpeedValue;
                 GameSettings.Fullscreen = Fullscreen;

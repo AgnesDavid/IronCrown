@@ -296,6 +296,8 @@ namespace IronCrown.Game
         {
             Tunables.Load();
             GameSettings.Load();
+            // 正文字体开关是纯界面项；必须赶在建任何 UI 之前设好，后面 UiFont.Asset 才能取对字体。
+            UiFont.SetClearBody(GameSettings.ClearBodyFont);
             SimTuning.AutoGatherIdlePeasants = GameSettings.AutoGatherIdlePeasants;
             PerformanceProfile.ApplyCommandLine(System.Environment.GetCommandLineArgs());
             VisualQualityScaler.Enabled = PerformanceProfile.CliVisualScaler >= 0
@@ -404,6 +406,8 @@ namespace IronCrown.Game
             float measuredSeconds = -1f;
             int measuredWindows = -1;
             int labelRounds = -1;
+            string shotPanel = null;
+            int shotTab = -1;
 
             for (int i = 1; i < args.Length; i++)
             {
@@ -436,6 +440,8 @@ namespace IronCrown.Game
                     int.TryParse(args[i + 1], out measuredWindows);
                 else if (i + 1 < args.Length && args[i] == "-labelrounds")
                     int.TryParse(args[i + 1], out labelRounds);
+                else if (i + 1 < args.Length && args[i] == "-shotpanel") shotPanel = args[i + 1];
+                else if (i + 1 < args.Length && args[i] == "-shottab") int.TryParse(args[i + 1], out shotTab);
             }
 
             if (measuredSeconds >= 0.5f) _measureSeconds = measuredSeconds;
@@ -459,7 +465,7 @@ namespace IronCrown.Game
 
             if (string.IsNullOrEmpty(path)) return;
             _shotPath = path;
-            StartCoroutine(ShotRoutine(path, delay));
+            StartCoroutine(ShotRoutine(path, delay, shotPanel, shotTab));
         }
 
         /// <summary>
@@ -859,10 +865,36 @@ namespace IronCrown.Game
             Debug.Log(sb.ToString());
         }
 
-        private System.Collections.IEnumerator ShotRoutine(string path, float delay)
+        private System.Collections.IEnumerator ShotRoutine(string path, float delay, string shotPanel = null,
+            int shotTab = -1)
         {
             yield return new WaitForSecondsRealtime(delay * 0.45f);
             RunUiClickTest();
+            // 测试专用：截图前打开某个面板，便于无键盘输入地看真实 Player 的 UI 观感。
+            if (!string.IsNullOrEmpty(shotPanel))
+            {
+                if (shotPanel == "f4")
+                {
+                    OpenTuning();
+                }
+                else if (shotPanel == "settings")
+                {
+                    if (_tuning != null) _tuning.SetOpen(false);
+                    if (_settings != null) _settings.SetOpen(true);
+                    if (_settings != null && shotTab >= 0 && shotTab < SettingsPanel.TabCount)
+                        _settings.ShowTab(shotTab);
+                }
+                else if (shotPanel == "ai" && _hud != null)
+                {
+                    _hud.SetAiPanel(true);
+                }
+                else if (shotPanel == "end" && _end != null)
+                {
+                    // 测试专用：不开到真正结束对局，直接按当前世界填一份战报，用来截图看观感。
+                    _end.Show(_world);
+                }
+                Debug.Log("[截图] 测试面板：" + shotPanel);
+            }
             yield return new WaitForSecondsRealtime(delay * 0.55f);
             ScreenCapture.CaptureScreenshot(path);
             yield return new WaitForSecondsRealtime(2f);
@@ -1031,6 +1063,11 @@ namespace IronCrown.Game
             _minimap = GetComponent<Minimap>();
             if (_minimap == null) _minimap = gameObject.AddComponent<Minimap>();
             _minimap.Init(_world, _rig, _selection, (RectTransform)_hud.CanvasRoot, new Vector2(-20f, 26f), 210f);
+            if (_labels != null)
+            {
+                _labels.SetOccluders(_hud.LabelOccluders);
+                _labels.AddOccluder(_minimap.FrameRect);
+            }
 
             _fog = GetComponent<FogOfWar>();
             if (_fog == null) _fog = gameObject.AddComponent<FogOfWar>();
@@ -1162,6 +1199,10 @@ namespace IronCrown.Game
 
             Debug.Log(string.Format("[启动-菜单] 启动页 {0}，设置 {1}，参数 {2}，编辑器 {3} ms",
                 mSplash, mSettings - mSplash, mTuning - mSettings, swm.ElapsedMilliseconds - mTuning));
+            // 所有面板都建完后按“字号 >=20 保留楷体、其余用当前正文字体”统一刷一遍。
+            UiFont.RefreshAll();
+            // 统一按钮动效：预制体里的按钮也要补上（新按钮由 UiTheme.StyleButton 自动挂）。
+            UiButtonMotion.AttachToAllButtons();
         }
 
         private void OpenSettings()
@@ -3842,10 +3883,11 @@ namespace IronCrown.Game
         private string LabelModeName()
         {
             if (_labels == null) return "全部";
-            switch (_labels.Mode)
-            {
-                case LabelMode.Smart: return "仅受伤";
-                case LabelMode.Off: return "关闭";
+        switch (_labels.Mode)
+        {
+            case LabelMode.Smart: return "仅受伤";
+            case LabelMode.SelectedOnly: return "仅选中";
+            case LabelMode.Off: return "关闭";
                 default: return "全部";
             }
         }

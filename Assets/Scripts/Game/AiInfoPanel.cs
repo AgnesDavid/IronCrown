@@ -22,7 +22,9 @@ namespace IronCrown.Game
     {
         public const string RootName = "AiPanel";
 
-        private const float PanelW = 548f;
+        // 2026-12-28：文字下限从 12/13 提到 15 后，516px 的正文宽装不下建筑/侦察长行。
+        // 加宽到 700（仍能在 1350 宽画布里放下），高度不变，避免压住左下选中面板。
+        private const float PanelW = 700f;
         private const float PanelH = 462f;
         private const float Pad = 16f;
 
@@ -95,6 +97,8 @@ namespace IronCrown.Game
         private static readonly string[] DecName = { "防守", "经济", "生产", "军事" };
 
         public bool IsOpen { get { return _open; } }
+        /// <summary>标签避让用：面板根矩形（打开时挡住下方的头顶标签）。</summary>
+        public RectTransform Root { get { return _root != null ? _root.GetComponent<RectTransform>() : null; } }
 
         /// <summary>名字必须是 AiPanel：无窗口 UI 自检按名字找它。</summary>
         public void Build(Transform canvas, Font font)
@@ -113,23 +117,23 @@ namespace IronCrown.Game
             UiTheme.Card(bg);   // 纸卡片：九宫格圆角 + 纸色 + 深褐 1px 描边
 
             // 顶部标题带：视觉分层，不再让标题、徽章和摘要散在同一片白纸上。
-            MakeSectionBand(go.transform, "HeaderBand", 0f, 0f, PanelW, 44f, UiTheme.A(UiTheme.PaperDeep, 0.55f));
+            MakeSectionBand(go.transform, "HeaderBand", 0f, 0f, PanelW, 48f, UiTheme.A(UiTheme.PaperDeep, 0.55f));
 
             // ---- 1. 标题行 ----
-            _titleText = MakeLabel(go.transform, font, "敌方 AI 情报", 18, FontStyles.Bold, UiTheme.Accent,
-                Pad, -10f, 150f, 26f);
-            FitLine(_titleText, 11f);
+            _titleText = MakeLabel(go.transform, font, "敌方 AI 情报", UiTheme.FontSubheading, FontStyles.Bold, UiTheme.SectionHeading,
+                Pad, -10f, 150f, 28f);
+            FitLine(_titleText, 15f);
             _stancePill = MakePill(go.transform, out _stanceText, Pad + 160f, -11f, "均衡",
                 UiTheme.A(UiTheme.Ok, 0.95f));
             _phasePill = MakePill(go.transform, out _phaseText, Pad + 232f, -11f, "发展",
                 UiTheme.A(UiTheme.Ok, 0.95f));
 
             // AI 等级：难度名 + 这一局的收入倍率（收入倍率是难度真正生效的地方）
-            _diffText = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, UiTheme.InkSoft,
-                Pad + 310f, -14f, 160f, 18f);
+            _diffText = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad + 310f, -12f, 200f, 24f);
 
-            _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 12, FontStyles.Normal, UiTheme.InkFaint,
-                PanelW - Pad - 70f, -14f, 70f, 18f, TextAnchor.MiddleRight);
+            _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 15, FontStyles.Normal, UiTheme.InkFaint,
+                PanelW - Pad - 90f, -12f, 90f, 24f, TextAnchor.MiddleRight);
 
             // 对手切换：只在多 AI 的局里出现（1v1 时三个 chip 全部隐藏）
             for (int i = 0; i < _foeChip.Length; i++)
@@ -142,7 +146,7 @@ namespace IronCrown.Game
                 crt.anchorMax = new Vector2(0f, 1f);
                 crt.pivot = new Vector2(0f, 1f);
                 crt.anchoredPosition = new Vector2(PanelW - Pad - 6 * 31f + i * 31f, -11f);
-                crt.sizeDelta = new Vector2(28f, 22f);
+                crt.sizeDelta = new Vector2(28f, 24f);
 
                 var img = chipGo.GetComponent<Image>();
                 img.sprite = HudRounded;
@@ -157,8 +161,8 @@ namespace IronCrown.Game
                 btn.onClick.AddListener(() => SelectFoe(index));
 
                 _foeChip[i] = img;
-                _foeChipText[i] = MakeLabel(chipGo.transform, font, (i + 1).ToString(), 12,
-                    FontStyles.Bold, UiTheme.InkSoft, 0f, 0f, 28f, 22f, TextAnchor.MiddleCenter, true);
+                _foeChipText[i] = MakeLabel(chipGo.transform, font, (i + 1).ToString(), 15,
+                    FontStyles.Bold, UiTheme.InkSoft, 0f, 0f, 28f, 24f, TextAnchor.MiddleCenter, true);
 
                 chipGo.SetActive(false);
             }
@@ -175,101 +179,101 @@ namespace IronCrown.Game
             pagerRt.sizeDelta = new Vector2(92f, 24f);
             _foePager = pagerGo;
             MakeFoePagerButton(pagerGo.transform, "<", 0f, -1);
-            _foePagerText = MakeLabel(pagerGo.transform, font, "1/1", 12, FontStyles.Bold,
+            _foePagerText = MakeLabel(pagerGo.transform, font, "1/1", 15, FontStyles.Bold,
                 UiTheme.InkSoft, 27f, -1f, 38f, 22f, TextAnchor.MiddleCenter);
             MakeFoePagerButton(pagerGo.transform, ">", 68f, +1);
             pagerGo.SetActive(false);
 
-            MakeRule(go.transform, -44f);
+            MakeRule(go.transform, -48f);
 
             // ---- 结论先行：一句话回答"它现在想干什么" ----
             // 2026-12-11 玩家反馈"看不清楚"：原来是 15 行小字，得自己拼出结论。
             // 现在最上面给一句人话（进攻中 / 攒兵 / 集结待命），细节仍然留在下面。
-            _summaryText = MakeLabel(go.transform, font, "", 14, FontStyles.Bold, UiTheme.Ink,
-                Pad, -50f, PanelW - Pad * 2f, 20f);
-            _statusHint = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -70f, PanelW - Pad * 2f, 18f);
-            _summaryBg = MakeSectionBand(go.transform, "SummaryBand", Pad - 4f, -45f,
-                PanelW - (Pad - 4f) * 2f, 47f, UiTheme.A(UiTheme.Accent, 0.07f));
+            _summaryText = MakeLabel(go.transform, font, "", UiTheme.FontBody, FontStyles.Bold, UiTheme.Ink,
+                Pad, -53f, PanelW - Pad * 2f, 24f);
+            _statusHint = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -78f, PanelW - Pad * 2f, 22f);
+            _summaryBg = MakeSectionBand(go.transform, "SummaryBand", Pad - 4f, -50f,
+                PanelW - (Pad - 4f) * 2f, 52f, UiTheme.A(UiTheme.Accent, 0.07f));
 
             // ---- 2. 兵力行：进度条 + 农民/出兵比例 ----
-            MakeLabel(go.transform, font, "军队", 13, FontStyles.Normal, UiTheme.InkSoft, Pad, -102f, 40f, 18f);
-            MakeBar(go.transform, Pad + 44f, -103f, 214f, 11f, out _armyFill, UiTheme.Info);
-            _armyText = MakeLabel(go.transform, font, "0 / 0", 15, FontStyles.Bold, UiTheme.Ink,
-                Pad + 266f, -100f, 100f, 20f);
+            MakeLabel(go.transform, font, "军队", 15, FontStyles.Normal, UiTheme.InkSoft, Pad, -108f, 40f, 22f);
+            MakeBar(go.transform, Pad + 44f, -110f, 214f, 11f, out _armyFill, UiTheme.Info);
+            _armyText = MakeLabel(go.transform, font, "0 / 0", UiTheme.FontBody, FontStyles.Bold, UiTheme.Ink,
+                Pad + 266f, -106f, 100f, 22f);
 
             // 差几个才能推：把"12 / 14"翻译成玩家真正关心的那句话
-            _armyHint = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
-                Pad + 366f, -102f, 122f, 18f, TextAnchor.MiddleRight);
+            _armyHint = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad + 382f, -108f, PanelW - Pad * 2f - 382f, 22f, TextAnchor.MiddleRight);
 
-            _peasantText = MakeLabel(go.transform, font, "农民 0", 13, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -126f, 120f, 18f);
-            _planText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
-                Pad + 130f, -126f, 350f, 18f);
+            _peasantText = MakeLabel(go.transform, font, "农民 0", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -132f, 120f, 22f);
+            _planText = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad + 130f, -132f, PanelW - Pad * 2f - 130f, 22f);
 
-            _nextActionText = MakeLabel(go.transform, font, "", 13, FontStyles.Bold, UiTheme.Accent,
-                Pad, -150f, PanelW - Pad * 2f, 18f);
-            FitLine(_nextActionText, 9f);
+            _nextActionText = MakeLabel(go.transform, font, "", 15, FontStyles.Bold, UiTheme.SectionHeading,
+                Pad, -156f, PanelW - Pad * 2f, 22f);
+            FitLine(_nextActionText, 15f);
 
-            MakeRule(go.transform, -174f);
+            MakeRule(go.transform, -159f);
 
             // ---- 3. 经济：四项分栏 + 收入 ----
-            float colW = 110f;
+            float colW = 130f;
             for (int i = 0; i < 4; i++)
             {
                 float x = Pad + i * colW;
-                var head = MakeLabel(go.transform, font, ResName[i], 12, FontStyles.Bold, UiTheme.Ink, x, -184f, 26f, 16f);
+                var head = MakeLabel(go.transform, font, ResName[i], 15, FontStyles.Bold, UiTheme.Ink, x, -170f, 26f, 20f);
                 head.color = HexColor(UiTheme.ResourceHex[i]);
-                _resValue[i] = MakeLabel(go.transform, font, "0", 18, FontStyles.Bold, UiTheme.Ink,
-                    x + 22f, -181f, 100f, 24f);
-                _resIncome[i] = MakeLabel(go.transform, font, "", 12, FontStyles.Normal, UiTheme.InkSoft,
-                    x + 22f, -205f, 100f, 16f);
+                _resValue[i] = MakeLabel(go.transform, font, "0", UiTheme.FontSubheading, FontStyles.Bold, UiTheme.Ink,
+                    x + 22f, -167f, 100f, 26f);
+                _resIncome[i] = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                    x + 22f, -194f, 100f, 22f);
             }
 
-            MakeRule(go.transform, -230f);
+            MakeRule(go.transform, -219f);
 
             // ---- 4. 建筑 / 军队 / 升级 / 性格 / 决策 / 动向 ----
             // 12 号字（原来是 11）：玩家反馈"看着费劲"。行距也跟着放宽 2px。
-            _buildingText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -236f, PanelW - Pad * 2f, 18f);
-            FitLine(_buildingText, 9f);
+            _buildingText = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -225f, PanelW - Pad * 2f, 22f);
+            FitLine(_buildingText, 15f);
 
-            _armyCompText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -258f, PanelW - Pad * 2f, 18f);
-            FitLine(_armyCompText, 9f);
+            _armyCompText = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -248f, PanelW - Pad * 2f, 22f);
+            FitLine(_armyCompText, 15f);
 
-            _levelsText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -280f, PanelW - Pad * 2f, 18f);
-            FitLine(_levelsText, 9f);
+            _levelsText = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -271f, PanelW - Pad * 2f, 22f);
+            FitLine(_levelsText, 15f);
 
             // 性格：一句话人设 + 具体数字。玩家要"看出这三种到底差在哪"，
             // 只显示"激进/均衡/龟缩"三个字是不够的。
-            _mottoText = MakeLabel(go.transform, font, "", 13, FontStyles.Bold, UiTheme.Ink,
-                Pad, -304f, PanelW - Pad * 2f, 19f);
-            FitLine(_mottoText, 9f);
+            _mottoText = MakeLabel(go.transform, font, "", 15, FontStyles.Bold, UiTheme.Ink,
+                Pad, -296f, PanelW - Pad * 2f, 22f);
+            FitLine(_mottoText, 15f);
 
             // 2026-12-11 玩家说"还是好难懂"：砍掉两块最费解的东西 ——
             //   1. 「防守 0% 经济 8% 生产 0% 军事 92%」的决策占比条（这是 AI 内部计数，不是玩家能用的信息）；
             //   2. 性格那句话后面的长数字（"农民 10→22 进攻 8 兵 / 优势 125% …"）。
             // 留下的是"它现在在哪、有几个兵、攒到多少会来、经济怎么样"。字段保留，面板不再画它们。
-            _trendText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.Ink,
-                Pad, -330f, PanelW - Pad * 2f, 19f);
-            FitLine(_trendText, 9f);
+            _trendText = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.Ink,
+                Pad, -322f, PanelW - Pad * 2f, 22f);
+            FitLine(_trendText, 15f);
 
-            _scoutText = MakeLabel(go.transform, font, "", 13, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -354f, PanelW - Pad * 2f, 18f);
-            FitLine(_scoutText, 9f);
+            _scoutText = MakeLabel(go.transform, font, "", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -348f, PanelW - Pad * 2f, 22f);
+            FitLine(_scoutText, 15f);
 
             // 威胁条：把"打到家门口的压力"和"下一步动作"放到独立一行，避免埋在侦察/建筑文字里。
-            MakeLabel(go.transform, font, "对你家的威胁", 12, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -386f, 110f, 16f);
-            MakeBar(go.transform, Pad + 110f, -388f, 214f, 10f, out _threatBarFill, UiTheme.Bad);
-            _threatText = MakeLabel(go.transform, font, "0", 13, FontStyles.Bold, UiTheme.Ink,
-                Pad + 334f, -386f, 120f, 18f);
-            MakeLabel(go.transform, font, "下一步", 12, FontStyles.Normal, UiTheme.InkSoft,
-                Pad, -416f, 60f, 16f);
-            _nextActionText.rectTransform.anchoredPosition = new Vector2(Pad + 68f, -416f);
-            _nextActionText.rectTransform.sizeDelta = new Vector2(PanelW - Pad - 68f - Pad, 18f);
+            MakeLabel(go.transform, font, "对你家的威胁", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -379f, 110f, 22f);
+            MakeBar(go.transform, Pad + 110f, -382f, 214f, 10f, out _threatBarFill, UiTheme.Bad);
+            _threatText = MakeLabel(go.transform, font, "0", 15, FontStyles.Bold, UiTheme.Ink,
+                Pad + 334f, -379f, 120f, 22f);
+            MakeLabel(go.transform, font, "下一步", 15, FontStyles.Normal, UiTheme.InkSoft,
+                Pad, -408f, 60f, 22f);
+            _nextActionText.rectTransform.anchoredPosition = new Vector2(Pad + 68f, -408f);
+            _nextActionText.rectTransform.sizeDelta = new Vector2(PanelW - Pad - 68f - Pad, 22f);
 
             go.SetActive(false);
             _root = go;
@@ -434,7 +438,8 @@ namespace IronCrown.Game
             string scout;
             if (s.ScoutState == 1)
             {
-                scout = "侦察：<color=" + UiTheme.Hex(UiTheme.Gold) + ">侦察兵在路上</color>"
+                // Gold 在纸底只有 2.50:1；文字专用 GoldText 是 5.17:1（PaperA96 深地形 ~4.87）。
+                scout = "侦察：<color=" + UiTheme.Hex(UiTheme.GoldText) + ">侦察兵在路上</color>"
                         + (s.ScoutDist >= 0f ? "（离我方主城 " + Mathf.RoundToInt(s.ScoutDist) + " m）" : "");
             }
             else if (s.ScoutState == 2)
@@ -478,7 +483,8 @@ namespace IronCrown.Game
                 else if (threat > 0 || s.Intruders > 0) next = "回防（先清入侵者）";
                 else if (s.Army < s.ArmyTarget) next = "继续攒兵，差 " + (s.ArmyTarget - s.Army);
                 else next = "保持兵力，升级或进攻";
-                _nextActionText.text = "下一步　" + next;
+            // 下一行左侧已有独立标签「下一步」；这里再拼一次会显示成“下一步 下一步 …”。
+            _nextActionText.text = next;
             }
         }
 
@@ -714,7 +720,7 @@ namespace IronCrown.Game
             btn.targetGraphic = img;
             UiTheme.StyleButton(btn);
             btn.onClick.AddListener(() => StepFoe(delta));
-            MakeLabel(go.transform, _font, label, 12, FontStyles.Bold, UiTheme.InkSoft,
+            MakeLabel(go.transform, _font, label, 15, FontStyles.Bold, UiTheme.InkSoft,
                 0f, 0f, 24f, 22f, TextAnchor.MiddleCenter, true);
         }
 
@@ -787,7 +793,7 @@ namespace IronCrown.Game
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(x, y);
-            rt.sizeDelta = new Vector2(64f, 22f);
+            rt.sizeDelta = new Vector2(64f, 24f);
 
             var img = go.GetComponent<Image>();
             img.sprite = HudRounded;
@@ -795,8 +801,8 @@ namespace IronCrown.Game
             img.color = color;
             img.raycastTarget = false;
 
-            label = MakeLabel(go.transform, null, text, 12, FontStyles.Bold, UiTheme.PaperLight,
-                0f, 0f, 64f, 22f, TextAnchor.MiddleCenter, true);
+            label = MakeLabel(go.transform, null, text, 15, FontStyles.Bold, UiTheme.PaperLight,
+                0f, 0f, 64f, 24f, TextAnchor.MiddleCenter, true);
             return img;
         }
 

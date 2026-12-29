@@ -239,6 +239,12 @@ namespace IronCrown.Game
                     c.a = Mathf.Clamp01(_toastTimer);
                     _toast.color = c;
                 }
+                if (_toastTimer <= 0f && _hintText != null && !_hintText.gameObject.activeSelf)
+                {
+                    // toast 与操作提示同一行：toast 结束后恢复当前笔刷的提示文案。
+                    _hintText.gameObject.SetActive(true);
+                    RefreshObjectHint();
+                }
             }
 
             if (!IsOpen || _world == null) return;
@@ -606,9 +612,11 @@ namespace IronCrown.Game
                     var bg = _baseLabelGos[m];
                     var rt = (RectTransform)bg.transform;
                     rt.anchoredPosition = local;
-                    bg.GetComponent<Image>().color = colors[Mathf.Clamp(s, 0, 2)];
+                    // 2026-12-29：主城标签不再是深色队牌；改成浅色队色纸签 + 深墨字。
+                    // 世界上的光圈/选框仍保留原 OverlayTeam* 颜色。
+                    bg.GetComponent<Image>().color = UiTheme.Tinted(colors[Mathf.Clamp(s, 0, 2)], 0.28f);
                     _baseLabelTexts[m].text = (s == 0 ? "蓝" : (s == 1 ? "红" : "紫")) + (i + 1);
-                    _baseLabelTexts[m].color = Color.white;
+                    _baseLabelTexts[m].color = UiTheme.Ink;
                     bg.SetActive(true);
                     m++;
                 }
@@ -1002,12 +1010,23 @@ namespace IronCrown.Game
             barRt.offsetMin = new Vector2(0f, -320f);
             barRt.offsetMax = Vector2.zero;
             var barImg = bar.GetComponent<Image>();
-            barImg.color = UiTheme.PaperA(0.95f);   // 2026-12-12：编辑器顶栏改成羊皮纸，彻底去深色
+            barImg.color = UiTheme.PaperA(UiTheme.BarPaperAlpha);   // 2026-12-12：编辑器顶栏改成羊皮纸，彻底去深色
             barImg.raycastTarget = true;
 
-            MakeLabel(bar.transform, "地图编辑器", 18,
+            MakeLabel(bar.transform, "地图编辑器", 20,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -8f), new Vector2(170f, 26f),
                 UiTheme.Ink).fontStyle = FontStyles.Bold;
+            // 2026-12-29：每行补一个组名。原来五行工具只有按钮，没有分组标题，玩家分不清
+            // “金矿/树林/石矿”和下面单位行是谁的地盘，也看不出这是四种笔刷类别。
+            // 组名占左侧 44px，下面的行按钮统一从 x=68 开始；右侧按钮仍贴右缘。
+            MakeLabel(bar.transform, "地表", 15, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(24f, -38f), new Vector2(40f, 42f), UiTheme.InkSoft);
+            MakeLabel(bar.transform, "资源", 15, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(24f, -86f), new Vector2(40f, 42f), UiTheme.InkSoft);
+            MakeLabel(bar.transform, "单位", 15, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(24f, -134f), new Vector2(40f, 42f), UiTheme.InkSoft);
+            MakeLabel(bar.transform, "建筑", 15, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(24f, -182f), new Vector2(40f, 42f), UiTheme.InkSoft);
             // 全部平铺，不再用页签隐藏：
             // 地表 / 资源 / 单位（逐个）/ 建筑（逐个，含主城）。
             BuildBrushRow(bar.transform, TerrainBrushNames, TerrainBrushes, -38f);
@@ -1015,11 +1034,11 @@ namespace IronCrown.Game
 
             // 删除/移动对象放在标题行，始终可见。
             var removeTool = MakeButton(bar.transform, "删对象", new Vector2(210f, -4f),
-                new Vector2(82f, 30f), () => SelectBrush(Brush.RemoveObject), 16);
+                new Vector2(82f, 30f), () => SelectBrush(Brush.RemoveObject), 17);
             _removeToolText = removeTool;
             _removeToolImage = removeTool.transform.parent.GetComponent<Image>();
             var moveTool = MakeButton(bar.transform, "移对象", new Vector2(300f, -4f),
-                new Vector2(82f, 30f), () => SelectBrush(Brush.MoveObject), 16);
+                new Vector2(82f, 30f), () => SelectBrush(Brush.MoveObject), 17);
             _moveToolText = moveTool;
             _moveToolImage = moveTool.transform.parent.GetComponent<Image>();
             var unitNames = new string[5];
@@ -1046,49 +1065,51 @@ namespace IronCrown.Game
             for (int s = 0; s < 3; s++)
             {
                 int side = s;
-                var sb = MakeButton(bar.transform, sideNames[s], new Vector2(450f + s * 46f, -134f),
-                    new Vector2(42f, 42f), () => SelectPlaceSide(side), 16);
+                var sb = MakeButton(bar.transform, sideNames[s], new Vector2(494f + s * 46f, -134f),
+                    new Vector2(42f, 42f), () => SelectPlaceSide(side), 17);
                 _sideImages.Add(sb.transform.parent.GetComponent<Image>());
                 _sideGos.Add(sb.transform.parent.gameObject);
             }
-            MakeLabel(bar.transform, "数量", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(592f, -134f), new Vector2(40f, 42f),
+            MakeLabel(bar.transform, "数量", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(636f, -134f), new Vector2(40f, 42f),
                 UiTheme.InkSoft);
-            _placeCountField = UiInput.Create(bar.transform, _font, new Vector2(634f, -134f),
+            _placeCountField = UiInput.Create(bar.transform, _font, new Vector2(678f, -134f),
                 new Vector2(64f, 42f), "1-100", PlaceCount.ToString(), 3, OnPlaceCountChanged);
             _placeCountField.contentType = TMP_InputField.ContentType.IntegerNumber;
             _placeCountField.onEndEdit.AddListener(OnPlaceCountEndEdit);
             _placeCountGo = _placeCountField.gameObject;
 
             // 刷子尺寸：范围 1~9 任意整数；只影响地表和资源，主城笔刷仍然只挪一座。
-            MakeLabel(bar.transform, "尺寸", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(448f, -38f), new Vector2(48f, 42f),
+            MakeLabel(bar.transform, "尺寸", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(488f, -38f), new Vector2(44f, 42f),
                 UiTheme.InkSoft);
-            MakeButton(bar.transform, "尺寸-", new Vector2(500f, -38f), new Vector2(52f, 42f),
-                () => StepBrushSize(-1), 18);
+            var sizeMinus = MakeButton(bar.transform, "−", new Vector2(536f, -38f), new Vector2(40f, 42f),
+                () => StepBrushSize(-1), 20);
+            sizeMinus.transform.parent.gameObject.name = "B.尺寸-";
             _brushSizeValue = MakeLabel(bar.transform, "1×1", 15,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(552f, -38f), new Vector2(76f, 42f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(580f, -38f), new Vector2(64f, 42f),
                 UiTheme.Ink);
             _brushSizeValue.alignment = TextAlignmentOptions.Center;
-            MakeButton(bar.transform, "尺寸+", new Vector2(632f, -38f), new Vector2(52f, 42f),
-                () => StepBrushSize(+1), 18);
+            var sizePlus = MakeButton(bar.transform, "+", new Vector2(648f, -38f), new Vector2(40f, 42f),
+                () => StepBrushSize(+1), 20);
+            sizePlus.transform.parent.gameObject.name = "B.尺寸+";
 
             // 主城"第几座"：第二行右侧，和内容刷子同排但留足间距；
             // 2v2/3v3 时同一边有好几座城，两个主城笔刷都跟着这个档位走。
-            MakeLabel(bar.transform, "主城位", 13,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(570f, -86f), new Vector2(48f, 42f),
+            MakeLabel(bar.transform, "主城位", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(360f, -86f), new Vector2(48f, 42f),
                 UiTheme.InkSoft);
 
-            MakeBaseButton(bar.transform, "<", 622f, () => StepBase(-1));
+            MakeBaseButton(bar.transform, "<", 412f, () => StepBase(-1));
             _baseText = MakeLabel(bar.transform, "1/1", 15,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(660f, -86f), new Vector2(64f, 42f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(450f, -86f), new Vector2(64f, 42f),
                 UiTheme.Ink);
             _baseText.alignment = TextAlignmentOptions.Center;
-            MakeBaseButton(bar.transform, ">", 728f, () => StepBase(+1));
+            MakeBaseButton(bar.transform, ">", 518f, () => StepBase(+1));
 
             _hintText = MakeLabel(bar.transform,
-                "单位/建筑逐个选 · 蓝/红/紫 队伍 · 数量只影响单位 · 主城位 < > 选同名城 · 对象随图存盘", 12,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -286f), new Vector2(760f, 22f),
+                "单位/建筑逐个选 · 蓝/红/紫 队伍 · 数量只影响单位 · 主城位 < > 选同名城 · 对象随图存盘", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -286f), new Vector2(900f, 24f),
                 UiTheme.InkSoft);
 
             // 右侧按钮**贴右边缘锚定**：写死 x 坐标在窄屏上会被挤出画布（用户实测看不见「退出」）
@@ -1117,24 +1138,24 @@ namespace IronCrown.Game
             });
 
             // 槽位选择：< 槽位 1 > 。用 ASCII 的 < > 而不是 ◀ ▶ —— 楷体没有这两个字形，会显示成方框
-            MakeLabel(bar.transform, "槽位", 13,
+            MakeLabel(bar.transform, "槽位", 15,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -232f), new Vector2(40f, 42f),
                 UiTheme.InkSoft);
             MakeSlotButton(bar.transform, "<", 64f, () => StepSlot(-1));
-            _slotText = MakeLabel(bar.transform, "槽位 1", 14,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f, -238f), new Vector2(140f, 22f),
+            _slotText = MakeLabel(bar.transform, "槽位 1", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f, -238f), new Vector2(140f, 24f),
                 UiTheme.Ink);
             MakeSlotButton(bar.transform, ">", 244f, () => StepSlot(+1));
             var pickSlot = MakeButton(bar.transform, "选 图", new Vector2(760f, -232f),
-                new Vector2(100f, 42f), ShowSlotPicker, 16);
+                new Vector2(100f, 42f), ShowSlotPicker, 17);
             _slotPickRt = (RectTransform)pickSlot.transform.parent;
 
             // 地图尺寸 + 自定义名字
-            _sizeText = MakeLabel(bar.transform, "地图 96×96", 14,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -234f), new Vector2(130f, 22f),
+            _sizeText = MakeLabel(bar.transform, "地图 96×96", 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -234f), new Vector2(130f, 24f),
                 UiTheme.Ink);
 
-            MakeLabel(bar.transform, "名称", 13,
+            MakeLabel(bar.transform, "名称", 15,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(430f, -234f), new Vector2(36f, 22f),
                 UiTheme.InkSoft);
 
@@ -1204,8 +1225,8 @@ namespace IronCrown.Game
                 labelImg.sprite = HudUI.RoundedSprite;
                 labelImg.type = Image.Type.Sliced;
                 labelImg.raycastTarget = false;
-                var t = MakeLabel(bg.transform, "", 14, Vector2.zero, Vector2.one,
-                    Vector2.zero, Vector2.zero, Color.white);
+                var t = MakeLabel(bg.transform, "", 15, Vector2.zero, Vector2.one,
+                    Vector2.zero, Vector2.zero, UiTheme.Ink);
                 t.alignment = TextAlignmentOptions.Center;
                 t.fontStyle = FontStyles.Bold;
                 _baseLabelGos.Add(bg);
@@ -1245,7 +1266,7 @@ namespace IronCrown.Game
                 UiTheme.Ink);
             _selCountText.alignment = TextAlignmentOptions.MidlineLeft;
             var del = MakeButton(selBar.transform, "删除选中", new Vector2(246f, -7f), new Vector2(150f, 42f),
-                DeleteSelectedObjects, 16);
+                DeleteSelectedObjects, 17);
             _deleteSelectedGo = del.transform.parent.gameObject;
             _selBarGo.SetActive(false);
 
@@ -1256,7 +1277,7 @@ namespace IronCrown.Game
 
         private void MakeSlotButton(Transform bar, string label, float x, Action onClick)
         {
-            var t = MakeButton(bar, label, new Vector2(x, -232f), new Vector2(32f, 42f), onClick);
+            var t = MakeButton(bar, label, new Vector2(x, -232f), new Vector2(32f, 42f), onClick, 17);
             var rt = (RectTransform)t.transform.parent;
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
@@ -1329,6 +1350,8 @@ namespace IronCrown.Game
 
         private void RefreshSlotText()
         {
+            // F4「其它」页可以把地图槽位调小；编辑器当前槽位不能留在范围外。
+            Slot = Mathf.Clamp(Slot, 1, CustomMaps.Slots);
             if (_slotText != null)
             {
                 _slotText.text = "槽位 " + Slot + (CustomMaps.Exists(Slot) ? " · 有存档" : " · 空");
@@ -1471,14 +1494,14 @@ namespace IronCrown.Game
                                                float width = 80f, float step = 84f)
         {
             var group = new List<GameObject>(names.Length);
-            float x = 24f;
+            float x = 68f;
             for (int i = 0; i < names.Length; i++)
             {
                 var b = brushes[i];
                 var t = MakeButton(bar, names[i], new Vector2(x, y), new Vector2(width, 42f), () =>
                 {
                     SelectBrush(b);
-                }, 16);
+                }, 17);
                 _brushTexts.Add(t);
                 _brushImages.Add(t.transform.parent.GetComponent<Image>());
                 _brushOrder.Add(b);
@@ -1493,12 +1516,12 @@ namespace IronCrown.Game
                                     List<Image> images, List<TextMeshProUGUI> texts,
                                     float width, float step)
         {
-            float x = 24f;
+            float x = 68f;
             for (int i = 0; i < names.Length; i++)
             {
                 int index = i;
                 var t = MakeButton(bar, names[i], new Vector2(x, y), new Vector2(width, 42f),
-                    () => onPick(index), 16);
+                    () => onPick(index), 17);
                 texts.Add(t);
                 images.Add(t.transform.parent.GetComponent<Image>());
                 x += step;
@@ -1635,6 +1658,8 @@ namespace IronCrown.Game
             c.a = 1f;
             _toast.color = c;
             _toastTimer = 3f;
+            // toast 在右侧同一行显示；先隐藏操作提示，避免两段文字在 1350 宽画布里重叠。
+            if (_hintText != null) _hintText.gameObject.SetActive(false);
         }
 
         private void HighlightBrush()

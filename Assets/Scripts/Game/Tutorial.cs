@@ -575,7 +575,9 @@ namespace IronCrown.Game
             prt.anchorMax = new Vector2(0.5f, 1f);
             prt.pivot = new Vector2(0.5f, 1f);
             prt.anchoredPosition = new Vector2(0f, -100f);
-            prt.sizeDelta = new Vector2(820f, 86f);
+            // 2026-12-28：快捷键那步的提示实际需要约 932px；原 820 宽/760 文本框会溢出。
+            // 加宽到 1000，提示框同时抬到 52 高（两行 17 号字）；步骤标题左移一点给「跳过」让位。
+            prt.sizeDelta = new Vector2(1000f, 112f);
 
             var img = panel.GetComponent<Image>();
             img.sprite = HudUI.RoundedSprite;
@@ -583,11 +585,11 @@ namespace IronCrown.Game
             img.color = UiTheme.PaperA(0.96f);   // 2026-12-12：教程条也是羊皮纸
             img.raycastTarget = false;
 
-            _stepText = MakeText(panel.transform, "", 22, new Vector2(0f, 18f), new Vector2(760f, 30f));
+            _stepText = MakeText(panel.transform, "", UiTheme.FontHeading, new Vector2(-48f, 22f), new Vector2(880f, 34f));
             _stepText.fontStyle = FontStyles.Bold;
             _stepText.color = UiTheme.Ink;
 
-            _hintText = MakeText(panel.transform, "", 17, new Vector2(0f, -16f), new Vector2(760f, 26f));
+            _hintText = MakeText(panel.transform, "", 17, new Vector2(-24f, -22f), new Vector2(950f, 52f));
             _hintText.color = UiTheme.InkSoft;
 
             // 「跳过这步」贴在右边，别挡住正文（2026-12-13：以前写「跳过」，点一下整段教程都没了）
@@ -611,7 +613,7 @@ namespace IronCrown.Game
             UiTheme.StyleButton(btn);
             btn.onClick.AddListener(SkipStep);
 
-            var label = MakeText(skip.transform, "跳过这步", 16, Vector2.zero, new Vector2(96f, 30f));
+            var label = MakeText(skip.transform, "跳过这步", UiTheme.FontBody, Vector2.zero, new Vector2(96f, 30f));
             label.color = UiTheme.Ink;
 
             _canvasGo.SetActive(false);

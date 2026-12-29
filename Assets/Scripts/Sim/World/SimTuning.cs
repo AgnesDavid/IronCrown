@@ -161,6 +161,13 @@ namespace IronCrown.Sim
         /// </summary>
         public static bool AutoGatherIdlePeasants = false;
 
+        /// <summary>
+        /// 空闲农民自动采集的金/木/石比例（权重，默认 4:3:1）。按“该类当前采集人数 / 权重”
+        /// 补最缺的一类；0 = 不自动去该类，全部为 0 等同不自动采集。自定义参数面板可改，
+        /// 进 SimTuning 快照；旧录像缺这个字段时用默认 4:3:1，和 0.307 的旧行为一致。
+        /// </summary>
+        public static int[] AutoGatherWeight = { 4, 3, 1 };
+
         /// <summary>界面显示用：兵营训练面板最多列多少座兵营（自定义参数可调）。</summary>
         public static int UiBarracksListCap = 64;
 
@@ -203,6 +210,19 @@ namespace IronCrown.Sim
         public static readonly int[] UnitPop = new int[5];
         public static readonly float[] UnitBuildTime = new float[5];
         public static readonly float[] UnitCooldown = new float[5];
+
+        // ---- 建筑基础参数（8 种建筑，下标 = (int)BuildingType）----
+        // 2026-12-28 追加：Defs.Buildings 仍是唯一默认值来源；对应 Tunables 的结尾 51 项。
+        // Size/Footprint/FoodRate 是结构性或当前未独立结算的字段，不开放给 F4。
+        public static readonly int[] BuildingCostWood = new int[8];
+        public static readonly int[] BuildingCostStone = new int[8];
+        public static readonly float[] BuildingHp = new float[8];
+        public static readonly float[] BuildingBuildTime = new float[8];
+        public static readonly int[] BuildingPopCap = new int[8];
+        public static readonly float[] BuildingVision = new float[8];
+        public static float TowerAttack = 12f;
+        public static float TowerRange = 7f;
+        public static float TowerCooldown = 1.2f;
 
         static SimTuning()
         {
@@ -249,6 +269,9 @@ namespace IronCrown.Sim
             OtherPopPerLevel = 4;
             KiteMode = 1;
             AutoGatherIdlePeasants = false;
+            AutoGatherWeight[0] = 4;
+            AutoGatherWeight[1] = 3;
+            AutoGatherWeight[2] = 1;
             UiBarracksListCap = 64;
             UiSelectionRingCap = 512;
 
@@ -284,6 +307,21 @@ namespace IronCrown.Sim
                 UnitBuildTime[i] = d.BuildTime;
                 UnitCooldown[i] = d.Cooldown;
             }
+
+            for (int i = 0; i < 8; i++)
+            {
+                var b = Defs.Buildings[i];
+                BuildingCostWood[i] = b.CostWood;
+                BuildingCostStone[i] = b.CostStone;
+                BuildingHp[i] = b.Hp;
+                BuildingBuildTime[i] = b.BuildTime;
+                BuildingPopCap[i] = b.PopCap;
+                BuildingVision[i] = b.Vision;
+            }
+            var tower = Defs.Buildings[(int)BuildingType.Tower];
+            TowerAttack = tower.Attack;
+            TowerRange = tower.Range;
+            TowerCooldown = tower.Cooldown;
         }
 
         // ---------------- 快照（录像用） ----------------
