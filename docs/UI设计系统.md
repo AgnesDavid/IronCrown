@@ -170,6 +170,7 @@ handle.color = UiTheme.ScrollHandle;
 - 所有可点区域必须真正吃掉触摸（顶栏底图/命令卡底/选中面板底/小地图输入层 `raycastTarget=true`），否则点空白会变成世界指令。
 - **未覆盖**：设置/F4/规则/结算/回放仍为桌面行高（42/30 单位）；没有 `Screen.safeArea` 容器；地图编辑器没有手机界面。改触摸布局后跑 `UiLayoutCheck` 的 `[触摸]` 段。
 - 相关代码：`MobileInput.cs`（DeviceInput/TouchController）、`HudUI.BuildTouchCommandCard/ApplyTouchLayout/UpdateTouchCard`、`SelectionSystem.TouchTap/TouchPlace/SelectPeasants`、`TopBar.ApplyTouchLayout`、`SplashScreen` 触摸分支、`Minimap` 触摸导航。
+- 完整过程、着色器变体裁剪代码与踩坑：[Android-构建经验-2026-12-30.md](Android-构建经验-2026-12-30.md)。
 
 ## 5. 代码规则与豁免
 

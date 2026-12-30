@@ -1,7 +1,7 @@
 # Android：可验证范围与未实机声明
 
 日期：2026-12-30  
-当前版本：0.9.0.320（Windows x64 与 Android 均已本地构建；**Android 未实机**）
+当前版本：0.9.0.320（Windows x64 与 Android 均已本地构建并发布到 [Release v0.9.0.320](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.320)；**Android 未实机**）
 
 ## 结论
 
@@ -10,6 +10,7 @@
 - **触控层和手机 HUD 已实现**，并通过编辑器里的 `[触摸]` 布局/点击自检；
 - **但没有真机或模拟器**：启动、触控手感、ARM 性能、GPU/Vulkan、截屏、安装、发热、安全区都**未实机验证**；
 - APK 目前是 **Android Debug 证书签名的 debug 包**（v1/v2 通过 `apksigner`），不是商店发布包；
+- 构建产物在 GitHub Release v0.9.0.320：`IronCrown-0.9.0.320-win64.zip` 与 `IronCrown-0.9.0.320-android-arm64.apk`；源码在 main（功能提交 `c495f19da4d0e5d96a60fab9ac10d0329d6c28e5`，随后文档提交）；
 - Sim 层本轮未改，SimBench 本轮没有重跑。
 
 ## 2026-12-30 本轮产物（0.320）
@@ -30,6 +31,7 @@
 
 Android 构建日志：`Tools/TestResults/android_build_0.320_d.log`；
 Check：`ui_check_0.320_final.log`、`startup_check_0.320_final.log`、`render_check_0.320_final.log`。
+完整的工具链安装、着色器变体过滤代码、触控/HUD 代码摘录与踩坑：见 [Android-构建经验-2026-12-30.md](Android-构建经验-2026-12-30.md)。
 
 ## 本轮安装的工具链
 

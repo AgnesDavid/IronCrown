@@ -9,7 +9,7 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
-## 0.9.0.320 (2026-12-30, Android 首个可装包/触摸层/手机 HUD/返回键/Standard 变体裁剪，本地构建/未发布)
+## 0.9.0.320 (2026-12-30, Android 首个可装包/触摸层/手机 HUD/返回键/Standard 变体裁剪，本地构建/已推 GitHub/已发布 Release v0.9.0.320)
 
 - 工具链：实测缺 AndroidPlayer 时 Android BuildPlayer 报 unsupported；安装官方 Tuanjie Android Build Support（AndroidPlayer 630 MB）+ SDK（platform-tools 32.0.0、build-tools 34.0.0、platforms 33/34/35、cmdline-tools 6.0）+ NDK r23b + OpenJDK 11.0.14.1 到 `Editor\Data\PlaybackEngines\AndroidPlayer`。下载缓存已删。
 - 触控：新增 `MobileInput.cs`（`DeviceInput`/`TouchController`，执行序 50）；`simulateMouseWithTouches=false`；单指点选/下令、单指拖平移、双指捏合缩放、双指拖平移、放置模式按住拖动/抬手放置、小地图触摸导航、UI 触摸按 fingerId 屏蔽；返回键取消放置/切换暂停/面板关闭/回放回主菜单。无长按/框选/震动。
@@ -18,6 +18,7 @@
 - 构建：Android APK `Build\Android\IronCrown.apk` = 68,000,717 bytes，SHA-256 `9DFCB60A7828FDEAD118D0644F5B7C324864D6232FF26A1A09305CE3D306353F`；包名 com.DefaultCompany.IronCrown，versionName 0.9.0.320 / versionCode 320，minSdk 22 / targetSdk 34，arm64-v8a，IL2CPP，横屏，Android Debug 签名（apksigner v1/v2 通过）；APK metadata 含 TouchController/TouchCommandCard/DeviceInput/TouchTap/TouchPlace。Windows zip `Build\IronCrown-0.9.0.320-win64.zip` = 79,465,317 bytes、89 条目、SHA-256 `976DB2271AC6F6A6B03454E9FF0C010FBFEEE5E7D47E188F2A40ED97D9ED6E0E`；`Build\SHA256SUMS.txt` Verify 91 files match（89 payload+zip+APK）；旧 0.319 zip 已删；`Build\Android\SHA256SUMS.txt` 单独记录 APK 哈希。
 - 验证：compile PASS；`UiLayoutCheck` PASS（新增 `[触摸]` 段：顶栏/命令卡 44dp、四种情境点击、启动页、小地图/选中面板/命令卡不重叠）；`StartupCheck` PASS；`RenderCheck` PASS；Android 构建 exit 0（299 秒，Gradle 83 秒）；Android **未实机**，未启动真实 Player；Sim 源码未改，SimBench 本轮未重跑。编辑器自检后注册表设置保持/恢复：血条文字=关闭(2)、显示调试信息=关、正文字体=楷体、标签避让=开、结算战报=浅色、界面大小索引=1。
 - 边界：真机启动/帧率/GPU/安全区/触控手感未验证；设置/F4/规则/结算/回放仍是桌面行高（42/30 单位≈19/14dp），触摸命中偏小；无自定义 SafeArea 容器（依赖 androidRenderOutsideSafeArea=0）；地图编辑器入口在手机隐藏；APK 是 debug 签名，无 AAB/发布签名。详见 docs/Android-可验证范围.md。
+- 发布：源码已推 GitHub main（功能提交 `c495f19da4d0e5d96a60fab9ac10d0329d6c28e5`，随后为文档提交）；构建产物挂 [Release v0.9.0.320](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.320)：`IronCrown-0.9.0.320-win64.zip` + `IronCrown-0.9.0.320-android-arm64.apk`；APK 为 Android Debug 签名、Android 未实机；构建过程与代码见 `docs/Android-构建经验-2026-12-30.md`，技能已更新 `~/.dsh/skills/tuanjie-engine/SKILL.md`。
 
 ## 0.9.0.319 (2026-12-29, F4 色阶/标签新模式/槽位与其它页/地图编辑器/响应式与 Android 准备/AI 旧基地修复/HTML 预览，本地构建/未发布)
 

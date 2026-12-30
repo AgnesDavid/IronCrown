@@ -13,7 +13,8 @@
 > （`Build/Android/IronCrown.apk`，68 MB，ARM64/IL2CPP，versionCode 320）；触控层（单指点选/下令、
 > 拖平移、双指捏合、放置拖拽）、手机 HUD（情境命令卡/大顶栏/启动页/返回键）已实现并有编辑器自检；
 > **仍未真机验证**，设置/F4/规则/结算/回放面板仍是桌面行高，没有 SafeArea 容器。
-> 最新状态以 [Android-可验证范围.md](Android-可验证范围.md) 为准。
+> 构建产物已发布 [Release v0.9.0.320](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.320)（Windows zip + Android arm64 APK）；完整过程、代码摘录与踩坑见
+> [Android-构建经验-2026-12-30.md](Android-构建经验-2026-12-30.md)。最新状态以 [Android-可验证范围.md](Android-可验证范围.md) 为准。
 
 ---
 
