@@ -209,6 +209,7 @@ namespace IronCrown.Game
 
         private Font _font;
         private GameObject _root;
+        private TouchPanelView _touchView;
         private bool _open;
         private bool _bound;
         private readonly TextMeshProUGUI[] _valueTexts = new TextMeshProUGUI[Tunables.Count];
@@ -278,6 +279,14 @@ namespace IronCrown.Game
             Bind();
             _root.SetActive(false);
             RefreshAll();
+
+            // 触摸端：参数表格行高只有 30 单位，整体放大后放进双向滚动区（行高 ≈36 dp）。
+            if (DeviceInput.IsTouch)
+            {
+                var win = Find(_root.transform, WindowName) as RectTransform;
+                if (win != null)
+                    _touchView = TouchPanelView.Wrap(_root.transform, win, TouchPanelView.TuningZoom, () => SetOpen(false));
+            }
         }
 
         /// <summary>
@@ -1382,6 +1391,7 @@ namespace IronCrown.Game
 
             if (_root.activeSelf != open) _root.SetActive(open);
             if (!open) Tunables.Save();   // 关闭即保存；步进/输入两条路径也各自保存
+            else if (_touchView != null) _touchView.OnPanelShown();
         }
 
         public void Toggle() { SetOpen(!_open); }

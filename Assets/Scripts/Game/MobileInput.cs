@@ -52,6 +52,7 @@ namespace IronCrown.Game
             public bool Moved;
             public bool Multi;
             public bool IsPlace;
+            public bool IsBox;
         }
 
         private readonly List<Tracked> _active = new List<Tracked>(4);
@@ -92,6 +93,7 @@ namespace IronCrown.Game
                 bool placing = Selection.IsPlacing;
                 if (placing && _placeFinger >= 0) continue;   // 放置时只跟一根手指
                 if (HasTracked(t.fingerId)) continue;
+                if (!placing && (HasBoxTouch() || Selection.TouchBoxActive)) continue;
 
                 var tr = new Tracked
                 {
@@ -105,6 +107,11 @@ namespace IronCrown.Game
                     tr.IsPlace = true;
                     _placeFinger = t.fingerId;
                     Selection.SetTouchPointer(t.position);
+                }
+                else if (Selection.BoxSelectArmed)
+                {
+                    tr.IsBox = true;
+                    Selection.TouchBoxBegin(t.position);
                 }
                 _active.Add(tr);
             }
@@ -130,6 +137,12 @@ namespace IronCrown.Game
                     {
                         Selection.SetTouchPointer(t.position);
                     }
+                    else if (tr.IsBox)
+                    {
+                        if (!tr.Moved && (t.position - tr.Start).sqrMagnitude > _slopSq)
+                            tr.Moved = true;
+                        Selection.TouchBoxUpdate(t.position);
+                    }
                     else if (!tr.Moved && (t.position - tr.Start).sqrMagnitude > _slopSq)
                     {
                         tr.Moved = true;
@@ -148,6 +161,25 @@ namespace IronCrown.Game
                         }
                         if (_placeFinger == tr.Id) _placeFinger = -1;
                     }
+                    else if (tr.IsBox)
+                    {
+                        if (t.phase == TouchPhase.Ended)
+                        {
+                            if (tr.Moved)
+                            {
+                                Selection.TouchBoxEnd(t.position, false);
+                            }
+                            else
+                            {
+                                Selection.TouchBoxEnd(t.position, true);
+                                Selection.TouchTap(t.position);
+                            }
+                        }
+                        else
+                        {
+                            Selection.TouchBoxEnd(t.position, true);
+                        }
+                    }
                     else if (t.phase == TouchPhase.Ended && !tr.Multi && !tr.Moved)
                     {
                         Selection.TouchTap(t.position);
@@ -158,10 +190,12 @@ namespace IronCrown.Game
 
             // ---- 镜头手势 ----
             bool placingNow = Selection.IsPlacing || _placeFinger >= 0;
+            bool boxNow = Selection.TouchBoxActive || HasBoxTouch();
             int world = 0;
-            for (int i = 0; i < _active.Count; i++) if (!_active[i].IsPlace) world++;
+            for (int i = 0; i < _active.Count; i++)
+                if (!_active[i].IsPlace && !_active[i].IsBox) world++;
 
-            if (placingNow || world == 0)
+            if (placingNow || boxNow || world == 0)
             {
                 _pinchActive = false;
             }
@@ -171,7 +205,7 @@ namespace IronCrown.Game
                 for (int i = 0; i < _active.Count; i++)
                 {
                     var tr = _active[i];
-                    if (tr.IsPlace) continue;
+                    if (tr.IsPlace || tr.IsBox) continue;
                     if (tr.Moved && !tr.Multi)
                     {
                         Vector2 d = tr.Last - tr.Prev;
@@ -186,7 +220,7 @@ namespace IronCrown.Game
                 for (int i = 0; i < _active.Count; i++)
                 {
                     var tr = _active[i];
-                    if (tr.IsPlace) continue;
+                    if (tr.IsPlace || tr.IsBox) continue;
                     tr.Multi = true;
                     if (a == null) a = tr;
                     else if (b == null) b = tr;
@@ -220,6 +254,12 @@ namespace IronCrown.Game
         private bool HasTracked(int id)
         {
             for (int i = 0; i < _active.Count; i++) if (_active[i].Id == id) return true;
+            return false;
+        }
+
+        private bool HasBoxTouch()
+        {
+            for (int i = 0; i < _active.Count; i++) if (_active[i].IsBox) return true;
             return false;
         }
 

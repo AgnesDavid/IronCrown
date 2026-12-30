@@ -36,6 +36,7 @@ namespace IronCrown.Game
         private Action<float> _onSpeedChanged;
 
         private GameObject _canvasGo;
+        private TouchPanelView _touchView;
 
         private readonly Dictionary<GameAction, TextMeshProUGUI> _keyTexts = new Dictionary<GameAction, TextMeshProUGUI>();
 
@@ -237,6 +238,7 @@ namespace IronCrown.Game
             {
                 ShowTab(CurrentTab);
                 RefreshAll();
+                if (_touchView != null) _touchView.OnPanelShown();
             }
         }
 
@@ -651,7 +653,7 @@ namespace IronCrown.Game
                     // 父级用**设置面板的 Canvas 根**，不要挂到窗体 RectTransform 上：
                     // 挂窗体时页面会跟着窗体的缩放/锚点走，出现过"点了没反应"（其实是画到屏幕外）。
                     Debug.Log("[规则页] 按钮点击");
-                    RulesPage.Show(panel.transform.parent);
+                    RulesPage.Show(_canvasGo.transform);
                 });
 
             MakeButton(panel.transform, "自定义参数", new Vector2(-77f, -274f), new Vector2(200f, 44f),
@@ -678,6 +680,12 @@ namespace IronCrown.Game
                 UiTheme.ButtonQuiet, 17, () => SetOpen(false));
 
             ShowTab(0);
+
+            // 触摸端（Android）：把整张窗体搬进全屏双向滚动区并放大，右上角常驻「返回」。
+            // 桌面路径保持原来的固定窗体；规则页已挂到 Canvas 根，不跟着窗体滚走。
+            if (DeviceInput.IsTouch)
+                _touchView = TouchPanelView.Wrap(_canvasGo.transform, (RectTransform)panel.transform,
+                    TouchPanelView.SettingsZoom, () => SetOpen(false));
         }
 
         /// <summary>音量专用行：滑杆 + 右侧百分比输入框（可直接打字或拖动）。</summary>

@@ -1066,7 +1066,7 @@ namespace IronCrown.Game
 
             _labels = GetComponent<UnitLabels>();
             if (_labels == null) _labels = gameObject.AddComponent<UnitLabels>();
-            _labels.Init(_hud.CanvasRoot, _cam, _hud.Font);
+            _labels.Init(_hud.SafeAreaRoot, _cam, _hud.Font);
             _labels.SetSelection(_selection);
             _labels.Bind(_world);
         }
@@ -1077,9 +1077,9 @@ namespace IronCrown.Game
             _minimap = GetComponent<Minimap>();
             if (_minimap == null) _minimap = gameObject.AddComponent<Minimap>();
             if (DeviceInput.IsTouch)
-                _minimap.Init(_world, _rig, _selection, (RectTransform)_hud.CanvasRoot, new Vector2(18f, 18f), 200f);
+                _minimap.Init(_world, _rig, _selection, _hud.SafeAreaRoot, new Vector2(18f, 18f), 200f);
             else
-                _minimap.Init(_world, _rig, _selection, (RectTransform)_hud.CanvasRoot, new Vector2(-20f, 26f), 210f);
+                _minimap.Init(_world, _rig, _selection, _hud.SafeAreaRoot, new Vector2(-20f, 26f), 210f);
             if (_labels != null)
             {
                 _labels.SetOccluders(_hud.LabelOccluders);
@@ -1114,7 +1114,7 @@ namespace IronCrown.Game
             // 警报：建筑挨打时红屏 + 横幅。依赖 SfxManager（告警音）和 HUD（字体/圆角贴图）
             _alert = GetComponent<AlertSystem>();
             if (_alert == null) _alert = gameObject.AddComponent<AlertSystem>();
-            _alert.Init(_world, _rig, _sfx, _hud.CanvasRoot, _hud.Font);
+            _alert.Init(_world, _rig, _sfx, _hud.SafeAreaRoot, _hud.Font);
         }
 
         /// <summary>第 4 段：各种面板（启动页 / 设置 / 参数 / 结算 / 回放 / 教程 / 编辑器）。</summary>

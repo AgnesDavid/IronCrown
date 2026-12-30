@@ -18,6 +18,7 @@ namespace IronCrown.Game
     public sealed class EndPanel : MonoBehaviour
     {
         private GameObject _canvasGo;
+        private TouchPanelView _touchView;
         private Font _font;
 
         private TextMeshProUGUI _title, _subtitle, _resultHint;
@@ -292,6 +293,7 @@ namespace IronCrown.Game
             _canvasGo.SetActive(true);
             _canvasGo.transform.SetAsLastSibling();
             IsOpen = true;
+            if (_touchView != null) _touchView.OnPanelShown();
         }
 
         /// <summary>2026-12-29：设置里切换“结算战报浅色/深色”后，下一次打开前按新配色重建。</summary>
@@ -887,6 +889,12 @@ namespace IronCrown.Game
                 {
                     if (OnQuit != null) OnQuit();
                 });
+
+            // 触摸端：结算窗体 1320×800 放大到 2 倍后放进全屏滚动区；
+            // 结算没有“关闭”语义（那会绕过主菜单），所以不加右上角返回，靠底部的再来一局/主菜单/退出。
+            if (DeviceInput.IsTouch)
+                _touchView = TouchPanelView.Wrap(_canvasGo.transform, (RectTransform)panel.transform,
+                    TouchPanelView.EndZoom, null, "返回", false);
         }
 
         private static void Stretch(RectTransform rt)

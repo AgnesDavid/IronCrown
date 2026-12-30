@@ -35,6 +35,12 @@ namespace IronCrown.Game
         private Vector3 _touchPointer;
         private bool _hasTouchPointer;
 
+        /// <summary>触摸框选：命令卡上的「框选」按钮先置位，下一次在世界拖动手指拉框选兵。</summary>
+        public bool BoxSelectArmed { get; private set; }
+        public bool TouchBoxActive { get; private set; }
+        private Vector3 _touchBoxStart;
+        private Vector3 _touchBoxCurrent;
+
         /// <summary>
         /// 2026-12-29：鼠标当前悬停的世界对象（单位/建筑/资源点）。
         /// 用于「仅选中/悬停时显示名字」的标签模式，也方便以后做悬停提示。
@@ -92,6 +98,8 @@ namespace IronCrown.Game
             HoverEntity = null;
             _hoverNext = 0f;
             _hasTouchPointer = false;
+            BoxSelectArmed = false;
+            TouchBoxActive = false;
             if (_white == null)
             {
                 _white = new Texture2D(1, 1);
@@ -104,6 +112,8 @@ namespace IronCrown.Game
         {
             _placeType = type;
             _placing = true;
+            BoxSelectArmed = false;
+            if (TouchBoxActive) TouchBoxActive = false;
             if (DeviceInput.IsTouch)
             {
                 // 手机没有"悬停"，进入放置时先把预览放在屏幕中央（手指按下去再跟着走）
@@ -117,6 +127,53 @@ namespace IronCrown.Game
         {
             _touchPointer = screen;
             _hasTouchPointer = true;
+        }
+
+        // ---------------- 触摸框选 ----------------
+
+        public void ToggleTouchBoxSelect()
+        {
+            if (_placing) return;
+            BoxSelectArmed = !BoxSelectArmed;
+        }
+
+        public void DisarmTouchBoxSelect()
+        {
+            BoxSelectArmed = false;
+            TouchBoxActive = false;
+        }
+
+        public void TouchBoxBegin(Vector3 screen)
+        {
+            if (_placing) return;
+            TouchBoxActive = true;
+            _touchBoxStart = screen;
+            _touchBoxCurrent = screen;
+        }
+
+        public void TouchBoxUpdate(Vector3 screen)
+        {
+            if (!TouchBoxActive) return;
+            _touchBoxCurrent = screen;
+        }
+
+        public void TouchBoxEnd(Vector3 screen, bool cancel)
+        {
+            if (!TouchBoxActive)
+            {
+                BoxSelectArmed = false;
+                return;
+            }
+            TouchBoxActive = false;
+            Vector3 from = _touchBoxStart;
+            Vector3 to = cancel ? _touchBoxStart : screen;
+            _touchBoxCurrent = to;
+            BoxSelectArmed = false;
+            if (cancel) return;
+            float w = Mathf.Abs(to.x - from.x);
+            float h = Mathf.Abs(to.y - from.y);
+            if (w < 6f && h < 6f) return;
+            ApplyDrag(from, to);
         }
 
         /// <summary>清空当前选择（触摸命令卡"取消选择" / 点空地）。</summary>
@@ -274,8 +331,16 @@ namespace IronCrown.Game
                 // 这里只保留 Esc（Android 返回键）取消放置，绝不走鼠标/键盘路径。
                 HoverEntity = null;
                 _dragging = false;
-                if (BattleBootstrap.InputLocked) return;
-                if (Input.GetKeyDown(KeyBindings.Get(GameAction.Cancel))) _placing = false;
+                if (BattleBootstrap.InputLocked)
+                {
+                    if (TouchBoxActive) { TouchBoxActive = false; BoxSelectArmed = false; }
+                    return;
+                }
+                if (Input.GetKeyDown(KeyBindings.Get(GameAction.Cancel)))
+                {
+                    _placing = false;
+                    if (TouchBoxActive || BoxSelectArmed) { TouchBoxActive = false; BoxSelectArmed = false; }
+                }
                 return;
             }
 
@@ -616,31 +681,36 @@ namespace IronCrown.Game
 
         private void OnGUI()
         {
-            if (_dragging)
+            if (TouchBoxActive)
             {
-                Vector3 from = _dragStart;
-                Vector3 to = Input.mousePosition;
-                if (Mathf.Abs(to.x - from.x) >= 6f || Mathf.Abs(to.y - from.y) >= 6f)
-                {
-                    float x = Mathf.Min(from.x, to.x);
-                    float y = Screen.height - Mathf.Max(from.y, to.y);
-                    float w = Mathf.Abs(to.x - from.x);
-                    float h = Mathf.Abs(to.y - from.y);
-
-                    var old = GUI.color;
-                    GUI.color = UiTheme.WorldSelectFill;
-                    GUI.DrawTexture(new Rect(x, y, w, h), _white);
-                    GUI.color = UiTheme.WorldSelectLine;
-                    GUI.DrawTexture(new Rect(x, y, w, 1f), _white);
-                    GUI.DrawTexture(new Rect(x, y + h - 1f, w, 1f), _white);
-                    GUI.DrawTexture(new Rect(x, y, 1f, h), _white);
-                    GUI.DrawTexture(new Rect(x + w - 1f, y, 1f, h), _white);
-                    GUI.color = old;
-                }
+                DrawSelectBox(_touchBoxStart, _touchBoxCurrent);
+            }
+            else if (_dragging)
+            {
+                DrawSelectBox(_dragStart, Input.mousePosition);
             }
 
             // 放置模式的提示文字由 HudUI 用 UGUI 画，这里只留框选矩形
 
+        }
+
+        private void DrawSelectBox(Vector3 from, Vector3 to)
+        {
+            if (Mathf.Abs(to.x - from.x) < 6f && Mathf.Abs(to.y - from.y) < 6f) return;
+            float x = Mathf.Min(from.x, to.x);
+            float y = Screen.height - Mathf.Max(from.y, to.y);
+            float w = Mathf.Abs(to.x - from.x);
+            float h = Mathf.Abs(to.y - from.y);
+
+            var old = GUI.color;
+            GUI.color = UiTheme.WorldSelectFill;
+            GUI.DrawTexture(new Rect(x, y, w, h), _white);
+            GUI.color = UiTheme.WorldSelectLine;
+            GUI.DrawTexture(new Rect(x, y, w, 1f), _white);
+            GUI.DrawTexture(new Rect(x, y + h - 1f, w, 1f), _white);
+            GUI.DrawTexture(new Rect(x, y, 1f, h), _white);
+            GUI.DrawTexture(new Rect(x + w - 1f, y, 1f, h), _white);
+            GUI.color = old;
         }
     }
 }

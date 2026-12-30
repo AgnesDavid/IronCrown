@@ -96,6 +96,7 @@ namespace IronCrown.EditorTools
             // （2026-12-11 就卡在这上面：明明每段都打印了成功行，却报 2 个问题）。
             problems += Step(log, "主界面", MainPass(log));
             problems += Step(log, "触摸界面", TouchPass(log));
+            problems += Step(log, "触摸面板", TouchPanelPass(log));
             problems += Step(log, "字形", FontGlyphPass(log));
             problems += Step(log, "主题", ThemePass(log));
             problems += Step(log, "响应式", ResponsivePass(log));
@@ -156,7 +157,7 @@ namespace IronCrown.EditorTools
         /// <summary>
         /// 触摸模式（ForceTouch）在这里真的把 HUD 建出来：
         ///   顶栏 112 高、资源格/时钟/四个 124×96 按钮两两不重叠（1600 与 1500 宽都量）；
-        ///   右下角 4×3 命令卡（按钮 108×96，在 1080p/420dpi 手机上约 49×44dp）；
+///   右下角 5×3 命令卡（按钮 108×96，在 1080p/420dpi 手机上约 49×44dp）；
         ///   无选中 / 选中农民 / 放置 / 选中建筑 四种情境真的点一遍按钮；
         ///   小地图在左下、选中面板在左上，彼此不压。
         ///   桌面命令条/升级栏/训练面板在触摸下必须隐藏。
@@ -287,10 +288,15 @@ namespace IronCrown.EditorTools
                 {
                     var cardRt = (RectTransform)card;
                     var buttons = card.GetComponentsInChildren<Button>(true);
-                    if (buttons.Length != 12)
+                    if (buttons.Length != 15)
                     {
                         problems++;
-                        log.AppendLine(tag + " 命令卡按钮数不是 12：" + buttons.Length);
+                        log.AppendLine(tag + " 命令卡按钮数不是 15：" + buttons.Length);
+                    }
+                    if (Mathf.Abs(cardRt.rect.width - 592f) > 0.5f || Mathf.Abs(cardRt.rect.height - 362f) > 0.5f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 命令卡外框尺寸不对：" + cardRt.rect.width.ToString("0") + "×" + cardRt.rect.height.ToString("0"));
                     }
                     for (int i = 0; i < buttons.Length; i++)
                     {
@@ -310,7 +316,7 @@ namespace IronCrown.EditorTools
                         problems++;
                         log.AppendLine(tag + " 命令卡出界");
                     }
-                    log.AppendLine(tag + " 命令卡 4×3 按钮 108×96 单位 ≈ "
+                    log.AppendLine(tag + " 命令卡 5×3 按钮 108×96 单位 ≈ "
                                    + Dp(108f).ToString("0") + "×" + Dp(96f).ToString("0") + " dp；"
                                    + "距左/下 " + (cb.min.x - canvas.xMin).ToString("0") + " / "
                                    + (cb.min.y - canvas.yMin).ToString("0"));
@@ -337,7 +343,7 @@ namespace IronCrown.EditorTools
                         }
                     }
 
-                    // 无选中 → 12 个按钮都亮，标题"命令"
+                    // 无选中 → 13 个按钮都亮，标题"命令"
                     var headerT = Find(card, "Text");
                     var header = headerT != null ? headerT.GetComponent<TextMeshProUGUI>() : null;
                     if (header == null || !header.text.StartsWith("命令", StringComparison.Ordinal))
@@ -347,10 +353,36 @@ namespace IronCrown.EditorTools
                     }
                     int active0 = 0;
                     for (int i = 0; i < buttons.Length; i++) if (buttons[i].gameObject.activeInHierarchy) active0++;
-                    if (active0 != 12)
+                    if (active0 != 13)
                     {
                         problems++;
-                        log.AppendLine(tag + " 无选中时应显示 12 个按钮，实际 " + active0);
+                        log.AppendLine(tag + " 无选中时应显示 13 个按钮，实际 " + active0);
+                    }
+
+                    // 点"框选" → 进入框选待命；再点一次 → 退出
+                    var bBox = TouchButtonByText(card, "框选");
+                    if (bBox == null) { problems++; log.AppendLine(tag + " 找不到「框选」按钮"); }
+                    else
+                    {
+                        Click(bBox);
+                        PumpTouch(host);
+                        if (!sel.BoxSelectArmed)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点「框选」没有进入框选待命");
+                        }
+                        var bBox2 = TouchButtonByText(card, "框选");
+                        if (bBox2 == null) { problems++; log.AppendLine(tag + " 进入框选后按钮不见了"); }
+                        else
+                        {
+                            Click(bBox2);
+                            PumpTouch(host);
+                            if (sel.BoxSelectArmed)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 再点「框选」没有退出");
+                            }
+                        }
                     }
 
                     // 点"农民" → 选中所有农民
@@ -480,6 +512,115 @@ namespace IronCrown.EditorTools
                     }
                 }
 
+                // ---- 触摸框选：Arm → 世界拖框 → 真的选出己方单位；取消路径不改变选择 ----
+                {
+                    sel.CancelPlacement();
+                    sel.DisarmTouchBoxSelect();
+                    var home2 = world.NearestCastle(Team.Player, 0f, 0f);
+                    if (home2 == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 框选测试找不到主城");
+                    }
+                    else
+                    {
+                        // 俯视一整块基地，远大于屏幕的框足以把己方单位全罩住；
+                        // 不依赖无窗口批处理的 Screen 像素尺寸。
+                        cam.orthographic = true;
+                        cam.orthographicSize = 120f;
+                        cam.nearClipPlane = 0.1f;
+                        cam.farClipPlane = 2000f;
+                        cam.transform.position = new Vector3(home2.X, 500f, home2.Z);
+                        cam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+
+                        sel.ClearSelection();
+                        sel.ToggleTouchBoxSelect();
+                        if (!sel.BoxSelectArmed)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸框选按钮置位后 BoxSelectArmed 仍为 false");
+                        }
+                        sel.TouchBoxBegin(new Vector3(-100000f, -100000f, 0f));
+                        sel.TouchBoxUpdate(new Vector3(100000f, 100000f, 0f));
+                        sel.TouchBoxEnd(new Vector3(100000f, 100000f, 0f), false);
+                        var boxed = new List<int>();
+                        sel.CopySelected(boxed);
+                        if (boxed.Count == 0)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸框选拖完没有选中任何己方单位");
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 触摸框选：拖动后选中 " + boxed.Count + " 个己方单位");
+                        }
+                        if (sel.BoxSelectArmed || sel.TouchBoxActive)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸框选结束后没有复位（Armed/Active）");
+                        }
+
+                        // 取消的拖动只结束框选，不应清掉当前选择
+                        sel.TouchBoxBegin(new Vector3(10f, 10f, 0f));
+                        sel.TouchBoxUpdate(new Vector3(1000f, 1000f, 0f));
+                        sel.TouchBoxEnd(new Vector3(1000f, 1000f, 0f), true);
+                        var afterCancel = new List<int>();
+                        sel.CopySelected(afterCancel);
+                        if (afterCancel.Count != boxed.Count)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 取消框选改变了当前选择："
+                                + boxed.Count + " → " + afterCancel.Count);
+                        }
+                    }
+                }
+
+                // ---- 安全区：HUD 的元素必须搬进 SafeArea 容器；挖孔时容器收进安全区 ----
+                var safeRt = hud.SafeAreaRoot;
+                if (safeRt == null || safeRt.name != "SafeArea" || safeRt.GetComponent<SafeAreaFitter>() == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " HUD 缺少 SafeArea 容器或 SafeAreaFitter");
+                }
+                else
+                {
+                    var safeTop = Find(root, "TopBar") as RectTransform;
+                    if (safeTop == null || !safeTop.IsChildOf(safeRt))
+                    {
+                        problems++;
+                        log.AppendLine(tag + " HUD 顶栏没有挂进 SafeArea");
+                    }
+                    // Rect(x, y, width, height)：左右各挖 80px，安全区 x=80..2320
+                    SafeAreaFitter.SetTestSafeArea(2400, 1080, new Rect(80f, 0f, 2240f, 1080f));
+                    var fitter = safeRt.GetComponent<SafeAreaFitter>();
+                    fitter.ApplyNow();
+                    float wantMin = 80f / 2400f;
+                    float wantMax = 2320f / 2400f;
+                    if (Mathf.Abs(safeRt.anchorMin.x - wantMin) > 0.001f
+                        || Mathf.Abs(safeRt.anchorMax.x - wantMax) > 0.001f
+                        || Mathf.Abs(safeRt.anchorMin.y) > 0.001f
+                        || Mathf.Abs(safeRt.anchorMax.y - 1f) > 0.001f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 安全区锚点不对：" + safeRt.anchorMin + " → " + safeRt.anchorMax
+                            + "，应为 (" + wantMin.ToString("0.0000") + ",0) → (" + wantMax.ToString("0.0000") + ",1)");
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 安全区：2400×1080 / 左右各 80px 挖孔 → 锚点 "
+                            + wantMin.ToString("0.0000") + "…" + wantMax.ToString("0.0000"));
+                    }
+                    SafeAreaFitter.ClearTestSafeArea();
+                    fitter.ApplyNow();
+                    Canvas.ForceUpdateCanvases();
+                    if (Mathf.Abs(safeRt.anchorMin.x) > 0.001f || Mathf.Abs(safeRt.anchorMax.x - 1f) > 0.001f
+                        || Mathf.Abs(safeRt.anchorMin.y) > 0.001f || Mathf.Abs(safeRt.anchorMax.y - 1f) > 0.001f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 关掉模拟安全区后 HUD 没有恢复全屏");
+                    }
+                }
+
                 // ---- 启动页触摸布局 ----
                 splashGo = new GameObject("TouchSplashCheck");
                 var splash = splashGo.AddComponent<SplashScreen>();
@@ -515,6 +656,7 @@ namespace IronCrown.EditorTools
                 if (splashGo != null) UnityEngine.Object.DestroyImmediate(splashGo);
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
                 if (camGo != null) UnityEngine.Object.DestroyImmediate(camGo);
+                SafeAreaFitter.ClearTestSafeArea();
                 DeviceInput.ForceTouch = oldTouch;
                 GameSettings.UiScaleIndex = oldScale;
             }
@@ -526,6 +668,397 @@ namespace IronCrown.EditorTools
         {
             // 2400×1080 / 420dpi 的参考手机：1 单位 = 1.2 px，1 dp = 2.625 px
             return units * 1.2f / (420f / 160f);
+        }
+
+        /// <summary>
+        /// 触摸端面板浏览（0.321）：设置 / 参数 / 回放 / 结算在 ForceTouch 下必须被包进
+        /// 全屏双向 ScrollRect，窗体按各自缩放放大（行高/按钮达到可点尺寸），内容大于视口，
+        /// 能真的滚动到右下；有返回语义的面板点右上「返回」必须关掉；设置重开回到左上角。
+        /// 桌面（ForceTouch=false）走的仍是原来的固定窗体，由后面的 SettingsPass 等钉住。
+        /// </summary>
+        private static int TouchPanelPass(StringBuilder log)
+        {
+            const string tag = "[触摸面板]";
+            int problems = 0;
+            int oldScale = GameSettings.UiScaleIndex;
+            bool oldTouch = DeviceInput.ForceTouch;
+            DeviceInput.ForceTouch = true;
+            GameSettings.UiScaleIndex = GameSettings.UiScales.Length - 1;
+            // 参数面板关闭时会 Tunables.Save()；这里必须先 Load，否则会把未加载的静态默认值
+            // 写进 PlayerPrefs，后面的设置/地图编辑器断言会跟着漂。
+            Tunables.Load();
+            // 这个 pass 会打开再关闭参数面板（关闭即 Tunables.Save），所以自己备份并恢复，
+            // 不能把测试产生的任何值留给后面的回放/地图编辑器检查。
+            var tuneBackup = new float[Tunables.Count];
+            var tuneHad = new bool[Tunables.Count];
+            for (int i = 0; i < Tunables.Count; i++)
+            {
+                tuneHad[i] = PlayerPrefs.HasKey(Tunables.Prefix + i);
+                tuneBackup[i] = PlayerPrefs.GetFloat(Tunables.Prefix + i, 0f);
+            }
+
+            GameObject settingsGo = null, tuningGo = null, replayGo = null, endGo = null;
+            try
+            {
+                // ---------------- 设置 ----------------
+                settingsGo = new GameObject("TouchPanelSettings");
+                var settings = settingsGo.AddComponent<SettingsPanel>();
+                settings.Init(null, null, null, f => { });
+                settings.SetOpen(true);
+                var sCanvas = Find(settingsGo.transform, "SettingsCanvas") as RectTransform;
+                if (sCanvas == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 设置面板没有 SettingsCanvas");
+                }
+                else
+                {
+                    ForceCanvasSize(sCanvas, 1600f, 900f);
+                    var sWin = Find(sCanvas, "Panel") as RectTransform;
+                    problems += TouchPanelWrapChecks(sCanvas, sWin, TouchPanelView.SettingsZoom,
+                        "设置", true, log, tag);
+                    if (sWin != null)
+                    {
+                        problems += TouchPanelScrollChecks(sWin, "设置", log, tag);
+
+                        // 42 单位的行放大 2.2 倍后 ≈92 单位 ≈42dp（2400×1080/420dpi）
+                        var row = Find(sWin, "Btn.阴影") as RectTransform;
+                        if (row == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 设置面板找不到「阴影」行");
+                        }
+                        else if (row.rect.height * TouchPanelView.SettingsZoom < 84f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 设置行触摸后仍太小：" + row.rect.height.ToString("0") + " 单位");
+                        }
+
+                        var sBack = Find(sCanvas, "TouchPanelBack") as RectTransform;
+                        if (sBack == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 设置面板没有常驻返回按钮");
+                        }
+                        else
+                        {
+                            Click(sBack.GetComponent<Button>());
+                            if (settings.IsOpen)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 点设置面板的返回按钮没有关上");
+                            }
+                        }
+
+                        // 重开必须回到左上角（否则手机上会从上次滚到一半的位置开始）
+                        settings.SetOpen(true);
+                        Canvas.ForceUpdateCanvases();
+                        var sView = sWin.GetComponent<TouchPanelView>();
+                        if (sView != null)
+                        {
+                            sView.RefreshLayout();
+                            Canvas.ForceUpdateCanvases();
+                            var sc = sView.Scroll;
+                            if (sc != null && (Mathf.Abs(sc.horizontalNormalizedPosition) > 0.02f
+                                || sc.verticalNormalizedPosition < 0.98f))
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 设置重开后滚动位置没有回到左上："
+                                    + sc.horizontalNormalizedPosition.ToString("0.00") + ", "
+                                    + sc.verticalNormalizedPosition.ToString("0.00"));
+                            }
+                        }
+                    }
+                }
+
+                // ---------------- 参数（F4） ----------------
+                tuningGo = new GameObject("TouchPanelTuning");
+                var world = World.CreateDefault(64);
+                var hud = tuningGo.AddComponent<HudUI>();
+                hud.Init(world, null, t => { }, b => { }, () => { }, t => { }, () => { });
+                var tuning = tuningGo.AddComponent<TuningPanel>();
+                tuning.Build(hud.CanvasRoot, hud.Font);
+                tuning.SetOpen(true);
+                var tCanvas = (RectTransform)hud.CanvasRoot;
+                ForceCanvasSize(tCanvas, 1600f, 900f);
+                var tWin = Find(tCanvas, TuningPanel.WindowName) as RectTransform;
+                problems += TouchPanelWrapChecks(tCanvas, tWin, TouchPanelView.TuningZoom,
+                    "参数", true, log, tag);
+                if (tWin != null)
+                {
+                    problems += TouchPanelScrollChecks(tWin, "参数", log, tag);
+                    var tBack = Find(tCanvas, "TouchPanelBack") as RectTransform;
+                    if (tBack == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 参数面板没有常驻返回按钮");
+                    }
+                    else
+                    {
+                        Click(tBack.GetComponent<Button>());
+                        if (tuning.IsOpen)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点参数面板的返回按钮没有关上");
+                        }
+                    }
+                }
+
+                // ---------------- 回放 ----------------
+                replayGo = new GameObject("TouchPanelReplay");
+                var replay = replayGo.AddComponent<ReplayPanel>();
+                replay.Init(null);
+                replay.SetOpen(true);
+                var rCanvas = Find(replayGo.transform, "ReplayCanvas") as RectTransform;
+                if (rCanvas == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 回放面板没有 ReplayCanvas");
+                }
+                else
+                {
+                    ForceCanvasSize(rCanvas, 1600f, 900f);
+                    var rWin = Find(rCanvas, "Panel") as RectTransform;
+                    problems += TouchPanelWrapChecks(rCanvas, rWin, TouchPanelView.ReplayZoom,
+                        "回放", true, log, tag);
+                    if (rWin != null)
+                    {
+                        // 列表自己的 ScrollRect 必须还在：手机列表上拖动优先滚列表
+                        var inner = rWin.GetComponentInChildren<ScrollRect>(true);
+                        if (inner == null || !inner.enabled)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 回放列表自己的 ScrollRect 不见了");
+                        }
+                        problems += TouchPanelScrollChecks(rWin, "回放", log, tag);
+                        var rBack = Find(rCanvas, "TouchPanelBack") as RectTransform;
+                        if (rBack == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 回放面板没有常驻返回按钮");
+                        }
+                        else
+                        {
+                            Click(rBack.GetComponent<Button>());
+                            if (replay.IsOpen)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 点回放面板的返回按钮没有关上");
+                            }
+                        }
+                    }
+                }
+
+                // ---------------- 结算 ----------------
+                endGo = new GameObject("TouchPanelEnd");
+                var endWorld = World.CreateDefault(64);
+                endWorld.GameOver = true;
+                endWorld.Winner = Team.Player;
+                var end = endGo.AddComponent<EndPanel>();
+                end.Init(null);
+                end.Show(endWorld);
+                var eCanvas = Find(endGo.transform, "EndCanvas") as RectTransform;
+                if (eCanvas == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 结算面板没有 EndCanvas");
+                }
+                else
+                {
+                    ForceCanvasSize(eCanvas, 1600f, 900f);
+                    var eWin = Find(eCanvas, "Panel") as RectTransform;
+                    // 结算没有关闭语义：不应有“返回”按钮
+                    problems += TouchPanelWrapChecks(eCanvas, eWin, TouchPanelView.EndZoom,
+                        "结算", false, log, tag);
+                    if (eWin != null)
+                    {
+                        problems += TouchPanelScrollChecks(eWin, "结算", log, tag);
+                        if (!end.IsOpen)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 结算面板包滚动后 IsOpen 变 false");
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine(tag + " 异常：" + e);
+            }
+            finally
+            {
+                if (settingsGo != null) UnityEngine.Object.DestroyImmediate(settingsGo);
+                if (tuningGo != null) UnityEngine.Object.DestroyImmediate(tuningGo);
+                if (replayGo != null) UnityEngine.Object.DestroyImmediate(replayGo);
+                if (endGo != null) UnityEngine.Object.DestroyImmediate(endGo);
+                for (int i = 0; i < Tunables.Count; i++)
+                {
+                    if (tuneHad[i]) PlayerPrefs.SetFloat(Tunables.Prefix + i, tuneBackup[i]);
+                    else PlayerPrefs.DeleteKey(Tunables.Prefix + i);
+                }
+                PlayerPrefs.Save();
+                Tunables.Load();
+                DeviceInput.ForceTouch = oldTouch;
+                GameSettings.UiScaleIndex = oldScale;
+            }
+            if (problems == 0) log.AppendLine(tag + " PASS：设置/参数/回放/结算都可全屏滚动、放大并有返回");
+            return problems;
+        }
+
+        private static int TouchPanelWrapChecks(RectTransform canvasRoot, RectTransform win, float zoom,
+            string label, bool expectBack, StringBuilder log, string tag)
+        {
+            int problems = 0;
+            if (canvasRoot == null || win == null)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：找不到窗体的包装");
+                return problems;
+            }
+            var view = win.GetComponent<TouchPanelView>();
+            var scroll = view != null ? view.Scroll : null;
+            if (view == null || scroll == null || scroll.content == null || scroll.viewport == null)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：没有 TouchPanelView/ScrollRect");
+                return problems;
+            }
+
+            if (Mathf.Abs(win.localScale.x - zoom) > 0.001f || Mathf.Abs(win.localScale.y - zoom) > 0.001f)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：窗体缩放 " + win.localScale.x.ToString("0.00")
+                    + "，应为 " + zoom.ToString("0.00"));
+            }
+            if (!win.IsChildOf(scroll.content))
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：窗体没有在滚动 Content 里");
+            }
+            if (!scroll.horizontal || !scroll.vertical)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：ScrollRect 不是双向滚动");
+            }
+                if (scroll.viewport.GetComponent<RectMask2D>() == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " " + label + "：视口没有 RectMask2D");
+                }
+                if (scroll.GetComponent<SafeAreaFitter>() == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " " + label + "：滚动区没有 SafeAreaFitter");
+                }
+            var rootImg = scroll.GetComponent<Image>();
+            var viewImg = scroll.viewport.GetComponent<Image>();
+            if (rootImg == null || !rootImg.raycastTarget || viewImg == null || !viewImg.raycastTarget)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：滚动区/视口没有吃掉触摸（raycastTarget）");
+            }
+            Vector2 expected = win.rect.size * zoom;
+            Vector2 got = scroll.content.rect.size;
+            if ((expected - got).sqrMagnitude > 4f)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：Content 尺寸 " + got.x.ToString("0") + "×" + got.y.ToString("0")
+                    + "，应为 " + expected.x.ToString("0") + "×" + expected.y.ToString("0"));
+            }
+            var scrollRt = (RectTransform)scroll.transform;
+            Rect canvasRect = canvasRoot.rect;
+            if (Mathf.Abs(scrollRt.rect.width - canvasRect.width) > 2f
+                || Mathf.Abs(scrollRt.rect.height - canvasRect.height) > 2f)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：滚动区不是全屏（"
+                    + scrollRt.rect.width.ToString("0") + "×" + scrollRt.rect.height.ToString("0")
+                    + "，画布 " + canvasRect.width.ToString("0") + "×" + canvasRect.height.ToString("0") + "）");
+            }
+
+            var back = Find(canvasRoot, "TouchPanelBack") as RectTransform;
+            if (expectBack)
+            {
+                if (back == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " " + label + "：缺常驻返回按钮");
+                }
+                else
+                {
+                    var img = back.GetComponent<Image>();
+                    var btn = back.GetComponent<Button>();
+                    if (btn == null || img == null || !img.raycastTarget)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " " + label + "：返回按钮不可点");
+                    }
+                    if (back.rect.width < 160f || back.rect.height < 90f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " " + label + "：返回按钮太小 " + back.rect.width.ToString("0")
+                            + "×" + back.rect.height.ToString("0"));
+                    }
+                    if (back.parent != scroll.transform)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " " + label + "：返回按钮没有挂在安全区滚动区里");
+                    }
+                }
+            }
+            else if (back != null)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：不应有返回按钮");
+            }
+
+            log.AppendLine(tag + " " + label + "：窗体 " + win.rect.width.ToString("0") + "×"
+                + win.rect.height.ToString("0") + " ×" + zoom.ToString("0.0") + " → Content "
+                + got.x.ToString("0") + "×" + got.y.ToString("0") + "；返回="
+                + (back != null ? "有" : "无"));
+            return problems;
+        }
+
+        private static int TouchPanelScrollChecks(RectTransform win, string label, StringBuilder log, string tag)
+        {
+            int problems = 0;
+            var view = win.GetComponent<TouchPanelView>();
+            if (view == null || view.Scroll == null) return 1;
+            view.RefreshLayout();
+            Canvas.ForceUpdateCanvases();
+            var scroll = view.Scroll;
+            var content = (RectTransform)scroll.content;
+            var viewport = scroll.viewport;
+            float cw = content.rect.width, ch = content.rect.height;
+            float vw = viewport.rect.width, vh = viewport.rect.height;
+            if (cw <= vw + 1f || ch <= vh + 1f)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：放大后内容没有超过视口（内容 "
+                    + cw.ToString("0") + "×" + ch.ToString("0") + "，视口 "
+                    + vw.ToString("0") + "×" + vh.ToString("0") + "）");
+                return problems;
+            }
+
+            scroll.horizontalNormalizedPosition = 1f;
+            scroll.verticalNormalizedPosition = 0f;
+            Canvas.ForceUpdateCanvases();
+            Vector2 pos = content.anchoredPosition;
+            float xMin = -(cw - vw);
+            float yMax = ch - vh;
+            if (Mathf.Abs(pos.x - xMin) > 3f || Mathf.Abs(pos.y - yMax) > 3f)
+            {
+                problems++;
+                log.AppendLine(tag + " " + label + "：滚不到右下，anchored=" + pos.x.ToString("0") + ","
+                    + pos.y.ToString("0") + "，应为 " + xMin.ToString("0") + "," + yMax.ToString("0"));
+            }
+            else
+            {
+                log.AppendLine(tag + " " + label + "：可滚到右下（内容 " + cw.ToString("0") + "×"
+                    + ch.ToString("0") + " / 视口 " + vw.ToString("0") + "×" + vh.ToString("0") + "）");
+            }
+            return problems;
         }
 
         private static void PumpTouch(GameObject host)

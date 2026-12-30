@@ -64,7 +64,8 @@ namespace IronCrown.Game
         // ---- 触摸 HUD（Android） ----
         // 桌面那套两行命令条/升级栏在手机上放不下也点不准；触摸模式改为右下角 4×3 命令卡，
         // 按选中对象切换（部队 / 农民 / 兵营 / 主城 / 无选中），和升级预览里的"情境命令卡"同一思路。
-        private const int TouchSlots = 12;
+        private const int TouchSlots = 15;
+        private const int TouchCols = 5;
         private bool _touchHud;
         private float _topBarH = TopBar.BarHeight;
         private RectTransform _touchCard;
@@ -122,6 +123,7 @@ namespace IronCrown.Game
         private RectTransform _speedButton;
         private float _speedValue = 1f;
         private RectTransform _root;
+        private RectTransform _safeRoot;
         private RectTransform _topBarRoot;
         private RectTransform _statusBackRt;
         private RectTransform _upgradeHeaderRt;
@@ -258,6 +260,13 @@ namespace IronCrown.Game
         /// <summary>HUD 的根节点，单位标注要挂进来。</summary>
         public Transform CanvasRoot { get { return _root; } }
 
+        /// <summary>
+        /// HUD 的安全区容器（刘海/挖孔内缩）；外部小地图、标签、警报应挂到这里。
+        /// 桌面/编辑器里它与画布根完全等大；真机才按 Screen.safeArea 收紧。
+        /// 面板（设置/参数）仍用 CanvasRoot：它们需要整屏遮罩和独立排序画布。
+        /// </summary>
+        public RectTransform SafeAreaRoot { get { return _safeRoot != null ? _safeRoot : _root; } }
+
         /// <summary>会盖住头顶标签的 HUD 面板（命令条、顶栏、状态条、训练/选中/AI 面板、升级按钮）。</summary>
         public List<RectTransform> LabelOccluders { get { return _labelOccluders; } }
 
@@ -378,6 +387,34 @@ namespace IronCrown.Game
             CollectLabelOccluders();
             RefreshDebugInfo();
             if (_touchHud) UpdateTouchCard();
+            CreateSafeArea();
+        }
+
+        /// <summary>
+        /// 把 HUD 自己建出来的全部元素搬进 SafeArea 子节点，并把安全区适配器挂上去。
+        /// 顺序必须保持原绘制顺序；搬完后再挂适配器，避免先内缩、再带世界坐标搬子物体
+        /// 把锚点算成屏幕坐标。
+        /// </summary>
+        private void CreateSafeArea()
+        {
+            if (_safeRoot != null || _root == null) return;
+            var safeGo = new GameObject("SafeArea", typeof(RectTransform));
+            safeGo.transform.SetParent(_root, false);
+            _safeRoot = (RectTransform)safeGo.transform;
+            _safeRoot.anchorMin = Vector2.zero;
+            _safeRoot.anchorMax = Vector2.one;
+            _safeRoot.offsetMin = Vector2.zero;
+            _safeRoot.offsetMax = Vector2.zero;
+
+            // 先收集再搬：SetParent 会改变 _root.childCount/顺序。
+            var kids = new List<Transform>(_root.childCount);
+            for (int i = 0; i < _root.childCount; i++)
+            {
+                var c = _root.GetChild(i);
+                if (c != _safeRoot) kids.Add(c);
+            }
+            for (int i = 0; i < kids.Count; i++) kids[i].SetParent(_safeRoot, false);
+            safeGo.AddComponent<SafeAreaFitter>();
         }
 
         /// <summary>
@@ -2554,6 +2591,7 @@ namespace IronCrown.Game
         private const int TouchActDemolish = 13;
         private const int TouchActCancelSelection = 14;
         private const int TouchActCancelPlace = 15;
+        private const int TouchActBoxSelect = 16;
 
         private static readonly UnitType[] TouchUpgradeUnits =
         {
@@ -2578,7 +2616,7 @@ namespace IronCrown.Game
             rt.anchorMax = new Vector2(1f, 0f);
             rt.pivot = new Vector2(1f, 0f);
             rt.anchoredPosition = new Vector2(-18f, 18f);
-            rt.sizeDelta = new Vector2(476f, 362f);
+            rt.sizeDelta = new Vector2(592f, 362f);
             var img = go.GetComponent<Image>();
             img.sprite = RoundedSprite;
             img.type = Image.Type.Sliced;
@@ -2587,7 +2625,7 @@ namespace IronCrown.Game
             _touchCard = rt;
 
             _touchContextLabel = MakeText(go.transform, "命令", 22, TextAnchor.MiddleLeft,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(452f, 30f));
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(568f, 30f));
             _touchContextLabel.color = UiTheme.SectionHeading;
             _touchContextLabel.fontStyle = FontStyles.Bold;
             _touchContextLabel.enableAutoSizing = true;
@@ -2596,7 +2634,7 @@ namespace IronCrown.Game
 
             for (int i = 0; i < TouchSlots; i++)
             {
-                int col = i % 4, row = i / 4;
+                int col = i % TouchCols, row = i / TouchCols;
                 var bgo = new GameObject("TouchBtn." + i, typeof(RectTransform), typeof(Image), typeof(Button));
                 bgo.transform.SetParent(go.transform, false);
                 var brt = (RectTransform)bgo.transform;
@@ -2723,6 +2761,7 @@ namespace IronCrown.Game
             }
             for (int i = 1; i <= 4; i++) sb.Append('|').Append(p.UnitLevel[i]);
             sb.Append('|').Append(_world.IsAllAttackSustained(Team.Player) ? 1 : 0);
+            sb.Append('|').Append(_selection != null && _selection.BoxSelectArmed ? 1 : 0);
             return sb.ToString();
         }
 
@@ -2741,7 +2780,10 @@ namespace IronCrown.Game
             if (_touchContextLabel != null)
             {
                 string q = TouchQueueSummary();
-                string header = q.Length > 0 ? _touchHeader + "   " + q : _touchHeader;
+                string baseHeader = _selection != null && _selection.BoxSelectArmed
+                    ? "框选中：在世界拖出选区（再点「框选」取消）"
+                    : _touchHeader;
+                string header = q.Length > 0 ? baseHeader + "   " + q : baseHeader;
                 if (_touchContextLabel.text != header) _touchContextLabel.text = header;
             }
             for (int i = 0; i < TouchSlots; i++)
@@ -2856,6 +2898,7 @@ namespace IronCrown.Game
                     SetTouchSlot(slot++, up, TouchActUpgradeBuilding, 0);
                     SetTouchSlot(slot++, "拆除", TouchActDemolish, 0);
                     SetTouchSlot(slot++, "取消选择", TouchActCancelSelection, 0);
+                    SetTouchSlot(slot++, BoxTouchLabel(), TouchActBoxSelect, 0);
                 }
             }
             else if (mode == 3)
@@ -2868,13 +2911,14 @@ namespace IronCrown.Game
                 }
                 SetTouchSlot(4, "全军\n选作战兵", TouchActSelectArmy, 0);
                 SetTouchSlot(5, "屏幕内\n选兵", TouchActSelectOnScreen, 0);
-                SetTouchSlot(6, "全军进攻", TouchActAttackAll, 0);
-                SetTouchSlot(7, _world.IsAllAttackSustained(Team.Player) ? "停止续攻" : "持续进攻",
+                SetTouchSlot(6, BoxTouchLabel(), TouchActBoxSelect, 0);
+                SetTouchSlot(7, "全军进攻", TouchActAttackAll, 0);
+                SetTouchSlot(8, _world.IsAllAttackSustained(Team.Player) ? "停止续攻" : "持续进攻",
                     TouchActSustain, 0);
-                SetTouchSlot(8, "全军撤退", TouchActRetreat, 0);
-                SetTouchSlot(9, "取消选择", TouchActCancelSelection, 0);
-                SetTouchSlot(10, "卖粮\n100→40金", TouchActSellFood, 0);
-                SetTouchSlot(11, "卖木\n100→40金", TouchActSellWood, 0);
+                SetTouchSlot(9, "全军撤退", TouchActRetreat, 0);
+                SetTouchSlot(10, "取消选择", TouchActCancelSelection, 0);
+                SetTouchSlot(11, "卖粮\n100→40金", TouchActSellFood, 0);
+                SetTouchSlot(12, "卖木\n100→40金", TouchActSellWood, 0);
             }
             else if (mode == 4)
             {
@@ -2884,28 +2928,30 @@ namespace IronCrown.Game
                     SetTouchSlot(i, Defs.Building(bt).Name + "\n" + BuildingPrice(bt),
                         TouchActPlace, (int)bt);
                 }
-                SetTouchSlot(7, "取消选择", TouchActCancelSelection, 0);
-                SetTouchSlot(8, "卖粮\n100→40金", TouchActSellFood, 0);
-                SetTouchSlot(9, "卖木\n100→40金", TouchActSellWood, 0);
-                SetTouchSlot(10, "全军\n选作战兵", TouchActSelectArmy, 0);
+                SetTouchSlot(7, BoxTouchLabel(), TouchActBoxSelect, 0);
+                SetTouchSlot(8, "取消选择", TouchActCancelSelection, 0);
+                SetTouchSlot(9, "卖粮\n100→40金", TouchActSellFood, 0);
+                SetTouchSlot(10, "卖木\n100→40金", TouchActSellWood, 0);
+                SetTouchSlot(11, "全军\n选作战兵", TouchActSelectArmy, 0);
             }
             else
             {
                 SetTouchSlot(0, "全军\n选作战兵", TouchActSelectArmy, 0);
                 SetTouchSlot(1, "屏幕内\n选兵", TouchActSelectOnScreen, 0);
                 SetTouchSlot(2, "农民\n选所有农民", TouchActSelectPeasants, 0);
-                SetTouchSlot(3, "全军进攻", TouchActAttackAll, 0);
-                SetTouchSlot(4, _world.IsAllAttackSustained(Team.Player) ? "停止续攻" : "持续进攻",
+                SetTouchSlot(3, BoxTouchLabel(), TouchActBoxSelect, 0);
+                SetTouchSlot(4, "全军进攻", TouchActAttackAll, 0);
+                SetTouchSlot(5, _world.IsAllAttackSustained(Team.Player) ? "停止续攻" : "持续进攻",
                     TouchActSustain, 0);
-                SetTouchSlot(5, "全军撤退", TouchActRetreat, 0);
+                SetTouchSlot(6, "全军撤退", TouchActRetreat, 0);
                 for (int i = 0; i < 4; i++)
                 {
                     var ut = TouchUpgradeUnits[i];
-                    SetTouchSlot(6 + i, TouchUpgradeLabel(ut, p.UnitLevel[(int)ut]),
+                    SetTouchSlot(7 + i, TouchUpgradeLabel(ut, p.UnitLevel[(int)ut]),
                         TouchActUpgradeUnit, (int)ut);
                 }
-                SetTouchSlot(10, "卖粮\n100→40金", TouchActSellFood, 0);
-                SetTouchSlot(11, "卖木\n100→40金", TouchActSellWood, 0);
+                SetTouchSlot(11, "卖粮\n100→40金", TouchActSellFood, 0);
+                SetTouchSlot(12, "卖木\n100→40金", TouchActSellWood, 0);
             }
 
             for (int i = 0; i < TouchSlots; i++)
@@ -2989,6 +3035,8 @@ namespace IronCrown.Game
             if (slot < 0 || slot >= TouchSlots) return;
             int kind = _touchKind[slot];
             int arg = _touchArg[slot];
+            if (kind != TouchActBoxSelect && _selection != null)
+                _selection.DisarmTouchBoxSelect();
             switch (kind)
             {
                 case TouchActTrain:
@@ -3036,11 +3084,19 @@ namespace IronCrown.Game
                 case TouchActCancelPlace:
                     if (_selection != null) _selection.CancelPlacement();
                     break;
+                case TouchActBoxSelect:
+                    if (_selection != null) _selection.ToggleTouchBoxSelect();
+                    break;
             }
 
             // 下一条指令/进入放置：下一帧就刷新卡片，不等 0.1 秒节拍
             _touchSig = "";
             _refresh = 0f;
+        }
+
+        private string BoxTouchLabel()
+        {
+            return _selection != null && _selection.BoxSelectArmed ? "框选\n拖动中…" : "框选\n拖动手选";
         }
 
         // ---------------- 构建小工具 ----------------

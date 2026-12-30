@@ -25,6 +25,7 @@ namespace IronCrown.Game
         private const float DeleteX = 798f;
 
         private GameObject _canvasGo;
+        private TouchPanelView _touchView;
         private RectTransform _viewport;
         private RectTransform _content;
         private ScrollRect _scroll;
@@ -55,6 +56,7 @@ namespace IronCrown.Game
             {
                 Refresh();
                 if (_canvasGo != null) _canvasGo.transform.SetAsLastSibling();
+                if (_touchView != null) _touchView.OnPanelShown();
             }
         }
 
@@ -277,6 +279,12 @@ namespace IronCrown.Game
 
             MakeButton(panel.transform, "关  闭", new Vector2(90f, -290f), new Vector2(180f, 54f),
                 UiTheme.PaperDeep, UiTheme.FontSubheading, () => SetOpen(false));
+
+            // 触摸端：回放行高 46 单位（≈20 dp）放大到 ≈46 dp，并允许拖动窗体查看被手机裁掉的部分。
+            // 列表内部还有一个自己的 ScrollRect：在列表上拖动仍然滚列表，拖标题/边距才会滚外层。
+            if (DeviceInput.IsTouch)
+                _touchView = TouchPanelView.Wrap(_canvasGo.transform, (RectTransform)panel.transform,
+                    TouchPanelView.ReplayZoom, () => SetOpen(false));
         }
 
         /// <summary>
