@@ -159,6 +159,18 @@ handle.color = UiTheme.ScrollHandle;
 - 第二行动态前缀：`SimulationPacing.Dilation < 0.995` 时最前面显示 `模拟 ×实际（设定 ×请求）`（time dilation，0.255 起）；`VisualQualityScaler.Level > 0` 时再前置 `画质Lx`（Auto 档视觉降级，0.256 起）。没有减速/降级时前缀不出现，原调试行内容不变。前缀会加宽第二行，实机 1920/1350 宽度仍需人工看一眼（该行动态文本被宽度检查跳过）。
 - 旧诊断行里的玩家统计已合并为一次遍历，不要恢复成多次 `CountUnits/CountBuildings` 调用。
 
+### 4.10 触摸界面（Android，0.320）
+
+- 触摸设备默认界面大小 **120%**（参考 **1600×900**；`GameSettings.DefaultUiScaleIndex`），桌面默认仍 90%。
+- 战斗 HUD 走 `HudUI` 的触摸分支（`DeviceInput.IsTouch`）：
+  - 顶栏高 **112**；资源格 5×150、字号 26/17；右侧只留暂停/速度/设置/主菜单，按钮 **124×96**（2400×1080/420dpi 下 ≈57×44dp）；退出/AI 情报隐藏。
+  - 右下角 `TouchCommandCard`：**4×3**，按钮 **108×96**（≈49×44dp），卡片 476×362；按无选中/已选农民/已选部队/已选建筑/放置中切换；标题行带训练队列摘要。
+  - 左下小地图 200；左上选中面板 ×1.15；桌面命令条/升级栏/训练面板/键位提示隐藏。
+  - 启动页：开始/退出 520×96、设置/回放 184×96；地图编辑和键鼠教程入口在触摸下不生成。
+- 所有可点区域必须真正吃掉触摸（顶栏底图/命令卡底/选中面板底/小地图输入层 `raycastTarget=true`），否则点空白会变成世界指令。
+- **未覆盖**：设置/F4/规则/结算/回放仍为桌面行高（42/30 单位）；没有 `Screen.safeArea` 容器；地图编辑器没有手机界面。改触摸布局后跑 `UiLayoutCheck` 的 `[触摸]` 段。
+- 相关代码：`MobileInput.cs`（DeviceInput/TouchController）、`HudUI.BuildTouchCommandCard/ApplyTouchLayout/UpdateTouchCard`、`SelectionSystem.TouchTap/TouchPlace/SelectPeasants`、`TopBar.ApplyTouchLayout`、`SplashScreen` 触摸分支、`Minimap` 触摸导航。
+
 ## 5. 代码规则与豁免
 
 ### 5.1 规则
@@ -177,6 +189,8 @@ handle.color = UiTheme.ScrollHandle;
 1. 检查 `Ink / InkSoft / Heading / BodyStrong / ValueText / Ok / Warn / Bad / Info` 在 `Paper` 上的对比度 ≥ 4.5，战报 `ResultText / ResultMuted / ResultGold / ResultWin / ResultLose / ResultDraw` 在 `ResultBg` 上的对比度 ≥ 4.5，以及 5 个资源富文本色在 Paper 上的对比度 ≥ 4.5（合计 20 项）；
 2. 扫描 `Assets/Scripts/Game/*.cs` 中非豁免文件的源码，出现 `new Color(` 就失败并打印前 8 处行号。
 3. 检查 `TopBar.prefab` 含当前 `ResourceHex`，`TuningPanel.prefab / SelPanel.prefab` 的 Ok 色与 token 一致；不一致会提示重跑 Builder。
+
+4. `[触摸]` 段（0.320）用 `DeviceInput.ForceTouch` 强制按 Android 建 HUD/启动页，在 2400×1080→1600×900/1.2 下检查顶栏/命令卡尺寸（≈44dp）、四种情境按钮点击、小地图/选中面板/命令卡互不重叠。
 
 ### 5.3 豁免文件
 
@@ -206,6 +220,9 @@ handle.color = UiTheme.ScrollHandle;
 | `Assets/Scripts/Game/Tutorial.cs` / `ReplayPanel.cs` / `AiInfoPanel.cs` / `MapEditor.cs` / `Minimap.cs` | 各自面板与覆盖层 |
 | `Assets/Resources/UI/*.prefab` | 顶栏/选中面板/参数面板结构（见 Builder） |
 | `Assets/Editor/UiLayoutCheck.cs` | 布局、交互、字形、主题审计 |
+| `Assets/Scripts/Game/MobileInput.cs` | DeviceInput/TouchController（触摸手势/镜头平移缩放/放置） |
+| `Assets/Editor/AndroidShaderVariantFilter.cs` | Android 构建时裁剪 Standard 材质特性变体（IPreprocessShaders） |
+| `Assets/Editor/AndroidShaderKeepers.cs` | 生成 Resources/ShaderKeepers 的 4 个保变体材质 |
 
 ## 7. 验证命令
 

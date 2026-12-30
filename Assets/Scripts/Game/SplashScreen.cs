@@ -117,7 +117,8 @@ namespace IronCrown.Game
             MakeRule(root, new Vector2(0f, 170f), 300f);
 
             // 本局配置放到标题下方，保持左上角信息块；不再占屏幕中央。
-            var summary = MakeCornerText(root, "Summary", "", 16, font,
+            bool touch = DeviceInput.IsTouch;
+            var summary = MakeCornerText(root, "Summary", "", touch ? 20 : 16, font,
                 UiTheme.InkOnDark, FontStyles.Bold);
             _summary = summary;
             _summary.alignment = TextAlignmentOptions.Center;
@@ -130,48 +131,73 @@ namespace IronCrown.Game
             AddEdge(_summary, UiTheme.SplashGoldEdge, 0.9f);
 
             // ---- 按钮区：三行同宽 420，左边缘对齐成一条竖线 ----
-            MakeButton(root, "开 始 游 戏", new Vector2(0f, 62f), new Vector2(420f, 74f), font,
-                UiTheme.SplashButtonStart, 30, () =>
+            MakeButton(root, "开 始 游 戏", touch ? new Vector2(0f, 58f) : new Vector2(0f, 62f),
+                touch ? new Vector2(520f, 96f) : new Vector2(420f, 74f), font,
+                UiTheme.SplashButtonStart, touch ? 34 : 30, () =>
                 {
                     if (OnStart != null) OnStart();
                     Close();
                 });
 
-            // 一行三个：设置 / 回放 / 地图编辑。总宽 3×132 + 2×12 = 420，和上下两行对齐。
-            // 对局设置已经收进「设置」页，主菜单不再重复放一个「对局」按钮（2026-12-17 玩家要求）。
-            MakeButton(root, "设  置", new Vector2(-144f, -18f), new Vector2(132f, 56f), font,
-                UiTheme.SplashButton, 18, () =>
-                {
-                    if (OnOpenSettings != null) OnOpenSettings();
-                }, UiTheme.Ink);
+            if (touch)
+            {
+                // Android：按钮放大到约 44dp；地图编辑是桌面布局工具、教程文案是键鼠手势，先不放在手机上。
+                MakeButton(root, "设  置", new Vector2(-100f, -44f), new Vector2(184f, 96f), font,
+                    UiTheme.SplashButton, 24, () =>
+                    {
+                        if (OnOpenSettings != null) OnOpenSettings();
+                    }, UiTheme.Ink);
 
-            MakeButton(root, "回  放", new Vector2(0f, -18f), new Vector2(132f, 56f), font,
-                UiTheme.SplashButton, 18, () =>
-                {
-                    if (OnOpenReplays != null) OnOpenReplays();
-                }, UiTheme.Ink);
+                MakeButton(root, "回  放", new Vector2(100f, -44f), new Vector2(184f, 96f), font,
+                    UiTheme.SplashButton, 24, () =>
+                    {
+                        if (OnOpenReplays != null) OnOpenReplays();
+                    }, UiTheme.Ink);
 
-            MakeButton(root, "地图编辑", new Vector2(144f, -18f), new Vector2(132f, 56f), font,
-                UiTheme.SplashButton, 16, () =>
-                {
-                    if (OnOpenEditor != null) OnOpenEditor();
-                    Close();
-                }, UiTheme.Ink);
+                MakeButton(root, "退  出", new Vector2(0f, -176f), new Vector2(520f, 96f), font,
+                    UiTheme.SplashButtonQuiet, 26, () =>
+                    {
+                        if (OnQuit != null) OnQuit();
+                    }, UiTheme.Ink);
+            }
+            else
+            {
+                // 一行三个：设置 / 回放 / 地图编辑。总宽 3×132 + 2×12 = 420，和上下两行对齐。
+                // 对局设置已经收进「设置」页，主菜单不再重复放一个「对局」按钮（2026-12-17 玩家要求）。
+                MakeButton(root, "设  置", new Vector2(-144f, -18f), new Vector2(132f, 56f), font,
+                    UiTheme.SplashButton, 18, () =>
+                    {
+                        if (OnOpenSettings != null) OnOpenSettings();
+                    }, UiTheme.Ink);
 
-            MakeButton(root, "退  出", new Vector2(0f, -152f), new Vector2(420f, 52f), font,
-                UiTheme.SplashButtonQuiet, 22, () =>
-                {
-                    if (OnQuit != null) OnQuit();
-                }, UiTheme.Ink);
+                MakeButton(root, "回  放", new Vector2(0f, -18f), new Vector2(132f, 56f), font,
+                    UiTheme.SplashButton, 18, () =>
+                    {
+                        if (OnOpenReplays != null) OnOpenReplays();
+                    }, UiTheme.Ink);
 
-            // 教程入口：做成一条"细条"，不跟上面四行抢视觉重量。
-            // 第一次玩的人会去找"怎么玩"，所以它必须在主菜单看得见。
-            MakeButton(root, "第一次玩？点这里走一遍教程（约 1 分钟）", new Vector2(0f, -100f), new Vector2(420f, 34f), font,
-                UiTheme.SplashButtonHint, 16, () =>
-                {
-                    if (OnStartTutorial != null) OnStartTutorial();
-                    Close();
-                }, UiTheme.Ink);
+                MakeButton(root, "地图编辑", new Vector2(144f, -18f), new Vector2(132f, 56f), font,
+                    UiTheme.SplashButton, 16, () =>
+                    {
+                        if (OnOpenEditor != null) OnOpenEditor();
+                        Close();
+                    }, UiTheme.Ink);
+
+                MakeButton(root, "退  出", new Vector2(0f, -152f), new Vector2(420f, 52f), font,
+                    UiTheme.SplashButtonQuiet, 22, () =>
+                    {
+                        if (OnQuit != null) OnQuit();
+                    }, UiTheme.Ink);
+
+                // 教程入口：做成一条"细条"，不跟上面四行抢视觉重量。
+                // 第一次玩的人会去找"怎么玩"，所以它必须在主菜单看得见。
+                MakeButton(root, "第一次玩？点这里走一遍教程（约 1 分钟）", new Vector2(0f, -100f), new Vector2(420f, 34f), font,
+                    UiTheme.SplashButtonHint, 16, () =>
+                    {
+                        if (OnStartTutorial != null) OnStartTutorial();
+                        Close();
+                    }, UiTheme.Ink);
+            }
 
             // 底部原来还有一行快捷键提示和版本号 —— 玩家说"压在亮背景上根本看不见，也没必要"，
             // 撤掉。快捷键在设置里能查，版本号进游戏后没有信息价值。
@@ -193,7 +219,7 @@ namespace IronCrown.Game
             vimg.color = UiTheme.A(UiTheme.Paper, 0.94f);
             vimg.raycastTarget = false;
 
-            var ver = MakeText(verBg.transform, VersionInfo.Text, 15, Vector2.zero, new Vector2(244f, 26f), font);
+            var ver = MakeText(verBg.transform, VersionInfo.Text, touch ? 18 : 15, Vector2.zero, new Vector2(244f, 26f), font);
             ver.gameObject.name = "Version";
             ver.color = UiTheme.Ink;
 

@@ -443,6 +443,12 @@ namespace IronCrown.Game
 
         public static float UiScale { get { return UiScales[Mathf.Clamp(UiScaleIndex, 0, UiScales.Length - 1)]; } }
 
+        /// <summary>没存过时的界面大小：桌面 90%，手机 120%（参考 1600×900，否则 1080p 手机上字只有几毫米）。</summary>
+        public static int DefaultUiScaleIndex
+        {
+            get { return DeviceInput.IsTouch ? UiScales.Length - 1 : 1; }
+        }
+
         public static int MapSizeValue { get { return MapSizes[Mathf.Clamp(MapSize, 0, MapSizes.Length - 1)]; } }
 
         /// <summary>非全屏时的目标窗口尺寸。屏幕 80% 那档在拿不到桌面分辨率时退回 1600×900。</summary>
@@ -586,7 +592,9 @@ namespace IronCrown.Game
             BuildStyle = Mathf.Clamp(buildStyle, 0, BuildStyleNames.Length - 1);
             MusicMode = Mathf.Clamp(PlayerPrefs.GetInt(KMusicMode, 0), 0, MusicModeNames.Length - 1);
             WindowSizeIndex = Mathf.Clamp(PlayerPrefs.GetInt(KWindow, 1), 0, WindowSizeNames.Length - 1);
-            UiScaleIndex = Mathf.Clamp(PlayerPrefs.GetInt("IronCrown.Settings.UiScale", 1),
+            // Android 默认 120%（参考分辨率 1600×900）：手机屏幕小，原桌面 90% 的字和按钮
+            // 在 1080p 手机上只有几毫米高；120% 仍能让 1320×660 的设置窗、1200×871 的 F4 完整放下。
+            UiScaleIndex = Mathf.Clamp(PlayerPrefs.GetInt("IronCrown.Settings.UiScale", DefaultUiScaleIndex),
                 0, UiScales.Length - 1);
 
             // 第一次读到旧存档时把版本标记写进内存；即使玩家这次没改设置，
@@ -692,7 +700,7 @@ namespace IronCrown.Game
             TerrainLook = 0;
             MusicMode = 0;
             WindowSizeIndex = 1;
-            UiScaleIndex = 1;
+            UiScaleIndex = DefaultUiScaleIndex;
             Save();
         }
     }

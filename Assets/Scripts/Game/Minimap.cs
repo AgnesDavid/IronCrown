@@ -48,6 +48,7 @@ namespace IronCrown.Game
         private readonly Image[] _border = new Image[4];
 
         private readonly List<int> _cmdIds = new List<int>(64);
+        private int _navFinger = -1;
 
         // 2026-12-12 羊皮纸：框 = 深褐描边，警报时红；地图本体调成"旧地图"的暖色，不再是黑底彩点
         private static readonly Color FrameIdle = UiTheme.A(UiTheme.Edge, 0.95f);
@@ -98,9 +99,10 @@ namespace IronCrown.Game
             _frameGo = frame;
 
             var frameRt = frame.GetComponent<RectTransform>();
-            frameRt.anchorMin = new Vector2(1f, 0f);
-            frameRt.anchorMax = new Vector2(1f, 0f);
-            frameRt.pivot = new Vector2(1f, 0f);
+            // 触摸模式放左下角（右下角让给 5×3 命令卡）；桌面仍在右下角。
+            frameRt.anchorMin = DeviceInput.IsTouch ? new Vector2(0f, 0f) : new Vector2(1f, 0f);
+            frameRt.anchorMax = DeviceInput.IsTouch ? new Vector2(0f, 0f) : new Vector2(1f, 0f);
+            frameRt.pivot = DeviceInput.IsTouch ? new Vector2(0f, 0f) : new Vector2(1f, 0f);
             frameRt.anchoredPosition = anchoredPos;
             frameRt.sizeDelta = new Vector2(size + 12f, size + 12f);
 
@@ -364,13 +366,70 @@ namespace IronCrown.Game
 
         private void HandleMouse()
         {
+            if (DeviceInput.IsTouch)
+            {
+                HandleTouch();
+                return;
+            }
+
             if (!Input.GetMouseButton(0) && !Input.GetMouseButtonDown(1)) return;
 
             Vector2 screen = Input.mousePosition;
             if (!RectTransformUtility.RectangleContainsScreenPoint(_rect, screen, null)) return;
 
+            if (Input.GetMouseButton(0))
+            {
+                NavigateFromScreen(screen);
+                return;
+            }
+
+            // 右键：把选中的兵派过去
+            if (_selection == null || _world == null) return;
+            if (Locked) return;   // 回放时只许看、不许下令
+            Vector2 world;
+            if (!TryScreenToWorld(screen, out world)) return;
+            _cmdIds.Clear();
+            _selection.CopySelected(_cmdIds);
+            if (_cmdIds.Count > 0) _world.CommandMove(_cmdIds, world.x, world.y);
+        }
+
+        /// <summary>Android：手指在小地图上按下/拖动 = 移动镜头（相当于桌面左键拖小地图）。</summary>
+        private void HandleTouch()
+        {
+            if (_rect == null || _world == null) return;
+            int n = Input.touchCount;
+            for (int i = 0; i < n; i++)
+            {
+                Touch t = Input.GetTouch(i);
+                if (t.phase == TouchPhase.Began)
+                {
+                    if (_navFinger >= 0) continue;
+                    if (!RectTransformUtility.RectangleContainsScreenPoint(_rect, t.position, null)) continue;
+                    _navFinger = t.fingerId;
+                }
+                if (t.fingerId != _navFinger) continue;
+                if (t.phase == TouchPhase.Moved || t.phase == TouchPhase.Stationary)
+                    NavigateFromScreen(t.position);
+                else if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled)
+                    _navFinger = -1;
+            }
+        }
+
+        private void NavigateFromScreen(Vector2 screen)
+        {
+            Vector2 world;
+            if (!TryScreenToWorld(screen, out world)) return;
+            if (_rig != null) _rig.FrameAt(world.x, world.y, _rig.Zoom);
+        }
+
+        private bool TryScreenToWorld(Vector2 screen, out Vector2 world)
+        {
+            world = Vector2.zero;
+            if (_world == null || _rect == null) return false;
+            if (!RectTransformUtility.RectangleContainsScreenPoint(_rect, screen, null)) return false;
+
             Vector2 local;
-            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_rect, screen, null, out local)) return;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_rect, screen, null, out local)) return false;
 
             Rect r = _rect.rect;
             float nx = Mathf.Clamp01((local.x - r.xMin) / Mathf.Max(1f, r.width));
@@ -384,22 +443,11 @@ namespace IronCrown.Game
             float ddx = (nx - 0.5f) / fit, ddy = (ny - 0.5f) / fit;
             float wnx = ddx * cs + ddy * sn;
             float wnz = -ddx * sn + ddy * cs;
-            if (Mathf.Abs(wnx) > 0.5f || Mathf.Abs(wnz) > 0.5f) return;
+            if (Mathf.Abs(wnx) > 0.5f || Mathf.Abs(wnz) > 0.5f) return false;
             float wx = wnx * extent * 2f;
             float wz = wnz * extent * 2f;
-
-            if (Input.GetMouseButton(0))
-            {
-                if (_rig != null) _rig.FrameAt(wx, wz, _rig.Zoom);
-                return;
-            }
-
-            // 右键：把选中的兵派过去
-            if (_selection == null || _world == null) return;
-            if (Locked) return;   // 回放时只许看、不许下令
-            _cmdIds.Clear();
-            _selection.CopySelected(_cmdIds);
-            if (_cmdIds.Count > 0) _world.CommandMove(_cmdIds, wx, wz);
+            world = new Vector2(wx, wz);
+            return true;
         }
 
         private void Redraw()

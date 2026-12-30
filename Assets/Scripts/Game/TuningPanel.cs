@@ -1386,6 +1386,21 @@ namespace IronCrown.Game
 
         public void Toggle() { SetOpen(!_open); }
 
+        /// <summary>Android 返回键（Esc）关面板；输入框聚焦时先不收面板，交给输入框自己处理。</summary>
+        private void Update()
+        {
+            if (!_open) return;
+            if (!Input.GetKeyDown(KeyCode.Escape)) return;
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            if (es != null)
+            {
+                var go = es.currentSelectedGameObject;
+                var field = go != null ? go.GetComponent<TMP_InputField>() : null;
+                if (field != null && field.isFocused) { field.DeactivateInputField(); return; }
+            }
+            SetOpen(false);
+        }
+
         private void Step(int id, int direction)
         {
             Tunables.Add(id, direction);

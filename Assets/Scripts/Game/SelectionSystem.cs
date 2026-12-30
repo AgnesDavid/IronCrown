@@ -31,6 +31,10 @@ namespace IronCrown.Game
         private BuildingType _placeType;
         private bool _placing;
 
+        /// <summary>触摸指针（Android）：放置预览跟着这根手指走，没有手指时停在屏幕中间。</summary>
+        private Vector3 _touchPointer;
+        private bool _hasTouchPointer;
+
         /// <summary>
         /// 2026-12-29：鼠标当前悬停的世界对象（单位/建筑/资源点）。
         /// 用于「仅选中/悬停时显示名字」的标签模式，也方便以后做悬停提示。
@@ -50,6 +54,7 @@ namespace IronCrown.Game
         public int SelectedCount { get { return _selected.Count; } }
         public bool IsSelected(int id) { return _selSet.Contains(id); }
         public bool IsPlacing { get { return _placing; } }
+        public BuildingType PlacingType { get { return _placeType; } }
 
         /// <summary>进入地图编辑器等模态界面时清掉未完成的放置，避免退出后还接着放。</summary>
         public void CancelPlacement()
@@ -86,6 +91,7 @@ namespace IronCrown.Game
             _placing = false;
             HoverEntity = null;
             _hoverNext = 0f;
+            _hasTouchPointer = false;
             if (_white == null)
             {
                 _white = new Texture2D(1, 1);
@@ -98,6 +104,124 @@ namespace IronCrown.Game
         {
             _placeType = type;
             _placing = true;
+            if (DeviceInput.IsTouch)
+            {
+                // 手机没有"悬停"，进入放置时先把预览放在屏幕中央（手指按下去再跟着走）
+                _touchPointer = new Vector3(Screen.width * 0.5f, Screen.height * 0.55f, 0f);
+                _hasTouchPointer = true;
+            }
+        }
+
+        /// <summary>触摸指针位置（放置预览用）。由 TouchController 在按下/移动时更新。</summary>
+        public void SetTouchPointer(Vector3 screen)
+        {
+            _touchPointer = screen;
+            _hasTouchPointer = true;
+        }
+
+        /// <summary>清空当前选择（触摸命令卡"取消选择" / 点空地）。</summary>
+        public void ClearSelection()
+        {
+            _selected.Clear();
+            _selSet.Clear();
+            SelectedBuildingId = -1;
+        }
+
+        /// <summary>选中所有己方农民；idleOnly 只选待命的（手机上来不及一个个点）。</summary>
+        public void SelectPeasants(bool idleOnly)
+        {
+            if (World == null) return;
+            _selected.Clear();
+            _selSet.Clear();
+            SelectedBuildingId = -1;
+            for (int i = 0; i < World.Units.Count; i++)
+            {
+                var u = World.Units[i];
+                if (!u.Alive || u.Team != Team.Player || u.Type != UnitType.Peasant) continue;
+                if (idleOnly && u.State != UnitState.Idle) continue;
+                Add(u.Id);
+            }
+        }
+
+        // ---------------- 触摸点选/下令（Android） ----------------
+
+        /// <summary>
+        /// 单指点地图：自己的单位/建筑 = 选中；已有选中时点敌人/资源/空地 = 下令。
+        /// 手机没有右键，所以"点自己单位"和"点心"的优先级必须分清：
+        ///   农民已选中 + 点自家农田/未完工建筑 = 采集/继续施工（和桌面右键一致）。
+        /// </summary>
+        public void TouchTap(Vector3 screen)
+        {
+            if (Cam == null || World == null) return;
+            Vector3 p;
+            if (!TryGroundPoint(screen, out p)) return;
+
+            Entity target = PickEntity(p, true);
+            var b = target as Building;
+            if (b != null && b.Team == Team.Player)
+            {
+                bool peasantTask = !Locked && CountSelectedPeasants() > 0
+                                   && (!b.Complete || b.Type == BuildingType.Farm);
+                if (peasantTask)
+                {
+                    if (!b.Complete) World.CommandResumeBuild(_selected, b.Id);
+                    else World.CommandGather(_selected, b.Id);
+                    return;
+                }
+                SelectedBuildingId = b.Id;
+                _selected.Clear();
+                _selSet.Clear();
+                return;
+            }
+
+            var u = target as Unit;
+            if (u != null && u.Team == Team.Player)
+            {
+                SelectedBuildingId = -1;
+                _selected.Clear();
+                _selSet.Clear();
+                Add(u.Id);
+                return;
+            }
+
+            if (_selected.Count == 0)
+            {
+                SelectedBuildingId = -1;
+                return;
+            }
+            if (Locked) return;
+
+            var node = target as ResNode;
+            if (node != null)
+            {
+                World.CommandGather(_selected, node.Id);
+                return;
+            }
+            if (target != null && target.Team != Team.Player)
+            {
+                World.CommandAttack(_selected, target.Id);
+                return;
+            }
+            World.CommandMove(_selected, p.x, p.z);
+        }
+
+        private int CountSelectedPeasants()
+        {
+            int n = 0;
+            for (int i = 0; i < _selected.Count; i++)
+            {
+                var u = World.GetEntity(_selected[i]) as Unit;
+                if (u != null && u.Alive && u.Type == UnitType.Peasant) n++;
+            }
+            return n;
+        }
+
+        /// <summary>放置模式下抬手：在手指位置放建筑（不按 Shift 连放，手机一次一个）。</summary>
+        public void TouchPlace(Vector3 screen)
+        {
+            if (Locked) { _placing = false; return; }
+            if (!_placing) return;
+            TryPlace(screen);
         }
 
         // ---------------- 快捷选中 ----------------
@@ -144,6 +268,17 @@ namespace IronCrown.Game
         private void Update()
         {
             if (Cam == null || World == null) return;
+            if (DeviceInput.IsTouch)
+            {
+                // 触摸模式：点选/下令由 TouchController 调 TouchTap/TouchPlace；
+                // 这里只保留 Esc（Android 返回键）取消放置，绝不走鼠标/键盘路径。
+                HoverEntity = null;
+                _dragging = false;
+                if (BattleBootstrap.InputLocked) return;
+                if (Input.GetKeyDown(KeyBindings.Get(GameAction.Cancel))) _placing = false;
+                return;
+            }
+
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
             UpdateHover(overUi);
             if (BattleBootstrap.InputLocked)
@@ -378,7 +513,10 @@ namespace IronCrown.Game
             if (!_placing || World == null || Cam == null) return false;
 
             Vector3 p;
-            if (!TryGroundPoint(Input.mousePosition, out p)) return false;
+            Vector3 pointer = DeviceInput.IsTouch
+                ? (_hasTouchPointer ? _touchPointer : new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 0f))
+                : Input.mousePosition;
+            if (!TryGroundPoint(pointer, out p)) return false;
 
             World.Map.WorldToCell(p.x, p.z, out gx, out gy);
             valid = CanPlacePlayer(_placeType, gx, gy);

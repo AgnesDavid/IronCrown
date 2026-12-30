@@ -61,6 +61,23 @@ namespace IronCrown.Game
         private int _fpsWindowFrames;
         private float _fpsWindowValue;
 
+        // ---- 触摸 HUD（Android） ----
+        // 桌面那套两行命令条/升级栏在手机上放不下也点不准；触摸模式改为右下角 4×3 命令卡，
+        // 按选中对象切换（部队 / 农民 / 兵营 / 主城 / 无选中），和升级预览里的"情境命令卡"同一思路。
+        private const int TouchSlots = 12;
+        private bool _touchHud;
+        private float _topBarH = TopBar.BarHeight;
+        private RectTransform _touchCard;
+        private TextMeshProUGUI _touchContextLabel;
+        private readonly List<Button> _touchButtons = new List<Button>(TouchSlots);
+        private readonly List<TextMeshProUGUI> _touchLabels = new List<TextMeshProUGUI>(TouchSlots);
+        private readonly int[] _touchCounts = new int[5];
+        private string _touchSig = "";
+        private Action<UnitType> _onTrainCb;
+        private Action<BuildingType> _onPlaceCb;
+        private Action _onRestartCb;
+        private Action<UnitType> _onUpgradeUnitCb;
+
         // 顶部资源栏：纯文字，每格两行（下标 0金 1木 2食 3石 4人口）
         private readonly TextMeshProUGUI[] _resAmount = new TextMeshProUGUI[5];
         private readonly TextMeshProUGUI[] _resIncome = new TextMeshProUGUI[5];
@@ -300,6 +317,13 @@ namespace IronCrown.Game
             _selection = sel;
             _onUpgradeBuilding = onUpgradeBuilding;
             _onDemolishBuilding = onDemolishBuilding;
+            _onTrainCb = onTrain;
+            _onPlaceCb = onPlace;
+            _onRestartCb = onRestart;
+            _onUpgradeUnitCb = onUpgradeUnit;
+            _touchHud = DeviceInput.IsTouch;
+            _topBarH = _touchHud ? TopBar.TouchBarHeight : TopBar.BarHeight;
+            _touchSig = "";
             ResetFpsWindow();
 
             // 重开一局时只换数据，不重建 Canvas，否则会叠出第二套 UI
@@ -309,6 +333,7 @@ namespace IronCrown.Game
                 if (_overBg != null) _overBg.gameObject.SetActive(false);
                 if (_aiInfo != null) _aiInfo.Bind(world);
                 RefreshTexts();
+                if (_touchHud) UpdateTouchCard();
                 return;
             }
             _built = true;
@@ -345,8 +370,14 @@ namespace IronCrown.Game
             BuildTrainingPanel();
             BuildUpgradeColumn(onUpgradeUnit);
             BuildOverlayText();
+            if (_touchHud)
+            {
+                BuildTouchCommandCard();
+                ApplyTouchLayout();
+            }
             CollectLabelOccluders();
             RefreshDebugInfo();
+            if (_touchHud) UpdateTouchCard();
         }
 
         /// <summary>
@@ -572,6 +603,7 @@ namespace IronCrown.Game
         private void BuildResourcePanel()
         {
             var v = TopBar.Create(_root, _font);
+            if (_touchHud) TopBar.ApplyTouchLayout(v);
             _topBarRoot = v.Root != null ? v.Root.GetComponent<RectTransform>() : null;
 
             // 放进 Hierarchy 的第 2 个位置：底条要在命令条之上、但要在其它面板之下
@@ -585,8 +617,8 @@ namespace IronCrown.Game
             sbRt.anchorMin = new Vector2(0f, 1f);
             sbRt.anchorMax = new Vector2(1f, 1f);
             sbRt.pivot = new Vector2(0.5f, 1f);
-            sbRt.offsetMin = new Vector2(0f, -(TopBar.BarHeight + 58f));
-            sbRt.offsetMax = new Vector2(-190f, -(TopBar.BarHeight + 2f));
+            sbRt.offsetMin = new Vector2(0f, -(_topBarH + 58f));
+            sbRt.offsetMax = new Vector2(-190f, -(_topBarH + 2f));
             var statusImg = statusBack.GetComponent<Image>();
             UiTheme.OverlayCard(statusImg);
             _statusBackRt = sbRt;
@@ -614,8 +646,8 @@ namespace IronCrown.Game
                 var t = _resAmount[i];
                 if (t == null) continue;
                 t.enableAutoSizing = true;
-                t.fontSizeMin = 15f;
-                t.fontSizeMax = 20f;
+                t.fontSizeMin = _touchHud ? 16f : 15f;
+                t.fontSizeMax = _touchHud ? 26f : 20f;
             }
 
             if (v.PauseButton != null)
@@ -623,7 +655,12 @@ namespace IronCrown.Game
             if (v.SpeedButton != null)
             {
                 var speedBtn = v.SpeedButton.GetComponent<Button>();
-                if (speedBtn != null) speedBtn.onClick.AddListener(OpenSpeedEditor);
+                // 手机上不弹 26 高的输入框（手指点不准）：直接给 ×0.5 / ×1 / ×2 / ×4 四档下拉。
+                if (speedBtn != null)
+                {
+                    if (_touchHud) speedBtn.onClick.AddListener(OpenSpeedMenu);
+                    else speedBtn.onClick.AddListener(OpenSpeedEditor);
+                }
             }
             if (v.QuitButton != null)
                 v.QuitButton.onClick.AddListener(() => { if (OnQuit != null) OnQuit(); });
@@ -638,7 +675,7 @@ namespace IronCrown.Game
             // 字号 13 → 15；2026-12-29 起落在浅纸色浮层上，改用深墨字（不再用亮字 + 深色板）。
             _infoText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(14f, -(TopBar.BarHeight + 4f)), new Vector2(1800f, 24f));
+                new Vector2(14f, -(_topBarH + 4f)), new Vector2(1800f, 24f));
             _infoText.name = "StatusInfo";
             _infoText.color = UiTheme.Ink;
             _infoText.richText = true;
@@ -646,7 +683,7 @@ namespace IronCrown.Game
             // 第二行：分段耗时、每 tick 寻路计数、绘制和全局单位数。和第一行一样是浅纸底上的深墨字。
             _perfText = MakeText(_root, "", 15, TextAnchor.UpperLeft,
                 new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(14f, -(TopBar.BarHeight + 30f)), new Vector2(1800f, 24f));
+                new Vector2(14f, -(_topBarH + 30f)), new Vector2(1800f, 24f));
             _perfText.name = "StatusPerf";
             _perfText.color = UiTheme.InkSoft;
             _perfText.richText = true;
@@ -1205,6 +1242,7 @@ namespace IronCrown.Game
             if (_selPanel != null) AddLabelOccluder((RectTransform)_selPanel.transform);
             if (_trainPanel != null) AddLabelOccluder((RectTransform)_trainPanel.transform);
             if (_castleTrainPanel != null) AddLabelOccluder((RectTransform)_castleTrainPanel.transform);
+            if (_touchCard != null) AddLabelOccluder(_touchCard);
             if (_aiInfo != null) AddLabelOccluder(_aiInfo.Root);
             for (int i = 0; i < _upgradeButtons.Count; i++)
                 if (_upgradeButtons[i].Button != null)
@@ -1223,13 +1261,14 @@ namespace IronCrown.Game
         /// </summary>
         public void RefreshDebugInfo()
         {
-            bool show = GameSettings.ShowDebugInfo;
+            // 手机上隐藏调试行：字体 15 在 1080p 手机只有约 5 毫米，且会压住新增的触摸 HUD。
+            bool show = GameSettings.ShowDebugInfo && !_touchHud;
             if (_perfText != null && _perfText.gameObject.activeSelf != show)
                 _perfText.gameObject.SetActive(show);
             if (_statusBackRt != null)
             {
-                float top = -(TopBar.BarHeight + 2f);
-                float bottom = show ? -(TopBar.BarHeight + 58f) : -(TopBar.BarHeight + 32f);
+                float top = -(_touchHud ? TopBar.TouchBarHeight : TopBar.BarHeight) - 2f;
+                float bottom = -(show ? 58f : 32f) - (_touchHud ? TopBar.TouchBarHeight : TopBar.BarHeight);
                 _statusBackRt.offsetMin = new Vector2(0f, bottom);
                 _statusBackRt.offsetMax = new Vector2(-190f, top);
             }
@@ -1294,6 +1333,7 @@ namespace IronCrown.Game
                 ApplyCommandVisibility();
                 RefreshButtonStates();
                 UpdateSelectionPanel();
+                if (_touchHud) UpdateTouchCard();
             }
 
             long perfTrain = PerfAudit.Start();
@@ -1775,7 +1815,7 @@ namespace IronCrown.Game
             {
                 _selNote.color = Warn;
                 _selNote.text = "施工中 " + Mathf.RoundToInt(b.Progress * 100f)
-                                + "%　（选中农民右键点它可继续施工）";
+                                + "%　（" + (DeviceInput.IsTouch ? "选中农民后点它继续施工" : "选中农民右键点它可继续施工") + "）";
                 SetSelUpgrade(false, null, false);
                 return;
             }
@@ -2496,6 +2536,513 @@ namespace IronCrown.Game
             }
         }
 
+        // ---------------- 触摸命令卡（Android） ----------------
+
+        private const int TouchActNone = 0;
+        private const int TouchActTrain = 1;
+        private const int TouchActUpgradeUnit = 2;
+        private const int TouchActPlace = 3;
+        private const int TouchActSelectArmy = 4;
+        private const int TouchActSelectOnScreen = 5;
+        private const int TouchActSelectPeasants = 6;
+        private const int TouchActAttackAll = 7;
+        private const int TouchActSustain = 8;
+        private const int TouchActRetreat = 9;
+        private const int TouchActSellFood = 10;
+        private const int TouchActSellWood = 11;
+        private const int TouchActUpgradeBuilding = 12;
+        private const int TouchActDemolish = 13;
+        private const int TouchActCancelSelection = 14;
+        private const int TouchActCancelPlace = 15;
+
+        private static readonly UnitType[] TouchUpgradeUnits =
+        {
+            UnitType.Soldier, UnitType.Archer, UnitType.Spearman, UnitType.Cavalry,
+        };
+        private static readonly BuildingType[] TouchBuildings =
+        {
+            BuildingType.Barracks, BuildingType.House, BuildingType.Farm, BuildingType.Tower,
+            BuildingType.Watchtower, BuildingType.Warehouse, BuildingType.Wall,
+        };
+
+        private string _touchHeader;
+        private readonly int[] _touchKind = new int[TouchSlots];
+        private readonly int[] _touchArg = new int[TouchSlots];
+
+        private void BuildTouchCommandCard()
+        {
+            var go = new GameObject("TouchCommandCard", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(_root, false);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(1f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = new Vector2(-18f, 18f);
+            rt.sizeDelta = new Vector2(476f, 362f);
+            var img = go.GetComponent<Image>();
+            img.sprite = RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = UiTheme.PaperA(0.94f);
+            img.raycastTarget = true;   // 卡片空白处也吃掉触摸，避免误下指令
+            _touchCard = rt;
+
+            _touchContextLabel = MakeText(go.transform, "命令", 22, TextAnchor.MiddleLeft,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(452f, 30f));
+            _touchContextLabel.color = UiTheme.SectionHeading;
+            _touchContextLabel.fontStyle = FontStyles.Bold;
+            _touchContextLabel.enableAutoSizing = true;
+            _touchContextLabel.fontSizeMin = 14f;
+            _touchContextLabel.fontSizeMax = 22f;
+
+            for (int i = 0; i < TouchSlots; i++)
+            {
+                int col = i % 4, row = i / 4;
+                var bgo = new GameObject("TouchBtn." + i, typeof(RectTransform), typeof(Image), typeof(Button));
+                bgo.transform.SetParent(go.transform, false);
+                var brt = (RectTransform)bgo.transform;
+                brt.anchorMin = new Vector2(0f, 1f);
+                brt.anchorMax = new Vector2(0f, 1f);
+                brt.pivot = new Vector2(0f, 1f);
+                brt.anchoredPosition = new Vector2(10f + col * 116f, -48f - row * 104f);
+                brt.sizeDelta = new Vector2(108f, 96f);
+                var bimg = bgo.GetComponent<Image>();
+                bimg.sprite = RoundedSprite;
+                bimg.type = Image.Type.Sliced;
+                bimg.color = UiTheme.PaperDeep;
+                bimg.raycastTarget = true;
+                var btn = bgo.GetComponent<Button>();
+                btn.targetGraphic = bimg;
+                UiTheme.StyleButton(btn);
+                var label = MakeLabel(bgo.transform, "", 20, TextAnchor.MiddleCenter);
+                label.enableWordWrapping = true;
+                label.overflowMode = TextOverflowModes.Ellipsis;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 14f;
+                label.fontSizeMax = 20f;
+                label.lineSpacing = -8f;
+                int idx = i;
+                btn.onClick.AddListener(() => InvokeTouchSlot(idx));
+                _touchButtons.Add(btn);
+                _touchLabels.Add(label);
+                bgo.SetActive(false);
+            }
+        }
+
+        /// <summary>桌面命令条/升级栏/键位提示在手机上全部隐藏；选中面板挪到左上并放大。</summary>
+        private void ApplyTouchLayout()
+        {
+            if (_cmdBar != null) _cmdBar.SetActive(false);
+            for (int i = 0; i < _cmdRow1.Count; i++) if (_cmdRow1[i] != null) _cmdRow1[i].SetActive(false);
+            for (int i = 0; i < _cmdRow2.Count; i++) if (_cmdRow2[i] != null) _cmdRow2[i].SetActive(false);
+            HideToggleButton(_row1Toggle);
+            HideToggleButton(_row2Toggle);
+            if (_upgradeHeaderRt != null) _upgradeHeaderRt.gameObject.SetActive(false);
+            if (_upgradeHintRt != null) _upgradeHintRt.gameObject.SetActive(false);
+            for (int i = 0; i < _upgradeButtons.Count; i++)
+                if (_upgradeButtons[i].Button != null) _upgradeButtons[i].Button.gameObject.SetActive(false);
+            var rule = _root.Find("UpgradeRule");
+            if (rule != null) rule.gameObject.SetActive(false);
+            if (_hintText != null) _hintText.gameObject.SetActive(false);
+            if (_infoText != null) _infoText.gameObject.SetActive(false);
+            if (_perfText != null) _perfText.gameObject.SetActive(false);
+            if (_statusBackRt != null) _statusBackRt.gameObject.SetActive(false);
+
+            if (_selPanel != null)
+            {
+                var rt = (RectTransform)_selPanel.transform;
+                rt.anchorMin = new Vector2(0f, 1f);
+                rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = new Vector2(18f, -(_topBarH + 12f));
+                rt.localScale = Vector3.one * 1.15f;
+                var img = _selPanel.GetComponent<Image>();
+                if (img != null) img.raycastTarget = true;
+            }
+
+            // 桌面的两块训练进度面板（304×120 起、右侧上下叠放）会撞上命令卡，手机上改为隐藏，
+            // 队列摘要并进命令卡标题行（见 TouchQueueSummary）。
+            _trainHidden = true;
+            if (_trainPanel != null) _trainPanel.SetActive(false);
+            if (_castleTrainPanel != null) _castleTrainPanel.SetActive(false);
+            if (_trainToggle != null) { _trainToggle.SetActive(false); _trainToggle = null; }
+
+            if (_placeHint != null)
+            {
+                _placeHint.rectTransform.anchoredPosition = new Vector2(0f, 70f);
+                _placeHint.rectTransform.sizeDelta = new Vector2(1000f, 36f);
+                _placeHint.fontSize = 22f;
+                _placeHint.text = "点地图放置 · 按住拖动调整位置 · 右下角「取消放置」退出";
+            }
+            if (_placeHintBg != null)
+            {
+                _placeHintBg.rectTransform.anchoredPosition = new Vector2(0f, 70f);
+                _placeHintBg.rectTransform.sizeDelta = new Vector2(1020f, 44f);
+            }
+
+            if (_toastText != null) _toastText.rectTransform.anchoredPosition = new Vector2(0f, 160f);
+            if (_toastBg != null) _toastBg.rectTransform.anchoredPosition = new Vector2(0f, 160f);
+        }
+
+        private static void HideToggleButton(TextMeshProUGUI label)
+        {
+            if (label == null) return;
+            var btn = label.GetComponentInParent<Button>();
+            if (btn != null) btn.gameObject.SetActive(false);
+        }
+
+        private int TouchModeNow()
+        {
+            if (_selection == null || _world == null) return 0;
+            if (_selection.IsPlacing) return 1;
+            int bid = _selection.SelectedBuildingId;
+            if (bid >= 0)
+            {
+                var b = _world.GetEntity(bid) as Building;
+                if (b != null && b.Alive) return 2;
+            }
+            _selection.CountSelectedUnits(_touchCounts);
+            int army = _touchCounts[1] + _touchCounts[2] + _touchCounts[3] + _touchCounts[4];
+            if (army > 0) return 3;
+            if (_touchCounts[0] > 0) return 4;
+            return 0;
+        }
+
+        private string TouchSignature(int mode)
+        {
+            var p = _world.Players[(int)Team.Player];
+            var sb = new StringBuilder(48);
+            sb.Append(mode);
+            if (mode == 2 && _selection != null)
+            {
+                var b = _world.GetEntity(_selection.SelectedBuildingId) as Building;
+                if (b != null)
+                {
+                    sb.Append(':').Append((int)b.Type).Append(b.Complete ? 'c' : 'i').Append(b.Level)
+                      .Append('/').Append(p.BuildingLevel[(int)b.Type]);
+                }
+            }
+            for (int i = 1; i <= 4; i++) sb.Append('|').Append(p.UnitLevel[i]);
+            sb.Append('|').Append(_world.IsAllAttackSustained(Team.Player) ? 1 : 0);
+            return sb.ToString();
+        }
+
+        /// <summary>每 0.1 秒（HUD 刷新节拍）更新命令卡：构造变了重建按钮，资源变了只改可点状态。</summary>
+        private void UpdateTouchCard()
+        {
+            if (!_touchHud || _touchCard == null || _world == null || _selection == null) return;
+            int mode = TouchModeNow();
+            string sig = TouchSignature(mode);
+            if (sig != _touchSig)
+            {
+                _touchSig = sig;
+                RebuildTouchCard(mode);
+            }
+            _touchHeader = TouchHeader(mode);
+            if (_touchContextLabel != null)
+            {
+                string q = TouchQueueSummary();
+                string header = q.Length > 0 ? _touchHeader + "   " + q : _touchHeader;
+                if (_touchContextLabel.text != header) _touchContextLabel.text = header;
+            }
+            for (int i = 0; i < TouchSlots; i++)
+            {
+                if (_touchKind[i] == TouchActNone) continue;
+                bool on = TouchSlotEnabled(i);
+                var b = _touchButtons[i];
+                if (b != null && b.interactable != on) b.interactable = on;
+            }
+        }
+
+        private string TouchHeader(int mode)
+        {
+            switch (mode)
+            {
+                case 1: return "放置 · " + Defs.Building(_selection.PlacingType).Name;
+                case 2:
+                    if (_selection.SelectedBuildingId >= 0)
+                    {
+                        var b = _world.GetEntity(_selection.SelectedBuildingId) as Building;
+                        if (b != null) return "已选建筑 · " + b.Def.Name + " Lv" + b.Level
+                                             + (b.Complete ? "" : " 施工中");
+                    }
+                    return "已选建筑";
+                case 3: return "已选部队 · " + _selection.SelectedCount + " 个";
+                case 4: return "已选农民 · " + _selection.SelectedCount + " 个";
+                default: return "命令 · 无选中";
+            }
+        }
+
+        /// <summary>训练队列摘要（手机上替代两块训练进度面板）：主城 农民×2  兵营 步兵×1。</summary>
+        private string TouchQueueSummary()
+        {
+            var sb = new StringBuilder(48);
+            if (_world == null) return "";
+            var castles = _world.BuildingsOf(Team.Player, BuildingType.Castle);
+            for (int i = 0; i < castles.Count; i++)
+            {
+                var b = castles[i];
+                if (!b.Alive || !b.Complete || b.Queue.Count == 0) continue;
+                if (sb.Length > 0) sb.Append("  ");
+                sb.Append("主城 ").Append(Defs.Unit(b.Queue[0]).Name).Append('×').Append(b.Queue.Count);
+            }
+            var barracks = _world.BuildingsOf(Team.Player, BuildingType.Barracks);
+            for (int i = 0; i < barracks.Count; i++)
+            {
+                var b = barracks[i];
+                if (!b.Alive || !b.Complete || b.Queue.Count == 0) continue;
+                if (sb.Length > 0) sb.Append("  ");
+                sb.Append("兵营 ").Append(Defs.Unit(b.Queue[0]).Name).Append('×').Append(b.Queue.Count);
+            }
+            return sb.ToString();
+        }
+
+        private void SetTouchSlot(int slot, string label, int kind, int arg)
+        {
+            if (slot < 0 || slot >= TouchSlots) return;
+            _touchKind[slot] = kind;
+            _touchArg[slot] = arg;
+            var t = _touchLabels[slot];
+            if (t != null && t.text != label) t.text = label;
+        }
+
+        private void RebuildTouchCard(int mode)
+        {
+            for (int i = 0; i < TouchSlots; i++)
+            {
+                _touchKind[i] = TouchActNone;
+                _touchArg[i] = 0;
+            }
+            var p = _world.Players[(int)Team.Player];
+
+            if (mode == 1)
+            {
+                SetTouchSlot(0, "取消放置", TouchActCancelPlace, 0);
+            }
+            else if (mode == 2)
+            {
+                var b = _selection.SelectedBuildingId >= 0
+                    ? _world.GetEntity(_selection.SelectedBuildingId) as Building : null;
+                if (b != null)
+                {
+                    int slot = 0;
+                    if (b.Complete && b.Type == BuildingType.Barracks)
+                    {
+                        for (int i = 0; i < 4; i++)
+                        {
+                            var ut = (UnitType)(i + 1);
+                            SetTouchSlot(slot++, Defs.Unit(ut).Name + "\n" + UnitPrice(ut),
+                                TouchActTrain, (int)ut);
+                        }
+                    }
+                    else if (b.Complete && b.Type == BuildingType.Castle)
+                    {
+                        SetTouchSlot(slot++, Defs.Unit(UnitType.Peasant).Name + "\n" + UnitPrice(UnitType.Peasant),
+                            TouchActTrain, (int)UnitType.Peasant);
+                    }
+
+                    string up = "升级建筑";
+                    if (!b.Complete) up += "\n施工中";
+                    else
+                    {
+                        int cur = Mathf.Max(b.Level, p.BuildingLevel[(int)b.Type]);
+                        if (cur >= Defs.MaxBuildingLevel) up += "\n已满级";
+                        else
+                        {
+                            int wood, stone, count;
+                            _world.UpgradeAllCost(Team.Player, b.Type, cur + 1, out wood, out stone, out count);
+                            up += count > 0 ? "\n" + wood + "木 " + stone + "石" : "\n已满级";
+                        }
+                    }
+                    SetTouchSlot(slot++, up, TouchActUpgradeBuilding, 0);
+                    SetTouchSlot(slot++, "拆除", TouchActDemolish, 0);
+                    SetTouchSlot(slot++, "取消选择", TouchActCancelSelection, 0);
+                }
+            }
+            else if (mode == 3)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    var ut = TouchUpgradeUnits[i];
+                    SetTouchSlot(i, TouchUpgradeLabel(ut, p.UnitLevel[(int)ut]),
+                        TouchActUpgradeUnit, (int)ut);
+                }
+                SetTouchSlot(4, "全军\n选作战兵", TouchActSelectArmy, 0);
+                SetTouchSlot(5, "屏幕内\n选兵", TouchActSelectOnScreen, 0);
+                SetTouchSlot(6, "全军进攻", TouchActAttackAll, 0);
+                SetTouchSlot(7, _world.IsAllAttackSustained(Team.Player) ? "停止续攻" : "持续进攻",
+                    TouchActSustain, 0);
+                SetTouchSlot(8, "全军撤退", TouchActRetreat, 0);
+                SetTouchSlot(9, "取消选择", TouchActCancelSelection, 0);
+                SetTouchSlot(10, "卖粮\n100→40金", TouchActSellFood, 0);
+                SetTouchSlot(11, "卖木\n100→40金", TouchActSellWood, 0);
+            }
+            else if (mode == 4)
+            {
+                for (int i = 0; i < TouchBuildings.Length; i++)
+                {
+                    var bt = TouchBuildings[i];
+                    SetTouchSlot(i, Defs.Building(bt).Name + "\n" + BuildingPrice(bt),
+                        TouchActPlace, (int)bt);
+                }
+                SetTouchSlot(7, "取消选择", TouchActCancelSelection, 0);
+                SetTouchSlot(8, "卖粮\n100→40金", TouchActSellFood, 0);
+                SetTouchSlot(9, "卖木\n100→40金", TouchActSellWood, 0);
+                SetTouchSlot(10, "全军\n选作战兵", TouchActSelectArmy, 0);
+            }
+            else
+            {
+                SetTouchSlot(0, "全军\n选作战兵", TouchActSelectArmy, 0);
+                SetTouchSlot(1, "屏幕内\n选兵", TouchActSelectOnScreen, 0);
+                SetTouchSlot(2, "农民\n选所有农民", TouchActSelectPeasants, 0);
+                SetTouchSlot(3, "全军进攻", TouchActAttackAll, 0);
+                SetTouchSlot(4, _world.IsAllAttackSustained(Team.Player) ? "停止续攻" : "持续进攻",
+                    TouchActSustain, 0);
+                SetTouchSlot(5, "全军撤退", TouchActRetreat, 0);
+                for (int i = 0; i < 4; i++)
+                {
+                    var ut = TouchUpgradeUnits[i];
+                    SetTouchSlot(6 + i, TouchUpgradeLabel(ut, p.UnitLevel[(int)ut]),
+                        TouchActUpgradeUnit, (int)ut);
+                }
+                SetTouchSlot(10, "卖粮\n100→40金", TouchActSellFood, 0);
+                SetTouchSlot(11, "卖木\n100→40金", TouchActSellWood, 0);
+            }
+
+            for (int i = 0; i < TouchSlots; i++)
+            {
+                var go = _touchButtons[i] != null ? _touchButtons[i].gameObject : null;
+                if (go == null) continue;
+                bool show = _touchKind[i] != TouchActNone;
+                if (go.activeSelf != show) go.SetActive(show);
+            }
+        }
+
+        private static string TouchUpgradeLabel(UnitType t, int lvl)
+        {
+            if (lvl >= Defs.MaxUnitLevel) return Defs.Unit(t).Name + "\n满级";
+            return Defs.Unit(t).Name + " Lv" + (lvl + 1) + "\n" + Defs.UnitUpgradeGold(lvl) + " 金";
+        }
+
+        private bool TouchSlotEnabled(int slot)
+        {
+            if (_world == null || _selection == null) return false;
+            var p = _world.Players[(int)Team.Player];
+            int kind = _touchKind[slot];
+            int arg = _touchArg[slot];
+
+            switch (kind)
+            {
+                case TouchActTrain:
+                {
+                    var ut = (UnitType)arg;
+                    bool producer = ut == UnitType.Peasant
+                        ? _world.NearestBuilding(Team.Player, BuildingType.Castle, 0f, 0f) != null
+                        : _world.NearestBuilding(Team.Player, BuildingType.Barracks, 0f, 0f) != null;
+                    return producer && _world.CanAfford(Team.Player, ut) && _world.HasPopRoom(Team.Player, ut);
+                }
+                case TouchActUpgradeUnit:
+                {
+                    int lvl = p.UnitLevel[arg];
+                    return lvl < Defs.MaxUnitLevel && p.Gold >= Defs.UnitUpgradeGold(lvl);
+                }
+                case TouchActPlace:
+                    return _world.CanAffordBuilding(Team.Player, (BuildingType)arg);
+                case TouchActAttackAll:
+                case TouchActRetreat:
+                {
+                    int army = 0;
+                    for (int i = 1; i < 5; i++) army += _world.CountUnits(Team.Player, (UnitType)i);
+                    return army > 0;
+                }
+                case TouchActSustain:
+                {
+                    int army = 0;
+                    for (int i = 1; i < 5; i++) army += _world.CountUnits(Team.Player, (UnitType)i);
+                    return army > 0 || _world.IsAllAttackSustained(Team.Player);
+                }
+                case TouchActSellFood: return p.Food >= 100;
+                case TouchActSellWood: return p.Wood >= 100;
+                case TouchActUpgradeBuilding:
+                {
+                    var b = _selection.SelectedBuildingId >= 0
+                        ? _world.GetEntity(_selection.SelectedBuildingId) as Building : null;
+                    if (b == null || !b.Complete) return false;
+                    int cur = Mathf.Max(b.Level, p.BuildingLevel[(int)b.Type]);
+                    if (cur >= Defs.MaxBuildingLevel) return false;
+                    int wood, stone, count;
+                    _world.UpgradeAllCost(Team.Player, b.Type, cur + 1, out wood, out stone, out count);
+                    return count > 0 && p.Wood >= wood && p.Stone >= stone;
+                }
+                case TouchActDemolish:
+                {
+                    var b = _selection.SelectedBuildingId >= 0
+                        ? _world.GetEntity(_selection.SelectedBuildingId) as Building : null;
+                    return b != null && b.Alive;
+                }
+                default:
+                    return true;
+            }
+        }
+
+        private void InvokeTouchSlot(int slot)
+        {
+            if (slot < 0 || slot >= TouchSlots) return;
+            int kind = _touchKind[slot];
+            int arg = _touchArg[slot];
+            switch (kind)
+            {
+                case TouchActTrain:
+                    if (_onTrainCb != null) _onTrainCb((UnitType)arg);
+                    break;
+                case TouchActUpgradeUnit:
+                    if (_onUpgradeUnitCb != null) _onUpgradeUnitCb((UnitType)arg);
+                    break;
+                case TouchActPlace:
+                    if (_onPlaceCb != null) _onPlaceCb((BuildingType)arg);
+                    break;
+                case TouchActSelectArmy:
+                    if (OnSelectArmy != null) OnSelectArmy();
+                    break;
+                case TouchActSelectOnScreen:
+                    if (OnSelectOnScreen != null) OnSelectOnScreen();
+                    break;
+                case TouchActSelectPeasants:
+                    if (_selection != null) _selection.SelectPeasants(false);
+                    break;
+                case TouchActAttackAll:
+                    if (OnAllAttack != null) OnAllAttack();
+                    break;
+                case TouchActSustain:
+                    if (OnAllAttackSustained != null) OnAllAttackSustained();
+                    break;
+                case TouchActRetreat:
+                    if (OnAllRetreat != null) OnAllRetreat();
+                    break;
+                case TouchActSellFood:
+                    if (OnSellFood != null) OnSellFood();
+                    break;
+                case TouchActSellWood:
+                    if (OnSellWood != null) OnSellWood();
+                    break;
+                case TouchActUpgradeBuilding:
+                    if (_onUpgradeBuilding != null) _onUpgradeBuilding();
+                    break;
+                case TouchActDemolish:
+                    OnDemolishClicked();
+                    break;
+                case TouchActCancelSelection:
+                    if (_selection != null) _selection.ClearSelection();
+                    break;
+                case TouchActCancelPlace:
+                    if (_selection != null) _selection.CancelPlacement();
+                    break;
+            }
+
+            // 下一条指令/进入放置：下一帧就刷新卡片，不等 0.1 秒节拍
+            _touchSig = "";
+            _refresh = 0f;
+        }
+
         // ---------------- 构建小工具 ----------------
 
         private TextMeshProUGUI MakeTopButton(Transform parent, string label, Vector2 pos, Vector2 size, Action onClick)
@@ -2651,6 +3198,12 @@ namespace IronCrown.Game
         /// <summary>某个"训练按钮"在屏幕上的位置，用来做点击命中测试。</summary>
         public bool TryGetTrainButtonScreenPos(UnitType type, out Vector2 screenPos)
         {
+            if (_touchHud)
+            {
+                // 触摸模式隐藏了桌面训练行；教程在手机上整体关闭，不再给点击命中用。
+                screenPos = Vector2.zero;
+                return false;
+            }
             for (int i = 0; i < _trainButtons.Count; i++)
             {
                 if (_trainButtons[i].Unit != type) continue;

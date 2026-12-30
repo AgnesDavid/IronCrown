@@ -20,6 +20,10 @@ namespace IronCrown.Game
         public const string RootName = "TopBar";
 
         public const float BarHeight = 62f;
+        /// <summary>触摸模式顶栏高度：按钮 124×96（在 1080p/420dpi 手机约 56×44 dp），资源字 26。</summary>
+        public const float TouchBarHeight = 112f;
+        private const float TouchChipW = 150f;
+        private const float TouchChipPitch = 154f;
         private const float ChipW = 108f;
         private const float ChipPitch = 112f;
         private const float ButtonH = 44f;
@@ -231,6 +235,91 @@ namespace IronCrown.Game
             if (font == null) return;
             var texts = root.GetComponentsInChildren<TextMeshProUGUI>(true);
             for (int i = 0; i < texts.Length; i++) texts[i].font = UiFont.Asset;
+        }
+
+        /// <summary>
+        /// 触摸模式布局（Android）：顶栏加高到 104，资源格更宽、字 26/17，右上只留
+        /// 暂停/速度/设置/主菜单 四个 124×88 按钮（退出塞进主菜单，AI 情报是调试项）。
+        /// 隐藏按钮不参与布局，但 Bind 仍能拿到引用，HudUI 照旧接回调，不会空引用。
+        /// </summary>
+        public static void ApplyTouchLayout(View v)
+        {
+            if (v == null || v.Root == null) return;
+            var root = (RectTransform)v.Root.transform;
+            root.offsetMin = new Vector2(0f, -TouchBarHeight);
+            root.offsetMax = Vector2.zero;
+
+            // 顶栏整条要吃掉触摸：否则点在资源字之间的空白会穿透到战场，变成移动/攻击指令。
+            var bg = v.Root.GetComponent<Image>();
+            if (bg != null) bg.raycastTarget = true;
+
+            for (int i = 0; i < Glyphs.Length; i++)
+            {
+                var chip = FindDeep(v.Root.transform, "Chip." + Glyphs[i]);
+                if (chip == null) continue;
+                var rt = (RectTransform)chip;
+                rt.anchoredPosition = new Vector2(10f + i * TouchChipPitch, -6f);
+                rt.sizeDelta = new Vector2(TouchChipW, 100f);
+                var amount = FindText(chip, "Amount");
+                if (amount != null)
+                {
+                    amount.fontSize = 26f;
+                    amount.rectTransform.anchoredPosition = new Vector2(0f, -2f);
+                    amount.rectTransform.sizeDelta = new Vector2(TouchChipW, 36f);
+                }
+                var inc = FindText(chip, "Income");
+                if (inc != null)
+                {
+                    inc.fontSize = 17f;
+                    inc.rectTransform.anchoredPosition = new Vector2(0f, -50f);
+                    inc.rectTransform.sizeDelta = new Vector2(TouchChipW, 24f);
+                }
+            }
+
+            if (v.Clock != null)
+            {
+                v.Clock.fontSize = 24f;
+                v.Clock.rectTransform.anchoredPosition = new Vector2(784f, -16f);
+                v.Clock.rectTransform.sizeDelta = new Vector2(160f, 32f);
+            }
+            if (v.Peace != null)
+            {
+                v.Peace.fontSize = 20f;
+                v.Peace.rectTransform.anchoredPosition = new Vector2(784f, -58f);
+                v.Peace.rectTransform.sizeDelta = new Vector2(160f, 28f);
+            }
+
+            // 只留四个：暂停 / 速度 / 设置 / 主菜单；退出和 AI 情报隐藏。
+            RectTransform pause = v.PauseButton != null ? (RectTransform)v.PauseButton.transform : null;
+            RectTransform speed = v.SpeedButton;
+            RectTransform settings = v.SettingsButton != null ? (RectTransform)v.SettingsButton.transform : null;
+            RectTransform menu = v.MenuButton != null ? (RectTransform)v.MenuButton.transform : null;
+            if (pause != null) LayoutTopButton(pause, -18f, v.Pause);
+            if (speed != null) LayoutTopButton(speed, -146f, v.Speed);
+            if (settings != null) LayoutTopButton(settings, -274f, null);
+            if (menu != null) LayoutTopButton(menu, -402f, null);
+            if (v.QuitButton != null) v.QuitButton.gameObject.SetActive(false);
+            if (v.AiButton != null) v.AiButton.gameObject.SetActive(false);
+
+            // 设置/主菜单的文字在子物体 Label 上
+            if (settings != null) SetLabelFont(settings, 22f);
+            if (menu != null) SetLabelFont(menu, 22f);
+        }
+
+        private static void LayoutTopButton(RectTransform rt, float rightX, TextMeshProUGUI label)
+        {
+            rt.anchorMin = new Vector2(1f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = new Vector2(rightX, -8f);
+            rt.sizeDelta = new Vector2(124f, 96f);
+            if (label != null) label.fontSize = 22f;
+        }
+
+        private static void SetLabelFont(RectTransform button, float size)
+        {
+            var t = FindText(button, "Label");
+            if (t != null) t.fontSize = size;
         }
 
         // ---------------- 小工具 ----------------

@@ -1,4 +1,4 @@
-# Android 移植：可能的目标（2026-12-11，尚未开工）
+# Android 移植：可能的目标（2026-12-11；2026-12-30 已开工，0.320 已出 debug APK）
 
 > 定位和"联机"一样：**不是计划内的活，是一个可能的目标**。
 > 这份文件只回答两件事：真要做的话需要改什么、哪些地方一定会卡住。
@@ -7,7 +7,12 @@
 >
 > **2026-12-29 更新**：不是“尚未开工”了——配置与入口已准备：只允许横屏、close safe-area、
 > ARM64/IL2CPP、Android 裁剪 Medium、Android 包名；`BuildPlayer.BuildAndroidBatch` 已加。
-> 本机仍无 AndroidPlayer/SDK/NDK/OpenJDK，触控层/手机布局/APK/真机都未做；
+> 当时本机仍无 AndroidPlayer/SDK/NDK/OpenJDK。
+>
+> **2026-12-30 更新**：本机已装 Tuanjie Android Build Support + SDK/NDK/OpenJDK，0.320 已出 debug APK
+> （`Build/Android/IronCrown.apk`，68 MB，ARM64/IL2CPP，versionCode 320）；触控层（单指点选/下令、
+> 拖平移、双指捏合、放置拖拽）、手机 HUD（情境命令卡/大顶栏/启动页/返回键）已实现并有编辑器自检；
+> **仍未真机验证**，设置/F4/规则/结算/回放面板仍是桌面行高，没有 SafeArea 容器。
 > 最新状态以 [Android-可验证范围.md](Android-可验证范围.md) 为准。
 
 ---
@@ -18,9 +23,9 @@
 |---|---|---|
 | Sim（世界/寻路/AI/录像） | ✅ 几乎不动 | 纯 C#，不碰 UnityEngine（除了 Vector3 之类的数学类型），SimBench 已经证明它能在引擎外跑 |
 | 渲染（`DrawMeshInstanced` 批次） | ⚠️ 要真机验证 | GLES3 支持实例化，但部分 Mali/Adreno 老驱动 `SystemInfo.supportsInstancing = false`，代码里有逐次绘制的回退，但 200 单位会掉帧 |
-| 输入 | ❌ 全部要重写 | 现在是 `Input.GetKey/GetMouseButton/mouseScrollDelta` 散在各处 |
-| 界面 | ❌ 要重排 | 1920×1080 参考分辨率下按像素写死的坐标，手机上字会小到看不清 |
-| 打包 | ❌ 换链路 | ARM64 与商店发布必须 IL2CPP + NDK；Mono 只在部分旧架构/测试路径可用，本项目不用。本机仍缺 AndroidPlayer |
+| 输入 | ⚠️ 0.320 已有触摸层 | 桌面键鼠路径保留；Android 触摸走 `TouchController` + `SelectionSystem.TouchTap/TouchPlace`，未实机 |
+| 界面 | ⚠️ 战斗 HUD 已重排 | 手机默认 120%（1600×900）：大顶栏、4×3 情境命令卡、触摸启动页；设置/F4/规则/结算/回放仍桌面尺寸 |
+| 打包 | ✅ 0.320 已出 debug APK | 已装 AndroidPlayer + SDK/NDK/OpenJDK，IL2CPP + ARM64；未真机、未发布签名 |
 
 ---
 
@@ -38,16 +43,16 @@
 
 | 文件 | 现在 | 要改成什么 | 风险 |
 |---|---|---|---|
-| `Assets/Editor/BuildPlayer.cs` | 原先只有 `StandaloneWindows64`；0.319 已加 `BuildAndroid/BuildAndroidBatch` 与缺模块守卫 | 装 AndroidPlayer 后验证 IL2CPP/ARM64/横屏出包；最小 API/目标 API/签名/AAB 仍要在首次真机构建时确认 | 低，但第一次要装 NDK |
-| `Assets/Scripts/Game/KeyBindings.cs` | 11 个动作绑键位 | 键位表在手机上没意义；建议加"手势动作"枚举，或整层旁路 | 中（会影响设置面板的按键栏） |
-| `CameraRig.cs` | `Input.GetKey` / `mouseScrollDelta` / 中键拖动 | 触摸：单指拖=平移、双指捏合=缩放（缩放到两指中心）、双指旋转=转 45°、Home 对应"双击两指回正" | 中 |
-| `SelectionSystem.cs` | `Input.GetMouseButton` 点选/框选 | 轻点=选择、单指拖=框选（或平移，二选一）、长按=右键命令 | **高**（RTS 的误操作大多出在这里） |
-| `HudUI.cs` | `sizeDelta` 全写死像素 | 一套"手机紧凑布局"：资源栏并成一行、命令条收成两行、迷你地图缩到 140 px | 高（400+ UI 物体） |
-| `SettingsPanel` / `TuningPanel` | 当前 1320×660 / 1200×871 窗体（旧文里的 1440×900 / 1020×849 已过时） | 手机上这两块要改成**全屏滚动列表**（触屏点不中 42 高行里的 30 高按钮） | 中 |
-| `WindowFit.cs` + 「窗口大小」设置 | 桌面窗口概念 | 手机上隐藏这几行设置 | 低 |
+| `Assets/Editor/BuildPlayer.cs` | 0.319 加 `BuildAndroid/BuildAndroidBatch` 与守卫；0.320 已用 AndroidPlayer 出 debug APK | 已验证 IL2CPP/ARM64/横屏/VersionCode 出包；发布签名、AAB、targetSdk 合规、真机仍待做 | 低 |
+| `Assets/Scripts/Game/KeyBindings.cs` | 11 个动作绑键位 | 触摸层绕过键位；外部键盘仍可用（未单独做手机键位 UI） | 低 |
+| `CameraRig.cs` / `TouchController` | 鼠标 + 键盘 | 0.320：单指拖平移、双指捏合缩放、双指拖平移（`MobileInput.cs`）；没有双指旋转/双击回正 | 已实现，未实机 |
+| `SelectionSystem.cs` | `Input.GetMouseButton` 点选/框选 | 0.320：轻点选择/下令、放置单指拖动抬手放置；未做长按右键模拟和拖框选 | 已实现主干，未实机 |
+| `HudUI.cs` | `sizeDelta` 全写死像素 | 0.320：`TouchCommandCard` 4×3 情境命令卡 + 112 高顶栏，桌面命令条/升级栏/训练面板在触摸下隐藏 | 已实现，编辑器自检；未实机 |
+| `SettingsPanel` / `TuningPanel` | 当前 1320×660 / 1200×871 窗体 | 1600×900 参考下放得下，但行高仍 42 / 按钮 30；手机上要改成全屏滚动大行 | **未做** |
+| `WindowFit.cs` + 「窗口大小」设置 | 桌面窗口概念 | 手机上这行仍显示，但 Android 是横屏全屏，窗口大小无意义 | 低（未隐藏） |
 | `MusicPlayer` / `BgmSynth` | 现场合成 4 分轨 | 手机 CPU 吃不住，默认改成"只用内置曲"（`BgmPcmCache` 缓存仍可用） | 低 |
 | `FogOfWar` | 每 0.2 s 上传一张 size² 纹理 | 手机上改成 0.3~0.5 s；地图默认降到 64~96 | 低 |
-| `StartupCheck` | 桌面编辑器自检 | 需要一份真机日志（`SystemInfo` + `[启动] …` + 帧率） | 低 |
+| `UiLayoutCheck` / `StartupCheck` | 桌面编辑器自检 | 0.320 新增 `[触摸]` 段（强制 ForceTouch 建 HUD/启动页，点击四种情境）；真机日志仍缺 | 部分完成 |
 
 ---
 

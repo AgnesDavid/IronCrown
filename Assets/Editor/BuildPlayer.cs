@@ -39,7 +39,7 @@ namespace IronCrown.EditorTools
         private static bool TryBuild()
         {
             EnsureScene();
-            EnsureRuntimeShaders();
+            EnsureRuntimeShaders(false);
 
             // 诊断构建开关：FrameTimingManager 的 CPU/GPU 帧时间需要 Player Settings 的 Frame Timing Stats。
             // 只有显式设置 IRONCROWN_FRAME_TIMING=1 时才打包启用，避免把诊断开销带进正常版本。
@@ -120,11 +120,22 @@ namespace IronCrown.EditorTools
             }
 
             EnsureScene();
-            EnsureRuntimeShaders();
+            EnsureRuntimeShaders(true);
+            AndroidShaderKeepers.Ensure();
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.DefaultCompany.IronCrown");
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Android, ManagedStrippingLevel.Medium);
+            PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)34;
+            PlayerSettings.Android.minSdkVersion = (AndroidSdkVersions)22;
+            string version = BumpVersion();
+            int code = 1;
+            string[] parts = version.Split('.');
+            if (parts.Length >= 4) int.TryParse(parts[3], out code);
+            PlayerSettings.Android.bundleVersionCode = Mathf.Max(1, code);
+            Debug.Log("[IronCrown] Android 构建配置：包名 com.DefaultCompany.IronCrown，"
+                      + "ARM64 / IL2CPP，targetSdk 34，minSdk 22，bundleVersion "
+                      + PlayerSettings.bundleVersion + "，versionCode " + PlayerSettings.Android.bundleVersionCode);
             System.IO.Directory.CreateDirectory("Build/Android");
 
             var options = new BuildPlayerOptions
@@ -157,6 +168,14 @@ namespace IronCrown.EditorTools
         {
             string current = PlayerSettings.bundleVersion;
             if (string.IsNullOrEmpty(current)) current = "0.9.0.0";
+
+            // 同一轮里先出 Android 再出 Windows 时，第二次构建用 IRONCROWN_KEEP_VERSION=1
+            // 保持同一个版本号（两个产物必须同名，否则清单/回放/截图里的版本会打架）。
+            if (System.Environment.GetEnvironmentVariable("IRONCROWN_KEEP_VERSION") == "1")
+            {
+                Debug.Log("[IronCrown] 保持版本：" + current + "（IRONCROWN_KEEP_VERSION=1）");
+                return current;
+            }
 
             string[] parts = current.Split('.');
             string semver = parts.Length >= 3
@@ -226,7 +245,7 @@ namespace IronCrown.EditorTools
         /// 代码退到 Sprites/Default —— 那个着色器不支持 GPU 实例化，
         /// DrawMeshInstanced 会静默地什么都不画，于是"到处都是地形就是没有兵"。
         /// </summary>
-        private static void EnsureRuntimeShaders()
+        private static void EnsureRuntimeShaders(bool forAndroid)
         {
             string[] wanted = { "Standard", "IronCrown/Overlay", "IronCrown/Fog", "IronCrown/Shore",
                                 "Nature/Terrain/Standard" };
@@ -245,12 +264,18 @@ namespace IronCrown.EditorTools
             // 关键：Unity 打包时默认会剥掉"没被任何材质用到"的着色器变体，
             // 而我们的材质是运行时 new 出来的，打包器看不见 —— 于是 INSTANCING_ON 变体被剥掉，
             // Graphics.DrawMeshInstanced 在包里静默地什么都不画（编辑器里一切正常）。
-            // Keep All 就是关掉这个剥离。0=Strip Unused 1=Strip All 2=Keep All
+            // 0=Strip Unused 1=Strip All 2=Keep All
+            // Windows 继续 Keep All（快、旧行为已验证）。Android 上 Standard 的 Keep All 会编译
+            // 98,304 个变体（1,359,872 完整变体空间，CPU 跑几十分钟），所以改成 Strip Unused，
+            // 运行时真正用到的实例化变体由 Resources/ShaderKeepers 下的材质资产保住。
             var stripping = so.FindProperty("m_InstancingStripping");
-            if (stripping != null && stripping.intValue != 2)
+            int wantStripping = forAndroid ? 0 : 2;
+            if (stripping != null && stripping.intValue != wantStripping)
             {
-                stripping.intValue = 2;
-                Debug.Log("[IronCrown] 实例化变体：改为 Keep All（否则打包后实例化会静默失效）");
+                stripping.intValue = wantStripping;
+                Debug.Log("[IronCrown] 实例化变体：" + (forAndroid
+                    ? "Strip Unused（Android：用 ShaderKeepers 保住运行时实例化变体）"
+                    : "Keep All（Windows）"));
             }
 
             for (int w = 0; w < wanted.Length; w++)
@@ -262,12 +287,28 @@ namespace IronCrown.EditorTools
                     continue;
                 }
 
-                bool present = false;
+                int present = -1;
                 for (int i = 0; i < list.arraySize; i++)
                 {
-                    if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) { present = true; break; }
+                    if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) { present = i; break; }
                 }
-                if (present) continue;
+
+                // Android 上 Standard 的完整变体空间是 1,359,872（Keep All 下筛选后仍有 98,304），
+                // 光编译它就要几十分钟 CPU。Resources 里的模型材质（*_mat.mat）已经引用 Standard /
+                // Nature/Terrain/Standard，构建会从材质带进来；这里不再强行“总是包含”，
+                // 让变体空间按材质实际用到的关键字收缩。Windows 保持不变。
+                bool skipOnAndroid = forAndroid
+                    && (wanted[w] == "Standard" || wanted[w] == "Nature/Terrain/Standard");
+                if (skipOnAndroid)
+                {
+                    if (present >= 0)
+                    {
+                        list.DeleteArrayElementAtIndex(present);
+                        Debug.Log("[IronCrown] Android：移出总是包含着色器（改由材质引用带入）：" + wanted[w]);
+                    }
+                    continue;
+                }
+                if (present >= 0) continue;
 
                 list.InsertArrayElementAtIndex(list.arraySize);
                 list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;

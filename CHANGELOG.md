@@ -9,6 +9,16 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.320 (2026-12-30, Android 首个可装包/触摸层/手机 HUD/返回键/Standard 变体裁剪，本地构建/未发布)
+
+- 工具链：实测缺 AndroidPlayer 时 Android BuildPlayer 报 unsupported；安装官方 Tuanjie Android Build Support（AndroidPlayer 630 MB）+ SDK（platform-tools 32.0.0、build-tools 34.0.0、platforms 33/34/35、cmdline-tools 6.0）+ NDK r23b + OpenJDK 11.0.14.1 到 `Editor\Data\PlaybackEngines\AndroidPlayer`。下载缓存已删。
+- 触控：新增 `MobileInput.cs`（`DeviceInput`/`TouchController`，执行序 50）；`simulateMouseWithTouches=false`；单指点选/下令、单指拖平移、双指捏合缩放、双指拖平移、放置模式按住拖动/抬手放置、小地图触摸导航、UI 触摸按 fingerId 屏蔽；返回键取消放置/切换暂停/面板关闭/回放回主菜单。无长按/框选/震动。
+- 手机 HUD：触摸默认 120%（参考 1600×900）；`TouchCommandCard` 4×3 情境命令卡（108×96≈49×44dp@2400×1080/420dpi）、顶栏 112 高与 124×96 按钮（≈57×44dp）；桌面命令条/升级栏/训练面板/键位提示隐藏；选中面板左上×1.15；小地图左下 200；触摸启动页（开始/退出 520×96、设置/回放 184×96；隐藏地图编辑与键鼠教程）。`TuningPanel` 增 Esc。
+- Android 构建修复：`Standard` 完整变体 1,359,872，Keep All 98,304，Strip Unused 仍 49,152；新增 `AndroidShaderVariantFilter`（`IPreprocessShaders`）裁剪材质特性关键字，实测 ForwardBase 49,152→96、ForwardAdd 19,968→156、ShadowCaster 384→24、Deferred 12,288→48；Android 用 Strip Unused + `Resources/ShaderKeepers/` 4 个保变体材质（Standard/StandardCutout/glTF PBR/VatUnit），Windows 继续 Keep All。构建时 32 个 `TuanjieShaderCompiler` 打满 32 核，运行器限制为 8/32 核 + BelowNormal。
+- 构建：Android APK `Build\Android\IronCrown.apk` = 68,000,717 bytes，SHA-256 `9DFCB60A7828FDEAD118D0644F5B7C324864D6232FF26A1A09305CE3D306353F`；包名 com.DefaultCompany.IronCrown，versionName 0.9.0.320 / versionCode 320，minSdk 22 / targetSdk 34，arm64-v8a，IL2CPP，横屏，Android Debug 签名（apksigner v1/v2 通过）；APK metadata 含 TouchController/TouchCommandCard/DeviceInput/TouchTap/TouchPlace。Windows zip `Build\IronCrown-0.9.0.320-win64.zip` = 79,465,317 bytes、89 条目、SHA-256 `976DB2271AC6F6A6B03454E9FF0C010FBFEEE5E7D47E188F2A40ED97D9ED6E0E`；`Build\SHA256SUMS.txt` Verify 91 files match（89 payload+zip+APK）；旧 0.319 zip 已删；`Build\Android\SHA256SUMS.txt` 单独记录 APK 哈希。
+- 验证：compile PASS；`UiLayoutCheck` PASS（新增 `[触摸]` 段：顶栏/命令卡 44dp、四种情境点击、启动页、小地图/选中面板/命令卡不重叠）；`StartupCheck` PASS；`RenderCheck` PASS；Android 构建 exit 0（299 秒，Gradle 83 秒）；Android **未实机**，未启动真实 Player；Sim 源码未改，SimBench 本轮未重跑。编辑器自检后注册表设置保持/恢复：血条文字=关闭(2)、显示调试信息=关、正文字体=楷体、标签避让=开、结算战报=浅色、界面大小索引=1。
+- 边界：真机启动/帧率/GPU/安全区/触控手感未验证；设置/F4/规则/结算/回放仍是桌面行高（42/30 单位≈19/14dp），触摸命中偏小；无自定义 SafeArea 容器（依赖 androidRenderOutsideSafeArea=0）；地图编辑器入口在手机隐藏；APK 是 debug 签名，无 AAB/发布签名。详见 docs/Android-可验证范围.md。
+
 ## 0.9.0.319 (2026-12-29, F4 色阶/标签新模式/槽位与其它页/地图编辑器/响应式与 Android 准备/AI 旧基地修复/HTML 预览，本地构建/未发布)
 
 - F4：当前页签保持 `TabActiveFill=PaperLight`；表头改 `TableHeaderFill=RowSurfaceAlt`（略深于数据行 RowSurface）；数值格改 `TableValueFill=SurfaceRaised`（略浅于行）；表格数值格宽 150→138。Prefab 重建，主题对比度与固定布局通过。

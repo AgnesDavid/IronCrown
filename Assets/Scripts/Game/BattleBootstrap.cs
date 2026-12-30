@@ -204,6 +204,14 @@ namespace IronCrown.Game
 
         private void Start()
         {
+            // Android：触摸是唯一输入。关掉鼠标模拟，否则手指抬起会被旧的 GetMouseButton 逻辑
+            // 当成左键点击（框选/点选/右键下令全乱）；世界触摸统一由 TouchController 处理。
+            if (DeviceInput.IsTouch)
+            {
+                Input.simulateMouseWithTouches = false;
+                Input.multiTouchEnabled = true;
+                Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            }
             _drawCallsRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
             _setPassRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
             _batchesRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Total Batches Count");
@@ -1004,7 +1012,8 @@ namespace IronCrown.Game
             // 4× 是此前无条件写死的，低档和 Auto 降档也照样付全屏 MSAA 带宽。
             QualitySettings.antiAliasing = Mathf.Clamp(QualitySettings.antiAliasing, 0, 2);
             QualitySettings.shadows = VisualQualityScaler.EffectiveShadows ? ShadowQuality.All : ShadowQuality.Disable;
-            Application.targetFrameRate = 120;
+            // 手机锁 60（省电/发热）；桌面保持 120。
+            Application.targetFrameRate = DeviceInput.IsTouch ? 60 : 120;
         }
 
         /// <summary>
@@ -1020,6 +1029,11 @@ namespace IronCrown.Game
             if (sel == null) sel = gameObject.AddComponent<SelectionSystem>();
             sel.Init(_cam, _world);
             _selection = sel;
+
+            var touch = GetComponent<TouchController>();
+            if (touch == null) touch = gameObject.AddComponent<TouchController>();
+            touch.Rig = _rig;
+            touch.Selection = _selection;
 
             _overlay = GetComponent<WorldOverlay>();
             if (_overlay == null) _overlay = gameObject.AddComponent<WorldOverlay>();
@@ -1062,7 +1076,10 @@ namespace IronCrown.Game
         {
             _minimap = GetComponent<Minimap>();
             if (_minimap == null) _minimap = gameObject.AddComponent<Minimap>();
-            _minimap.Init(_world, _rig, _selection, (RectTransform)_hud.CanvasRoot, new Vector2(-20f, 26f), 210f);
+            if (DeviceInput.IsTouch)
+                _minimap.Init(_world, _rig, _selection, (RectTransform)_hud.CanvasRoot, new Vector2(18f, 18f), 200f);
+            else
+                _minimap.Init(_world, _rig, _selection, (RectTransform)_hud.CanvasRoot, new Vector2(-20f, 26f), 210f);
             if (_labels != null)
             {
                 _labels.SetOccluders(_hud.LabelOccluders);
@@ -1706,6 +1723,22 @@ namespace IronCrown.Game
                 if (Input.GetKeyDown(KeyBindings.Get(GameAction.AllAttack))) AllArmyAttack();
                 if (Input.GetKeyDown(KeyBindings.Get(GameAction.AllRetreat))) AllArmyRetreat();
                 if (Input.GetKeyDown(KeyCode.F3) && _hud != null) _hud.ToggleAiPanel();
+            }
+
+            // Android 返回键 = Escape。没有面板时：先取消放置，再切换暂停；
+            // 屏幕上没有键盘，返回键不能让我们误以为玩家要退出而直接关掉整局。
+            if (DeviceInput.IsTouch && Input.GetKeyDown(KeyCode.Escape) && !_waitingForStart && !modal)
+            {
+                if (_selection != null && _selection.IsPlacing)
+                {
+                    _selection.CancelPlacement();
+                    return;
+                }
+                if (_replay == null)
+                {
+                    TogglePause();
+                    return;
+                }
             }
 
             // 截图：F12 存到 persistentDataPath\Screenshots\（不进项目目录）。

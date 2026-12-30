@@ -254,6 +254,52 @@ namespace IronCrown.Game
             ClampFocus();
         }
 
+        // ---------------- 触摸（Android） ----------------
+
+        /// <summary>
+        /// 单指/双指拖动平移：屏幕像素位移 → 地面位移。
+        /// 手往右拖，地图跟着往右走（焦点往左移），和桌面中键抓地平移是同一个方向；
+        /// 纵向要除以 sin(俯角)：斜俯视时 1 像素屏幕位移对应的地面距离更长。
+        /// </summary>
+        public void ApplyTouchPan(Vector2 screenDelta)
+        {
+            if (_cam == null) return;
+            if (BattleBootstrap.InputLocked) return;
+
+            float wpp = _zoom * 2f / Mathf.Max(1f, Screen.height);
+            float sinPitch = Mathf.Max(0.2f, Mathf.Sin(pitch * Mathf.Deg2Rad));
+            Vector3 right = Quaternion.Euler(0f, _yaw, 0f) * Vector3.right;
+            Vector3 fwd = Quaternion.Euler(0f, _yaw, 0f) * Vector3.forward;
+            Vector3 d = right * (-screenDelta.x * wpp) + fwd * (-screenDelta.y * wpp / sinPitch);
+            MoveFocus(d.x, d.z);
+        }
+
+        /// <summary>
+        /// 双指捏合缩放：factor = 上一帧两指距离 / 当前两指距离。
+        /// factor &lt; 1（张开手指）= 拉近。缩放中心锁在屏幕上的两指中点，
+        /// 和鼠标滚轮缩放到光标用同一套数学。
+        /// </summary>
+        public void ApplyTouchZoom(Vector2 screenCenter, float factor)
+        {
+            if (_cam == null) return;
+            if (BattleBootstrap.InputLocked) return;
+            if (float.IsNaN(factor) || factor <= 0f) return;
+
+            float old = _zoom;
+            float next = Mathf.Clamp(old * factor, minZoom, MaxZoom);
+            if (Mathf.Abs(next - old) < 0.0001f) return;
+
+            Vector3 ground;
+            if (TryGroundPoint(screenCenter, out ground))
+            {
+                float k = next / Mathf.Max(0.0001f, old);
+                _focus.x = ground.x + (_focus.x - ground.x) * k;
+                _focus.z = ground.z + (_focus.z - ground.z) * k;
+            }
+            _zoom = next;
+            ClampFocus();
+        }
+
         /// <summary>
         /// 把注视点夹在地图内（允许露出视野的边界外）。
         /// 不做这个的话，镜头往角落一走就是半个屏幕的虚空，看着像游戏坏了。

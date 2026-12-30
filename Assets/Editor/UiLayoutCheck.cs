@@ -95,6 +95,7 @@ namespace IronCrown.EditorTools
             // 每个 pass 的增量单独打出来：只报"共 N 个问题"时，日志里找不到是哪一段
             // （2026-12-11 就卡在这上面：明明每段都打印了成功行，却报 2 个问题）。
             problems += Step(log, "主界面", MainPass(log));
+            problems += Step(log, "触摸界面", TouchPass(log));
             problems += Step(log, "字形", FontGlyphPass(log));
             problems += Step(log, "主题", ThemePass(log));
             problems += Step(log, "响应式", ResponsivePass(log));
@@ -146,6 +147,450 @@ namespace IronCrown.EditorTools
                 }
                 log.AppendLine(tag + " " + s.x + "×" + s.y + " → 参考 " + r.x.ToString("0") + "×" + r.y.ToString("0")
                                + "，有效比例 " + scale.ToString("0.00") + "（默认 90%）");
+            }
+            return problems;
+        }
+
+        // ---------------- 触摸界面（Android） ----------------
+
+        /// <summary>
+        /// 触摸模式（ForceTouch）在这里真的把 HUD 建出来：
+        ///   顶栏 112 高、资源格/时钟/四个 124×96 按钮两两不重叠（1600 与 1500 宽都量）；
+        ///   右下角 4×3 命令卡（按钮 108×96，在 1080p/420dpi 手机上约 49×44dp）；
+        ///   无选中 / 选中农民 / 放置 / 选中建筑 四种情境真的点一遍按钮；
+        ///   小地图在左下、选中面板在左上，彼此不压。
+        ///   桌面命令条/升级栏/训练面板在触摸下必须隐藏。
+        /// </summary>
+        private static int TouchPass(StringBuilder log)
+        {
+            const string tag = "[触摸]";
+            int problems = 0;
+            int oldScale = GameSettings.UiScaleIndex;
+            bool oldTouch = DeviceInput.ForceTouch;
+            DeviceInput.ForceTouch = true;
+            GameSettings.UiScaleIndex = GameSettings.UiScales.Length - 1;
+
+            GameObject host = null, camGo = null, splashGo = null;
+            try
+            {
+                // 默认手机规格：2400×1080（20:9，420dpi）；参考分辨率应为 1600×900，缩放 1.2
+                float match;
+                Vector2 rf = HudUI.ReferenceResolution(2400f, 1080f, GameSettings.UiScale, out match);
+                float sc = Mathf.Pow(2400f / rf.x, 1f - match) * Mathf.Pow(1080f / rf.y, match);
+                if (Mathf.Abs(rf.x - 1600f) > 0.5f || Mathf.Abs(rf.y - 900f) > 0.5f
+                    || Mathf.Abs(sc - 1.2f) > 0.01f)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 手机参考分辨率不对：" + rf + " scale=" + sc.ToString("0.000"));
+                }
+                if (GameSettings.DefaultUiScaleIndex != GameSettings.UiScales.Length - 1)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 触摸默认界面大小不是 120%");
+                }
+                log.AppendLine(tag + " 2400×1080 → 参考 " + rf.x.ToString("0") + "×" + rf.y.ToString("0")
+                               + "，缩放 " + sc.ToString("0.00") + "（默认 120%）");
+
+                var world = World.CreateDefault(96);
+                var p = world.Players[(int)Team.Player];
+                p.Gold += 1000;
+                p.Wood += 1000;
+                p.Food += 1000;
+                p.Stone += 1000;
+                var castle = world.NearestCastle(Team.Player, 0f, 0f);
+                if (castle != null) world.SpawnUnit(UnitType.Soldier, Team.Player, castle.X + 3f, castle.Z + 1f);
+                else { problems++; log.AppendLine(tag + " 默认世界没有我方主城"); }
+
+                host = new GameObject("TouchUiCheck");
+                camGo = new GameObject("TouchCheckCamera");
+                var cam = camGo.AddComponent<Camera>();
+                var rig = camGo.AddComponent<CameraRig>();
+                var sel = host.AddComponent<SelectionSystem>();
+                sel.Init(cam, world);
+                int trainClicks = 0, placeClicks = 0, armyClicks = 0;
+                var hud = host.AddComponent<HudUI>();
+                hud.Init(world, sel,
+                    t => trainClicks++,
+                    b => { placeClicks++; sel.BeginPlace(b); },
+                    () => { },
+                    t => { },
+                    () => { });
+                hud.OnSelectArmy = () => armyClicks++;
+                hud.OnSelectOnScreen = () => { };
+                hud.OnAllAttack = () => { };
+                hud.OnAllAttackSustained = () => { };
+                hud.OnAllRetreat = () => { };
+                hud.OnSellFood = () => { };
+                hud.OnSellWood = () => { };
+                hud.OnTogglePause = () => { };
+                hud.OnSpeed = f => { };
+                hud.OnQuit = () => { };
+                hud.OnMainMenu = () => { };
+                hud.OnOpenSettings = () => { };
+                hud.OnOpenEditor = () => { };
+                hud.OnCycleLabels = () => { };
+                UiDropdown.Init(hud.CanvasRoot, hud.Font);
+                var minimap = host.AddComponent<Minimap>();
+                minimap.Init(world, rig, sel, (RectTransform)hud.CanvasRoot, new Vector2(18f, 18f), 200f);
+
+                var root = (RectTransform)hud.CanvasRoot;
+                ForceCanvasSize(root, 1600f, 900f);
+                PumpTouch(host);
+
+                // ---- 顶栏 ----
+                var top = Find(root, "TopBar") as RectTransform;
+                if (top == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 找不到顶栏");
+                }
+                else if (Mathf.Abs(top.rect.height - TopBar.TouchBarHeight) > 1f)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 顶栏高度不是 " + TopBar.TouchBarHeight + "：" + top.rect.height.ToString("0"));
+                }
+                var q = Find(root, "Top.退出");
+                if (q != null && q.gameObject.activeSelf) { problems++; log.AppendLine(tag + " 退出按钮应在触摸顶栏隐藏"); }
+                q = Find(root, "Top.AI情报");
+                if (q != null && q.gameObject.activeSelf) { problems++; log.AppendLine(tag + " AI 按钮应在触摸顶栏隐藏"); }
+
+                string[] topItems =
+                {
+                    "Chip.金", "Chip.木", "Chip.食", "Chip.石", "Chip.人",
+                    "Clock", "Peace", "Top.暂停", "Top.速度", "Top.设置", "Top.主菜单",
+                };
+                problems += TouchOverlaps(root, topItems, 1600f, log, tag + " 顶栏(1600)");
+                ForceCanvasSize(root, 1500f, 900f);
+                problems += TouchOverlaps(root, topItems, 1500f, log, tag + " 顶栏(1500)");
+                ForceCanvasSize(root, 1600f, 900f);
+                var topButtonSize = Find(root, "Top.暂停") as RectTransform;
+                if (topButtonSize != null)
+                {
+                    float w = topButtonSize.rect.width, h = topButtonSize.rect.height;
+                    if (w < 123f || h < 95f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 顶栏按钮太小：" + w.ToString("0") + "×" + h.ToString("0"));
+                    }
+                    log.AppendLine(tag + " 顶栏按钮 " + w.ToString("0") + "×" + h.ToString("0")
+                                   + " 单位 ≈ " + Dp(w).ToString("0") + "×" + Dp(h).ToString("0") + " dp（420dpi/1080p）");
+                }
+
+                // ---- 命令卡 ----
+                var card = Find(root, "TouchCommandCard");
+                if (card == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 找不到触摸命令卡");
+                }
+                else
+                {
+                    var cardRt = (RectTransform)card;
+                    var buttons = card.GetComponentsInChildren<Button>(true);
+                    if (buttons.Length != 12)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 命令卡按钮数不是 12：" + buttons.Length);
+                    }
+                    for (int i = 0; i < buttons.Length; i++)
+                    {
+                        var rt = (RectTransform)buttons[i].transform;
+                        if (Mathf.Abs(rt.rect.width - 108f) > 0.5f || Mathf.Abs(rt.rect.height - 96f) > 0.5f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 命令卡按钮尺寸不对：" + rt.rect.width.ToString("0") + "×" + rt.rect.height.ToString("0"));
+                            break;
+                        }
+                    }
+                    Bounds cb = RectBounds(root, cardRt);
+                    Rect canvas = root.rect;
+                    if (cb.min.x < canvas.xMin - 1.5f || cb.max.x > canvas.xMax + 1.5f ||
+                        cb.min.y < canvas.yMin - 1.5f || cb.max.y > canvas.yMax + 1.5f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 命令卡出界");
+                    }
+                    log.AppendLine(tag + " 命令卡 4×3 按钮 108×96 单位 ≈ "
+                                   + Dp(108f).ToString("0") + "×" + Dp(96f).ToString("0") + " dp；"
+                                   + "距左/下 " + (cb.min.x - canvas.xMin).ToString("0") + " / "
+                                   + (cb.min.y - canvas.yMin).ToString("0"));
+
+                    var cmd = Find(root, "CommandBar");
+                    if (cmd != null && cmd.gameObject.activeSelf) { problems++; log.AppendLine(tag + " 桌面命令条没有隐藏"); }
+                    var uh = Find(root, "UpgradeHeader");
+                    if (uh != null && uh.gameObject.activeSelf) { problems++; log.AppendLine(tag + " 桌面升级栏没有隐藏"); }
+                    var tp = Find(root, "TrainPanel");
+                    if (tp != null && tp.gameObject.activeSelf) { problems++; log.AppendLine(tag + " 桌面训练面板没有隐藏"); }
+                    var ctp = Find(root, "CastleTrainPanel");
+                    if (ctp != null && ctp.gameObject.activeSelf) { problems++; log.AppendLine(tag + " 桌面主城训练面板没有隐藏"); }
+
+                    var minT = Find(root, "MinimapFrame") as RectTransform;
+                    if (minT != null)
+                    {
+                        Bounds mb = RectBounds(root, minT);
+                        if (mb.Intersects(cb)) { problems++; log.AppendLine(tag + " 小地图与命令卡重叠"); }
+                        if (mb.min.x - canvas.xMin > 80f || mb.min.y - canvas.yMin > 80f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 小地图应在左下角：距左 " + (mb.min.x - canvas.xMin).ToString("0")
+                                           + " / 距下 " + (mb.min.y - canvas.yMin).ToString("0"));
+                        }
+                    }
+
+                    // 无选中 → 12 个按钮都亮，标题"命令"
+                    var headerT = Find(card, "Text");
+                    var header = headerT != null ? headerT.GetComponent<TextMeshProUGUI>() : null;
+                    if (header == null || !header.text.StartsWith("命令", StringComparison.Ordinal))
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 无选中时命令卡标题不对：" + (header != null ? header.text : "<null>"));
+                    }
+                    int active0 = 0;
+                    for (int i = 0; i < buttons.Length; i++) if (buttons[i].gameObject.activeInHierarchy) active0++;
+                    if (active0 != 12)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 无选中时应显示 12 个按钮，实际 " + active0);
+                    }
+
+                    // 点"农民" → 选中所有农民
+                    var bPeasant = TouchButtonByText(card, "农民");
+                    if (bPeasant == null) { problems++; log.AppendLine(tag + " 找不到「农民」按钮"); }
+                    else
+                    {
+                        Click(bPeasant);
+                        PumpTouch(host);
+                        if (sel.SelectedCount <= 0)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点「农民」没有选中任何农民");
+                        }
+                        headerT = Find(card, "Text");
+                        header = headerT != null ? headerT.GetComponent<TextMeshProUGUI>() : null;
+                        if (header != null && !header.text.StartsWith("已选农民", StringComparison.Ordinal))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 选中农民后标题不对：" + header.text);
+                        }
+
+                        // 点"兵营" → 进入放置
+                        var bPlace = TouchButtonByText(card, "兵营");
+                        if (bPlace == null) { problems++; log.AppendLine(tag + " 找不到「兵营」按钮"); }
+                        else
+                        {
+                            Click(bPlace);
+                            PumpTouch(host);
+                            if (!sel.IsPlacing || sel.PlacingType != BuildingType.Barracks || placeClicks != 1)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 点兵营没有进入放置：placing=" + sel.IsPlacing
+                                               + " type=" + sel.PlacingType + " clicks=" + placeClicks);
+                            }
+                            headerT = Find(card, "Text");
+                            header = headerT != null ? headerT.GetComponent<TextMeshProUGUI>() : null;
+                            if (header != null && !header.text.StartsWith("放置", StringComparison.Ordinal))
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 放置模式标题不对：" + header.text);
+                            }
+                            var bCancel = TouchButtonByText(card, "取消放置");
+                            if (bCancel == null) { problems++; log.AppendLine(tag + " 放置模式没有「取消放置」按钮"); }
+                            else
+                            {
+                                Click(bCancel);
+                                PumpTouch(host);
+                                if (sel.IsPlacing)
+                                {
+                                    problems++;
+                                    log.AppendLine(tag + " 点取消放置后还在放置");
+                                }
+                            }
+                        }
+                    }
+
+                    // 点"全军"要真的走回调
+                    sel.ClearSelection();
+                    PumpTouch(host);
+                    var bArmy = TouchButtonByText(card, "全军");
+                    if (bArmy == null) { problems++; log.AppendLine(tag + " 找不到「全军」按钮"); }
+                    else
+                    {
+                        Click(bArmy);
+                        if (armyClicks != 1)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点全军没有触发回调：" + armyClicks);
+                        }
+                    }
+
+                    // 选中主城 → 训练农民 + 选中面板在左上
+                    if (castle != null)
+                    {
+                        sel.ClearSelection();
+                        sel.SelectBuilding(castle.Id);
+                        PumpTouch(host);
+                        headerT = Find(card, "Text");
+                        header = headerT != null ? headerT.GetComponent<TextMeshProUGUI>() : null;
+                        if (header != null && !header.text.StartsWith("已选建筑", StringComparison.Ordinal))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 选中建筑后标题不对：" + header.text);
+                        }
+                        var selT = Find(root, "SelPanel") as RectTransform;
+                        if (selT == null || !selT.gameObject.activeSelf)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 选中建筑后选中面板没有出现");
+                        }
+                        else
+                        {
+                            if (selT.anchorMin.y < 0.99f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 选中面板没有锚在左上");
+                            }
+                            Bounds sb = RectBounds(root, selT);
+                            Bounds tb = top != null ? RectBounds(root, top) : default(Bounds);
+                            if (top != null && sb.max.y > tb.min.y + 1f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 选中面板压住顶栏：面板顶 " + sb.max.y.ToString("0")
+                                               + " / 顶栏底 " + tb.min.y.ToString("0"));
+                            }
+                            Bounds cb2 = RectBounds(root, card);
+                            if (sb.Intersects(cb2)) { problems++; log.AppendLine(tag + " 选中面板与命令卡重叠"); }
+                            var minT2 = Find(root, "MinimapFrame") as RectTransform;
+                            if (minT2 != null && sb.Intersects(RectBounds(root, minT2)))
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 选中面板与小地图重叠");
+                            }
+                        }
+                        var bTrain = TouchButtonByText(card, "农民\n");
+                        if (bTrain == null) { problems++; log.AppendLine(tag + " 主城没有「农民」训练按钮"); }
+                        else
+                        {
+                            Click(bTrain);
+                            if (trainClicks != 1)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 点训练农民没有触发回调：" + trainClicks);
+                            }
+                        }
+                    }
+                }
+
+                // ---- 启动页触摸布局 ----
+                splashGo = new GameObject("TouchSplashCheck");
+                var splash = splashGo.AddComponent<SplashScreen>();
+                splash.Init(null);
+                var spRoot = splashGo.transform.Find("Splash") as RectTransform;
+                if (spRoot != null) ForceCanvasSize(spRoot, 1600f, 900f);
+                else { problems++; log.AppendLine(tag + " 启动页画布没建出来"); }
+                if (spRoot != null)
+                {
+                    problems += TouchButtonSize(spRoot, "Btn.开 始 游 戏", 520f, 96f, log, tag);
+                    problems += TouchButtonSize(spRoot, "Btn.设  置", 184f, 96f, log, tag);
+                    problems += TouchButtonSize(spRoot, "Btn.回  放", 184f, 96f, log, tag);
+                    problems += TouchButtonSize(spRoot, "Btn.退  出", 520f, 96f, log, tag);
+                    if (Find(spRoot, "Btn.地图编辑") != null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 触摸启动页不应出现地图编辑");
+                    }
+                    if (Find(spRoot, "Btn.第一次玩？点这里走一遍教程（约 1 分钟）") != null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 触摸启动页不应出现键鼠教程入口");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine(tag + " 异常：" + e);
+            }
+            finally
+            {
+                if (splashGo != null) UnityEngine.Object.DestroyImmediate(splashGo);
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+                if (camGo != null) UnityEngine.Object.DestroyImmediate(camGo);
+                DeviceInput.ForceTouch = oldTouch;
+                GameSettings.UiScaleIndex = oldScale;
+            }
+            if (problems == 0) log.AppendLine(tag + " PASS：顶栏/命令卡/上下文点击/布局/启动页都正常");
+            return problems;
+        }
+
+        private static float Dp(float units)
+        {
+            // 2400×1080 / 420dpi 的参考手机：1 单位 = 1.2 px，1 dp = 2.625 px
+            return units * 1.2f / (420f / 160f);
+        }
+
+        private static void PumpTouch(GameObject host)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                host.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+            }
+        }
+
+        private static Bounds RectBounds(RectTransform root, Transform t)
+        {
+            return RectTransformUtility.CalculateRelativeRectTransformBounds(root, t);
+        }
+
+        private static int TouchOverlaps(RectTransform root, string[] names, float canvasW, StringBuilder log, string tag)
+        {
+            int problems = 0;
+            var list = new List<Transform>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                var t = Find(root, names[i]);
+                if (t == null) { problems++; log.AppendLine(tag + " 缺 " + names[i]); continue; }
+                list.Add(t);
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                for (int j = i + 1; j < list.Count; j++)
+                {
+                    if (RectBounds(root, list[i]).Intersects(RectBounds(root, list[j])))
+                    {
+                        problems++;
+                        log.AppendLine(tag + " " + list[i].name + " 与 " + list[j].name + " 重叠");
+                    }
+                }
+            }
+            return problems;
+        }
+
+        private static Button TouchButtonByText(Transform card, string prefix)
+        {
+            var bs = card.GetComponentsInChildren<Button>(false);
+            for (int i = 0; i < bs.Length; i++)
+            {
+                var t = bs[i].GetComponentInChildren<TextMeshProUGUI>(true);
+                if (t != null && t.text.StartsWith(prefix, StringComparison.Ordinal)) return bs[i];
+            }
+            return null;
+        }
+
+        private static int TouchButtonSize(RectTransform root, string name, float w, float h, StringBuilder log, string tag)
+        {
+            int problems = 0;
+            var t = Find(root, name) as RectTransform;
+            if (t == null)
+            {
+                problems++;
+                log.AppendLine(tag + " 启动页缺按钮 " + name);
+                return problems;
+            }
+            if (Mathf.Abs(t.rect.width - w) > 1f || Mathf.Abs(t.rect.height - h) > 1f)
+            {
+                problems++;
+                log.AppendLine(tag + " 启动页按钮尺寸不对 " + name + "：" + t.rect.width.ToString("0") + "×" + t.rect.height.ToString("0"));
             }
             return problems;
         }
