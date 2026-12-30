@@ -9,6 +9,15 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.321 (2026-12-30, 触控框选/手机面板浏览/安全区容器，本地构建/已推 GitHub/已发布 Release v0.9.0.321)
+
+- 触控框选：`SelectionSystem` 新增 `BoxSelectArmed` 与 `TouchBoxBegin/Update/End`；命令卡「框选」按钮置位后世界单指拖框，抬手选中己方单位（不拖动取消），`BeginPlace` 自动解除；`MobileInput` 记录 `IsBox`、框选时忽略多指/相机手势；`TouchCommandCard` 扩成 **5×3**（15 个 108×96 按钮、卡片 592×362，≈49×44dp@2400×1080/420dpi）。自检真拖框选中 4 个己方单位。
+- 手机面板：新增 `TouchPanelView`，把设置/F4/回放/结算窗体包进全屏双向 ScrollRect 并放大（2.2/2.4/2.2/2.0）；右上角 180×96「返回」（结算不加，靠底部按钮）；每次打开回到左上；设置行 ≈42dp、回放行 ≈46dp、结算按钮 ≈47dp、F4 小输入格 ≈33dp；规则页改挂 Canvas 根。
+- 安全区：新增 `SafeAreaFitter`；`HudUI` 把全部 HUD 元素搬进 `SafeArea` 子节点；BattleBootstrap 的小地图/标签/警报挂 `SafeAreaRoot`；触摸面板滚动区/返回按钮也收进安全区。自检以 2400×1080、左右各 80px 挖孔验证锚点 0.0333…0.9667。
+- 自检：`UiLayoutCheck` 新增 `[触摸面板]` 段（四面板尺寸/滚动/返回/重开复位/SafeAreaFitter），`[触摸]` 增加框选、安全区和 5×3 命令卡断言；`StartupCheck`/`RenderCheck` PASS。参数面板测试先 `Tunables.Load()` 并备份/恢复 PlayerPrefs，避免污染后续回放/地图断言；编辑器侧测试键已清空，构建版偏好未动。
+- 构建：APK `Build\Android\IronCrown.apk` 68,015,418 bytes，SHA-256 `69F5719C351D439DA302D53265A43B2C76E0D9024C9B313C813AB0B3A3C36E33`（versionName 0.9.0.321 / versionCode 321）；Windows `Build\IronCrown-0.9.0.321-win64.zip` 79,473,227 bytes、89 条目、SHA-256 `8EB9E0713144795BCC4FAB9496DB42E26787A1301A2C608FC246D02A3CF39AB1`；`Build\SHA256SUMS.txt` Verify **91 files match**；旧 0.320 zip 与 Android Burst 调试目录已删。
+- 发布：源码功能提交 `8cca8076e2f3466c5d103a6f56351ba6b61c558a`（随后文档提交）；产物挂 [Release v0.9.0.321](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.321)。**Android 未实机**；规则页仍桌面行高；无 AAB/发布签名；Sim 未改，SimBench 未重跑。
+
 ## 0.9.0.320 (2026-12-30, Android 首个可装包/触摸层/手机 HUD/返回键/Standard 变体裁剪，本地构建/已推 GitHub/已发布 Release v0.9.0.320)
 
 - 工具链：实测缺 AndroidPlayer 时 Android BuildPlayer 报 unsupported；安装官方 Tuanjie Android Build Support（AndroidPlayer 630 MB）+ SDK（platform-tools 32.0.0、build-tools 34.0.0、platforms 33/34/35、cmdline-tools 6.0）+ NDK r23b + OpenJDK 11.0.14.1 到 `Editor\Data\PlaybackEngines\AndroidPlayer`。下载缓存已删。

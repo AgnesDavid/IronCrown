@@ -159,17 +159,20 @@ handle.color = UiTheme.ScrollHandle;
 - 第二行动态前缀：`SimulationPacing.Dilation < 0.995` 时最前面显示 `模拟 ×实际（设定 ×请求）`（time dilation，0.255 起）；`VisualQualityScaler.Level > 0` 时再前置 `画质Lx`（Auto 档视觉降级，0.256 起）。没有减速/降级时前缀不出现，原调试行内容不变。前缀会加宽第二行，实机 1920/1350 宽度仍需人工看一眼（该行动态文本被宽度检查跳过）。
 - 旧诊断行里的玩家统计已合并为一次遍历，不要恢复成多次 `CountUnits/CountBuildings` 调用。
 
-### 4.10 触摸界面（Android，0.320）
+### 4.10 触摸界面（Android，0.320–0.321）
 
 - 触摸设备默认界面大小 **120%**（参考 **1600×900**；`GameSettings.DefaultUiScaleIndex`），桌面默认仍 90%。
 - 战斗 HUD 走 `HudUI` 的触摸分支（`DeviceInput.IsTouch`）：
   - 顶栏高 **112**；资源格 5×150、字号 26/17；右侧只留暂停/速度/设置/主菜单，按钮 **124×96**（2400×1080/420dpi 下 ≈57×44dp）；退出/AI 情报隐藏。
-  - 右下角 `TouchCommandCard`：**4×3**，按钮 **108×96**（≈49×44dp），卡片 476×362；按无选中/已选农民/已选部队/已选建筑/放置中切换；标题行带训练队列摘要。
+  - 右下角 `TouchCommandCard`：**5×3**（15 个按钮），按钮 **108×96**（≈49×44dp），卡片 **592×362**；按无选中/已选农民/已选部队/已选建筑/放置中切换；标题行带训练队列摘要，框选待命时显示「框选中…」。
   - 左下小地图 200；左上选中面板 ×1.15；桌面命令条/升级栏/训练面板/键位提示隐藏。
   - 启动页：开始/退出 520×96、设置/回放 184×96；地图编辑和键鼠教程入口在触摸下不生成。
+- **触控框选**：命令卡「框选」按钮置位（`SelectionSystem.BoxSelectArmed`）；之后在世界单指拖动拉框，抬手选己方单位；不拖动或取消不出框；再次点按钮/下令/放置自动解除；框选期间忽略多指和相机手势；框线用 `OnGUI` 按触摸坐标绘制。
+- **手机面板浏览（0.321，`TouchPanelView`）**：设置/F4/回放/结算的固定窗体在触摸模式下搬进全屏双向 ScrollRect，整体放大到 2.2/2.4/2.2/2.0；右上角 180×96「返回」（设置/F4/回放；结算没有关闭语义，靠底部按钮）；打开时回到左上。放大后设置行 ≈42dp、回放行 ≈46dp、结算按钮 ≈47dp、F4 小输入格 ≈33dp。规则与数据页仍走原来的桌面布局（挂 Canvas 根，有独立滚动条）。
+- **安全区（0.321，`SafeAreaFitter`）**：HUD 自己建出的元素全部挂进 `SafeArea` 子节点；小地图/标签/警报挂 `HudUI.SafeAreaRoot`；触摸面板滚动区/返回按钮也收进安全区；桌面/编辑器保持全屏。Android 仍保留 `androidRenderOutsideSafeArea=0`。
 - 所有可点区域必须真正吃掉触摸（顶栏底图/命令卡底/选中面板底/小地图输入层 `raycastTarget=true`），否则点空白会变成世界指令。
-- **未覆盖**：设置/F4/规则/结算/回放仍为桌面行高（42/30 单位）；没有 `Screen.safeArea` 容器；地图编辑器没有手机界面。改触摸布局后跑 `UiLayoutCheck` 的 `[触摸]` 段。
-- 相关代码：`MobileInput.cs`（DeviceInput/TouchController）、`HudUI.BuildTouchCommandCard/ApplyTouchLayout/UpdateTouchCard`、`SelectionSystem.TouchTap/TouchPlace/SelectPeasants`、`TopBar.ApplyTouchLayout`、`SplashScreen` 触摸分支、`Minimap` 触摸导航。
+- **仍未覆盖**：规则与数据页仍为桌面行高；F4 小输入格 ≈33dp 小于建议的 44dp；地图编辑器没有手机界面；真机 SafeArea/触屏手感未验证。改触摸布局后跑 `UiLayoutCheck` 的 `[触摸]` 与 `[触摸面板]` 段。
+- 相关代码：`MobileInput.cs`（DeviceInput/TouchController）、`HudUI.BuildTouchCommandCard/ApplyTouchLayout/UpdateTouchCard/CreateSafeArea`、`SelectionSystem.TouchTap/TouchPlace/TouchBox*/SelectPeasants`、`TouchPanelView.cs`、`SafeAreaFitter.cs`、`TopBar.ApplyTouchLayout`、`SplashScreen` 触摸分支、`Minimap` 触摸导航。
 - 完整过程、着色器变体裁剪代码与踩坑：[Android-构建经验-2026-12-30.md](Android-构建经验-2026-12-30.md)。
 
 ## 5. 代码规则与豁免
@@ -191,7 +194,8 @@ handle.color = UiTheme.ScrollHandle;
 2. 扫描 `Assets/Scripts/Game/*.cs` 中非豁免文件的源码，出现 `new Color(` 就失败并打印前 8 处行号。
 3. 检查 `TopBar.prefab` 含当前 `ResourceHex`，`TuningPanel.prefab / SelPanel.prefab` 的 Ok 色与 token 一致；不一致会提示重跑 Builder。
 
-4. `[触摸]` 段（0.320）用 `DeviceInput.ForceTouch` 强制按 Android 建 HUD/启动页，在 2400×1080→1600×900/1.2 下检查顶栏/命令卡尺寸（≈44dp）、四种情境按钮点击、小地图/选中面板/命令卡互不重叠。
+4. `[触摸]` 段用 `DeviceInput.ForceTouch` 强制按 Android 建 HUD/启动页，在 2400×1080→1600×900/1.2 下检查顶栏/命令卡尺寸（≈44dp）、5×3（15 按钮）、四种情境按钮点击、小地图/选中面板/命令卡互不重叠；0.321 增加真实拖框选中己方单位、模拟 2400×1080/左右 80px 挖孔安全区锚点。
+5. `[触摸面板]` 段（0.321）强制触摸打开设置/F4/回放/结算：窗体放大 2.2/2.4/2.2/2.0、Content 尺寸、全屏双向 ScrollRect、真滚到右下、返回按钮关闭（结算无返回）、设置重开回左上、SafeAreaFitter 与返回按钮位于安全区滚动区。
 
 ### 5.3 豁免文件
 

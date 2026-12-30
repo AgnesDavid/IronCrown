@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.320](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.320) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-30
-> **本地最新构建：** 0.9.0.320（Android 首个可装包 + Windows 同版本；已推 GitHub、已发布 Release v0.9.0.320；Android：触摸层、手机 HUD、返回键、Tuanjie Android 工具链与 Standard 变体裁剪；APK 68,000,717 bytes、Windows zip 79,465,317 bytes；详见第二百二十七轮、[Android 可验证范围](docs/Android-可验证范围.md) 与 [Android 构建经验](docs/Android-构建经验-2026-12-30.md)）
+> **最新发布：** [IronCrown v0.9.0.321](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.321) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-30
+> **本地最新构建：** 0.9.0.321（Android 触控框选 + 手机面板浏览 + 安全区容器 + Windows 同版本；已推 GitHub、已发布 Release v0.9.0.321；APK 68,015,418 bytes、Windows zip 79,473,227 bytes；详见第二百二十八轮、[Android 可验证范围](docs/Android-可验证范围.md) 与 [Android 构建经验](docs/Android-构建经验-2026-12-30.md)）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -6014,6 +6014,18 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **有意保留的深色**：模态遮罩 Scrim/WindowScrim（不是文字底板）与结算页 ResultBg/ResultCard（独立模式，列为后续 A/B），本轮未动。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
+
+## 第二百二十八轮：触控框选 / 手机面板浏览 / 安全区容器，0.9.0.321（2026-12-30，本地构建，已推 GitHub，已发布 Release v0.9.0.321）
+
+- **本轮目标**：补齐 Android 可玩性缺口——触控框选、设置/F4/回放/结算的手机浏览、安全区容器；回归自检并出同版本 Android/Windows 包。
+- **触控框选**：`SelectionSystem` 新增 `BoxSelectArmed`、`ToggleTouchBoxSelect/DisarmTouchBoxSelect`、`TouchBoxBegin/Update/End`；命令卡「框选」按钮置位后，世界单指拖动拉框，抬手选中己方单位；不拖动就取消（不会误选）；`BeginPlace` 与放置中自动解除框选。`MobileInput` 记录 `IsBox` 触摸、框选/放置期间忽略多指与相机手势；`SelectionSystem.OnGUI` 用触摸坐标画框。命令卡改为 **5×3**（15 个 108×96 按钮，卡片 **592×362**，≈49×44dp@2400×1080/420dpi），按无选中/农民/部队/建筑/放置切换。`UiLayoutCheck` 真拖框选中了 **4 个己方单位**。
+- **手机面板浏览**：新增 `TouchPanelView`，把设置（1320×660 ×**2.2**）、F4（1200×871 ×**2.4**）、回放（980×680 ×**2.2**）、结算（1320×800 ×**2.0**）的窗体搬进全屏双向 `ScrollRect`（透明 Image + RectMask2D 吃掉触摸），右上角常驻 **180×96**「返回」（设置/F4/回放；结算靠底部按钮）；每次经 `OnPanelShown` 回到左上角。有效尺寸：设置行 42→≈92 单位（≈42dp）、回放行 46→≈101（≈46dp）、结算按钮 52→≈104（≈47dp）、F4 小输入格 30→≈72（≈33dp）。设置里的规则/数据页改挂回 Canvas 根，不跟着滚动内容走。
+- **安全区**：新增 `SafeAreaFitter`（按 `Screen.safeArea` 收锚点，桌面/编辑器保持全屏）；`HudUI` 末尾建 `SafeArea` 子节点并把自己建的全部 HUD 元素搬入，`BattleBootstrap` 的小地图/标签/警报改用 `HudUI.SafeAreaRoot`；触摸面板的滚动区与返回按钮也套安全区。自检用 2400×1080 / 左右各 80px 挖孔验证锚点 0.0333…0.9667；`androidRenderOutsideSafeArea=0` 保留为第一道保险。
+- **自检**：`UiLayoutCheck` 新增 `[触摸面板]` 段（四面板 Content×缩放尺寸、真滚到右下、返回关闭、设置重开回左上、SafeAreaFitter/返回按钮位置）与 `[触摸]` 内的框选/安全区/5×3 命令卡断言；`StartupCheck`、`RenderCheck` PASS。参数面板关闭会 `Tunables.Save()`，自检因此先 `Load()` 并备份/恢复 PlayerPrefs；编辑器侧测试键已清空，构建版偏好未被批处理修改。
+- **构建**：Android debug APK `Build\Android\IronCrown.apk` = **68,015,418 bytes**，SHA-256 `69F5719C351D439DA302D53265A43B2C76E0D9024C9B313C813AB0B3A3C36E33`（versionName 0.9.0.321 / versionCode 321，arm64-v8a IL2CPP，min22/target34，Android Debug 签名；apksigner v1/v2 通过；metadata 含 `TouchPanelView`/`SafeAreaFitter`/`TouchBoxBegin`/`TouchBoxEnd`）；Android batch 145 秒（Gradle 40.6 秒）。Windows `Build\IronCrown-0.9.0.321-win64.zip` = **79,473,227 bytes**，**89 条目**，SHA-256 `8EB9E0713144795BCC4FAB9496DB42E26787A1301A2C608FC246D02A3CF39AB1`；exe 版本资源 0.9.0.321；`Build\SHA256SUMS.txt` Verify **91 files match**；旧 0.320 zip 与 Android Burst 调试目录已删。
+- **包结构注意**：`Compress-Archive` 会给 `IronCrown_Data`/`MonoBleedingEdge` 各加一个目录条目（共 91 条），与既有发布包的 89 条纯文件结构不符；本轮改用 `ZipArchive` 逐文件添加，保持 89 条。`Build\SHA256SUMS.txt` 由 Version.ps1 同口径扫描生成（跳过所有 `SHA256SUMS.txt`），含 Windows payload + zip + Android APK。
+- **源码推送**：先推功能提交 `8cca8076e2f3466c5d103a6f56351ba6b61c558a`（15 个文件，含 2 个新脚本与 TMP 字体资产），随后推文档提交；Release 资产不进 main，挂 v0.9.0.321 附件。
+- **边界**：Android 仍未真机/模拟器验证；规则与数据页仍是桌面行高；F4 小输入格 ≈33dp 仍小于建议的 44dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑；本轮未启动真实 Player（用户打开过 0.320 Windows 构建并已关闭）。详见 [Android-可验证范围.md](docs/Android-可验证范围.md) 与 [Android-构建经验-2026-12-30.md](docs/Android-构建经验-2026-12-30.md)。
 
 ## 第二百二十七轮：Android 首个可装包（触摸层/手机 HUD/返回键/Android 工具链与 Standard 着色器变体裁剪），0.9.0.320（2026-12-30，本地构建，已推 GitHub，已发布 Release v0.9.0.320）
 
