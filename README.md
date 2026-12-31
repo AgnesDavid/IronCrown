@@ -6027,6 +6027,7 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **地图编辑器进手机**：启动页恢复「地图编辑」入口（设置/回放/地图编辑三枚 164×96，总宽 520）；`MapEditor` 新增单指触摸路径（绘制/放置/删对象框选/移对象），双指平移缩放交给 `TouchController.EditorMode`；`MapEditor` 执行序 60 晚于 EventSystem，避免点 UI 时又在地图上落笔；Android 返回键退出编辑器（未保存仍二次确认）。右下加 160×96 大按钮（存盘/试玩/退出/看全图）、选中条放大到 600×96、触摸文案去掉右键/Delete；工具栏本体仍沿用桌面紧凑尺寸（约 24–31dp），实机手感待反馈。
 - **自检**：compile PASS；`UiLayoutCheck` PASS（新增 `[触摸]` 状态行/FPS/资源格/倍速输入/展开按钮/小地图 80% 补偿/安全区内容，新增 `[地图编辑器-触摸]`；`[警报]` 开/关调试行都不压状态行）；`StartupCheck` PASS；`RenderCheck` PASS；APK `apksigner verify` 退出 0（v1/v2）。
 - **构建**：Android debug APK `Build\Android\IronCrown.apk` = **68,025,685 bytes**，SHA-256 `B6902485613F774661D14CC52CED1DFFA33FAC452AEC07768E3C9558B6EEC366`（versionName 0.9.0.322 / versionCode 322，arm64/IL2CPP；Android batch 470s，Gradle 276.6s）；Windows `Build\IronCrown-0.9.0.322-win64.zip` = **79,483,070 bytes**、89 条目，SHA-256 `7C902F57F4E929FEE839C5A102B6E476977DBF0AE04678CB4A6CAB4135AEE05B`（Build.ps1 211s）；`Build\SHA256SUMS.txt` Verify **91 files match**；旧 0.321 zip 与 Android Burst 调试目录已删；exe 版本资源 0.9.0.322。
+- **源码推送**：代码+文档同一提交 `621591e479f317ecceac9334794f8a8abc9d85ab`（23 个文件，含 TMP 字体资产与 ProjectSettings 版本）；tag `v0.9.0.322` 指向该提交；产物不进 main，挂 Release 附件。
 - **未验证/边界**：Android 真机/模拟器仍未验证；`[安全区]` 日志、顶栏资源格是否真的被用户看到需真机确认；地图编辑器工具栏仍是紧凑布局（只有存盘/试玩/退出/看全图和删除选中放大）；规则与数据页仍桌面行高；F4 小输入格约 22dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑。详见 [Android-可验证范围.md](docs/Android-可验证范围.md) 与 [Android-构建经验-2026-12-30.md](docs/Android-构建经验-2026-12-30.md)。
 
 ## 第二百二十八轮：触控框选 / 手机面板浏览 / 安全区容器，0.9.0.321（2026-12-30，本地构建，已推 GitHub，已发布 Release v0.9.0.321）

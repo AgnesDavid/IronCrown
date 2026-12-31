@@ -21,7 +21,7 @@
 - 地图编辑器：启动页恢复入口（设置/回放/地图编辑三枚 164×96）；新增单指绘制/放置/选择/移动触摸路径，双指平移缩放走 `TouchController.EditorMode`；`MapEditor` 执行序 60；Android 返回键退出；右下 160×96 存盘/试玩/退出/看全图、选中条 600×96；触摸提示去掉右键/Delete；工具栏本体仍紧凑。
 - 自检：compile PASS；`UiLayoutCheck` PASS（新增 `[触摸]` 状态行/FPS/资源/倍速/展开/小地图/安全区内容、`[地图编辑器-触摸]`、`[警报]` 开/关断言）；`StartupCheck` PASS；`RenderCheck` PASS；APK `apksigner verify` 退出 0（v1/v2）。
 - 构建：APK `Build\Android\IronCrown.apk` 68,025,685 bytes，SHA-256 `B6902485613F774661D14CC52CED1DFFA33FAC452AEC07768E3C9558B6EEC366`（0.9.0.322 / 322；Android batch 470s，Gradle 276.6s）；Windows zip 79,483,070 bytes / 89 条目，SHA-256 `7C902F57F4E929FEE839C5A102B6E476977DBF0AE04678CB4A6CAB4135AEE05B`（Build.ps1 211s）；Verify **91 files match**；旧 0.321 zip 与 Android Burst 调试目录已删；exe 版本 0.9.0.322。
-- 发布：功能提交随后文档提交；产物挂 [Release v0.9.0.322](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.322)。**Android 未实机**；地图编辑器工具栏仍紧凑；规则与数据页仍桌面行高；F4 小输入格约 22dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑。
+- 发布：代码与文档同一提交 `621591e479f317ecceac9334794f8a8abc9d85ab`；产物挂 [Release v0.9.0.322](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.322)（该提交打 tag）。**Android 未实机**；地图编辑器工具栏仍紧凑；规则与数据页仍桌面行高；F4 小输入格约 22dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑。
 
 ## 0.9.0.321 (2026-12-30, 触控框选/手机面板浏览/安全区容器，本地构建/已推 GitHub/已发布 Release v0.9.0.321)
 
