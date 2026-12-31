@@ -9,6 +9,16 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.324 (2026-12-31, Android 资源点可见性修复/规则与数据页更新/回放与地图电脑手机互传，本地构建/已推 GitHub/已发布 Release v0.9.0.324)
+
+- Android 资源点：资源点材质从 FBX 克隆 Standard + 运行时实例化，PC 正常但 Android 树/金矿/石矿不可见。新增 `Resources/Shaders/IronCrownResource.shader`（alpha test 表面着色器，不依赖实例化）；Android 上资源材质改用该 shader、关实例化，Gold/Wood/Stone 批次强制逐对象 `Graphics.DrawMesh`；兜底资源材质也关实例化。Windows 保持 Standard + `DrawMeshInstanced`。
+- 诊断：`[资源] gold/wood/stone 材质 shader=… tex=… instancing=…`；`[资源] Android 资源批次 金/树/石/节点总数/模型/专用shader/useInstancing/supportsInstancing/gfx/render` 每局首帧一次。
+- 规则与数据页：补自动采集/市场/自动列阵/治疗/资源再生/建筑自修/保存回放/画面档；新增「八、手机触控」；存档页改为「九、存档与数据位置（电脑↔手机互传）」并补 Android 路径与 `adb push/pull`。`SettingsPass` 校验四类说明。
+- 互传：新增 `docs/回放与地图-电脑手机互传.md`；PC/Android 的 `replays/*.icr`、`custom_maps/mapN.txt`、`names.txt` 路径与 USB/adb 步骤；当前无游戏内导入/导出按钮。
+- 自检：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS（`IronCrown/Resource` 存在且 supported）；APK `apksigner verify` 退出 0。
+- 构建：Android batch 109s（Gradle 33.1s），APK 68,233,509 bytes，SHA-256 `E6B53E794F0BD3A159AD78A40EB29C1221E1204540E40EA2157D86EC4293C56E`（0.9.0.324/324）；Windows zip 79,609,163 bytes / 89 条目，SHA-256 `EEE8F6EF9DC75B5C400D032A308616E1FD2ADCAB3E77F152F40E99B421D502BB`；Verify **91 files match**；旧 0.323 zip 与 Android Burst 已删；exe 版本 0.9.0.324。
+- 发布：代码+文档同一提交，随后打 tag/Release [v0.9.0.324](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.324)。**Android 未真机**；资源修复/规则页内容需真机确认；F4 小输入格、地图编辑器工具栏仍偏小；无 AAB/发布签名；Sim 未改，SimBench 未重跑。
+
 ## 0.9.0.323 (2026-12-31, 手机下拉缩放/镜头旋转与俯仰/规则页手机浏览/构建耗时与占用调研，本地构建/已推 GitHub/已发布 Release v0.9.0.323)
 
 - 下拉菜单：`UiDropdown` 在 `TouchPanelView` 内按面板倍率放大（行容器 42×倍率、字号 17×倍率，内边距/滚动条/最小宽同步）；120% 设置下拉 Item 60/字号 26，80% Item 90/字号 38；无面板的触摸下拉按 120% 基准放大、80% 反向补偿；桌面倍率 1 不变。编辑器模式下清旧选项用 `DestroyImmediate`，避免自检量到旧 Item。

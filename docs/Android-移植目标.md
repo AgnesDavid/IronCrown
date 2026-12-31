@@ -1,4 +1,4 @@
-# Android 移植：可能的目标（2026-12-11；2026-12-30 已开工，0.320–0.323 已出 debug APK）
+# Android 移植：可能的目标（2026-12-11；2026-12-30 已开工，0.320–0.324 已出 debug APK）
 
 > 定位和"联机"一样：**不是计划内的活，是一个可能的目标**。
 > 这份文件只回答两件事：真要做的话需要改什么、哪些地方一定会卡住。
@@ -26,6 +26,10 @@
 >
 > **2026-12-31 0.323**：设置下拉随面板放大（`UiDropdown`）；手机镜头 2×2 按钮（左转/右转/俯视+/俯视-）+ 双指旋转；
 > 规则与数据页改为全屏 980 宽 + `TouchPanelView` 1.5 倍/返回/纵向滚动；仍**没有真机**；已发布 Release v0.9.0.323。
+>
+> **2026-12-31 0.324**：地图上树/金矿/石矿在 Android 不可见 → 资源点改用专用 `IronCrown/Resource` 表面着色器
+> （不依赖 Standard 实例化变体）+ 逐对象 `Graphics.DrawMesh`，Windows 保持原路径；规则与数据页补自动采集/画面档/手机触控/
+> 电脑↔手机互传说明；新增 [回放与地图-电脑手机互传.md](回放与地图-电脑手机互传.md)；仍**没有真机**；已发布 Release v0.9.0.324。
 
 ---
 
@@ -35,9 +39,9 @@
 |---|---|---|
 | Sim（世界/寻路/AI/录像） | ✅ 几乎不动 | 纯 C#，不碰 UnityEngine（除了 Vector3 之类的数学类型），SimBench 已经证明它能在引擎外跑 |
 | 渲染（`DrawMeshInstanced` 批次） | ⚠️ 要真机验证 | GLES3 支持实例化，但部分 Mali/Adreno 老驱动 `SystemInfo.supportsInstancing = false`，代码里有逐次绘制的回退，但 200 单位会掉帧 |
-| 输入 | ⚠️ 0.320–0.323 已有触摸层 | 桌面键鼠路径保留；Android 触摸走 `TouchController` + `SelectionSystem.TouchTap/TouchPlace/TouchBox*`，地图编辑器另走 `MapEditor.UpdateTouch`；0.323 双指旋转 + 左下镜头按钮；未实机 |
+| 输入 | ⚠️ 0.320–0.324 已有触摸层 | 桌面键鼠路径保留；Android 触摸走 `TouchController` + `SelectionSystem.TouchTap/TouchPlace/TouchBox*`，地图编辑器另走 `MapEditor.UpdateTouch`；0.323 双指旋转 + 左下镜头按钮；未实机 |
 | 界面 | ⚠️ 手机 HUD 与主要面板已重排 | 手机默认 120%（1600×900）：大顶栏、状态行（空闲农民/FPS）、5×3 命令卡 + 「命令 展开」、倍速输入、镜头按钮、触摸启动页含地图编辑；设置/F4/回放/结算/规则页全屏滚动/返回、设置下拉随面板放大；F4 小输入格与地图编辑器工具栏仍偏小 |
-| 打包 | ✅ 0.320–0.323 已出 debug APK | 已装 AndroidPlayer + SDK/NDK/OpenJDK（6,903 MB），IL2CPP + ARM64；未真机、未发布签名 |
+| 打包 | ✅ 0.320–0.324 已出 debug APK | 已装 AndroidPlayer + SDK/NDK/OpenJDK（6,903 MB），IL2CPP + ARM64；未真机、未发布签名 |
 
 ---
 
@@ -65,12 +69,13 @@
 | `ReplayPanel` / `EndPanel` | 980×680 / 1320×800 窗体 | 0.322：同样包进 `TouchPanelView`（1.5 / 1.35 倍，按界面大小补偿）；回放 1470×1020 放进 1600 视口只纵向滚动；回放有返回，结算靠底部按钮 | 已实现，自检通过；未真机 |
 | `RulesPage.cs` | 1160×820 固定窗体 + 内部滚动条 | 0.323：触摸模式全屏 980 宽 + `TouchPanelView` 1.5 倍（正文 21、表行 38、单元格 19、列宽铺满 920、纵向滚动、右上返回）；桌面原样 | 已实现，自检通过；未真机 |
 | `UiDropdown.cs` | 桌面 32 高/17 号字 | 0.323：`TouchPanelView` 内按面板倍率放大行高/字号/边距/滚动条；无面板触摸下拉按 120% 基准补偿；桌面倍率 1 | 已实现，120%/80% 自检；未真机 |
+| `BattleBootstrap.cs` / `Resources/Shaders/IronCrownResource.shader` | 0.323 资源点用 FBX 克隆的 `Standard` + 运行时实例化 | 0.324：Android 资源点改用专用非实例化表面着色器（alpha test），Gold/Wood/Stone 批次强制逐对象 `Graphics.DrawMesh`；Windows 不变；新增 `[资源]` 诊断日志 | 已实现并打进 APK；**待真机** |
 | `Assets/Scripts/Game/SafeAreaFitter.cs` | 0.321 新增；0.322 防呆 | 按 `Screen.safeArea` 收锚点；安全区不足屏幕一半回退全屏；输出 `[安全区]` 日志；HUD/标签/小地图/警报/触摸面板滚动区/返回键使用；桌面上等大 | 模拟安全区 + 防呆自检通过；未真机 |
 | `RulesPage.cs` | 自带 ScrollRect 的 1160×820 规则页 | 0.323：触摸模式全屏 980 宽 + `TouchPanelView` 1.5 倍、正文 21/表行 38/单元格 19、右上有返回；桌面保持不变 | 已实现，自检通过；未真机 |
 | `WindowFit.cs` + 「窗口大小」设置 | 桌面窗口概念 | 手机上这行仍显示，但 Android 是横屏全屏，窗口大小无意义 | 低（未隐藏） |
 | `MusicPlayer` / `BgmSynth` | 现场合成 4 分轨 | 手机 CPU 吃不住，默认改成"只用内置曲"（`BgmPcmCache` 缓存仍可用） | 低 |
 | `FogOfWar` | 每 0.2 s 上传一张 size² 纹理 | 手机上改成 0.3~0.5 s；地图默认降到 64~96 | 低 |
-| `UiLayoutCheck` / `StartupCheck` | 桌面编辑器自检 | 0.321 `[触摸]`/`[触摸面板]`；0.322 状态行/FPS、倍速、展开、小地图、安全区、`[地图编辑器-触摸]`、`[警报]`；0.323 设置下拉 120%/80%、镜头按钮/YawTarget/pitch、规则页手机视图；真机日志仍缺 | 部分完成 |
+| `UiLayoutCheck` / `StartupCheck` / `RenderCheck` | 桌面编辑器自检 | 0.321 `[触摸]`/`[触摸面板]`；0.322 状态行/FPS、倍速、展开、小地图、安全区、`[地图编辑器-触摸]`、`[警报]`；0.323 设置下拉 120%/80%、镜头按钮/YawTarget/pitch、规则页手机视图；0.324 规则页手机触控/互传/自动采集说明校验，`RenderCheck` 检查资源专用 shader 存在且 supported；真机日志仍缺 | 部分完成 |
 
 ---
 

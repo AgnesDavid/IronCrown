@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.323](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.323) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-31
-> **本地最新构建：** 0.9.0.323（Android 下拉随面板放大/镜头旋转与俯仰按钮+双指旋转/规则页手机浏览 + 构建耗时与占用调研；已推 GitHub、已发布 Release v0.9.0.323；APK 68,031,375 bytes、Windows zip 79,484,402 bytes；详见第二百三十轮、[Android 可验证范围](docs/Android-可验证范围.md)、[Android 构建经验](docs/Android-构建经验-2026-12-30.md) 与 [Android 构建耗时与占用](docs/Android-构建耗时与占用-2026-12-31.md)）
+> **最新发布：** [IronCrown v0.9.0.324](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.324) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-31
+> **本地最新构建：** 0.9.0.324（Android 资源点专用着色器/逐对象绘制 + 规则页内容更新 + 电脑手机回放/地图互传文档；已推 GitHub、已发布 Release v0.9.0.324；APK 68,233,509 bytes、Windows zip 79,609,163 bytes；详见第二百三十一轮、[Android 可验证范围](docs/Android-可验证范围.md)、[回放与地图-电脑手机互传](docs/回放与地图-电脑手机互传.md) 与 [Android 构建经验](docs/Android-构建经验-2026-12-30.md)）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -6014,6 +6014,17 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **有意保留的深色**：模态遮罩 Scrim/WindowScrim（不是文字底板）与结算页 ResultBg/ResultCard（独立模式，列为后续 A/B），本轮未动。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
+
+## 第二百三十一轮：Android 资源点可见性修复 / 规则与数据页更新 / 电脑手机回放地图互传，0.9.0.324（2026-12-31，本地构建，已推 GitHub，已发布 Release v0.9.0.324）
+
+- **本轮目标**：修 Android 地图上树/金矿/石矿不可见；回答并写清回放/自定义地图在电脑和手机之间怎么互传；更新「规则与数据」页内容。
+- **Android 资源点修复**：资源点从 FBX 克隆 Standard 材质并在运行时 `enableInstancing=true`，PC 正常，但 Android 上受 Strip Unused 实例化变体/GLES 驱动影响不可见（0.320 起用户反馈，0.323 确认是地图上的树/矿/石，不是资源数字）。新增 `Resources/Shaders/IronCrownResource.shader`（表面着色器，带 alpha test、不依赖实例化）；Android 上资源材质改用该 shader、`enableInstancing=false`，资源批次（Gold/Wood/Stone）强制逐对象 `Graphics.DrawMesh`；模型缺失时的兜底资源材质也关实例化。Windows 仍走原 Standard + `DrawMeshInstanced`。Android 构建日志确认 `IronCrown/Resource` 已加入 Always Included、编译 FORWARD/DEFERRED/ShadowCaster 并打进 APK。
+- **资源诊断日志**（真机仍异常时用）：`[资源] gold/wood/stone 材质 shader=… tex=… instancing=… keywords=[…]`；`[资源] Android 资源批次 金=n 树=n 石=n 节点总数=n 模型=… 专用shader=True useInstancing=… supportsInstancing=… gfx=… render=…`。若批次数为 0，问题在迷雾/裁剪；若 >0 仍看不见，看材质 shader 行。
+- **规则与数据页更新**：补上自动采集/市场 100→40 金、自动列阵/治疗/资源再生/建筑自修/保存回放/画面档/设置项说明；新增「八、手机触控」（平移/缩放/旋转/框选/命令卡/倍速输入/面板/地图编辑器/返回键）；存档页改「九、存档与数据位置（电脑↔手机互传）」，补 Android 路径和 `adb push/pull`；`SettingsPass` 校验快捷键/手机触控/互传/自动采集四类说明都在。
+- **回放/自定义地图互传**：新增 [回放与地图-电脑手机互传.md](docs/回放与地图-电脑手机互传.md)。电脑 `%USERPROFILE%\AppData\LocalLow\DefaultCompany\IronCrown\{replays,custom_maps}`；手机 `/storage/emulated/0/Android/data/com.DefaultCompany.IronCrown/files/{replays,custom_maps}`；回放 `.icr`、地图 `mapN.txt`（槽位 1..100）与可选 `names.txt`；Android 11+ 推荐 `adb push/pull`，Android 10 及更早可 USB 文件管理。当前没有游戏内导入/导出按钮。
+- **自检**：compile PASS；`UiLayoutCheck` PASS（规则页新增内容/四类说明校验、触摸规则页仍可滚/返回）；`StartupCheck` PASS；`RenderCheck` PASS（新增 `IronCrown/Resource` shader 存在且 supported）；APK `apksigner verify` 退出 0。
+- **构建**：Android batch **109 秒**（Gradle 33.1 秒，仍不限核/不降优先级）；APK `Build\Android\IronCrown.apk` = **68,233,509 bytes**，SHA-256 `E6B53E794F0BD3A159AD78A40EB29C1221E1204540E40EA2157D86EC4293C56E`（0.9.0.324/324）；Windows `Build\IronCrown-0.9.0.324-win64.zip` = **79,609,163 bytes**、89 条目，SHA-256 `EEE8F6EF9DC75B5C400D032A308616E1FD2ADCAB3E77F152F40E99B421D502BB`（Build.ps1 54s）；Verify **91 files match**；旧 0.323 zip 与 Android Burst 调试目录已删；exe 版本 0.9.0.324。
+- **未验证/边界**：Android 仍未真机；资源修复需真机确认（看 `[资源]` 日志）；移动端真实 GPU/实例化/迷雾仍未验证；F4 小输入格与地图编辑器工具栏仍偏小；无 AAB/发布签名；Sim 未改，SimBench 未重跑。
 
 ## 第二百三十轮：手机下拉缩放 / 镜头旋转与俯仰 / 规则页手机浏览 / 构建耗时与占用调研，0.9.0.323（2026-12-31，本地构建，已推 GitHub，已发布 Release v0.9.0.323）
 

@@ -2999,7 +2999,7 @@ namespace IronCrown.EditorTools
 
                     var rp = RulesPage.Root;
                     string body = "";
-                    bool hotkeyDoc = false;
+                    bool hotkeyDoc = false, touchDoc = false, transferDoc = false, autoGatherDoc = false;
                     if (rp != null)
                     {
                         var texts = rp.GetComponentsInChildren<TextMeshProUGUI>(true);
@@ -3008,6 +3008,9 @@ namespace IronCrown.EditorTools
                             if (texts[i].text.Length > body.Length) body = texts[i].text;
                             if (texts[i].text.Contains("快捷键") && texts[i].text.Contains("左键"))
                                 hotkeyDoc = true;
+                            if (texts[i].text.Contains("手机触控")) touchDoc = true;
+                            if (texts[i].text.Contains("adb push")) transferDoc = true;
+                            if (texts[i].text.Contains("空闲农民自动采集")) autoGatherDoc = true;
                         }
                     }
                     bool open = rp != null && rp.activeSelf;
@@ -3035,13 +3038,15 @@ namespace IronCrown.EditorTools
                         }
                     }
 
-                    bool ok = clicked && open && hasScroll && hasBar && scrollWorks && body.Length > 300 && hotkeyDoc;
+                    bool ok = clicked && open && hasScroll && hasBar && scrollWorks && body.Length > 300
+                              && hotkeyDoc && touchDoc && transferDoc && autoGatherDoc;
                     if (!ok) problems++;
                     log.AppendLine(tag + " 规则与数据：" + (ok
-                        ? "按钮可点、页面已打开，" + body.Length + " 字、快捷键说明齐、右侧滚动条存在且可滚"
+                        ? "按钮可点、页面已打开，" + body.Length + " 字、快捷键/手机触控/电脑手机互传/自动采集说明齐、右侧滚动条存在且可滚"
                         : "失败（clicked=" + clicked + " open=" + open + " scroll=" + hasScroll + " bar=" + hasBar
                           + " scrollWorks=" + scrollWorks + "(" + scrollWhy + ") 字数=" + body.Length
-                          + " 快捷键=" + hotkeyDoc + "）"));
+                          + " 快捷键=" + hotkeyDoc + " 手机触控=" + touchDoc + " 互传=" + transferDoc
+                          + " 自动采集=" + autoGatherDoc + "）"));
 
                     RulesPage.Hide();
                     if (rp != null) UnityEngine.Object.DestroyImmediate(rp);

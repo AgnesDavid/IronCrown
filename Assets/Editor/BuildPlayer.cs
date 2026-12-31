@@ -248,6 +248,7 @@ namespace IronCrown.EditorTools
         private static void EnsureRuntimeShaders(bool forAndroid)
         {
             string[] wanted = { "Standard", "IronCrown/Overlay", "IronCrown/Fog", "IronCrown/Shore",
+                                "IronCrown/Resource",
                                 "Nature/Terrain/Standard" };
 
             var assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
@@ -281,6 +282,9 @@ namespace IronCrown.EditorTools
             for (int w = 0; w < wanted.Length; w++)
             {
                 var shader = Shader.Find(wanted[w]);
+                // 项目里的新资源着色器可能还没被 Shader.Find 找到；按路径兜底，确保 Android 构建包含它。
+                if (shader == null && wanted[w] == "IronCrown/Resource")
+                    shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Resources/Shaders/IronCrownResource.shader");
                 if (shader == null)
                 {
                     Debug.LogWarning("[IronCrown] 找不到着色器：" + wanted[w]);

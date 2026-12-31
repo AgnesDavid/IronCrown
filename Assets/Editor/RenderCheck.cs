@@ -319,6 +319,22 @@ namespace IronCrown.EditorTools
             int problems = 0;
             const string tag = "[渲染自检][资源]";
             string[] names = { "gold", "wood", "stone" };
+            var androidResShader = Resources.Load<Shader>("Shaders/IronCrownResource");
+            if (androidResShader == null)
+            {
+                problems++;
+                log.AppendLine(tag + " FAIL 缺 Resources/Shaders/IronCrownResource.shader（Android 资源点专用着色器）");
+            }
+            else
+            {
+                log.AppendLine(tag + " Android 资源专用 shader：" + androidResShader.name
+                               + " supported=" + androidResShader.isSupported);
+                if (!androidResShader.isSupported)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL Android 资源专用 shader 在本机不受支持");
+                }
+            }
 
             for (int i = 0; i < names.Length; i++)
             {
@@ -357,7 +373,10 @@ namespace IronCrown.EditorTools
                 }
                 log.AppendLine(tag + " OK   " + names[i] + "：" + mf.sharedMesh.vertexCount + " 顶点，世界高 "
                                + worldH.ToString("0.00") + " m，贴图 " + mat.mainTexture.width + "×"
-                               + mat.mainTexture.height);
+                               + mat.mainTexture.height + "，shader=" + (mat.shader != null ? mat.shader.name : "<null>")
+                               + "，keywords=[" + string.Join(",", mat.shaderKeywords) + "]，submeshes="
+                               + mf.sharedMesh.subMeshCount + "，materials=" + (mr != null ? mr.sharedMaterials.Length : 0)
+                               + "，color=" + mat.color.ToString("0.00"));
             }
             return problems;
         }

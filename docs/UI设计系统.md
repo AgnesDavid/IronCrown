@@ -159,7 +159,7 @@ handle.color = UiTheme.ScrollHandle;
 - 第二行动态前缀：`SimulationPacing.Dilation < 0.995` 时最前面显示 `模拟 ×实际（设定 ×请求）`（time dilation，0.255 起）；`VisualQualityScaler.Level > 0` 时再前置 `画质Lx`（Auto 档视觉降级，0.256 起）。没有减速/降级时前缀不出现，原调试行内容不变。前缀会加宽第二行，实机 1920/1350 宽度仍需人工看一眼（该行动态文本被宽度检查跳过）。
 - 旧诊断行里的玩家统计已合并为一次遍历，不要恢复成多次 `CountUnits/CountBuildings` 调用。
 
-### 4.10 触摸界面（Android，0.320–0.323）
+### 4.10 触摸界面（Android，0.320–0.324）
 
 - 触摸设备默认界面大小 **120%**（参考 **1600×900**；`GameSettings.DefaultUiScaleIndex`），桌面默认仍 90%。
 - 战斗 HUD 走 `HudUI` 的触摸分支（`DeviceInput.IsTouch`）：
@@ -173,10 +173,11 @@ handle.color = UiTheme.ScrollHandle;
   - 左下小地图基准 200，按 `200×1.2/UiScale` 补偿（120% 外框 212 / 80% 外框 312，物理大小与 0.320 一致）；左上选中面板 ×1.15，排在状态行下方；桌面命令条/升级栏/训练面板/键位提示隐藏。
   - 启动页：开始/退出 520×96、设置/回放/地图编辑各 164×96；键鼠教程入口仍隐藏，地图编辑 0.322 恢复。
 - **触控框选**：命令卡「框选」按钮置位（`SelectionSystem.BoxSelectArmed`）；之后在世界单指拖动拉框，抬手选己方单位；不拖动或取消不出框；再次点按钮/下令/放置自动解除；框选期间忽略多指和相机手势；框线用 `OnGUI` 按触摸坐标绘制。
-- **手机面板浏览（0.321 引入，0.322 缩放调整）**：设置/F4/回放/结算的固定窗体在触摸模式下搬进全屏双向 ScrollRect；基准放大 **1.5/1.6/1.5/1.35**（按 120% 界面），`EffectiveZoom = 基准×1.2/UiScale`（80% → 2.25/2.4/2.25/2.025），保证各界面大小下物理尺寸一致。右上角 180×96「返回」（设置/F4/回放；结算没有关闭语义，靠底部按钮）；打开时回到左上。按 120% 放大后设置行 ≈36dp、回放行 ≈39dp、结算按钮 ≈40dp、F4 小输入格 ≈22dp；回放 1470×1020 已放进 1600 视口，只纵向滚动。规则与数据页仍走原来桌面布局（挂 Canvas 根，有独立滚动条）。
+- **手机面板浏览（0.321 引入，0.322 缩放调整）**：设置/F4/回放/结算的固定窗体在触摸模式下搬进全屏双向 ScrollRect；基准放大 **1.5/1.6/1.5/1.35**（按 120% 界面），`EffectiveZoom = 基准×1.2/UiScale`（80% → 2.25/2.4/2.25/2.025），保证各界面大小下物理尺寸一致。右上角 180×96「返回」（设置/F4/回放；结算没有关闭语义，靠底部按钮）；打开时回到左上。按 120% 放大后设置行 ≈36dp、回放行 ≈39dp、结算按钮 ≈40dp、F4 小输入格 ≈22dp；回放 1470×1020 已放进 1600 视口，只纵向滚动。规则与数据页从 0.323 起也走触摸全屏滚动（见下），桌面仍原布局。
 - **安全区（0.321 引入，0.322 防呆+日志）**：HUD 自己建出的元素全部挂进 `SafeArea` 子节点；小地图/标签/警报挂 `HudUI.SafeAreaRoot`；触摸面板滚动区/返回按钮也收进安全区；桌面/编辑器保持全屏。`SafeAreaFitter` 对不足屏幕一半的安全区回退全屏，并输出 `[安全区]` 日志；Android 仍保留 `androidRenderOutsideSafeArea=0`。
 - **地图编辑器（0.322）**：启动页入口恢复；单指绘制/选择/移动、双指平移缩放（`MapEditor.UpdateTouch` + `TouchController.EditorMode`）；右下 160×96 的存盘/试玩/退出/看全图，选中条 600×96；工具栏本体仍桌面紧凑尺寸。
-- **规则与数据页（0.323）**：触摸模式全屏 980 宽面板 + `TouchPanelView` 1.5 倍；正文 21、表行 38、表头 42、单元格 19、列宽按 920 等比铺满；整页纵向滚动、右上「返回」；桌面仍 1160×820 + 固定滚动条。
+- **规则与数据页（0.323 布局，0.324 内容）**：触摸模式全屏 980 宽面板 + `TouchPanelView` 1.5 倍；正文 21、表行 38、表头 42、单元格 19、列宽按 920 等比铺满；整页纵向滚动、右上「返回」；桌面仍 1160×820 + 固定滚动条。0.324 补自动采集/市场/自动列阵/治疗/资源再生/建筑自修/保存回放/画面档，新增「八、手机触控（Android）」，存档页改「九、存档与数据位置（电脑↔手机互传）」并写入 Android 路径与 `adb push/pull`。
+- **Android 资源点（0.324）**：资源材质在 Android 上改用 `Resources/Shaders/IronCrownResource.shader`（不依赖实例化），Gold/Wood/Stone 批次逐对象 `Graphics.DrawMesh`；模型缺失时的纯色兜底材质也关实例化。Windows 保持 Standard + 实例化；相关 `[资源]` 日志供真机定位。
 - 所有可点区域必须真正吃掉触摸（顶栏底图/命令卡底/选中面板底/小地图输入层 `raycastTarget=true`），否则点空白会变成世界指令。
 - **仍未覆盖**：F4 小输入格 ≈22dp 偏小；地图编辑器工具栏本体仍是紧凑布局；真机 SafeArea/触屏手感/镜头按钮与双指旋转/顶栏资源格实际可见性未验证。改触摸布局后跑 `UiLayoutCheck` 的 `[触摸]`、`[触摸面板]`、`[地图编辑器-触摸]` 段与 `[警报]` 位置检查。
 - 相关代码：`MobileInput.cs`（DeviceInput/TouchController）、`HudUI.BuildTouchCommandCard/ApplyTouchLayout/UpdateTouchCard/ToggleTouchCard/CreateSafeArea`、`SelectionSystem.TouchTap/TouchPlace/TouchBox*/SelectPeasants`、`TouchPanelView.cs`、`SafeAreaFitter.cs`、`MapEditor.UpdateTouch/DebugTouchTap`、`TopBar.ApplyTouchLayout`、`SplashScreen` 触摸分支、`Minimap.UpdateBody`（UiScale 补偿）。

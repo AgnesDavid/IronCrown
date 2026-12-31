@@ -365,6 +365,7 @@ namespace IronCrown.Game
                 BuildingRows());
             y = AddProse(y, ProseB());
             y = AddProse(y, ProseHotkeys());
+            y = AddProse(y, ProseTouch());
             y = AddProse(y, ProseStorage());
 
             float contentH = Mathf.Max(_touchBuilt ? 200f : 580f, y + 24f);
@@ -398,6 +399,10 @@ namespace IronCrown.Game
               .Append(SimTuning.FarmFoodRate.ToString("0.0")).Append(" 食/秒；空农场不产粮\n");
             sb.Append("  仓库光环：").Append(Defs.WarehouseBonusRadius.ToString("0")).Append(" 米内采集 +")
               .Append((Defs.WarehouseGatherBonus * 100f).ToString("0")).Append("%\n");
+            sb.Append("  市场：100 食或 100 木 → 40 金（桌面命令条 / 手机命令卡「卖粮」「卖木」）\n");
+            sb.Append("  空闲农民自动采集（设置→性能→规则/自动化，默认开）：每 0.25 秒领走一个 Idle 农民，")
+              .Append("按金/木/石=4:3:1 补到最缺人的矿点；比例在 F4→基础→自动采集比例（0=不去该类，全 0=不自动采集）。\n");
+            sb.Append("  自动采集不会覆盖已有的采集/建造/移动命令；农场打工仍需手动指派。\n");
             return sb.ToString();
         }
 
@@ -438,6 +443,13 @@ namespace IronCrown.Game
             sb.Append("  和平期：").Append(SimTuning.PeaceMinutes.ToString("0.#"))
               .Append(" 分钟（参数面板可调，期间任何单位都掉不了血）\n");
             sb.Append("  迷雾：未探索区域不可见；小地图只显示已探索地形\n");
+            sb.Append("  自动列阵（设置→对局，默认开）：≥3 人编队按横队分配阵位，远程兵优先后排；关掉后集体冲向目标点\n");
+            sb.Append("  治疗方式（设置→对局，默认主城光环）：关闭 / 主城光环 / 花资源\n");
+            sb.Append("  资源再生（设置→对局）：关 / 慢 / 标准（默认） / 快；建筑自修（默认关）：只修己方已完工建筑\n");
+            sb.Append("  保存回放（设置→对局，默认开）：关闭后打完不写 .icr；回放列表在启动页「回放」\n");
+            sb.Append("  画面：小兵 极简/精细（默认）/高清；建筑 纯方块（默认）/写实模型+垛口/高清；")
+              .Append("地形 贴图（默认）/贴图+青草/纯色/团结 Terrain 山体\n");
+            sb.Append("  阴影、高清保护（900/1800/关闭）、自动画质、小地图旋转、血条文字、标签避让、正文字体、结算战报都在「设置」里\n");
             sb.Append("  远程风筝：").Append(GameSettings.KiteModeNames[Mathf.Clamp(GameSettings.KiteMode, 0, 2)])
               .Append("（默认仅 AI 弓兵被近战贴脸时自动后撤；设置→显示与系统）\n");
             sb.Append("  性能档：").Append(PerformanceProfile.Names[Mathf.Clamp(GameSettings.ProfileIndex, 0, PerformanceProfile.Names.Length - 1)])
@@ -457,7 +469,7 @@ namespace IronCrown.Game
         private static string ProseHotkeys()
         {
             var sb = new StringBuilder(1400);
-            sb.Append("<b>七、快捷键与鼠标（可在「设置 → 按键」重新绑定）</b>\n");
+            sb.Append("<b>七、桌面快捷键与鼠标（手机见下一节；可在「设置 → 按键」重新绑定）</b>\n");
             sb.Append("  镜头：平移 ").Append(K(GameAction.PanLeft)).Append('/').Append(K(GameAction.PanRight))
               .Append('/').Append(K(GameAction.PanUp)).Append('/').Append(K(GameAction.PanDown))
               .Append("（方向键也可；按住 Shift 加速平移）；旋转 ").Append(K(GameAction.RotateLeft)).Append('/')
@@ -480,12 +492,30 @@ namespace IronCrown.Game
             return sb.ToString();
         }
 
+        /// <summary>手机触控说明（0.324 补）：桌面键位页只写键鼠，Android 玩家需要知道手势/按钮/返回键。</summary>
+        private static string ProseTouch()
+        {
+            var sb = new StringBuilder(1400);
+            sb.Append("<b>八、手机触控（Android）</b>\n");
+            sb.Append("  镜头：单指拖平移；双指捏合缩放；双指拖动平移；双指旋转改朝向；左下 2×2 按钮「左转/右转/俯视+/俯视-」")
+              .Append("（每次 22.5° / 8°，俯仰 40°~66°）\n");
+            sb.Append("  选择/下令：轻点自己单位或建筑=选中；已选中时点敌人=攻击、点资源/自家农田=采集、点空地=移动\n");
+            sb.Append("  框选：命令卡点「框选」后，在世界单指拖动拉框；抬手选己方单位；不拖动取消；再点「框选」或下令自动解除\n");
+            sb.Append("  命令卡：默认收起，右下常驻「命令 展开」；选中单位/农民/建筑或进入放置时自动展开（5×3，共 15 个按钮）\n");
+            sb.Append("  倍速：点顶栏 ×N 打开输入弹层，可直填 0.25–20（回车/完成确认），也可点 ×0.5/×1/×2/×4 快捷\n");
+            sb.Append("  面板：设置/F4/回放/结算/规则与数据都是全屏滚动，右上「返回」；设置里的下拉菜单随面板一起放大\n");
+            sb.Append("  地图编辑器：启动页点「地图编辑」；单指绘制/放置/选择/移动；双指平移、缩放、旋转；")
+              .Append("右下「存盘/试玩/退出/看全图」；Android 返回键退出编辑器\n");
+            sb.Append("  Android 返回键：地图编辑器退出；放置中取消放置；战斗中暂停/继续；面板关闭；回放回主菜单\n");
+            return sb.ToString();
+        }
+
         /// <summary>2026-12-23：玩家反馈要能在设置里看到数据与存档位置。</summary>
         private static string ProseStorage()
         {
             string app = Application.persistentDataPath;
             var sb = new StringBuilder(1200);
-            sb.Append("<b>八、存档与数据位置</b>\n");
+            sb.Append("<b>九、存档与数据位置（电脑↔手机互传）</b>\n");
             sb.Append("  应用数据目录（本机）：").Append(app).Append('\n');
             sb.Append("  自定义地图：").Append(Path.Combine(app, "custom_maps")).Append("\\mapN.txt（槽位 ")
               .Append(CustomMaps.Slots).Append(" 个，F4→其它可调）\n");
@@ -495,9 +525,20 @@ namespace IronCrown.Game
             sb.Append("  合成音乐缓存：").Append(Path.Combine(app, "bgm_v1.pcm")).Append("（可删，自动重建）\n");
             sb.Append("  截图：").Append(Path.Combine(app, "Screenshots")).Append("\\\n");
             sb.Append("  日志：").Append(Path.Combine(app, "Player.log")).Append(" / Player-prev.log\n");
-            sb.Append("  设置/参数/键位：PlayerPrefs（Windows 注册表 HKCU\\Software\\DefaultCompany\\IronCrown）\n");
+            sb.Append(DeviceInput.IsAndroid
+                ? "  设置/参数/键位：PlayerPrefs（Android 应用私有存储；卸载会清掉）\n"
+                : "  设置/参数/键位：PlayerPrefs（Windows 注册表 HKCU\\Software\\DefaultCompany\\IronCrown）\n");
             sb.Append("  字体资产：Resources/TMP/Kaiti SDF 与 Noto Sans SC SDF（正文字体开关）\n");
             sb.Append("  release 不带玩家自定义地图、回放、外部音乐和个人设置。\n");
+            sb.Append("\n<b>电脑与手机互传</b>\n");
+            sb.Append("  电脑：%USERPROFILE%\\AppData\\LocalLow\\DefaultCompany\\IronCrown\\replays 与 custom_maps\n");
+            sb.Append("  手机：/storage/emulated/0/Android/data/com.DefaultCompany.IronCrown/files/replays 与 custom_maps\n");
+            sb.Append("  回放文件是 *.icr，自定义地图是 mapN.txt（N=槽位 1..100）；names.txt 可带槽位名字\n");
+            sb.Append("  Android 11+ 的文件管理可能看不到 Android/data，建议用 adb：\n");
+            sb.Append("    adb push 文件名.icr /sdcard/Android/data/com.DefaultCompany.IronCrown/files/replays/\n");
+            sb.Append("    adb push map1.txt /sdcard/Android/data/com.DefaultCompany.IronCrown/files/custom_maps/\n");
+            sb.Append("    adb pull /sdcard/Android/data/com.DefaultCompany.IronCrown/files/replays/ 本地目录\n");
+            sb.Append("  放好后重启游戏或重新打开回放/地图列表；自定义地图按当前方数/人数过滤，不匹配时先切换对局模式。\n");
             return sb.ToString();
         }
 

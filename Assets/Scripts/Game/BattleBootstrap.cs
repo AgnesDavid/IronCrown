@@ -1431,6 +1431,13 @@ namespace IronCrown.Game
             _materials[BatchGold] = NewMaterial(shader, new Color(0.98f, 0.82f, 0.22f));
             _materials[BatchWood] = NewMaterial(shader, new Color(0.20f, 0.58f, 0.26f));
             _materials[BatchStone] = NewMaterial(shader, new Color(0.66f, 0.67f, 0.70f));
+            if (DeviceInput.IsAndroid)
+            {
+                // 资源模型缺失时的兜底几何体也走非实例化；Android 上资源批次在绘制循环里强制 DrawMesh。
+                _materials[BatchGold].enableInstancing = false;
+                _materials[BatchWood].enableInstancing = false;
+                _materials[BatchStone].enableInstancing = false;
+            }
             _batchMeshes[BatchGold] = MeshOr(_shapes.Res[0], _cubeMesh);
             _batchMeshes[BatchWood] = MeshOr(_shapes.Res[1], _cubeMesh);
             _batchMeshes[BatchStone] = MeshOr(_shapes.Res[2], _cubeMesh);
@@ -2318,13 +2325,28 @@ namespace IronCrown.Game
                 }
             }
 
+            if (!_resDiagDone && DeviceInput.IsAndroid && _world != null && _world.Time >= 0.5f)
+            {
+                _resDiagDone = true;
+                Debug.Log("[资源] Android 资源批次 金=" + _batchCount[BatchGold] + " 树=" + _batchCount[BatchWood]
+                          + " 石=" + _batchCount[BatchStone] + " 节点总数=" + _world.Nodes.Count
+                          + " 模型=" + _resModel[0] + "/" + _resModel[1] + "/" + _resModel[2]
+                          + " 专用shader=" + _resAndroidShader + " useInstancing=" + useInstancing
+                          + " supportsInstancing=" + SystemInfo.supportsInstancing
+                          + " gfx=" + SystemInfo.graphicsDeviceType
+                          + " render=" + SystemInfo.graphicsDeviceName);
+            }
+
             for (int i = 0; i < BatchCount; i++)
             {
                 int count = _batchCount[i];
                 if (count == 0) continue;
                 bool casts = VisualQualityScaler.EffectiveShadows && i != BatchGrass;
                 if (casts) RenderStats.AddShadow(count);
-                if (useInstancing && SystemInfo.supportsInstancing)
+                // Android 资源点强制逐对象 DrawMesh：不依赖 Standard 的 INSTANCING_ON 变体（0.324 资源不可见修复）。
+                bool resourceObjectDraw = DeviceInput.IsAndroid
+                                          && i >= RenderBatchLayout.Gold && i <= RenderBatchLayout.Stone;
+                if (useInstancing && SystemInfo.supportsInstancing && !resourceObjectDraw)
                 {
                     bool shadowsOnly = shadowProxy && hdBuildView
                                        && i >= RenderBatchLayout.BuildingBase && i < RenderBatchLayout.Gold;
@@ -3720,6 +3742,9 @@ namespace IronCrown.Game
 
         /// <summary>对应资源是不是用上了 0 A.D. 的模型（没用上就还按老的"1 m 立方体居中"摆）。</summary>
         private readonly bool[] _resModel = new bool[3];
+        /// <summary>Android 资源点是否走了专用非实例化着色器（0.324 修复资源不可见）。</summary>
+        private bool _resAndroidShader;
+        private bool _resDiagDone;
 
         /// <summary>模型 → 目标米数的等比缩放。用**世界尺寸**反算：FBX 里可能留着节点缩放
         /// （实测石料 0.287），只看 `mesh.bounds` 会算错。</summary>
@@ -3737,6 +3762,13 @@ namespace IronCrown.Game
         {
             string[] names = { "gold", "wood", "stone" };
             int[] batches = { BatchGold, BatchWood, BatchStone };
+            // Android：资源点从 FBX 克隆的 Standard + 运行时实例化在真机上不可见（0.323 用户反馈）。
+            // 改用 Resources 里的 IronCrown/Resource（不依赖实例化变体）+ 逐对象 DrawMesh；
+            // Windows 保持原来的 Standard + DrawMeshInstanced，行为不变。
+            Shader androidShader = DeviceInput.IsAndroid
+                ? Resources.Load<Shader>("Shaders/IronCrownResource") : null;
+            if (DeviceInput.IsAndroid && androidShader == null)
+                Debug.LogWarning("[资源] Android 找不到 Resources/Shaders/IronCrownResource，退回 Standard 非实例化");
             int ok = 0;
             for (int i = 0; i < 3; i++)
             {
@@ -3761,11 +3793,39 @@ namespace IronCrown.Game
                 if (mr != null && mr.sharedMaterial != null)
                 {
                     var old = _materials[batches[i]];
-                    var mat = new Material(mr.sharedMaterial) { name = "Res." + names[i] };
-                    mat.enableInstancing = true;    // DrawMeshInstanced 的必要条件
-                    if (i == (int)ResType.Wood) MakeCutout(mat);  // 树叶是 alpha 贴图
+                    Material mat;
+                    if (DeviceInput.IsAndroid)
+                    {
+                        if (androidShader != null)
+                        {
+                            mat = new Material(androidShader) { name = "Res." + names[i] };
+                            mat.mainTexture = mr.sharedMaterial.mainTexture;
+                            var srcTint = mr.sharedMaterial.color;
+                            // 自定义 shader 带 alpha test：金/石贴图没有 alpha 通道，tint 的 alpha 必须固定为 1，
+                            // 否则 FBX 材质里若 alpha=0 会把整块资源裁没。
+                            mat.color = new Color(srcTint.r, srcTint.g, srcTint.b, 1f);
+                            mat.SetFloat("_Cutoff", 0.35f);
+                            mat.enableInstancing = false;
+                            _resAndroidShader = true;
+                        }
+                        else
+                        {
+                            mat = new Material(mr.sharedMaterial) { name = "Res." + names[i] };
+                            mat.enableInstancing = false;   // 不走实例化，避免 Android 变体缺失
+                            if (i == (int)ResType.Wood) MakeCutout(mat);
+                        }
+                    }
+                    else
+                    {
+                        mat = new Material(mr.sharedMaterial) { name = "Res." + names[i] };
+                        mat.enableInstancing = true;    // DrawMeshInstanced 的必要条件
+                        if (i == (int)ResType.Wood) MakeCutout(mat);  // 树叶是 alpha 贴图
+                    }
                     _materials[batches[i]] = mat;
                     if (old != null) Destroy(old);  // 老材质是 NewMaterial 建的，不销毁就漏一个
+                    Debug.Log("[资源] " + names[i] + " 材质 shader=" + (mat.shader != null ? mat.shader.name : "<null>")
+                              + " tex=" + (mat.mainTexture != null ? mat.mainTexture.width + "×" + mat.mainTexture.height : "无")
+                              + " instancing=" + mat.enableInstancing + " keywords=[" + string.Join(",", mat.shaderKeywords) + "]");
                 }
                 _resModel[i] = true;
                 ok++;
