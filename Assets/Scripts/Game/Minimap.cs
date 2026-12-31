@@ -19,6 +19,14 @@ namespace IronCrown.Game
     public sealed class Minimap : MonoBehaviour
     {
         private const float RefreshInterval = 0.1f;
+        /// <summary>触摸小地图基准边长（0.320/0.321 的 200 单位）；按界面大小补偿后物理尺寸不变。</summary>
+        public const float TouchBaseSize = 200f;
+
+        /// <summary>触摸小地图外框（含 12 单位边）在当前界面大小下的尺寸；HUD 镜头按钮按它往下让。</summary>
+        public static float TouchFrameSizeForUiScale(float uiScale)
+        {
+            return TouchBaseSize * 1.2f / Mathf.Max(0.8f, uiScale) + 12f;
+        }
 
         private World _world;
         private CameraRig _rig;

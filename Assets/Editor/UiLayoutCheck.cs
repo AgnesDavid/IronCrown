@@ -213,6 +213,7 @@ namespace IronCrown.EditorTools
                 sel.Init(cam, world);
                 int trainClicks = 0, placeClicks = 0, armyClicks = 0;
                 float speedAsked = -1f;
+                int rotL = 0, rotR = 0, tiltU = 0, tiltD = 0;
                 var hud = host.AddComponent<HudUI>();
                 hud.Init(world, sel,
                     t => trainClicks++,
@@ -227,6 +228,10 @@ namespace IronCrown.EditorTools
                 hud.OnAllRetreat = () => { };
                 hud.OnSellFood = () => { };
                 hud.OnSellWood = () => { };
+                hud.OnRotateLeft = () => { rotL++; if (rig != null) rig.ApplyTouchYaw(-rig.rotateStep); };
+                hud.OnRotateRight = () => { rotR++; if (rig != null) rig.ApplyTouchYaw(rig.rotateStep); };
+                hud.OnTiltUp = () => { tiltU++; if (rig != null) rig.ApplyTouchTilt(8f); };
+                hud.OnTiltDown = () => { tiltD++; if (rig != null) rig.ApplyTouchTilt(-8f); };
                 hud.OnTogglePause = () => { };
                 hud.OnSpeed = f => { speedAsked = f; };
                 hud.OnQuit = () => { };
@@ -454,6 +459,90 @@ namespace IronCrown.EditorTools
                 }
 
                 // ---- 命令卡 ----
+                // ---- 手机镜头按钮：左转/右转/俯视+/俯视-（0.323）----
+                {
+                    var pad = Find(root, "TouchCameraPad") as RectTransform;
+                    if (pad == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 找不到手机镜头按钮组 TouchCameraPad");
+                    }
+                    else
+                    {
+                        Bounds pb = RectBounds(root, pad);
+                        Rect cc = root.rect;
+                        if (pb.min.x < cc.xMin - 1f || pb.max.x > cc.xMax + 1f
+                            || pb.min.y < cc.yMin - 1f || pb.max.y > cc.yMax + 1f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 手机镜头按钮组出界");
+                        }
+                        string[] camNames = { "Cam.左转", "Cam.右转", "Cam.俯视+", "Cam.俯视-" };
+                        for (int i = 0; i < camNames.Length; i++)
+                        {
+                            var cb = Find(root, camNames[i]) as RectTransform;
+                            if (cb == null || cb.GetComponent<Button>() == null
+                                || cb.rect.width < 100f || cb.rect.height < 90f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 镜头按钮缺失或太小：" + camNames[i]);
+                            }
+                        }
+                        var mm = Find(root, "MinimapFrame") as RectTransform;
+                        var sp = Find(root, "SelPanel") as RectTransform;
+                        if (mm != null && pb.Intersects(RectBounds(root, mm)))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 手机镜头按钮压住小地图（底 " + pb.min.y.ToString("0")
+                                + " / 小地图顶 " + RectBounds(root, mm).max.y.ToString("0") + "）");
+                        }
+                        if (sp != null && pb.Intersects(RectBounds(root, sp)))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 手机镜头按钮压住选中面板");
+                        }
+
+                        // 回调 + CameraRig 状态：左转 -22.5°、右转 +22.5°；俯视 +/-8°。
+                        var bL = Find(root, "Cam.左转") as RectTransform;
+                        var bR = Find(root, "Cam.右转") as RectTransform;
+                        var bU = Find(root, "Cam.俯视+") as RectTransform;
+                        var bD = Find(root, "Cam.俯视-") as RectTransform;
+                        if (bL != null && bR != null && bU != null && bD != null)
+                        {
+                            float yaw0 = rig != null ? rig.YawTarget : 0f;
+                            Click(bL.GetComponent<Button>());
+                            float yaw1 = rig != null ? rig.YawTarget : 0f;
+                            Click(bR.GetComponent<Button>());
+                            float yaw2 = rig != null ? rig.YawTarget : 0f;
+                            float pitch0 = rig != null ? rig.pitch : 0f;
+                            Click(bU.GetComponent<Button>());
+                            float pitch1 = rig != null ? rig.pitch : 0f;
+                            Click(bD.GetComponent<Button>());
+                            float pitch2 = rig != null ? rig.pitch : 0f;
+                            bool ok = rotL == 1 && rotR == 1 && tiltU == 1 && tiltD == 1
+                                      && Mathf.Abs(yaw1 - (yaw0 - rig.rotateStep)) < 0.01f
+                                      && Mathf.Abs(yaw2 - yaw0) < 0.01f
+                                      && Mathf.Abs(pitch1 - Mathf.Min(rig.maxPitch, pitch0 + 8f)) < 0.01f
+                                      && Mathf.Abs(pitch2 - pitch0) < 0.01f;
+                            if (!ok)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 镜头按钮效果不对：rotL=" + rotL + " rotR=" + rotR
+                                    + " tiltU=" + tiltU + " tiltD=" + tiltD
+                                    + " yaw " + yaw0.ToString("0.0") + "→" + yaw1.ToString("0.0") + "→" + yaw2.ToString("0.0")
+                                    + " pitch " + pitch0.ToString("0.0") + "→" + pitch1.ToString("0.0") + "→" + pitch2.ToString("0.0"));
+                            }
+                            else
+                            {
+                                log.AppendLine(tag + " 镜头按钮：" + pad.rect.width.ToString("0") + "×"
+                                    + pad.rect.height.ToString("0") + "（4 个 100×92），左/右转 ±" + rig.rotateStep.ToString("0.#")
+                                    + "°、俯仰 ±8° 生效");
+                            }
+                        }
+                    }
+                }
+
+                // ---- 命令卡 ----
                 var card = Find(root, "TouchCommandCard");
                 if (card == null)
                 {
@@ -575,6 +664,18 @@ namespace IronCrown.EditorTools
                         {
                             log.AppendLine(tag + " 小地图 120% 外框 212 / 80% 外框 " + w80.ToString("0")
                                 + "（物理大小一致）");
+                        }
+                        var pad80 = Find(root, "TouchCameraPad") as RectTransform;
+                        if (pad80 == null || Mathf.Abs(pad80.anchoredPosition.y - 340f) > 1.5f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 80% 界面时镜头按钮没有跟着小地图下移：y="
+                                + (pad80 != null ? pad80.anchoredPosition.y.ToString("0") : "null") + "，应为 340");
+                        }
+                        else if (mf80 != null && RectBounds(root, pad80).Intersects(RectBounds(root, mf80)))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 80% 界面时镜头按钮压住小地图");
                         }
                         GameSettings.UiScaleIndex = oldUi;
                         PumpTouch(host);
@@ -1038,6 +1139,42 @@ namespace IronCrown.EditorTools
                             log.AppendLine(tag + " 设置行触摸后仍太小：" + (row.rect.height * settingsZoom).ToString("0") + " 单位");
                         }
 
+                        // 0.323：设置里的下拉菜单要跟面板一起放大（行高 42×面板倍率、字号 17×面板倍率）。
+                        UiDropdown.Init(sCanvas, null);
+                        var rowBtn = row != null ? row.GetComponent<Button>() : null;
+                        if (rowBtn != null)
+                        {
+                            Click(rowBtn);
+                            Canvas.ForceUpdateCanvases();
+                            var dropRoot = UiDropdown.CanvasRoot;
+                            var dItem = dropRoot != null ? Find(dropRoot, "Item0") as RectTransform : null;
+                            var dList = dropRoot != null ? Find(dropRoot, "List") as RectTransform : null;
+                            float dFont = dItem != null ? dItem.GetComponentInChildren<TMP_Text>(true).fontSize : 0f;
+                            if (!UiDropdown.IsOpen || dItem == null || dList == null
+                                || dItem.rect.height < 60f || dFont < 22f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 设置下拉没有随面板放大：open=" + UiDropdown.IsOpen
+                                    + " itemH=" + (dItem != null ? dItem.rect.height.ToString("0.0") : "null")
+                                    + " font=" + dFont.ToString("0.0"));
+                            }
+                            else
+                            {
+                                Bounds lb = RectBounds(dropRoot, dList);
+                                Rect da = dropRoot.rect;
+                                if (lb.min.x < da.xMin - 1f || lb.max.x > da.xMax + 1f
+                                    || lb.min.y < da.yMin - 1f || lb.max.y > da.yMax + 1f)
+                                {
+                                    problems++;
+                                    log.AppendLine(tag + " 设置下拉列表跑出屏幕");
+                                }
+                                log.AppendLine(tag + " 设置下拉随面板放大：行高 " + dItem.rect.height.ToString("0")
+                                    + "、字号 " + dFont.ToString("0") + "（面板倍率 " + settingsZoom.ToString("0.00") + "）");
+                            }
+                            UiDropdown.Close();
+                            Canvas.ForceUpdateCanvases();
+                        }
+
                         // 0.322：80% 界面大小下不再需要手动迁就——倍率会反向补偿，面板物理大小与 120% 时一致。
                         int oldUiScale = GameSettings.UiScaleIndex;
                         GameSettings.UiScaleIndex = 0;
@@ -1055,6 +1192,31 @@ namespace IronCrown.EditorTools
                         {
                             log.AppendLine(tag + " 界面大小自适应：120% → ×" + settingsZoom.ToString("0.00")
                                 + "，80% → ×" + want80.ToString("0.00") + "（物理大小不变）");
+                        }
+                        // 80% 时下拉同样按面板倍率 2.25 放大（行高 42×2.25≈94.5、字号 17×2.25≈38）。
+                        if (rowBtn != null)
+                        {
+                            Click(rowBtn);
+                            Canvas.ForceUpdateCanvases();
+                            var dropRoot = UiDropdown.CanvasRoot;
+                            var dItem = dropRoot != null ? Find(dropRoot, "Item0") as RectTransform : null;
+                            float dFont = dItem != null ? dItem.GetComponentInChildren<TMP_Text>(true).fontSize : 0f;
+                            float wantItemH = 40f * want80;   // 行容器 42*zoom，Item 高度再减上下各 1*zoom
+                            if (dItem == null || Mathf.Abs(dItem.rect.height - wantItemH) > 2f || dFont < 34f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 80% 时下拉没有跟随面板放大：open=" + UiDropdown.IsOpen
+                                    + " scale=" + UiDropdown.LastScale.ToString("0.00") + " itemH="
+                                    + (dItem != null ? dItem.rect.height.ToString("0.0") : "null")
+                                    + " font=" + dFont.ToString("0.0") + "，期望行高 " + wantItemH.ToString("0.0"));
+                            }
+                            else
+                            {
+                                log.AppendLine(tag + " 80% 时下拉跟随面板：行高 " + dItem.rect.height.ToString("0")
+                                    + "、字号 " + dFont.ToString("0") + "（×" + UiDropdown.LastScale.ToString("0.00") + "）");
+                            }
+                            UiDropdown.Close();
+                            Canvas.ForceUpdateCanvases();
                         }
                         GameSettings.UiScaleIndex = oldUiScale;
                         if (sView80 != null) { sView80.RefreshLayout(); Canvas.ForceUpdateCanvases(); }
@@ -1095,6 +1257,80 @@ namespace IronCrown.EditorTools
                         }
                     }
                 }
+
+                // ---------------- 规则与数据（0.323 手机浏览） ----------------
+                // 设置面板刚经历过关闭/重开，ScreenSpaceOverlay 根 Canvas 会回到批处理屏幕尺寸；
+                // 重新钉成 1600×900，规则页的 TouchPanelView 才能按手机参考宽度量。
+                if (sCanvas != null) { ForceCanvasSize(sCanvas, 1600f, 900f); Canvas.ForceUpdateCanvases(); }
+                RulesPage.Reset();
+                bool rulesShown = sCanvas != null && RulesPage.Show(sCanvas);
+                var rulesRoot = RulesPage.Root;
+                if (!rulesShown || rulesRoot == null || !rulesRoot.activeSelf)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 手机规则与数据页打不开");
+                }
+                else
+                {
+                    var rView = rulesRoot.GetComponentInChildren<TouchPanelView>(true);
+                    var rPanel = Find(rulesRoot.transform, "Panel") as RectTransform;
+                    float rZoom = TouchPanelView.EffectiveZoom(TouchPanelView.RulesZoom);
+                    bool ok = rView != null && rPanel != null && rView.Scroll != null
+                              && Mathf.Abs(rPanel.localScale.x - rZoom) < 0.001f;
+                    string body = "";
+                    var texts = rulesRoot.GetComponentsInChildren<TMP_Text>(true);
+                    for (int i = 0; i < texts.Length; i++)
+                        if (texts[i].text.Length > body.Length) body = texts[i].text;
+                    float rowH = 0f, cellFont = 0f;
+                    var all = rulesRoot.GetComponentsInChildren<Transform>(true);
+                    int rowSeen = 0;
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        if (all[i].name != "RuleRow") continue;
+                        var rrt = all[i] as RectTransform;
+                        if (rrt == null) continue;
+                        rowSeen++;
+                        // 第 1 行是表头（42），第 2 行才是数据行（38）。
+                        if (rowSeen >= 2) { rowH = rrt.rect.height; break; }
+                        rowH = rrt.rect.height;
+                    }
+                    var firstRow = Find(rulesRoot.transform, "RuleRow");
+                    if (firstRow != null)
+                    {
+                        var ct = firstRow.GetComponentInChildren<TMP_Text>(true);
+                        if (ct != null) cellFont = ct.fontSize;
+                    }
+                    if (!ok || body.Length < 300 || rowH < 36f || cellFont < 18f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 手机规则页检查失败：view=" + (rView != null)
+                            + " panel=" + (rPanel != null) + " scroll=" + (rView != null && rView.Scroll != null)
+                            + " scale=" + (rPanel != null ? rPanel.localScale.x.ToString("0.00") : "null")
+                            + " 字数=" + body.Length + " 行高=" + rowH.ToString("0.0") + " 字号=" + cellFont.ToString("0.0"));
+                    }
+                    else
+                    {
+                        problems += TouchPanelScrollChecks(rPanel, "规则", log, tag);
+                        log.AppendLine(tag + " 规则页：TouchPanelView ×" + rZoom.ToString("0.00") + "，行高 "
+                            + rowH.ToString("0") + "、字号 " + cellFont.ToString("0") + "、正文 " + body.Length + " 字");
+                        var rBack = Find(rulesRoot.transform, "TouchPanelBack") as RectTransform;
+                        if (rBack == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 规则页缺少常驻返回按钮");
+                        }
+                        else
+                        {
+                            Click(rBack.GetComponent<Button>());
+                            if (rulesRoot.activeSelf)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 点规则页返回按钮没有关掉");
+                            }
+                        }
+                    }
+                }
+                RulesPage.Reset();
 
                 // ---------------- 参数（F4） ----------------
                 tuningGo = new GameObject("TouchPanelTuning");

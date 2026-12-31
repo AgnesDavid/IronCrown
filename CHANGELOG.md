@@ -9,6 +9,17 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.323 (2026-12-31, 手机下拉缩放/镜头旋转与俯仰/规则页手机浏览/构建耗时与占用调研，本地构建/已推 GitHub/已发布 Release v0.9.0.323)
+
+- 下拉菜单：`UiDropdown` 在 `TouchPanelView` 内按面板倍率放大（行容器 42×倍率、字号 17×倍率，内边距/滚动条/最小宽同步）；120% 设置下拉 Item 60/字号 26，80% Item 90/字号 38；无面板的触摸下拉按 120% 基准放大、80% 反向补偿；桌面倍率 1 不变。编辑器模式下清旧选项用 `DestroyImmediate`，避免自检量到旧 Item。
+- 手机镜头：`HudUI` 左下小地图上方新增 2×2 按钮 左转/右转/俯视+/俯视-（100×92；随小地图 UiScale 补偿自动下移）；`CameraRig.ApplyTouchYaw/ApplyTouchTilt`；`BattleBootstrap` 接 ±22.5° 与 ±8°；`TouchController` 双指旋转按角度差累计偏航（0.25°/帧阈值）。桌面 Q/E/PageUp/PageDown 不变。
+- 规则与数据页：触摸模式全屏 980 宽 + `TouchPanelView` 1.5 倍（正文 21、表行 38、表头 42、单元格 19、列宽按 920 等比铺满、整页纵向滚动、右上返回）；桌面仍 1160×820 + 固定滚动条。
+- 调研：AndroidPlayer 6,903 MB（Variations 3,291 / NDK 2,474 / SDK 740 / OpenJDK 223 / Tools 161 / 其它 14）；加 Gradle 缓存 361 MB 与 `Library/Bee/Android` 1,273 MB 约 8.5 GB；Tuanjie 全局缓存 2.8 GB 为 2026-06 既有。0.322 的 470s 源于当时将 Tuanjie 限到 8/32 核 + BelowNormal 及主机争用，不是 PowerShell/打包入口；0.323 放开后 Android 139s（Gradle 40.6s，daemon 27s；任务集合同为 73/28/45），Windows 108s。详见 `docs/Android-构建耗时与占用-2026-12-31.md`。
+- Windows 隔离：Android 着色器过滤/保变体只对 Android；`EnsureRuntimeShaders(false)` 恢复 `m_InstancingStripping=2`；触摸路径全由 `DeviceInput.IsTouch` 分支；0.323 Windows 重建且四项检查 PASS。
+- 自检：compile PASS；`UiLayoutCheck` PASS（设置下拉 120%/80%、镜头按钮与 YawTarget/pitch、80% 按钮跟随、规则页手机视图、桌面规则页）；`StartupCheck` PASS；`RenderCheck` PASS；APK `apksigner verify` 退出 0。
+- 构建：APK `Build\Android\IronCrown.apk` 68,031,375 bytes，SHA-256 `F9E520A8410B759B8944CBC3AEE4E79C777A045F6690A3E92C883DF10EDBB785`（0.9.0.323/323）；Windows zip 79,484,402 bytes/89 条目，SHA-256 `E0D36AA6C854DC589395A7068D99F842F9F06779901D07452786031CC04BE561`；Verify **91 files match**；旧 0.322 zip 与 Android Burst 调试目录已删；exe 版本 0.9.0.323。
+- 发布：代码+文档同一提交，随后打 tag/Release [v0.9.0.323](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.323)。**Android 未实机**；地图编辑器工具栏仍紧凑；F4 小输入格约 22dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑。
+
 ## 0.9.0.322 (2026-12-31, 修 0.321 反馈：触摸状态行/FPS/倍速输入/面板缩放/展开按钮/小地图/地图编辑触控 + Windows 警报避让，本地构建/已推 GitHub/已发布 Release v0.9.0.322)
 
 - 触摸 HUD 状态行：0.321 在触摸布局里整块隐藏了 `StatusInfo`/`StatusPerf`/`StatusBackdrop`，且 `RefreshDebugInfo` 写了 `ShowDebugInfo && !_touchHud`，导致手机看不到空闲农民行和 FPS 行；现在两行都显示（信息 20 号、调试 15 号、自动缩字），选中面板下移到状态行以下，状态条右侧不再为升级列留 190。顶栏 5 个资源格在安全区内且数字非空有自检。

@@ -63,6 +63,8 @@ namespace IronCrown.Game
 
         /// <summary>当前偏航（度）。0 = 正北朝上；旋转只动它，和平移/缩放互不干扰。</summary>
         public float Yaw { get { return _yaw; } }
+        /// <summary>旋转目标（自检用）；按钮/双指旋转改的是它，LateUpdate 再缓动过去。</summary>
+        public float YawTarget { get { return _yawTarget; } }
 
         private void Awake()
         {
@@ -297,6 +299,29 @@ namespace IronCrown.Game
                 _focus.z = ground.z + (_focus.z - ground.z) * k;
             }
             _zoom = next;
+            ClampFocus();
+        }
+
+        /// <summary>
+        /// 触摸旋转：按钮一次转 rotateStep，双指旋转手势按角度差连续累加。
+        /// 只改目标角，LateUpdate 里的 SmoothRotate 负责缓动。
+        /// </summary>
+        public void ApplyTouchYaw(float deltaDegrees)
+        {
+            // 批处理自检/编辑模式不一定跑过 Awake，这里补一次取相机；真机 Awake 已取到。
+            if (_cam == null) _cam = GetComponent<Camera>();
+            if (_cam == null || BattleBootstrap.InputLocked) return;
+            if (float.IsNaN(deltaDegrees) || float.IsInfinity(deltaDegrees)) return;
+            _yawTarget += deltaDegrees;
+        }
+
+        /// <summary>触摸俯仰：按钮每次 8°；pitch 越大越接近正俯视（minPitch 40 ~ maxPitch 66）。</summary>
+        public void ApplyTouchTilt(float deltaDegrees)
+        {
+            if (_cam == null) _cam = GetComponent<Camera>();
+            if (_cam == null || BattleBootstrap.InputLocked) return;
+            if (float.IsNaN(deltaDegrees) || float.IsInfinity(deltaDegrees)) return;
+            pitch = Mathf.Clamp(pitch + deltaDegrees, minPitch, maxPitch);
             ClampFocus();
         }
 

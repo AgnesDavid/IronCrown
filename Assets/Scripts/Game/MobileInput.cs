@@ -64,6 +64,7 @@ namespace IronCrown.Game
         private bool _pinchActive;
         private Vector2 _pinchCenter;
         private float _pinchDistance;
+        private float _pinchAngle;
         private int _placeFinger = -1;
         private float _slopSq;
 
@@ -237,11 +238,13 @@ namespace IronCrown.Game
                 {
                     Vector2 center = (a.Last + b.Last) * 0.5f;
                     float dist = Vector2.Distance(a.Last, b.Last);
+                    float angle = Mathf.Atan2(b.Last.y - a.Last.y, b.Last.x - a.Last.x) * Mathf.Rad2Deg;
                     if (!_pinchActive)
                     {
                         _pinchActive = true;
                         _pinchCenter = center;
                         _pinchDistance = Mathf.Max(1f, dist);
+                        _pinchAngle = angle;
                     }
                     else
                     {
@@ -249,6 +252,13 @@ namespace IronCrown.Game
                             Rig.ApplyTouchZoom(center, _pinchDistance / dist);
                         Vector2 pan = center - _pinchCenter;
                         if (pan.sqrMagnitude > 0.0001f) Rig.ApplyTouchPan(pan);
+                        // 双指旋转：两指连线的角度变化 → 偏航。小抖动（<0.25°/帧）不转，避免捏合时画面自己歪。
+                        float twist = Mathf.DeltaAngle(_pinchAngle, angle);
+                        if (Mathf.Abs(twist) >= 0.25f)
+                        {
+                            Rig.ApplyTouchYaw(twist);
+                            _pinchAngle = angle;
+                        }
                         _pinchCenter = center;
                         _pinchDistance = Mathf.Max(1f, dist);
                     }

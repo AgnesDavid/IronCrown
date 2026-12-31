@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.322](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.322) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-31
-> **本地最新构建：** 0.9.0.322（Android 状态行/FPS/倍速输入/展开按钮/面板缩放/小地图补偿/地图编辑器触控 + Windows 警报位置；已推 GitHub、已发布 Release v0.9.0.322；APK 68,025,685 bytes、Windows zip 79,483,070 bytes；详见第二百二十九轮、[Android 可验证范围](docs/Android-可验证范围.md) 与 [Android 构建经验](docs/Android-构建经验-2026-12-30.md)）
+> **最新发布：** [IronCrown v0.9.0.323](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.323) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-31
+> **本地最新构建：** 0.9.0.323（Android 下拉随面板放大/镜头旋转与俯仰按钮+双指旋转/规则页手机浏览 + 构建耗时与占用调研；已推 GitHub、已发布 Release v0.9.0.323；APK 68,031,375 bytes、Windows zip 79,484,402 bytes；详见第二百三十轮、[Android 可验证范围](docs/Android-可验证范围.md)、[Android 构建经验](docs/Android-构建经验-2026-12-30.md) 与 [Android 构建耗时与占用](docs/Android-构建耗时与占用-2026-12-31.md)）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -6014,6 +6014,19 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **有意保留的深色**：模态遮罩 Scrim/WindowScrim（不是文字底板）与结算页 ResultBg/ResultCard（独立模式，列为后续 A/B），本轮未动。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
+
+## 第二百三十轮：手机下拉缩放 / 镜头旋转与俯仰 / 规则页手机浏览 / 构建耗时与占用调研，0.9.0.323（2026-12-31，本地构建，已推 GitHub，已发布 Release v0.9.0.323）
+
+- **本轮目标**：处理 0.322 后续反馈：设置下拉菜单随面板放大；手机对战可旋转地图/调俯仰角；规则与数据页手机浏览；回答 Android 模块占用、Windows 影响、构建耗时问题。
+- **下拉菜单缩放（`UiDropdown`）**：`TouchPanelView` 里的下拉行高按 `42×面板倍率`、字号按 `17×面板倍率`、内边距/滚动条/最小宽/选项宽度一起乘倍率；120% 面板 → 行容器 63/Item 60、字号 26；80% 面板 → Item 90、字号 38；地图编辑器等无 `TouchPanelView` 的触摸下拉按 120% 基准放大/80% 反向补偿。桌面 `_scale=1` 原样。自检在设置「阴影」行真点开下拉验证 120% 与 80%。
+- **手机镜头控制**：左下小地图上方新增 2×2 按钮 **左转/右转/俯视+/俯视-**（每个 100×92，约 57×53dp；小地图按 UiScale 补偿后按钮 y 自动跟随），接到 `CameraRig.ApplyTouchYaw(±rotateStep)` 与 `ApplyTouchTilt(±8°)`；`TouchController` 双指旋转手势按两指连线角度差累计偏航（<0.25°/帧不转，避免捏合误触）。桌面键位不变。自检验证按钮回调、YawTarget ±22.5°、pitch 58→66→58，且按钮不压小地图/选中面板。
+- **规则与数据页手机浏览**：`RulesPage` 触摸模式改为全屏 980 宽面板 + `TouchPanelView`（1.5 倍，120% 界面物理约 1470 参考宽，2400 宽挖孔安全区也放得下）；正文 21 号、表格行高 38、表头 42、单元格 19 号、列宽按 920 等比铺满；整页纵向滚动，右上常驻「返回」；桌面仍 1160×820 + 固定滚动条。自检验证触摸规则页可开、约 807 字、数据行高 38/字号 19、可滚到底、返回可关；桌面 SettingsPass 规则页仍 PASS。
+- **Android 存储占用**：模块本体 **6,903 MB（约 6.7 GB）**（Variations 3,291 / NDK 2,474 / SDK 740 / OpenJDK 223 / Tools 161 / 其它 14）；加 Gradle 缓存 361 MB + `Library/Bee/Android` 1,273 MB，合计约 **8.5 GB**；APK 65 MB。Tuanjie 全局缓存 2.8 GB 是 2026-06 就存在的，不算安卓增量。详见 [Android 构建耗时与占用](docs/Android-构建耗时与占用-2026-12-31.md)。
+- **Android 对 Windows 的影响**：无玩法/性能影响。`AndroidShaderVariantFilter` 只在 `activeBuildTarget==Android` 生效；`EnsureRuntimeShaders(false)` 在 Windows 构建恢复 `m_InstancingStripping=2` 与 Always Included；触摸代码全部由 `DeviceInput.IsTouch` 分支；`UiDropdown` 桌面 `_scale=1`；`RulesPage` 桌面路径原样。0.323 Windows 包已重建，compile/`UiLayoutCheck`/`StartupCheck`/`RenderCheck` 全 PASS。
+- **构建耗时**：0.322 的 470s 不是 PowerShell/打包入口问题。入口是 Tuanjie 自己的 `BuildPipeline.BuildPlayer`（`BuildOptions.None`），0.322 时人为把 Tuanjie 限到 **8/32 核 + BelowNormal**，主机也较忙；0.323 放开全部 32 核 + 正常优先级、主机较空：**Android 470s→139s（Gradle 276.6s→40.6s，daemon 2m48s→27s）**，Gradle 任务集合同为 73 个（28 executed/45 up-to-date）。Windows `Build.ps1` 0.322 211s → 0.323 108s。调研与建议见 [Android 构建耗时与占用](docs/Android-构建耗时与占用-2026-12-31.md)。
+- **自检**：compile PASS；`UiLayoutCheck` PASS（新增设置下拉 120%/80%、镜头按钮 4 个与 YawTarget/pitch、80% 镜头按钮跟随、规则页手机视图；桌面规则页仍通过）；`StartupCheck` PASS；`RenderCheck` PASS；APK `apksigner verify` 退出 0（v1/v2）。
+- **构建**：Android debug APK `Build\Android\IronCrown.apk` = **68,031,375 bytes**，SHA-256 `F9E520A8410B759B8944CBC3AEE4E79C777A045F6690A3E92C883DF10EDBB785`（versionName 0.9.0.323 / versionCode 323；Android batch 139s，Gradle 40.6s）；Windows `Build\IronCrown-0.9.0.323-win64.zip` = **79,484,402 bytes**、89 条目，SHA-256 `E0D36AA6C854DC589395A7068D99F842F9F06779901D07452786031CC04BE561`（Build.ps1 108s）；`Build\SHA256SUMS.txt` Verify **91 files match**；旧 0.322 zip 与 Android Burst 调试目录已删；exe 版本 0.9.0.323。
+- **未验证/边界**：Android 仍未真机；镜头按钮/双指旋转/规则页滚动/下拉实机手感待确认；地图编辑器工具栏仍紧凑；F4 小输入格约 22dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑。详见 [Android-可验证范围.md](docs/Android-可验证范围.md) 与 [Android-构建耗时与占用-2026-12-31.md](docs/Android-构建耗时与占用-2026-12-31.md)。
 
 ## 第二百二十九轮：修 0.321 反馈（触摸状态行/FPS/倍速输入/面板缩放/展开按钮/小地图/地图编辑触控 + Windows 警报避让），0.9.0.322（2026-12-31，本地构建，已推 GitHub，已发布 Release v0.9.0.322）
 

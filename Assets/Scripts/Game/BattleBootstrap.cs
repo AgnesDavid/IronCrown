@@ -1062,6 +1062,11 @@ namespace IronCrown.Game
             _hud.OnOpenEditor = ToggleMapEditor;
             _hud.OnSellFood = () => SellResource(true);
             _hud.OnSellWood = () => SellResource(false);
+            // 手机镜头按钮：和桌面 Q/E（rotateStep=22.5°）同一档旋转；俯仰每次 8°（40°~66°）。
+            _hud.OnRotateLeft = () => { if (_rig != null) _rig.ApplyTouchYaw(-_rig.rotateStep); };
+            _hud.OnRotateRight = () => { if (_rig != null) _rig.ApplyTouchYaw(_rig.rotateStep); };
+            _hud.OnTiltUp = () => { if (_rig != null) _rig.ApplyTouchTilt(8f); };
+            _hud.OnTiltDown = () => { if (_rig != null) _rig.ApplyTouchTilt(-8f); };
 
             // 下拉弹层（倍速、设置里的选项）都挂在 HUD 画布下，独立 Canvas 排到 400
             UiDropdown.Init(_hud.CanvasRoot, _hud.Font);

@@ -21,6 +21,8 @@ namespace IronCrown.Game
         private const float RowH = 32f;
         private const float PadY = 6f;
         private const float MinWidth = 180f;
+        /// <summary>触摸面板里的选项行基准高度：和设置行 42 单位一致，再乘面板倍率。</summary>
+        private const float TouchRowH = 42f;
         private const int MaxVisibleRows = 10;
 
         private static Font _font;
@@ -31,6 +33,12 @@ namespace IronCrown.Game
         private static RectTransform _content;
         private static ScrollRect _scroll;
         private static Scrollbar _scrollbar;
+        private static RectTransform _barRt;
+        private static float _scale = 1f;
+        private static float _rowH = RowH;
+        private static float _padY = PadY;
+        private static float _minWidth = MinWidth;
+        private static int _fontSize = UiTheme.FontBody;
         private static int _builtFor = -1;
         private static int _current;
 
@@ -120,6 +128,7 @@ namespace IronCrown.Game
             var barGo = new GameObject("Scrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
             barGo.transform.SetParent(_list, false);
             var barRt = (RectTransform)barGo.transform;
+            _barRt = barRt;
             barRt.anchorMin = new Vector2(1f, 0f);
             barRt.anchorMax = new Vector2(1f, 1f);
             barRt.pivot = new Vector2(1f, 0.5f);
@@ -194,6 +203,7 @@ namespace IronCrown.Game
 
             _options = options;
             _current = current;
+            ApplyScale(trigger);
             BuildItems(options, current, onPick);
             Place(trigger, options.Count);
             _canvasGo.SetActive(true);
@@ -225,10 +235,48 @@ namespace IronCrown.Game
 
         // ---------------- 内部 ----------------
 
+        /// <summary>
+        /// 0.323：下拉菜单要跟面板一起放大。设置等面板被 TouchPanelView 放大 zoom 倍时，
+        /// 触发器/面板在根 Canvas 里的世界尺寸已经是 zoom 倍；下拉挂在根 Canvas 上，
+        /// 所以行高、字号、边距也必须乘 zoom，否则还是桌面 32 高/17 号字。
+        /// 手机上没有 TouchPanelView 的下拉（地图编辑器槽位）按 120% 界面基准放大，80% 时反向补偿。
+        /// </summary>
+        private static void ApplyScale(RectTransform trigger)
+        {
+            var view = trigger != null ? trigger.GetComponentInParent<TouchPanelView>() : null;
+            if (view != null) _scale = Mathf.Max(1f, view.Zoom);
+            else if (DeviceInput.IsTouch)
+                _scale = Mathf.Max(1f, 1.5f * 1.2f / Mathf.Max(0.8f, GameSettings.UiScale));
+            else _scale = 1f;
+
+            bool touch = DeviceInput.IsTouch;
+            _rowH = (touch ? TouchRowH : RowH) * _scale;
+            _padY = PadY * _scale;
+            _minWidth = MinWidth * _scale;
+            _fontSize = Mathf.Max(1, Mathf.RoundToInt(UiTheme.FontBody * _scale));
+
+            if (_viewport != null)
+            {
+                _viewport.offsetMin = new Vector2(6f * _scale, _padY);
+                _viewport.offsetMax = new Vector2(-22f * _scale, -_padY);
+            }
+            if (_barRt != null)
+            {
+                _barRt.anchoredPosition = new Vector2(-4f * _scale, 0f);
+                _barRt.sizeDelta = new Vector2(12f * _scale, -_padY * 2f);
+            }
+        }
+
         private static void BuildItems(IList<string> options, int current, Action<int> onPick)
         {
             for (int i = _content.childCount - 1; i >= 0; i--)
-                UnityEngine.Object.Destroy(_content.GetChild(i).gameObject);
+            {
+                var old = _content.GetChild(i).gameObject;
+                // 批处理自检是编辑模式：Destroy 会拖到帧末，旧选项会和新建的同名 Item0 并存，
+                // 自检量到旧尺寸（改动前 60 高）会误报。真机仍用 Destroy。
+                if (Application.isPlaying) UnityEngine.Object.Destroy(old);
+                else UnityEngine.Object.DestroyImmediate(old);
+            }
 
             _builtFor = options.Count;
             for (int i = 0; i < options.Count; i++)
@@ -241,8 +289,8 @@ namespace IronCrown.Game
                 rt.anchorMin = new Vector2(0f, 1f);
                 rt.anchorMax = new Vector2(1f, 1f);   // 横向跟着内容拉伸
                 rt.pivot = new Vector2(0.5f, 1f);
-                rt.sizeDelta = new Vector2(-12f, RowH - 2f);   // 左右各留 6
-                rt.anchoredPosition = new Vector2(0f, -i * RowH);
+                rt.sizeDelta = new Vector2(-12f * _scale, _rowH - 2f * _scale);   // 左右各留 6×缩放
+                rt.anchoredPosition = new Vector2(0f, -i * _rowH);
 
                 var img = row.GetComponent<Image>();
                 img.sprite = HudUI.RoundedSprite;
@@ -264,15 +312,17 @@ namespace IronCrown.Game
                 // 2026-12-29：选中行改浅色强调底（不再是深色块），文字和右侧标记都用深墨。
                 // 选中行的文字框给标记留出 24px，避免长选项压到箭头。
                 bool selected = idx == current;
-                MakeLabel(row.transform, options[idx], UiTheme.FontBody,
+                MakeLabel(row.transform, options[idx], _fontSize,
                     UiTheme.Ink, TextAnchor.MiddleLeft,
-                    new Vector2(12f, 0f), new Vector2(selected ? -36f : -12f, 0f));
+                    new Vector2(12f * _scale, 0f),
+                    new Vector2(selected ? -36f * _scale : -12f * _scale, 0f));
 
                 if (!selected) continue;
 
                 // 字体没有 ✓/✔（U+2713/2714），也别拿 √ 赌动态字体；用字体里一定有的 ASCII > 表示当前项。
-                var mark = MakeLabel(row.transform, ">", UiTheme.FontCaption, UiTheme.Ink, TextAnchor.MiddleRight,
-                    new Vector2(12f, 0f), new Vector2(-18f, 0f));
+                var mark = MakeLabel(row.transform, ">", Mathf.Max(1, Mathf.RoundToInt(UiTheme.FontCaption * _scale)),
+                    UiTheme.Ink, TextAnchor.MiddleRight,
+                    new Vector2(12f * _scale, 0f), new Vector2(-18f * _scale, 0f));
                 mark.raycastTarget = false;
             }
         }
@@ -323,7 +373,7 @@ namespace IronCrown.Game
                         int close = s.IndexOf('>', k);
                         if (close > k) { k = close; continue; }
                     }
-                w += c < 128 ? UiTheme.FontBody * 0.52f : UiTheme.FontBody;
+                w += c < 128 ? _fontSize * 0.52f : _fontSize;
                 }
                 if (w > best) best = w;
             }
@@ -334,7 +384,7 @@ namespace IronCrown.Game
         private static void Place(RectTransform trigger, int count)
         {
             int visible = Mathf.Min(count, MaxVisibleRows);
-            float height = visible * RowH + PadY * 2f - 2f;
+            float height = visible * _rowH + _padY * 2f - 2f * _scale;
 
             var corners = new Vector3[4];
             trigger.GetWorldCorners(corners);
@@ -342,14 +392,15 @@ namespace IronCrown.Game
             Vector3 localBl = _canvasRt.InverseTransformPoint(corners[0]);
             Vector3 localTr = _canvasRt.InverseTransformPoint(corners[2]);
 
-            float width = Mathf.Max(MinWidth, localTr.x - localBl.x);
+            float width = Mathf.Max(_minWidth, localTr.x - localBl.x);
             // 标签实际可用宽度 = 列表宽 - 64（List→Viewport 28 + Row 12 + Label 24）。
             // 选中行还要为右侧 24px 的 ">" 标记让位；旧值 15f/40f 在 16 号选项下必定裁字。
-            width = Mathf.Max(width, LongestOptionWidth() + 88f);
+            width = Mathf.Max(width, LongestOptionWidth() + 88f * _scale);
             float x = localBl.x;
             float y = localBl.y - 4f;
 
             Rect area = _canvasRt.rect;
+            width = Mathf.Min(width, Mathf.Max(_minWidth, area.width - 16f));
             if (y - height < area.yMin + 8f) y = localTr.y + 4f + height;
             if (x + width > area.xMax - 8f) x = area.xMax - 8f - width;
             if (x < area.xMin + 8f) x = area.xMin + 8f;
@@ -357,7 +408,7 @@ namespace IronCrown.Game
 
             _list.sizeDelta = new Vector2(width, height);
             _list.anchoredPosition = new Vector2(x, y);
-            _content.sizeDelta = new Vector2(0f, count * RowH);
+            _content.sizeDelta = new Vector2(0f, count * _rowH);
             _content.anchoredPosition = Vector2.zero;
             _builtFor = count;
         }
@@ -385,5 +436,7 @@ namespace IronCrown.Game
 
         /// <summary>自检用：当前建了多少项（含被滚动裁掉的）。</summary>
         public static int LastItemCount { get { return _builtFor; } }
+        /// <summary>自检用：本次下拉使用的倍率（1=桌面；面板内=面板倍率）。</summary>
+        public static float LastScale { get { return _scale; } }
     }
 }

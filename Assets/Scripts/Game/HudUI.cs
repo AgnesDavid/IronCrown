@@ -72,6 +72,7 @@ namespace IronCrown.Game
         private RectTransform _touchCardToggle;
         private Button _touchCardToggleBtn;
         private TextMeshProUGUI _touchCardToggleLabel;
+        private RectTransform _touchCamPad;
         private bool _touchCardExpanded;
         private int _touchLastMode = -1;
         private TextMeshProUGUI _touchContextLabel;
@@ -316,6 +317,11 @@ namespace IronCrown.Game
         public Action OnOpenEditor;
         public Action OnSellFood;
         public Action OnSellWood;
+        /// <summary>手机镜头按钮：左转/右转/俯视+/俯视-（BattleBootstrap 接到 CameraRig）。</summary>
+        public Action OnRotateLeft;
+        public Action OnRotateRight;
+        public Action OnTiltUp;
+        public Action OnTiltDown;
 
         private TextMeshProUGUI _labelModeText;
 
@@ -415,6 +421,7 @@ namespace IronCrown.Game
             if (_touchHud)
             {
                 BuildTouchCommandCard();
+                BuildTouchCameraPad();
                 ApplyTouchLayout();
             }
             CollectLabelOccluders();
@@ -1384,6 +1391,7 @@ namespace IronCrown.Game
             if (_castleTrainPanel != null) AddLabelOccluder((RectTransform)_castleTrainPanel.transform);
             if (_touchCard != null) AddLabelOccluder(_touchCard);
             if (_touchCardToggle != null) AddLabelOccluder(_touchCardToggle);
+            if (_touchCamPad != null) AddLabelOccluder(_touchCamPad);
             if (_aiInfo != null) AddLabelOccluder(_aiInfo.Root);
             for (int i = 0; i < _upgradeButtons.Count; i++)
                 if (_upgradeButtons[i].Button != null)
@@ -1464,6 +1472,8 @@ namespace IronCrown.Game
 
             // 倍速输入框：Esc / 点空白处收起（2026-12-11）
             UpdateSpeedEditor();
+            // 镜头按钮贴着小地图：界面大小改变时小地图外框会变，按钮位置每帧跟上（很便宜）。
+            if (_touchHud) UpdateTouchCameraPadLayout();
 
             // 窗口被拉成 4:3 之类的比例时，把"按高度匹配"换成"按宽度匹配"，底栏才不会被切掉
             if (_scaler != null && Screen.height > 0)
@@ -1482,7 +1492,10 @@ namespace IronCrown.Game
                 ApplyCommandVisibility();
                 RefreshButtonStates();
                 UpdateSelectionPanel();
-                if (_touchHud) UpdateTouchCard();
+                if (_touchHud)
+                {
+                    UpdateTouchCard();
+                }
             }
 
             long perfTrain = PerfAudit.Start();
@@ -2807,6 +2820,57 @@ namespace IronCrown.Game
             _touchCardToggleLabel.raycastTarget = false;
         }
 
+        /// <summary>
+        /// 手机对战镜头按钮（0.323）：左下小地图上方 2×2——左转/右转/俯视+/俯视-。
+        /// 触摸没有 Q/E/PageUp/PageDown；小地图按 UiScale 补偿后高度会变，按钮 y 跟着它走（UpdateTouchCameraPadLayout）。
+        /// </summary>
+        private void BuildTouchCameraPad()
+        {
+            var pad = new GameObject("TouchCameraPad", typeof(RectTransform), typeof(Image));
+            pad.transform.SetParent(_root, false);
+            var rt = (RectTransform)pad.transform;
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(0f, 0f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.anchoredPosition = new Vector2(18f, 240f);
+            rt.sizeDelta = new Vector2(208f, 192f);
+            var img = pad.GetComponent<Image>();
+            img.sprite = RoundedSprite;
+            img.type = Image.Type.Sliced;
+            img.color = UiTheme.PaperA(0.90f);
+            img.raycastTarget = true;
+            _touchCamPad = rt;
+
+            string[] labels = { "左转", "右转", "俯视+", "俯视-" };
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int idx = i;
+                var t = MakeButton(pad.transform, labels[i],
+                    new Vector2((i % 2) * 108f, (i / 2) * 100f), new Vector2(100f, 92f), () =>
+                    {
+                        if (idx == 0) { if (OnRotateLeft != null) OnRotateLeft(); }
+                        else if (idx == 1) { if (OnRotateRight != null) OnRotateRight(); }
+                        else if (idx == 2) { if (OnTiltUp != null) OnTiltUp(); }
+                        else { if (OnTiltDown != null) OnTiltDown(); }
+                    });
+                t.transform.parent.name = "Cam." + labels[i];
+                t.fontSize = 22f;
+                t.enableAutoSizing = true;
+                t.fontSizeMin = 16f;
+                t.fontSizeMax = 22f;
+            }
+            UpdateTouchCameraPadLayout();
+        }
+
+        /// <summary>小地图按界面大小补偿后外框会变高/变矮；镜头按钮始终贴在小地图上方 10 单位。</summary>
+        private void UpdateTouchCameraPadLayout()
+        {
+            if (_touchCamPad == null) return;
+            float y = 18f + Minimap.TouchFrameSizeForUiScale(GameSettings.UiScale) + 10f;
+            var p = _touchCamPad.anchoredPosition;
+            if (Mathf.Abs(p.y - y) > 0.01f) _touchCamPad.anchoredPosition = new Vector2(18f, y);
+        }
+
         /// <summary>桌面命令条/升级栏/键位提示在手机上全部隐藏；选中面板挪到左上并放大。</summary>
         private void ApplyTouchLayout()
         {
@@ -2880,6 +2944,7 @@ namespace IronCrown.Game
 
             if (_toastText != null) _toastText.rectTransform.anchoredPosition = new Vector2(0f, 160f);
             if (_toastBg != null) _toastBg.rectTransform.anchoredPosition = new Vector2(0f, 160f);
+            UpdateTouchCameraPadLayout();
         }
 
         private static void HideToggleButton(TextMeshProUGUI label)

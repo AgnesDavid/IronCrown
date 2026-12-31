@@ -36,6 +36,8 @@ namespace IronCrown.Game
         public const float TuningZoom = 1.6f;
         public const float ReplayZoom = 1.5f;
         public const float EndZoom = 1.35f;
+        /// <summary>规则与数据页（0.323）：面板 1060 宽 × 1.5 ≈ 1590，正好放进 1600 参考宽。</summary>
+        public const float RulesZoom = 1.5f;
 
         private const float BackW = 180f;
         private const float BackH = 96f;

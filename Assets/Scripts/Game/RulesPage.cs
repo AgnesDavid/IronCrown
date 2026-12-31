@@ -22,10 +22,34 @@ namespace IronCrown.Game
         private static RectTransform _content;
         private static ScrollRect _scroll;
         private const float Width = 1040f;
+        // 触摸模式（0.323）：面板宽 1060（配 TouchPanelView 1.5 倍正好铺满 1600 宽）、内容 1000；
+        // 字号/行高比桌面大，正文自动换行，整页由 TouchPanelView 纵向滚动 + 右上「返回」。
+        private static RectTransform _panelRt;
+        private static TouchPanelView _touchView;
+        private static bool _touchBuilt;
+        private static float _width = Width;
+        private static int _proseFont = UiTheme.FontBody;
+        private static int _cellFont = UiTheme.FontCaption;
+        private static float _rowH = 26f;
+        private static float _headerRowH = 30f;
+        private static float _lineSpacing = 8f;
+        private static float _tableGap = 16f;
+        // 980 宽 × 1.5（120% 界面）≈ 1470 参考单位；在 2400 宽、左右各 80px 挖孔的安全区（≈1493）里也放得下。
+        private const float TouchPanelW = 980f;
+        private const float TouchContentW = 920f;
+        private const float TouchHeaderH = 122f;
+        private const float TouchRowH = 38f;
+        private const float TouchHeaderRowH = 42f;
+        private const int TouchCellFont = 19;
+        private const int TouchProseFont = 21;
 
         public static bool Show(Transform parent)
         {
-            if (_root == null) Build(parent);
+            if (_root == null || _touchBuilt != DeviceInput.IsTouch)
+            {
+                Reset();
+                Build(parent);
+            }
             if (_root == null)
             {
                 Debug.LogError("[规则页] 建不出来（父级 " + (parent != null ? parent.name : "<null>") + "）");
@@ -36,6 +60,7 @@ namespace IronCrown.Game
             _root.transform.SetAsLastSibling();
             Refresh();
             UiFont.RefreshAll();   // 规则页是按需新建的：按当前正文字体开关重刷一次标题/正文
+            if (_touchView != null) _touchView.OnPanelShown();
             Debug.Log("[规则页] 打开（父级 " + parent.name + "）");
             return true;
         }
@@ -48,8 +73,38 @@ namespace IronCrown.Game
         /// <summary>自检用。</summary>
         public static GameObject Root { get { return _root; } }
 
+        /// <summary>切回桌面/触摸模式或自检清场用：销毁当前页面并清空静态引用。</summary>
+        public static void Reset()
+        {
+            if (_root != null)
+            {
+                if (Application.isPlaying) Object.Destroy(_root);
+                else Object.DestroyImmediate(_root);
+            }
+            _root = null;
+            _content = null;
+            _scroll = null;
+            _panelRt = null;
+            _touchView = null;
+            _touchBuilt = false;
+        }
+
         private static void Build(Transform parent)
         {
+            if (DeviceInput.IsTouch)
+            {
+                BuildTouch(parent);
+                return;
+            }
+            _touchBuilt = false;
+            _width = Width;
+            _proseFont = UiTheme.FontBody;
+            _cellFont = UiTheme.FontCaption;
+            _rowH = 26f;
+            _headerRowH = 30f;
+            _lineSpacing = 8f;
+            _tableGap = 16f;
+
             // 不建嵌套 Canvas：直接挂在设置面板的 Canvas 里，靠 SetAsLastSibling 保证在最上面
             var canvasGo = new GameObject("RulesPage", typeof(RectTransform));
             canvasGo.transform.SetParent(parent, false);
@@ -184,6 +239,112 @@ namespace IronCrown.Game
             canvasGo.SetActive(false);
         }
 
+        /// <summary>
+        /// 0.323 手机规则页：面板 1060 宽（1.5 倍后≈铺满 1600 参考宽），内容直接排在面板里；
+        /// 外层用 TouchPanelView 提供纵向滚动、安全区、右上「返回」。桌面路径保持不变。
+        /// </summary>
+        private static void BuildTouch(Transform parent)
+        {
+            _touchBuilt = true;
+            _width = TouchContentW;
+            _proseFont = TouchProseFont;
+            _cellFont = TouchCellFont;
+            _rowH = TouchRowH;
+            _headerRowH = TouchHeaderRowH;
+            _lineSpacing = 10f;
+            _tableGap = 20f;
+
+            var canvasGo = new GameObject("RulesPage", typeof(RectTransform));
+            canvasGo.transform.SetParent(parent, false);
+            var root = canvasGo.GetComponent<RectTransform>();
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
+            root.offsetMin = Vector2.zero;
+            root.offsetMax = Vector2.zero;
+
+            var dim = new GameObject("Dim", typeof(RectTransform), typeof(Image));
+            dim.transform.SetParent(root, false);
+            var drt = dim.GetComponent<RectTransform>();
+            drt.anchorMin = Vector2.zero;
+            drt.anchorMax = Vector2.one;
+            drt.offsetMin = Vector2.zero;
+            drt.offsetMax = Vector2.zero;
+            var dimImg = dim.GetComponent<Image>();
+            dimImg.color = UiTheme.WindowScrim;
+            dimImg.raycastTarget = true;
+
+            var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
+            panel.transform.SetParent(root, false);
+            var prt = panel.GetComponent<RectTransform>();
+            _panelRt = prt;
+            prt.anchorMin = new Vector2(0.5f, 0.5f);
+            prt.anchorMax = new Vector2(0.5f, 0.5f);
+            prt.pivot = new Vector2(0.5f, 0.5f);
+            prt.sizeDelta = new Vector2(TouchPanelW, 800f);
+
+            var pimg = panel.GetComponent<Image>();
+            UiTheme.Card(pimg, 0.99f);
+            pimg.raycastTarget = true;
+            var pshadow = panel.AddComponent<Shadow>();
+            UiTheme.StylePanelShadow(pshadow, -8f);
+
+            MakeTopText(panel.transform, "规则与数据", UiTheme.FontTitle,
+                new Vector2(30f, -24f), new Vector2(900f, 46f), true).color = UiTheme.Heading;
+            MakeTopText(panel.transform,
+                "数值直接来自代码里的 Defs / SimTuning（参数面板改过的值也会体现在这里）。",
+                UiTheme.FontSection, new Vector2(30f, -72f), new Vector2(910f, 30f), false).color = UiTheme.Subheading;
+
+            var rule = new GameObject("HeadRule", typeof(RectTransform), typeof(Image));
+            rule.transform.SetParent(panel.transform, false);
+            var rrt = rule.GetComponent<RectTransform>();
+            rrt.anchorMin = new Vector2(0f, 1f);
+            rrt.anchorMax = new Vector2(0f, 1f);
+            rrt.pivot = new Vector2(0f, 1f);
+            rrt.anchoredPosition = new Vector2(30f, -108f);
+            rrt.sizeDelta = new Vector2(TouchContentW, 1f);
+            var rimg = rule.GetComponent<Image>();
+            rimg.color = UiTheme.Divider;
+            rimg.raycastTarget = false;
+
+            var contentGo = new GameObject("Content", typeof(RectTransform));
+            contentGo.transform.SetParent(panel.transform, false);
+            _content = contentGo.GetComponent<RectTransform>();
+            _content.anchorMin = new Vector2(0f, 1f);
+            _content.anchorMax = new Vector2(0f, 1f);
+            _content.pivot = new Vector2(0f, 1f);
+            _content.anchoredPosition = new Vector2(30f, -TouchHeaderH);
+            _content.sizeDelta = new Vector2(TouchContentW, 100f);
+
+            _root = canvasGo;
+            _touchView = TouchPanelView.Wrap(root, prt, TouchPanelView.RulesZoom, Hide, "返回", true);
+            canvasGo.SetActive(false);
+        }
+
+        private static TextMeshProUGUI MakeTopText(Transform parent, string content, int size, Vector2 pos,
+                                                   Vector2 sizeDelta, bool bold)
+        {
+            var go = new GameObject("T", typeof(RectTransform), typeof(TextMeshProUGUI));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = sizeDelta;
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = UiFont.Asset;
+            t.fontSize = size;
+            t.text = content;
+            t.alignment = TextAlignmentOptions.TopLeft;
+            t.color = UiTheme.Ink;
+            t.richText = true;
+            t.raycastTarget = false;
+            t.enableWordWrapping = false;
+            t.overflowMode = TextOverflowModes.Overflow;
+            if (bold) t.fontStyle = FontStyles.Bold;
+            return t;
+        }
+
         private static void Refresh()
         {
             if (_content == null) return;
@@ -206,7 +367,16 @@ namespace IronCrown.Game
             y = AddProse(y, ProseHotkeys());
             y = AddProse(y, ProseStorage());
 
-            _content.sizeDelta = new Vector2(0f, Mathf.Max(580f, y + 24f));
+            float contentH = Mathf.Max(_touchBuilt ? 200f : 580f, y + 24f);
+            _content.sizeDelta = new Vector2(_touchBuilt ? _width : 0f, contentH);
+            if (_touchBuilt)
+            {
+                // 面板高度 = 页头 + 内容 + 底部留白；外层 TouchPanelView 的 Content 跟着同步。
+                if (_panelRt != null)
+                    _panelRt.sizeDelta = new Vector2(TouchPanelW, TouchHeaderH + contentH + 28f);
+                if (_touchView != null) _touchView.RefreshLayout();
+                return;
+            }
             if (_scroll != null) _scroll.verticalNormalizedPosition = 1f;
         }
 
@@ -377,17 +547,17 @@ namespace IronCrown.Game
 
         private static float AddProse(float y, string text)
         {
-            var t = MakeText(_content, text, UiTheme.FontBody, Vector2.zero, new Vector2(Width, 10f), false);
+            var t = MakeText(_content, text, _proseFont, Vector2.zero, new Vector2(_width, 10f), false);
             t.alignment = TextAlignmentOptions.TopLeft;
             t.enableWordWrapping = true;
-            t.lineSpacing = 8f;
+            t.lineSpacing = _lineSpacing;
             var rt = t.rectTransform;
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(0f, -y);
-            float h = t.GetPreferredValues(text, Width, 0f).y;
-            rt.sizeDelta = new Vector2(Width, h);
+            float h = t.GetPreferredValues(text, _width, 0f).y;
+            rt.sizeDelta = new Vector2(_width, h);
             return y + h + 14f;
         }
 
@@ -396,14 +566,28 @@ namespace IronCrown.Game
         {
             y = AddProse(y, "<b>" + title + "</b>");
 
-            AddRow(y, head, widths, true);
-            y += 30f;
+            // 触摸时把列宽按内容宽度等比铺满（单位表 900→1000、建筑表 1040→1000），避免窄屏右边空/被切。
+            int[] cols = widths;
+            if (_touchBuilt)
+            {
+                float total = 0f;
+                for (int i = 0; i < widths.Length; i++) total += widths[i];
+                if (total > 0f)
+                {
+                    cols = new int[widths.Length];
+                    for (int i = 0; i < widths.Length; i++)
+                        cols[i] = Mathf.Max(24, Mathf.RoundToInt(widths[i] * _width / total));
+                }
+            }
+
+            AddRow(y, head, cols, true);
+            y += _headerRowH;
             for (int i = 0; i < rows.Count; i++)
             {
-                AddRow(y, rows[i], widths, false, i % 2 == 1);
-                y += 26f;
+                AddRow(y, rows[i], cols, false, i % 2 == 1);
+                y += _rowH;
             }
-            return y + 16f;
+            return y + _tableGap;
         }
 
         private static void AddRow(float y, string[] cells, int[] widths, bool header, bool band = false)
@@ -415,7 +599,7 @@ namespace IronCrown.Game
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(0f, -y);
-            rt.sizeDelta = new Vector2(Width, header ? 30f : 26f);
+            rt.sizeDelta = new Vector2(_width, header ? _headerRowH : _rowH);
 
             if (header || band)
             {
@@ -438,7 +622,7 @@ namespace IronCrown.Game
 
                 var t = cell.GetComponent<TextMeshProUGUI>();
                 t.font = UiFont.Asset;
-            t.fontSize = UiTheme.FontCaption;
+                t.fontSize = _cellFont;
                 t.text = cells[c] ?? "";
                 t.alignment = TextAlignmentOptions.Left;
                 t.color = UiTheme.Ink;
