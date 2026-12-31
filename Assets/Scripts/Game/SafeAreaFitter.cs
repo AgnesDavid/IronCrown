@@ -55,6 +55,9 @@ namespace IronCrown.Game
             float x1 = Mathf.Clamp(safe.xMax, 0f, screenW);
             float y1 = Mathf.Clamp(safe.yMax, 0f, screenH);
             if (x1 - x0 < 1f || y1 - y0 < 1f) return false;
+            // 防呆：个别设备/引擎版本在横屏时会把安全区报成竖屏尺寸（宽只有屏幕的 45%）。
+            // 真刘海最多切掉一小条；安全区不足一半就退回全屏，别把 HUD 挤到左半边。
+            if (x1 - x0 < screenW * 0.5f || y1 - y0 < screenH * 0.5f) return false;
             anchorMin = new Vector2(x0 / screenW, y0 / screenH);
             anchorMax = new Vector2(x1 / screenW, y1 / screenH);
             return true;
@@ -104,6 +107,12 @@ namespace IronCrown.Game
             Vector2 min, max;
             if (!TryComputeAnchors(w, h, safe, out min, out max))
             {
+                if (Application.isMobilePlatform || ForceForTests)
+                {
+                    Debug.LogWarning("[安全区] 安全区数值不可信/退化，回退全屏：屏幕 " + w + "×" + h
+                        + " 安全区 (" + safe.xMin.ToString("0") + "," + safe.yMin.ToString("0") + ","
+                        + safe.width.ToString("0") + "×" + safe.height.ToString("0") + ")");
+                }
                 Stretch();
                 return;
             }
@@ -111,6 +120,11 @@ namespace IronCrown.Game
             _rt.anchorMax = max;
             _rt.offsetMin = Vector2.zero;
             _rt.offsetMax = Vector2.zero;
+            // 真机日志里能直接看到 Screen.safeArea 与换算结果，方便定位"资源栏/按钮被裁掉"这类反馈。
+            Debug.Log("[安全区] 屏幕 " + w + "×" + h + " 安全区 (" + safe.xMin.ToString("0") + ","
+                + safe.yMin.ToString("0") + "," + safe.width.ToString("0") + "×" + safe.height.ToString("0")
+                + ") → 锚点 (" + min.x.ToString("0.000") + "," + min.y.ToString("0.000") + ")…("
+                + max.x.ToString("0.000") + "," + max.y.ToString("0.000") + ")");
         }
 
         private static bool TryReadScreen(out int w, out int h, out Rect safe)

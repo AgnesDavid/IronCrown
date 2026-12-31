@@ -33,6 +33,9 @@ namespace IronCrown.Game
         private Image _frameImg;
         private RawImage _view;
         private RectTransform _rect;
+        private RectTransform _frameRt;
+        private float _baseSize;
+        private float _appliedFrameSize = -1f;
         private RectTransform _northGo;
         private Texture2D _tex;
         private Color32[] _pixels;
@@ -99,6 +102,8 @@ namespace IronCrown.Game
             _frameGo = frame;
 
             var frameRt = frame.GetComponent<RectTransform>();
+            _frameRt = frameRt;
+            _baseSize = size;
             // 触摸模式放左下角（右下角让给 5×3 命令卡）；桌面仍在右下角。
             frameRt.anchorMin = DeviceInput.IsTouch ? new Vector2(0f, 0f) : new Vector2(1f, 0f);
             frameRt.anchorMax = DeviceInput.IsTouch ? new Vector2(0f, 0f) : new Vector2(1f, 0f);
@@ -232,6 +237,19 @@ namespace IronCrown.Game
         private void UpdateBody()
         {
             if (_world == null || _tex == null) return;
+
+            // 0.322：触摸小地图按界面大小反向补偿（120% 时保持 0.320 的 200 单位）。
+            // 玩家把界面大小调到 80% 时，单位和字会整体变小；小地图若固定 200 会只剩 2/3 物理大小，
+            // 正好对应"0.321 小地图太小"的反馈。这里让它的物理尺寸不随界面大小变化。
+            if (DeviceInput.IsTouch && _frameRt != null)
+            {
+                float want = _baseSize * 1.2f / Mathf.Max(0.8f, GameSettings.UiScale);
+                if (!Mathf.Approximately(want, _appliedFrameSize))
+                {
+                    _appliedFrameSize = want;
+                    _frameRt.sizeDelta = new Vector2(want + 12f, want + 12f);
+                }
+            }
 
             long perfAlert = PerfAudit.Start();
             bool alerting = UpdateAlertGlow();

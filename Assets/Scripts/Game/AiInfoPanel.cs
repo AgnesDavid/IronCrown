@@ -110,7 +110,9 @@ namespace IronCrown.Game
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(14f, -146f);   // 顶边贴住警报横幅下方
+            // 0.322：警报横幅为了避开 FPS 行下移到 -121..-165（调试行开时），AI 面板相应让到 -168；
+            // 上离横幅 3px、下离左下选中面板顶（1080 高时 448）还有 2px。手机顶栏+状态行更高，AI 面板让到 -220。
+            rt.anchoredPosition = new Vector2(14f, DeviceInput.IsTouch ? -220f : -168f);
             rt.sizeDelta = new Vector2(PanelW, PanelH);
 
             var bg = go.GetComponent<Image>();

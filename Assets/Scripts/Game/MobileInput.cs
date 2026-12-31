@@ -42,6 +42,11 @@ namespace IronCrown.Game
     {
         public CameraRig Rig;
         public SelectionSystem Selection;
+        /// <summary>
+        /// 地图编辑器打开时由 BattleBootstrap 置位：单指留给 MapEditor 绘制，
+        /// 这里只保留双指平移/捏合，且不再触发点选/框选/下令。
+        /// </summary>
+        public bool EditorMode;
 
         private sealed class Tracked
         {
@@ -90,7 +95,7 @@ namespace IronCrown.Game
                 if (BattleBootstrap.InputLocked) continue;
                 if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject(t.fingerId)) continue;
 
-                bool placing = Selection.IsPlacing;
+                bool placing = !EditorMode && Selection.IsPlacing;
                 if (placing && _placeFinger >= 0) continue;   // 放置时只跟一根手指
                 if (HasTracked(t.fingerId)) continue;
                 if (!placing && (HasBoxTouch() || Selection.TouchBoxActive)) continue;
@@ -108,7 +113,7 @@ namespace IronCrown.Game
                     _placeFinger = t.fingerId;
                     Selection.SetTouchPointer(t.position);
                 }
-                else if (Selection.BoxSelectArmed)
+                else if (!EditorMode && Selection.BoxSelectArmed)
                 {
                     tr.IsBox = true;
                     Selection.TouchBoxBegin(t.position);
@@ -180,7 +185,7 @@ namespace IronCrown.Game
                             Selection.TouchBoxEnd(t.position, true);
                         }
                     }
-                    else if (t.phase == TouchPhase.Ended && !tr.Multi && !tr.Moved)
+                    else if (!EditorMode && t.phase == TouchPhase.Ended && !tr.Multi && !tr.Moved)
                     {
                         Selection.TouchTap(t.position);
                     }
@@ -202,14 +207,17 @@ namespace IronCrown.Game
             else if (world == 1)
             {
                 _pinchActive = false;
-                for (int i = 0; i < _active.Count; i++)
+                if (!EditorMode)
                 {
-                    var tr = _active[i];
-                    if (tr.IsPlace || tr.IsBox) continue;
-                    if (tr.Moved && !tr.Multi)
+                    for (int i = 0; i < _active.Count; i++)
                     {
-                        Vector2 d = tr.Last - tr.Prev;
-                        if (d.sqrMagnitude > 0.0001f) Rig.ApplyTouchPan(d);
+                        var tr = _active[i];
+                        if (tr.IsPlace || tr.IsBox) continue;
+                        if (tr.Moved && !tr.Multi)
+                        {
+                            Vector2 d = tr.Last - tr.Prev;
+                            if (d.sqrMagnitude > 0.0001f) Rig.ApplyTouchPan(d);
+                        }
                     }
                 }
             }

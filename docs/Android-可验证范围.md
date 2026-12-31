@@ -1,36 +1,36 @@
 # Android：可验证范围与未实机声明
 
-日期：2026-12-30  
-当前版本：0.9.0.321（Windows x64 与 Android 均已本地构建并发布到 [Release v0.9.0.321](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.321)；**Android 未实机**）
+日期：2026-12-31  
+当前版本：0.9.0.322（Windows x64 与 Android 均已本地构建并发布到 [Release v0.9.0.322](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.322)；**Android 未实机**）
 
 ## 结论
 
 - **已能构建 Android APK**：本机团结 2022.3.62t10 已装 Android Build Support（AndroidPlayer）+ SDK/NDK/OpenJDK，
   `BuildPlayer.BuildAndroidBatch` 用 IL2CPP + ARM64 + 横屏出包。
-- **触控层和手机 HUD 已实现**，并通过编辑器里的 `[触摸]` 布局/点击自检；0.321 补了**触控框选、设置/F4/回放/结算的全屏滚动浏览模式、SafeArea 容器**，由 `[触摸面板]` 与扩充后的 `[触摸]` 段验证；
+- **触控层和手机 HUD 已实现**，并通过编辑器里的 `[触摸]` 布局/点击自检；0.322 按用户实机反馈补回**空闲农民/FPS 状态行、倍速直接输入、常驻「命令 展开」、小地图物理尺寸补偿、地图编辑器入口与触摸绘制**，并把手机面板放大倍率降到 1.5/1.6/1.5/1.35（按界面大小自适应）；
 - **但没有真机或模拟器**：启动、触控手感、ARM 性能、GPU/Vulkan、截屏、安装、发热、安全区都**未实机验证**；
 - APK 目前是 **Android Debug 证书签名的 debug 包**（v1/v2 通过 `apksigner`），不是商店发布包；
-- 构建产物在 GitHub Release v0.9.0.321：`IronCrown-0.9.0.321-win64.zip` 与 `IronCrown-0.9.0.321-android-arm64.apk`；源码在 main（功能提交 `8cca8076e2f3466c5d103a6f56351ba6b61c558a`，随后文档提交）；
+- 构建产物在 GitHub Release v0.9.0.322：`IronCrown-0.9.0.322-win64.zip` 与 `IronCrown-0.9.0.322-android-arm64.apk`；源码在 main（0.322 的代码与文档同一提交，随后由该提交创建 tag/Release）；
 - Sim 层本轮未改，SimBench 本轮没有重跑。
 
-## 2026-12-30 本轮产物（0.321）
+## 2026-12-31 本轮产物（0.322）
 
 | 项 | 值 |
 |---|---|
-| Android APK | `Build/Android/IronCrown.apk`，**68,015,418 bytes**，SHA-256 `69F5719C351D439DA302D53265A43B2C76E0D9024C9B313C813AB0B3A3C36E33` |
+| Android APK | `Build/Android/IronCrown.apk`，**68,025,685 bytes**，SHA-256 `B6902485613F774661D14CC52CED1DFFA33FAC452AEC07768E3C9558B6EEC366` |
 | Android 清单 | `Build/Android/SHA256SUMS.txt` |
 | 包名 | `com.DefaultCompany.IronCrown` |
-| versionName / code | `0.9.0.321` / `321` |
+| versionName / code | `0.9.0.322` / `322` |
 | 架构 | 仅 `arm64-v8a` |
 | 后端 | IL2CPP，托管裁剪 Medium |
 | SDK | min 22 / target 34，compileSdk 34 |
 | 屏幕 | 横屏（`screenOrientation=0xb` USER_LANDSCAPE），`resizeableActivity=false` |
 | 签名 | Android Debug（v1/v2 scheme） |
-| 构建 | Android Gradle 40.6 秒；整次 batch（含着色器/IL2CPP/Gradle）145 秒，构建时人为限制在 8/32 核 |
-| Windows | `Build/IronCrown-0.9.0.321-win64.zip`，**79,473,227 bytes**，**89 条目**，SHA-256 `8EB9E0713144795BCC4FAB9496DB42E26787A1301A2C608FC246D02A3CF39AB1`；exe 版本资源 0.9.0.321；`Build/SHA256SUMS.txt` Verify **91 files match** |
+| 构建 | Android Gradle 276.6 秒；整次 batch（含着色器/IL2CPP/Gradle）470 秒，构建时人为限制在 8/32 核（主机争用，0.321 曾为 40.6 / 145 秒） |
+| Windows | `Build/IronCrown-0.9.0.322-win64.zip`，**79,483,070 bytes**，**89 条目**，SHA-256 `7C902F57F4E929FEE839C5A102B6E476977DBF0AE04678CB4A6CAB4135AEE05B`；exe 版本资源 0.9.0.322；`Build/SHA256SUMS.txt` Verify **91 files match**（Build.ps1 211 秒） |
 
-Android 构建日志：`Tools/TestResults/android_build_0.321_a.log`；
-Check：`ui_check_0.321_box_1.log`、`startup_check_0.321.log`、`render_check_0.321.log`；Android 签名验证 `apksigner_0.321.txt`。
+Android 构建日志：`Tools/TestResults/android_build_0.322_a.log`；
+Check：`ui_check_0.322_final.log`、`startup_check_0.322_final.log`、`render_check_0.322_final.log`；Android 签名验证 `apksigner_0.322.txt`；Windows 打包 `build_0.322_a.txt`、校验 `verify_0.322_a.txt`。
 完整的工具链安装、着色器变体过滤代码、触控/HUD 代码摘录与踩坑：见 [Android-构建经验-2026-12-30.md](Android-构建经验-2026-12-30.md)。
 
 ## 本轮安装的工具链
@@ -70,7 +70,7 @@ Tuanjie.exe -batchmode -nographics -projectPath D:\unity\UnityProjects\IronCrown
   - 这次构建在跑 `Standard` 前有 49,152 个变体，`TuanjieShaderCompiler` 32 个进程把 CPU 打到 100%；
     现在 Android 构建的着色器变体已经不爆炸。系统里仍可能出现短暂的编译进程池，建议在构建时限制亲和性/优先级。
 
-## 手机操作（0.321 已实现）
+## 手机操作（0.322 已实现）
 
 | 手势 | 行为 |
 |---|---|
@@ -80,57 +80,72 @@ Tuanjie.exe -batchmode -nographics -projectPath D:\unity\UnityProjects\IronCrown
 | 双指拖动 | 平移镜头 |
 | 放置模式单指按住/拖动 | 移动建筑预览；抬手放置（一次一个，不连放） |
 | 小地图触摸按下/拖动 | 移动镜头 |
-| Android 返回键 | 放置中取消放置；战斗中切换暂停；设置/F4/回放面板关闭（面板右上角「返回」同效）；回放中回主菜单 |
+| 地图编辑器单指 | 按当前画笔绘制/放置；「删对象」点按选择、拖动框选；「移对象」点选/拖到目标格 |
+| 地图编辑器双指 | 平移/捏合缩放（`TouchController.EditorMode` 只保留双指镜头，单指交给 `MapEditor`） |
+| Android 返回键 | 地图编辑器打开时先退出编辑器（未保存仍二次确认）；放置中取消放置；战斗中切换暂停；设置/F4/回放面板关闭（面板右上角「返回」同效）；回放中回主菜单 |
 
 - 未实现：长按右键模拟、触摸震动反馈、双击全选同类、双指旋转。
-- 右键替代：右下角命令卡按情境提供「全军」「屏幕内」「框选」「攻击」「持续」「撤退」「农民」等按钮。
+- 右键替代：右下角命令卡按情境提供「全军」「屏幕内」「框选」「攻击」「持续」「撤退」「农民」等按钮；无选中时先点常驻「命令 展开」。
 - 无悬停：手机上没有 hover，头顶标签的「仅选中 / 悬停」模式在触屏上只剩选中/点选后的名字。
 - 输入设置：Android 下 `Input.simulateMouseWithTouches = false`（旧鼠标逻辑不响应手指），
   UI 触摸由 `StandaloneInputModule.ProcessTouchEvents()` 独立处理（源码已核对，不依赖鼠标模拟）；
   `TouchController`（执行顺序 50）按 `fingerId` 用 `EventSystem.IsPointerOverGameObject(fingerId)` 屏蔽 UI 起步的触摸。
 
-## 手机 HUD 与面板（0.321 已实现，编辑器自检通过，未真机）
+## 手机 HUD 与面板（0.322 已实现，编辑器自检通过，未真机）
 
 - 触摸默认界面大小 **120%**（参考分辨率 **1600×900**）；桌面保持 90%。默认值在 `GameSettings.DefaultUiScaleIndex`。
 - 顶栏高 **112** 单位：资源格 5×150、时钟/和平期在左中、右侧 4 个按钮 **124×96**（暂停/速度/设置/主菜单；
-  退出和 AI 情报隐藏）。速度按钮打开四档下拉（0.5/1/2/4），手机上不弹输入框。
+  退出和 AI 情报隐藏）。速度按钮打开 **640×270** 输入弹层：40 号输入框（0.25–20）+ 0.5/1/2/4 快捷 + 确定/关闭，可直接填 7.5。
+- **顶栏下状态行（0.322 恢复）**：第一行空闲农民/人口/兵种统计（20 号，自动缩字），第二行 FPS/tick/寻路（15 号）；
+  「设置→性能→显示调试信息」关时只隐藏第二行。0.321 的触摸布局曾把 `StatusInfo`/`StatusPerf`/`StatusBackdrop`
+  整块 `SetActive(false)`，这正是"Android 看不到空闲农民和 FPS"的直接原因。选中面板下移到状态行之下。
 - 右下角 **5×3 情境命令卡**（`TouchCommandCard`）：**15** 个按钮（最多显示；无选中时 13 个活跃）**108×96**，
   按「无选中 / 已选农民 / 已选部队 / 已选建筑 / 放置中」切换；卡片标题显示当前选中和训练队列摘要，
-  框选待命时显示「框选中…」；卡片容器 **592×362**。
+  框选待命时显示「框选中…」；卡片容器 **592×362**，展开时底边 y=124。
+- **常驻「命令 展开」（0.322）**：无选中时卡片默认收起，右下角常驻 **168×96**「命令 展开」；点开显示无选中 13 个常用按钮；
+  选中单位/农民/建筑或进入放置时自动展开；手动收起后不会被 0.1 秒刷新弹回；新一局复位为收起。
 - 在 2400×1080（20:9，420dpi）参考上：顶栏按钮 ≈ **57×44 dp**，命令卡按钮 ≈ **49×44 dp**；
   参考分辨率严格为 **1600×900**，缩放 1.20。
-- 左下角小地图 200 单位（触摸锚左下）；选中面板从底部移到左上并放大 1.15 倍；桌面命令条/升级栏/键盘提示隐藏；
+- 左下角小地图基准 200 单位（触摸锚左下），按 `200 × 1.2 / UiScale` 反向补偿：120% 外框 212、80% 外框 312，
+  物理大小与 0.320 一致。选中面板从底部移到左上并放大 1.15 倍；桌面命令条/升级栏/键盘提示隐藏；
   桌面两块训练进度面板隐藏，队列摘要并入命令卡标题。
-- 启动页触摸布局：开始 520×96、设置/回放 184×96、退出 520×96；地图编辑与键鼠教程入口隐藏。
-- **手机面板浏览（0.321，`TouchPanelView`）**：设置（1320×660 ×**2.2**）、F4（1200×871 ×**2.4**）、
-  回放（980×680 ×**2.2**）、结算（1320×800 ×**2.0**）放进全屏双向 `ScrollRect`，遮罩吃掉空白点击；
+- 启动页触摸布局：开始 520×96、设置/回放/地图编辑各 164×96（总宽 520）、退出 520×96；键鼠教程入口仍隐藏。
+  地图编辑入口 0.322 恢复，打开后右下有 160×96 的存盘/试玩/退出/看全图，选中条 600×96。
+- **手机面板浏览（0.321 引入，0.322 缩放调整）**：设置（1320×660 ×**1.5**）、F4（1200×871 ×**1.6**）、
+  回放（980×680 ×**1.5**）、结算（1320×800 ×**1.35**）放进全屏双向 `ScrollRect`，遮罩吃掉空白点击；
   设置/F4/回放右上角常驻 180×96「返回」（结算无返回，靠底部按钮）；打开时回到左上。
-  方体放大后：设置行 ≈42dp、回放行 ≈46dp、结算按钮 ≈47dp、F4 小输入格 ≈33dp（仍小于建议 44dp）；
+  按 120% 界面放大后：设置行 ≈36dp、回放行 ≈39dp、结算按钮 ≈40dp、F4 小输入格 ≈22dp；
+  倍率还会按 `基准 × 1.2 / UiScale` 反向补偿（80% → 2.25/2.4/2.25/2.025），所以 80%/100%/120% 物理大小一致；
   回放列表自己的 `ScrollRect` 保留：在列表上拖动滚列表，在标题/边距拖动滚外层。
 - **安全区（0.321，`SafeAreaFitter`）**：`HudUI` 把内部建出的元素整体搬进 `SafeArea` 子节点，小地图/头顶标签/警报
   改挂 `HudUI.SafeAreaRoot`；面板滚动区和返回按钮也在安全区内；桌面上该容器与画布等大。仍保留
   `androidRenderOutsideSafeArea=0` 作为第一道保险。自检用 2400×1080、左右各 80px 挖孔验证锚点 0.0333…0.9667。
 - 返回键：`SettingsPanel`/`ReplayPanel` 原有 Esc，`TuningPanel` 0.320 新增 Esc 关闭；
-  `BattleBootstrap` 触摸下 Escape = 取消放置/切换暂停（回放中仍返回主菜单）。
+  `BattleBootstrap` 触摸下 Escape = 退出地图编辑器/取消放置/切换暂停（回放中仍返回主菜单）。
+- 安全区防呆：`SafeAreaFitter.TryComputeAnchors` 对不足屏幕一半的 `Screen.safeArea` 回退全屏（防横屏被报成竖屏尺寸）；
+  `Apply` 每次变化输出 `[安全区] 屏幕…安全区…锚点…`。模拟 2400×1080/左右各 80px 挖孔时，顶栏资源左缘与主菜单右缘都在安全区内。
 - **仍然做得不够**：规则与数据页仍是桌面行高（有 ScrollRect/滚动条，但没有放大模式和返回按钮）；
-  F4 小输入格 ≈33dp 仍小于 44dp 建议；地图编辑器未做手机界面（入口隐藏）；
-  SafeArea 只做了容器与锚点自检，未在真机刘海/圆角屏确认实际表现；小地图/顶栏按钮未真机点按。
+  F4 小输入格 ≈22dp 偏小；地图编辑器工具栏本体仍是桌面紧凑尺寸（约 24–31dp），只有 4 个快捷大按钮与选中条放大；
+  SafeArea 只做了容器、防呆与锚点自检，未在真机刘海/圆角屏确认实际表现；顶栏资源格是否被用户看到仍待真机日志确认。
 
-## 自检与验证（0.321 实跑）
+## 自检与验证（0.322 实跑）
 
-- `UiLayoutCheck` PASS（`ui_check_0.321_box_1.log`）：原有主题/响应式/面板/布局通过；
+- `UiLayoutCheck` PASS（`ui_check_0.322_final.log`）：原有主题/响应式/面板/布局通过；
   `[触摸]`：2400×1080 → 参考 1600×900 缩放 1.20；顶栏 112；按钮 124×96≈57×44dp；普通/农民/放置/选中建筑
   四种情境点击走回调；命令卡 5×3、15 按钮、容器 592×362、108×96≈49×44dp；框选按钮置位后真实世界拖框选中
-  **4 个己方单位**；取消框选不清当前选择；2400×1080/80px 挖孔安全区锚点；小地图/选中面板/命令卡互不重叠；
-  启动页按钮尺寸；桌面命令条/升级栏/训练面板隐藏。
-  新增 `[触摸面板]`：设置/F4/回放/结算四张窗体的 Content×缩放尺寸、全屏 ScrollRect、双向可滚到右下、
-  返回法关闭（结算无返回）、设置重开回左上、SafeAreaFitter 与返回按钮挂在安全区滚动区。
+  **4 个己方单位**；取消框选不清当前选择；2400×1080/80px 挖孔安全区锚点与资源/主菜单均在内；小地图/选中面板/命令卡互不重叠；
+  0.322 新增：状态行含「空闲农民」与「FPS(1s)」且都在顶栏下浅纸底板上、关调试后第二行收起；倍速弹层 640×270/输入字号 40、
+  直接输入 7.5 与 ×2 快捷都走 `OnSpeed`；命令卡默认收起→点「命令 展开」出现 13 个按钮→选中建筑→收起；小地图 80% 外框 312。
+  `[触摸面板]`：四张窗体以 1.5/1.6/1.5/1.35 放大，80% 时变 2.25/2.4/2.25/2.025，返回关闭、设置重开回左上、回放只纵向滚动。
+  新增 `[地图编辑器-触摸]`：手机编辑器可打开，单指把 (32,32) 草画成水，160×96 快捷按钮齐；
+  `[警报]`：调试行开（横幅顶 519 / 状态条底 520）与关（540 / 546）都不重叠。
 - `StartupCheck` PASS；`RenderCheck` PASS；工程编译 PASS。
 - Android 构建 exit 0；APK 包信息用 `aapt dump badging` 核对：
-  `com.DefaultCompany.IronCrown`、versionCode 321、versionName 0.9.0.321、minSdk 22、targetSdk 34、arm64-v8a；
+  `com.DefaultCompany.IronCrown`、versionCode 322、versionName 0.9.0.322、minSdk 22、targetSdk 34、arm64-v8a；
   `apksigner verify --verbose --print-certs` 退出 0（Android Debug 证书，v1/v2）。
-- APK `global-metadata.dat` 中能搜到 `TouchPanelView`、`SafeAreaFitter`、`TouchBoxBegin`、`TouchBoxEnd`、
-  `TouchCommandCard` 等；Windows `Build\IronCrown_Data\Managed\IronCrown.Game.dll` 中也能搜到新类，
+- APK `global-metadata.dat` 中能搜到 `TouchCardToggle`、`SpeedEdit`、`EditorMode`、`TouchPanelView`、`SafeAreaFitter`、
+  `TouchBoxBegin`、`TouchBoxEnd` 等，`命令 展开`/`命令 收起` 也在；Windows `Build\IronCrown_Data\Managed\IronCrown.Game.dll` 中能搜到
+  `EditorMode`、`EffectiveZoom`、`AlertBannerTopY`、`StatusHeight` 等新符号，
   证明构建最终用的是新代码（不是首遍编译失败时的旧程序集）。
 - **未跑**：Android 真机/模拟器、真机安装启动、帧率/热量/内存、Vulkan/GLES 渲染、触屏手感、真机 SafeArea。
 - PlayerPrefs 两条路径要分开：批处理编辑器用 `HKCU\Software\Unity\UnityEditor\DefaultCompany\IronCrown`，
@@ -138,13 +153,14 @@ Tuanjie.exe -batchmode -nographics -projectPath D:\unity\UnityProjects\IronCrown
   `TouchPanelPass` 现在先 `Load()` 并在 finally 备份/恢复，本轮清掉了编辑器侧测试遗留的 155 个 Tunables 键；
   构建版路径的 155 个键未被批处理自检改动。
 
-## 本机/项目事实（2026-12-30）
+## 本机/项目事实（2026-12-31）
 
 - 编辑器 `D:\unity\Editer\2022.3.62t10\Editor\Tuanjie.exe`（2022.3.62t10 / Tuanjie 1.9.2）。
 - PlaybackEngines 现有 `AndroidPlayer`、`WebGLSupport`、`WeixinMiniGameSupport`、`windowsstandalonesupport`。
 - Android APK 是 debug 签名（`CN=Android Debug`）；商店发布需要 release keystore、AAB，以及 targetSdk 达到商店要求。
 - Windows zip 89 条目（纯文件、无目录条目）；`Compress-Archive` 会多出 2 个目录条目，要用 `ZipArchive` 逐文件添加才能复现旧结构。
   `Build/SHA256SUMS.txt` 覆盖 89 个 Windows payload + zip + Android APK = 91 项（`Android/SHA256SUMS.txt` 按文件名跳过）。
+- 打包前先删 `Build/Android/IronCrown_BurstDebugInformation_DoNotShip`（`Build.ps1` 不管 Android 子目录），旧 0.321 zip 也要删，否则会进清单。
 - Sim 层源码未改；SimBench 本轮未重跑。桌面 Windows 构建与 Android 构建共用同一份 Game/Editor 源码。
 
 ## 未验证/不能在当前环境验证
@@ -158,13 +174,15 @@ Tuanjie.exe -batchmode -nographics -projectPath D:\unity\UnityProjects\IronCrown
 | Vulkan/GLES3 渲染、`supportsInstancing`、GPU 分类、动态画质 | 未实机 |
 | 电量、发热、内存上限、后台挂起/恢复 | 未实机 |
 | 移动端日志/Player JSON 抓取 | 未实机 |
-| 设置/F4/回放/结算面板的触控命中与滚动 | 0.321 已实现并自检通过；**未真机**；规则与数据页仍桌面行高 |
+| 设置/F4/回放/结算面板的触控命中与滚动 | 0.322 缩放已降到 1.5/1.6/1.5/1.35 并自适应；**未真机**；规则与数据页仍桌面行高 |
+| 顶栏资源格/空闲农民/FPS 状态行实际可见性 | 代码与自检已确认状态行恢复、资源格在安全区内；**用户实机反馈仍待 0.322 确认**；真机看 `Player.log` 的 `[安全区]` 行 |
+| 地图编辑器触控与工具栏 | 入口/单指绘制/双指镜头/4 个快捷大按钮已实现并自检；工具栏本体仍紧凑，**未真机** |
 | 发布签名、AAB、Google Play 包体与 targetSdk 合规 | 未做 |
 
 ## 下一步
 
-1. 真机安装 `Build/Android/IronCrown.apk`（debug 签名），检查启动、横屏、SafeArea、HUD 布局、触控操作；
-   记录 `Player.log`（含 `SystemInfo`、帧率、内存）。
-2. 根据真机反馈调整手机 HUD/面板的命中/字号；给规则与数据页也做手机浏览模式；F4 小输入格再放大到 ≥44dp。
+1. 真机安装 `Build/Android/IronCrown.apk`（debug 签名），检查启动、横屏、SafeArea、HUD 布局、顶栏资源/空闲农民/FPS 状态行、
+   倍速输入、命令展开、面板 1.5 倍下的浏览、小地图、地图编辑器；记录 `Player.log`（含 `SystemInfo`、`[安全区]`、帧率、内存）。
+2. 根据真机反馈调整手机 HUD/面板的命中/字号；给规则与数据页也做手机浏览模式；F4 小输入格与地图编辑器工具栏再放大。
 3. 真机性能：20Hz 模拟、Instancing、Vulkan/GLES3、worker/Burst、热稳定性；再考虑 AAB/发布签名。
 4. 复跑 SimBench 与桌面回归（本轮 Sim 未改，但回归基线见 README / 交接文档）。

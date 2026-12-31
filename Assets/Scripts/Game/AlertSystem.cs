@@ -43,6 +43,7 @@ namespace IronCrown.Game
         private GameObject _banner;
         private Image _bannerBg;
         private TextMeshProUGUI _bannerText;
+        private RectTransform _bannerRt;
 
         private float _pulse;
         private float _flash;
@@ -50,6 +51,12 @@ namespace IronCrown.Game
         private float _targetX;
         private float _targetZ;
         private bool _bannerShown;
+
+        /// <summary>
+        /// HUD 引用：横幅要跟着顶栏和状态行（含 FPS 调试行）的实际高度下移，
+        /// 否则桌面端 FPS 那一行会被横幅正好盖住（2026-12-31 用户反馈）。
+        /// </summary>
+        public HudUI Hud;
 
         public void Init(World world, CameraRig rig, SfxManager sfx, Transform canvasRoot, Font font)
         {
@@ -154,6 +161,14 @@ namespace IronCrown.Game
 
         private void UpdateBanner(int hurtBuildings, int hurtUnits, Building worstB, Unit worstU)
         {
+            // 横幅顶边 = 顶栏 + 状态行 + 6px 间距；调试行开关变化时这里每帧会跟着重算。
+            if (_bannerRt != null)
+            {
+                float top = Hud != null ? Hud.AlertBannerTopY : -100f;
+                if (Mathf.Abs(_bannerRt.anchoredPosition.y - top) > 0.01f)
+                    _bannerRt.anchoredPosition = new Vector2(0f, top);
+            }
+
             if (hurtBuildings == 0 && hurtUnits == 0)
             {
                 if (_bannerShown) { _banner.SetActive(false); _bannerShown = false; }
@@ -223,12 +238,14 @@ namespace IronCrown.Game
             go.transform.SetParent(parent, false);
 
             var rt = go.GetComponent<RectTransform>();
+            _bannerRt = rt;
             rt.anchorMin = new Vector2(0.5f, 1f);
             rt.anchorMax = new Vector2(0.5f, 1f);
             rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = new Vector2(0f, -94f);   // 让开顶部资源栏和下面那行调试信息
+            rt.anchoredPosition = new Vector2(0f, Hud != null ? Hud.AlertBannerTopY : -100f);
             // 后缀升到 15 号后，最长文案需要更多宽度；加宽到 660（仍远小于 1350 最窄画布）。
-            rt.sizeDelta = new Vector2(660f, 46f);
+            // 0.322：高度 46→44，正好排在状态行下、AI 情报面板（-172 起）上，互不压。
+            rt.sizeDelta = new Vector2(660f, 44f);
 
             _bannerBg = go.GetComponent<Image>();
             _bannerBg.sprite = HudUI.RoundedSprite;

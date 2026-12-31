@@ -97,6 +97,7 @@ namespace IronCrown.EditorTools
             problems += Step(log, "主界面", MainPass(log));
             problems += Step(log, "触摸界面", TouchPass(log));
             problems += Step(log, "触摸面板", TouchPanelPass(log));
+            problems += Step(log, "地图编辑器触摸", EditorTouchPass(log));
             problems += Step(log, "字形", FontGlyphPass(log));
             problems += Step(log, "主题", ThemePass(log));
             problems += Step(log, "响应式", ResponsivePass(log));
@@ -168,8 +169,10 @@ namespace IronCrown.EditorTools
             int problems = 0;
             int oldScale = GameSettings.UiScaleIndex;
             bool oldTouch = DeviceInput.ForceTouch;
+            bool oldDebug = GameSettings.ShowDebugInfo;
             DeviceInput.ForceTouch = true;
             GameSettings.UiScaleIndex = GameSettings.UiScales.Length - 1;
+            GameSettings.ShowDebugInfo = true;   // 触摸 HUD 也必须显示空闲农民/FPS 状态行（0.322）
 
             GameObject host = null, camGo = null, splashGo = null;
             try
@@ -209,6 +212,7 @@ namespace IronCrown.EditorTools
                 var sel = host.AddComponent<SelectionSystem>();
                 sel.Init(cam, world);
                 int trainClicks = 0, placeClicks = 0, armyClicks = 0;
+                float speedAsked = -1f;
                 var hud = host.AddComponent<HudUI>();
                 hud.Init(world, sel,
                     t => trainClicks++,
@@ -224,7 +228,7 @@ namespace IronCrown.EditorTools
                 hud.OnSellFood = () => { };
                 hud.OnSellWood = () => { };
                 hud.OnTogglePause = () => { };
-                hud.OnSpeed = f => { };
+                hud.OnSpeed = f => { speedAsked = f; };
                 hud.OnQuit = () => { };
                 hud.OnMainMenu = () => { };
                 hud.OnOpenSettings = () => { };
@@ -255,6 +259,106 @@ namespace IronCrown.EditorTools
                 q = Find(root, "Top.AI情报");
                 if (q != null && q.gameObject.activeSelf) { problems++; log.AppendLine(tag + " AI 按钮应在触摸顶栏隐藏"); }
 
+                // ---- 资源栏 / 状态行 / FPS（0.322：手机上也必须看得见）----
+                if (top != null)
+                {
+                    string[] chips = { "Chip.金", "Chip.木", "Chip.食", "Chip.石", "Chip.人" };
+                    Rect canvasRect = root.rect;
+                    for (int i = 0; i < chips.Length; i++)
+                    {
+                        var chip = Find(root, chips[i]) as RectTransform;
+                        if (chip == null || !chip.gameObject.activeSelf)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 资源格缺失或隐藏：" + chips[i]);
+                            continue;
+                        }
+                        Bounds cbb = RectBounds(root, chip);
+                        if (cbb.min.x < canvasRect.xMin - 1f || cbb.max.x > canvasRect.xMax + 1f
+                            || cbb.min.y < canvasRect.yMin - 1f || cbb.max.y > canvasRect.yMax + 1f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 资源格出界：" + chips[i]);
+                        }
+                        var amount = Find(chip, "Amount");
+                        var at = amount != null ? amount.GetComponent<TextMeshProUGUI>() : null;
+                        if (at == null || string.IsNullOrEmpty(at.text.Trim()))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 资源数字为空：" + chips[i]);
+                        }
+                    }
+
+                    var infoT = Find(root, "StatusInfo") as RectTransform;
+                    var perfT = Find(root, "StatusPerf") as RectTransform;
+                    var bgT = Find(root, "StatusBackdrop") as RectTransform;
+                    if (infoT == null || perfT == null || bgT == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 触摸 HUD 缺少空闲农民/调试状态行或底板");
+                    }
+                    else
+                    {
+                        hud.RefreshDebugInfo();
+                        hud.SendMessage("RefreshTexts", SendMessageOptions.DontRequireReceiver);
+                        Canvas.ForceUpdateCanvases();
+                        var it = infoT.GetComponent<TextMeshProUGUI>();
+                        var pt = perfT.GetComponent<TextMeshProUGUI>();
+                        bool rowsOn = infoT.gameObject.activeSelf && perfT.gameObject.activeSelf
+                                      && bgT.gameObject.activeSelf;
+                        if (!rowsOn)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸 HUD 状态行被隐藏：info=" + infoT.gameObject.activeSelf
+                                + " perf=" + perfT.gameObject.activeSelf + " bg=" + bgT.gameObject.activeSelf);
+                        }
+                        if (it == null || !it.text.Contains("空闲农民"))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸 HUD 第一行没有「空闲农民」：" + (it != null ? it.text : "<null>"));
+                        }
+                        if (pt == null || !pt.text.Contains("FPS(1s)"))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸 HUD 开了调试信息仍没有 FPS(1s)：" + (pt != null ? pt.text : "<null>"));
+                        }
+                        Bounds tb = RectBounds(root, top);
+                        Bounds ib = RectBounds(root, infoT);
+                        Bounds pb = RectBounds(root, perfT);
+                        Bounds bb = RectBounds(root, bgT);
+                        if (ib.max.y > tb.min.y + 1f || pb.max.y > tb.min.y + 1f || bb.max.y > tb.min.y + 1f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸状态行压住顶栏");
+                        }
+                        if (ib.min.y < bb.min.y - 1f || pb.min.y < bb.min.y - 1f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 触摸状态行超出浅纸底板");
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 触摸状态行：空闲农民/FPS 均显示；第一行 "
+                                + it.fontSize.ToString("0") + " 号、调试行 " + pt.fontSize.ToString("0")
+                                + " 号；底板高 " + bb.size.y.ToString("0"));
+                        }
+
+                        // 关掉调试信息：第二行收起，第一行和资源栏仍在。
+                        GameSettings.ShowDebugInfo = false;
+                        hud.RefreshDebugInfo();
+                        Canvas.ForceUpdateCanvases();
+                        if (perfT.gameObject.activeSelf || !infoT.gameObject.activeSelf || !bgT.gameObject.activeSelf)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 关闭调试信息后状态行显隐不对：perf=" + perfT.gameObject.activeSelf
+                                + " info=" + infoT.gameObject.activeSelf + " bg=" + bgT.gameObject.activeSelf);
+                        }
+                        GameSettings.ShowDebugInfo = true;
+                        hud.RefreshDebugInfo();
+                        Canvas.ForceUpdateCanvases();
+                    }
+                }
+
                 string[] topItems =
                 {
                     "Chip.金", "Chip.木", "Chip.食", "Chip.石", "Chip.人",
@@ -277,6 +381,78 @@ namespace IronCrown.EditorTools
                                    + " 单位 ≈ " + Dp(w).ToString("0") + "×" + Dp(h).ToString("0") + " dp（420dpi/1080p）");
                 }
 
+                // ---- 倍速直接输入（0.322：手机上不再只有 0.5/1/2/4 四档下拉）----
+                {
+                    var speedBtnT = Find(root, "Top.速度") as RectTransform;
+                    var speedBtn = speedBtnT != null ? speedBtnT.GetComponent<Button>() : null;
+                    if (speedBtn == null) { problems++; log.AppendLine(tag + " 找不到顶栏速度按钮"); }
+                    else
+                    {
+                        Click(speedBtn);
+                        PumpTouch(host);
+                        if (!hud.SpeedEditorOpen)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点速度按钮没有打开输入弹层");
+                        }
+                        var edit = Find(root, "SpeedEdit") as RectTransform;
+                        var input = edit != null ? edit.GetComponentInChildren<TMP_InputField>(true) : null;
+                        if (edit == null || input == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 找不到触摸倍速输入弹层/输入框");
+                        }
+                        else
+                        {
+                            if (edit.rect.width < 600f || edit.rect.height < 240f || input.pointSize < 36)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 触摸倍速弹层太小："
+                                    + edit.rect.width.ToString("0") + "×" + edit.rect.height.ToString("0")
+                                    + "，输入字号 " + input.pointSize.ToString("0"));
+                            }
+                            hud.SubmitSpeedEdit("7.5");
+                            PumpTouch(host);
+                            if (Mathf.Abs(speedAsked - 7.5f) > 0.001f || hud.SpeedEditorOpen)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 直接输入 7.5 没有生效：值=" + speedAsked.ToString("0.##")
+                                    + " open=" + hud.SpeedEditorOpen);
+                            }
+                            else
+                            {
+                                log.AppendLine(tag + " 倍速直接输入 7.5 生效；弹层 "
+                                    + edit.rect.width.ToString("0") + "×" + edit.rect.height.ToString("0")
+                                    + "、输入字号 " + input.pointSize.ToString("0"));
+                            }
+                        }
+
+                        // 快捷档位仍在：重新打开后点 ×2。
+                        speedAsked = -1f;
+                        Click(speedBtn);
+                        PumpTouch(host);
+                        var edit2 = Find(root, "SpeedEdit") as RectTransform;
+                        var b2 = edit2 != null ? TouchButtonByText(edit2, "×2") : null;
+                        if (b2 != null)
+                        {
+                            Click(b2);
+                            PumpTouch(host);
+                            if (Mathf.Abs(speedAsked - 2f) > 0.001f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 倍速快捷档位 ×2 没有生效：" + speedAsked.ToString("0.##"));
+                            }
+                        }
+                        else
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 倍速弹层缺少 ×2 快捷档");
+                        }
+                        hud.CloseSpeedEditor();
+                        PumpTouch(host);
+                    }
+                }
+
                 // ---- 命令卡 ----
                 var card = Find(root, "TouchCommandCard");
                 if (card == null)
@@ -287,6 +463,47 @@ namespace IronCrown.EditorTools
                 else
                 {
                     var cardRt = (RectTransform)card;
+                    // 0.322：无选中时卡片默认收起，右下角常驻「命令 展开」按钮；点开后才出现无选中的常用命令。
+                    if (card.gameObject.activeSelf || hud.TouchCardExpanded)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 无选中时命令卡应默认收起，实际 active="
+                            + card.gameObject.activeSelf + " expanded=" + hud.TouchCardExpanded);
+                    }
+                    var toggle = Find(root, "TouchCardToggle") as RectTransform;
+                    if (toggle == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 找不到常驻「命令 展开」按钮");
+                    }
+                    else
+                    {
+                        if (toggle.rect.width < 160f || toggle.rect.height < 90f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 命令展开按钮太小：" + toggle.rect.width.ToString("0")
+                                + "×" + toggle.rect.height.ToString("0"));
+                        }
+                        var tbtn = toggle.GetComponent<Button>();
+                        if (tbtn == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 命令展开按钮没有 Button");
+                        }
+                        else
+                        {
+                            Click(tbtn);
+                            PumpTouch(host);
+                            if (!card.gameObject.activeSelf || !hud.TouchCardExpanded)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 点「命令 展开」后命令卡没有出现：active="
+                                    + card.gameObject.activeSelf + " expanded=" + hud.TouchCardExpanded);
+                            }
+                            log.AppendLine(tag + " 命令按钮：默认收起，点开后命令卡出现（"
+                                + toggle.rect.width.ToString("0") + "×" + toggle.rect.height.ToString("0") + "）");
+                        }
+                    }
                     var buttons = card.GetComponentsInChildren<Button>(true);
                     if (buttons.Length != 15)
                     {
@@ -341,6 +558,26 @@ namespace IronCrown.EditorTools
                             log.AppendLine(tag + " 小地图应在左下角：距左 " + (mb.min.x - canvas.xMin).ToString("0")
                                            + " / 距下 " + (mb.min.y - canvas.yMin).ToString("0"));
                         }
+
+                        // 0.322：界面大小 80% 时小地图反向放大，物理大小保持 0.320 的观感（200 单位 × 120% = 300 单位）。
+                        int oldUi = GameSettings.UiScaleIndex;
+                        GameSettings.UiScaleIndex = 0;
+                        PumpTouch(host);
+                        var mf80 = Find(root, "MinimapFrame") as RectTransform;
+                        float w80 = mf80 != null ? mf80.rect.width : 0f;
+                        if (mf80 == null || Mathf.Abs(w80 - 312f) > 1.5f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 80% 界面时小地图没有保持物理大小：外框 " + w80.ToString("0")
+                                + "，应为 312（200+12 的 1.5 倍）");
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 小地图 120% 外框 212 / 80% 外框 " + w80.ToString("0")
+                                + "（物理大小一致）");
+                        }
+                        GameSettings.UiScaleIndex = oldUi;
+                        PumpTouch(host);
                     }
 
                     // 无选中 → 13 个按钮都亮，标题"命令"
@@ -489,6 +726,13 @@ namespace IronCrown.EditorTools
                                 log.AppendLine(tag + " 选中面板压住顶栏：面板顶 " + sb.max.y.ToString("0")
                                                + " / 顶栏底 " + tb.min.y.ToString("0"));
                             }
+                            var statusBg2 = Find(root, "StatusBackdrop") as RectTransform;
+                            if (statusBg2 != null && sb.max.y > RectBounds(root, statusBg2).min.y + 1f)
+                            {
+                                problems++;
+                                log.AppendLine(tag + " 选中面板压住空闲农民/FPS 状态行：面板顶 " + sb.max.y.ToString("0")
+                                               + " / 状态条底 " + RectBounds(root, statusBg2).min.y.ToString("0"));
+                            }
                             Bounds cb2 = RectBounds(root, card);
                             if (sb.Intersects(cb2)) { problems++; log.AppendLine(tag + " 选中面板与命令卡重叠"); }
                             var minT2 = Find(root, "MinimapFrame") as RectTransform;
@@ -508,6 +752,26 @@ namespace IronCrown.EditorTools
                                 problems++;
                                 log.AppendLine(tag + " 点训练农民没有触发回调：" + trainClicks);
                             }
+                        }
+                    }
+
+                    // 再点常驻按钮应能收起：选中状态下不强制弹回，按钮文字回到「命令 展开」。
+                    var toggle2 = Find(root, "TouchCardToggle") as RectTransform;
+                    if (toggle2 != null && toggle2.GetComponent<Button>() != null)
+                    {
+                        Click(toggle2.GetComponent<Button>());
+                        PumpTouch(host);
+                        if (card.gameObject.activeSelf || hud.TouchCardExpanded)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点「命令 收起」后命令卡没有收起：active="
+                                + card.gameObject.activeSelf + " expanded=" + hud.TouchCardExpanded);
+                        }
+                        var tl = toggle2.GetComponentInChildren<TextMeshProUGUI>(true);
+                        if (tl == null || !tl.text.Contains("展开"))
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 收起后按钮文字不是「命令 展开」：" + (tl != null ? tl.text : "<null>"));
                         }
                     }
                 }
@@ -610,6 +874,31 @@ namespace IronCrown.EditorTools
                         log.AppendLine(tag + " 安全区：2400×1080 / 左右各 80px 挖孔 → 锚点 "
                             + wantMin.ToString("0.0000") + "…" + wantMax.ToString("0.0000"));
                     }
+                    // 挖孔时资源栏/顶栏按钮必须仍在安全区内（用户反馈"Android 看不到资源"）。
+                    Canvas.ForceUpdateCanvases();
+                    var safeChip = Find(root, "Chip.金") as RectTransform;
+                    var safeMenu = Find(root, "Top.主菜单") as RectTransform;
+                    if (safeChip != null && safeMenu != null)
+                    {
+                        Rect rr = root.rect;
+                        float sMin = rr.xMin + rr.width * wantMin;
+                        float sMax = rr.xMin + rr.width * wantMax;
+                        Bounds c0 = RectBounds(root, safeChip);
+                        Bounds m0 = RectBounds(root, safeMenu);
+                        if (c0.min.x < sMin - 1f || m0.max.x > sMax + 1f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 安全区内资源栏/主菜单按钮被裁：资源左 " + c0.min.x.ToString("0")
+                                + "，安全区左 " + sMin.ToString("0") + "；主菜单右 " + m0.max.x.ToString("0")
+                                + "，安全区右 " + sMax.ToString("0"));
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 安全区内容：资源左 " + c0.min.x.ToString("0")
+                                + " ≥ " + sMin.ToString("0") + "，主菜单右 " + m0.max.x.ToString("0")
+                                + " ≤ " + sMax.ToString("0"));
+                        }
+                    }
                     SafeAreaFitter.ClearTestSafeArea();
                     fitter.ApplyNow();
                     Canvas.ForceUpdateCanvases();
@@ -625,19 +914,32 @@ namespace IronCrown.EditorTools
                 splashGo = new GameObject("TouchSplashCheck");
                 var splash = splashGo.AddComponent<SplashScreen>();
                 splash.Init(null);
+                int editorClicks = 0;
+                splash.OnOpenEditor = () => editorClicks++;
                 var spRoot = splashGo.transform.Find("Splash") as RectTransform;
                 if (spRoot != null) ForceCanvasSize(spRoot, 1600f, 900f);
                 else { problems++; log.AppendLine(tag + " 启动页画布没建出来"); }
                 if (spRoot != null)
                 {
                     problems += TouchButtonSize(spRoot, "Btn.开 始 游 戏", 520f, 96f, log, tag);
-                    problems += TouchButtonSize(spRoot, "Btn.设  置", 184f, 96f, log, tag);
-                    problems += TouchButtonSize(spRoot, "Btn.回  放", 184f, 96f, log, tag);
+                    problems += TouchButtonSize(spRoot, "Btn.设  置", 164f, 96f, log, tag);
+                    problems += TouchButtonSize(spRoot, "Btn.回  放", 164f, 96f, log, tag);
                     problems += TouchButtonSize(spRoot, "Btn.退  出", 520f, 96f, log, tag);
-                    if (Find(spRoot, "Btn.地图编辑") != null)
+                    var mapBtn = Find(spRoot, "Btn.地图编辑") as RectTransform;
+                    if (mapBtn == null)
                     {
                         problems++;
-                        log.AppendLine(tag + " 触摸启动页不应出现地图编辑");
+                        log.AppendLine(tag + " 触摸启动页缺少地图编辑入口");
+                    }
+                    else
+                    {
+                        problems += TouchButtonSize(spRoot, "Btn.地图编辑", 164f, 96f, log, tag);
+                        Click(mapBtn.GetComponent<Button>());
+                        if (editorClicks != 1)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点地图编辑没有触发回调：" + editorClicks);
+                        }
                     }
                     if (Find(spRoot, "Btn.第一次玩？点这里走一遍教程（约 1 分钟）") != null)
                     {
@@ -659,6 +961,7 @@ namespace IronCrown.EditorTools
                 SafeAreaFitter.ClearTestSafeArea();
                 DeviceInput.ForceTouch = oldTouch;
                 GameSettings.UiScaleIndex = oldScale;
+                GameSettings.ShowDebugInfo = oldDebug;
             }
             if (problems == 0) log.AppendLine(tag + " PASS：顶栏/命令卡/上下文点击/布局/启动页都正常");
             return problems;
@@ -715,24 +1018,46 @@ namespace IronCrown.EditorTools
                 {
                     ForceCanvasSize(sCanvas, 1600f, 900f);
                     var sWin = Find(sCanvas, "Panel") as RectTransform;
-                    problems += TouchPanelWrapChecks(sCanvas, sWin, TouchPanelView.SettingsZoom,
+                    float settingsZoom = TouchPanelView.EffectiveZoom(TouchPanelView.SettingsZoom);
+                    problems += TouchPanelWrapChecks(sCanvas, sWin, settingsZoom,
                         "设置", true, log, tag);
                     if (sWin != null)
                     {
                         problems += TouchPanelScrollChecks(sWin, "设置", log, tag);
 
-                        // 42 单位的行放大 2.2 倍后 ≈92 单位 ≈42dp（2400×1080/420dpi）
+                        // 0.322：42 单位行按 1.5 倍（120% 界面）≈63 单位 ≈36dp；80% 界面时自动换算成 2.25 倍，物理大小不变。
                         var row = Find(sWin, "Btn.阴影") as RectTransform;
                         if (row == null)
                         {
                             problems++;
                             log.AppendLine(tag + " 设置面板找不到「阴影」行");
                         }
-                        else if (row.rect.height * TouchPanelView.SettingsZoom < 84f)
+                        else if (row.rect.height * settingsZoom < 60f)
                         {
                             problems++;
-                            log.AppendLine(tag + " 设置行触摸后仍太小：" + row.rect.height.ToString("0") + " 单位");
+                            log.AppendLine(tag + " 设置行触摸后仍太小：" + (row.rect.height * settingsZoom).ToString("0") + " 单位");
                         }
+
+                        // 0.322：80% 界面大小下不再需要手动迁就——倍率会反向补偿，面板物理大小与 120% 时一致。
+                        int oldUiScale = GameSettings.UiScaleIndex;
+                        GameSettings.UiScaleIndex = 0;
+                        var sView80 = sWin.GetComponent<TouchPanelView>();
+                        if (sView80 != null) { sView80.RefreshLayout(); Canvas.ForceUpdateCanvases(); }
+                        float want80 = TouchPanelView.EffectiveZoom(TouchPanelView.SettingsZoom);
+                        if (Mathf.Abs(want80 - TouchPanelView.SettingsZoom * 1.5f) > 0.01f
+                            || Mathf.Abs(sWin.localScale.x - want80) > 0.001f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 80% 界面时面板没有反向放大：zoom="
+                                + sWin.localScale.x.ToString("0.000") + "，应为 " + want80.ToString("0.000"));
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 界面大小自适应：120% → ×" + settingsZoom.ToString("0.00")
+                                + "，80% → ×" + want80.ToString("0.00") + "（物理大小不变）");
+                        }
+                        GameSettings.UiScaleIndex = oldUiScale;
+                        if (sView80 != null) { sView80.RefreshLayout(); Canvas.ForceUpdateCanvases(); }
 
                         var sBack = Find(sCanvas, "TouchPanelBack") as RectTransform;
                         if (sBack == null)
@@ -782,7 +1107,8 @@ namespace IronCrown.EditorTools
                 var tCanvas = (RectTransform)hud.CanvasRoot;
                 ForceCanvasSize(tCanvas, 1600f, 900f);
                 var tWin = Find(tCanvas, TuningPanel.WindowName) as RectTransform;
-                problems += TouchPanelWrapChecks(tCanvas, tWin, TouchPanelView.TuningZoom,
+                problems += TouchPanelWrapChecks(tCanvas, tWin,
+                    TouchPanelView.EffectiveZoom(TouchPanelView.TuningZoom),
                     "参数", true, log, tag);
                 if (tWin != null)
                 {
@@ -819,7 +1145,8 @@ namespace IronCrown.EditorTools
                 {
                     ForceCanvasSize(rCanvas, 1600f, 900f);
                     var rWin = Find(rCanvas, "Panel") as RectTransform;
-                    problems += TouchPanelWrapChecks(rCanvas, rWin, TouchPanelView.ReplayZoom,
+                    problems += TouchPanelWrapChecks(rCanvas, rWin,
+                        TouchPanelView.EffectiveZoom(TouchPanelView.ReplayZoom),
                         "回放", true, log, tag);
                     if (rWin != null)
                     {
@@ -868,7 +1195,8 @@ namespace IronCrown.EditorTools
                     ForceCanvasSize(eCanvas, 1600f, 900f);
                     var eWin = Find(eCanvas, "Panel") as RectTransform;
                     // 结算没有关闭语义：不应有“返回”按钮
-                    problems += TouchPanelWrapChecks(eCanvas, eWin, TouchPanelView.EndZoom,
+                    problems += TouchPanelWrapChecks(eCanvas, eWin,
+                        TouchPanelView.EffectiveZoom(TouchPanelView.EndZoom),
                         "结算", false, log, tag);
                     if (eWin != null)
                     {
@@ -903,6 +1231,127 @@ namespace IronCrown.EditorTools
                 GameSettings.UiScaleIndex = oldScale;
             }
             if (problems == 0) log.AppendLine(tag + " PASS：设置/参数/回放/结算都可全屏滚动、放大并有返回");
+            return problems;
+        }
+
+        /// <summary>
+        /// 0.322 手机地图编辑器：入口恢复后，单指触摸必须能真的在地图上落笔（这里画一格水），
+        /// 不再只有 Input.GetMouseButton 的桌面路径。双指平移/缩放由 TouchController 的 EditorMode 负责，
+        /// 这里只钉住编辑器自身能建起来且触摸绘制生效。
+        /// </summary>
+        private static int EditorTouchPass(StringBuilder log)
+        {
+            const string tag = "[地图编辑器-触摸]";
+            int problems = 0;
+            int oldScale = GameSettings.UiScaleIndex;
+            bool oldTouch = DeviceInput.ForceTouch;
+            DeviceInput.ForceTouch = true;
+            GameSettings.UiScaleIndex = GameSettings.UiScales.Length - 1;
+
+            GameObject host = null, camGo = null;
+            try
+            {
+                var world = World.CreateDefault(64);
+                host = new GameObject("TouchEditorCheck");
+                camGo = new GameObject("TouchEditorCam");
+                var cam = camGo.AddComponent<Camera>();
+                var hud = host.AddComponent<HudUI>();
+                hud.Init(world, null, t => { }, b => { }, () => { }, t => { }, () => { });
+                var editor = host.AddComponent<MapEditor>();
+                editor.Init(world, cam, hud.Font, () => { });
+                editor.SetOpen(true);
+
+                var canvas = Find(host.transform, "MapEditorCanvas") as RectTransform;
+                if (canvas == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 找不到 MapEditorCanvas");
+                }
+                else
+                {
+                    ForceCanvasSize(canvas, 1600f, 900f);
+                    Canvas.ForceUpdateCanvases();
+                    var bar = Find(canvas, "Bar") as RectTransform;
+                    if (bar == null) { problems++; log.AppendLine(tag + " 找不到工具栏 Bar"); }
+                    else if (bar.rect.height < 300f) { problems++; log.AppendLine(tag + " 工具栏高度异常：" + bar.rect.height.ToString("0")); }
+
+                    // 手机工具栏沿用桌面紧凑尺寸；存盘/试玩/退出/看全图必须另有 160×96 的大按钮。
+                    string[] quick = { "Touch.存盘", "Touch.试玩", "Touch.退出", "Touch.看全图" };
+                    for (int i = 0; i < quick.Length; i++)
+                    {
+                        var qb = Find(canvas, quick[i]) as RectTransform;
+                        if (qb == null || qb.rect.width < 160f || qb.rect.height < 96f
+                            || qb.GetComponent<Button>() == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 缺少或尺寸不对：" + quick[i]);
+                        }
+                    }
+                }
+
+                // 俯视整张 64×64 图；找一个草格，用触摸画成水，确认真的落到地图数据上。
+                cam.orthographic = true;
+                cam.orthographicSize = 40f;
+                cam.nearClipPlane = 0.1f;
+                cam.farClipPlane = 1000f;
+                cam.transform.position = new Vector3(world.Map.Size * 0.5f, 200f, world.Map.Size * 0.5f);
+                cam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+
+                // 取最靠近地图中心的草格，避免选到镜头边缘、屏幕坐标为负而误判。
+                int gx = -1, gy = -1;
+                float bestD = float.MaxValue;
+                for (int y = 0; y < world.Map.Size; y++)
+                    for (int x = 0; x < world.Map.Size; x++)
+                        if (world.Map.GetTerrain(x, y) == IronCrown.Sim.Terrain.Grass)
+                        {
+                            float dx = x - world.Map.Size * 0.5f, dy = y - world.Map.Size * 0.5f;
+                            float d = dx * dx + dy * dy;
+                            if (d < bestD) { bestD = d; gx = x; gy = y; }
+                        }
+                if (gx < 0)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 默认地图找不到草格");
+                }
+                else
+                {
+                    float wx, wz;
+                    world.Map.CellToWorld(gx, gy, out wx, out wz);
+                    Vector2 screen = cam.WorldToScreenPoint(new Vector3(wx, 0f, wz));
+                    if (screen.x < 0f || screen.y < 0f || screen.x > Screen.width || screen.y > Screen.height)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 测试屏幕坐标不在屏内：" + screen.x.ToString("0") + ","
+                            + screen.y.ToString("0") + "（屏幕 " + Screen.width + "×" + Screen.height + "）");
+                    }
+                    editor.Current = MapEditor.Brush.Water;
+                    editor.DebugTouchTap(screen);
+                    if (world.Map.GetTerrain(gx, gy) != IronCrown.Sim.Terrain.Water)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 单指触摸没有把草地画成水：格 (" + gx + "," + gy + ") 仍是 "
+                            + world.Map.GetTerrain(gx, gy));
+                    }
+                    else
+                    {
+                        log.AppendLine(tag + " 单指触摸绘制生效：格 (" + gx + "," + gy + ") 草 → 水；屏幕坐标 "
+                            + screen.x.ToString("0") + "," + screen.y.ToString("0"));
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine(tag + " 异常：" + e);
+            }
+            finally
+            {
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+                if (camGo != null) UnityEngine.Object.DestroyImmediate(camGo);
+                DeviceInput.ForceTouch = oldTouch;
+                GameSettings.UiScaleIndex = oldScale;
+            }
+            if (problems == 0) log.AppendLine(tag + " PASS：手机地图编辑器可打开，单指绘制生效");
             return problems;
         }
 
@@ -1032,7 +1481,8 @@ namespace IronCrown.EditorTools
             var viewport = scroll.viewport;
             float cw = content.rect.width, ch = content.rect.height;
             float vw = viewport.rect.width, vh = viewport.rect.height;
-            if (cw <= vw + 1f || ch <= vh + 1f)
+            // 至少有一个方向要能滚；回放 1.5 倍后宽度 1470 已放进 1600 视口，只纵向滚动是好事（0.322）。
+            if (cw <= vw + 1f && ch <= vh + 1f)
             {
                 problems++;
                 log.AppendLine(tag + " " + label + "：放大后内容没有超过视口（内容 "
@@ -1041,12 +1491,12 @@ namespace IronCrown.EditorTools
                 return problems;
             }
 
-            scroll.horizontalNormalizedPosition = 1f;
-            scroll.verticalNormalizedPosition = 0f;
+            scroll.horizontalNormalizedPosition = cw > vw + 1f ? 1f : 0f;
+            scroll.verticalNormalizedPosition = ch > vh + 1f ? 0f : 1f;
             Canvas.ForceUpdateCanvases();
             Vector2 pos = content.anchoredPosition;
-            float xMin = -(cw - vw);
-            float yMax = ch - vh;
+            float xMin = cw > vw + 1f ? -(cw - vw) : 0f;
+            float yMax = ch > vh + 1f ? ch - vh : 0f;
             if (Mathf.Abs(pos.x - xMin) > 3f || Mathf.Abs(pos.y - yMax) > 3f)
             {
                 problems++;
@@ -3982,6 +4432,7 @@ namespace IronCrown.EditorTools
             hud.OnSellWood = () => _clicks++;
 
             var alert = go.AddComponent<AlertSystem>();
+            alert.Hud = hud;
             alert.Init(world, null, null, hud.CanvasRoot, hud.Font);
 
             // 下拉弹层：真实游戏里 BattleBootstrap 会建，自检也要建，
@@ -4019,6 +4470,7 @@ namespace IronCrown.EditorTools
             problems += Probe(log, "暂停", CheckPauseLabel(root, hud, log));
             problems += Probe(log, "训练面板", CheckTrainPanel(root, go, world, sel, hud, log));
             problems += Probe(log, "HUD可读性", CheckStatusReadability(root, hud, log));
+            problems += Probe(log, "警报位置", CheckAlertPlacement(root, go, world, hud, log));
             problems += Probe(log, "头顶标签", CheckUnitLabels(go, root, hud, world, log));
             problems += Probe(log, "字体", CheckFonts(go, log));
             problems += Probe(log, "教程", CheckTutorialSteps(log));
@@ -5550,6 +6002,74 @@ namespace IronCrown.EditorTools
                     log.AppendLine("[HUD可读性] FAIL " + plates[i] + " 缺失、太透明或不是浅纸底板（地形上的文字会读不清）");
                 }
             }
+            return problems;
+        }
+
+        /// <summary>
+        /// 警报横幅必须排在状态行（含 FPS 调试行）下面。0.321 及以前横幅固定在 -94，
+        /// 桌面打开「显示调试信息」后正好压住 FPS 那一行（2026-12-31 用户反馈）。
+        /// </summary>
+        private static int CheckAlertPlacement(RectTransform root, GameObject go, World world, HudUI hud, StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[警报]";
+            var banner = Find(root, "AlertBanner") as RectTransform;
+            var status = Find(root, "StatusBackdrop") as RectTransform;
+            if (banner == null || status == null)
+            {
+                log.AppendLine(tag + " FAIL 找不到 AlertBanner 或 StatusBackdrop");
+                return 1;
+            }
+
+            Building hurt = null;
+            float oldHurt = 0f;
+            for (int i = 0; i < world.Buildings.Count; i++)
+            {
+                var b = world.Buildings[i];
+                if (b.Alive && world.IsAlly(Team.Player, b.Team)) { hurt = b; break; }
+            }
+            if (hurt == null)
+            {
+                log.AppendLine(tag + " FAIL 找不到可触发警报的己方建筑");
+                return 1;
+            }
+            oldHurt = hurt.LastHurtAt;
+            hurt.LastHurtAt = world.Time;
+
+            bool oldShow = GameSettings.ShowDebugInfo;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                GameSettings.ShowDebugInfo = pass == 0;
+                hud.RefreshDebugInfo();
+                go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+
+                Bounds bb = RectBounds(root, banner);
+                Bounds sb = RectBounds(root, status);
+                if (!banner.gameObject.activeSelf)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL 调试行" + (pass == 0 ? "开" : "关") + "时警报横幅没有出现");
+                    continue;
+                }
+                if (bb.max.y > sb.min.y + 1f)
+                {
+                    problems++;
+                    log.AppendLine(tag + " FAIL 调试行" + (pass == 0 ? "开" : "关") + "时横幅压住状态行：横幅顶 "
+                        + bb.max.y.ToString("0.0") + " > 状态条底 " + sb.min.y.ToString("0.0"));
+                }
+                else
+                {
+                    log.AppendLine(tag + " 调试行" + (pass == 0 ? "开" : "关") + "：横幅顶 "
+                        + bb.max.y.ToString("0.0") + "，状态条底 " + sb.min.y.ToString("0.0") + "（不重叠）");
+                }
+            }
+
+            hurt.LastHurtAt = oldHurt;
+            GameSettings.ShowDebugInfo = oldShow;
+            hud.RefreshDebugInfo();
+            go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+            Canvas.ForceUpdateCanvases();
             return problems;
         }
 

@@ -39,6 +39,7 @@ namespace IronCrown.Game
         private CameraRig _rig;
         private Minimap _minimap;
         private AlertSystem _alert;
+        private TouchController _touch;
         private ArrowFx _arrows;
         private SplashScreen _splash;
         private SettingsPanel _settings;
@@ -1032,6 +1033,7 @@ namespace IronCrown.Game
 
             var touch = GetComponent<TouchController>();
             if (touch == null) touch = gameObject.AddComponent<TouchController>();
+            _touch = touch;
             touch.Rig = _rig;
             touch.Selection = _selection;
 
@@ -1114,6 +1116,7 @@ namespace IronCrown.Game
             // 警报：建筑挨打时红屏 + 横幅。依赖 SfxManager（告警音）和 HUD（字体/圆角贴图）
             _alert = GetComponent<AlertSystem>();
             if (_alert == null) _alert = gameObject.AddComponent<AlertSystem>();
+            _alert.Hud = _hud;
             _alert.Init(_world, _rig, _sfx, _hud.SafeAreaRoot, _hud.Font);
         }
 
@@ -1671,7 +1674,16 @@ namespace IronCrown.Game
             // 地图编辑器打开时允许镜头缩放/平移：读盘后 _waitingForStart 仍为 true
             // （避免退出编辑器时偷偷开局），以前会把 CameraRig 整个锁死。
             bool editorOpenNow = _editor != null && _editor.IsOpen;
+            // 触摸控制器在编辑器里只保留双指平移/缩放；单指交给 MapEditor 绘制（0.322 起手机也能进编辑器）。
+            if (_touch != null) _touch.EditorMode = editorOpenNow;
             InputLocked = modal || (_waitingForStart && !editorOpenNow);
+
+            // Android 返回键：地图编辑器打开时先退出编辑器（未保存修改仍由 ExitMapEditor 二次确认）。
+            if (DeviceInput.IsTouch && Input.GetKeyDown(KeyCode.Escape) && editorOpenNow)
+            {
+                ExitMapEditor();
+                return;
+            }
 
             // 暂停有两个来源：玩家自己按的（_pauseManual）和"面板开着"（ModalOpen）。
             // 以前只有一个 _paused 布尔，打开设置再关掉会把玩家手动暂停的状态一起吃掉，
@@ -3524,6 +3536,7 @@ namespace IronCrown.Game
             }
 
             if (_selection != null) _selection.CancelPlacement();
+            if (_selection != null) _selection.DisarmTouchBoxSelect();
 
             // 编辑器里左键是画笔：必须停掉框选，否则每拖一下都会拉出一个选择框
             if (_selection != null) _selection.enabled = false;

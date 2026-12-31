@@ -26,14 +26,16 @@ namespace IronCrown.Game
     /// </summary>
     public sealed class TouchPanelView : MonoBehaviour
     {
-        /// <summary>设置行 42 单位 × 2.2 → ≈42 dp（2400×1080/420dpi）。</summary>
-        public const float SettingsZoom = 2.2f;
-        /// <summary>参数表格行高 30 单位，放大到 ≈36 dp；横向表格靠拖动看全。</summary>
-        public const float TuningZoom = 2.4f;
-        /// <summary>回放行高 46 单位 × 2.2 → ≈46 dp。</summary>
-        public const float ReplayZoom = 2.2f;
-        /// <summary>结算主要看按钮（52 单位），2.0 即 ≈42 dp，同时少滚一点。</summary>
-        public const float EndZoom = 2.0f;
+        /// <summary>
+        /// 面板放大基准（按 120% 界面大小算）。2026-12-31 用户反馈 0.321 的 2.2/2.4 倍太大，
+        /// 只有把界面大小改到 80% 才能正常浏览；现在基准改回 80% 时代看到的物理尺寸：
+        /// 设置行 42×1.5、F4 行 30×1.6、回放行 46×1.5、结算按钮 52×1.35（约 36/27/39/40 dp @2400×1080/420dpi）。
+        /// 实际倍率还会按当前界面大小自适应（见 EffectiveZoom），所以 80% / 100% / 120% 看起来一样大。
+        /// </summary>
+        public const float SettingsZoom = 1.5f;
+        public const float TuningZoom = 1.6f;
+        public const float ReplayZoom = 1.5f;
+        public const float EndZoom = 1.35f;
 
         private const float BackW = 180f;
         private const float BackH = 96f;
@@ -44,6 +46,7 @@ namespace IronCrown.Game
         private RectTransform _content;
         private ScrollRect _scroll;
         private RectTransform _window;
+        private float _baseZoom = 1f;
         private float _zoom = 1f;
         private bool _ready;
         private bool _resetScroll;
@@ -52,6 +55,16 @@ namespace IronCrown.Game
         public ScrollRect Scroll { get { return _scroll; } }
         public RectTransform Content { get { return _content; } }
         public float Zoom { get { return _zoom; } }
+
+        /// <summary>
+        /// 把"按 120% 界面大小定的放大基准"换算成当前界面大小下的倍率，让面板的物理大小不随
+        /// 设置里的界面大小 80%/90%/100%/110%/120% 变化（0.321 只乘固定倍数，120% 时大得没法看）。
+        /// </summary>
+        public static float EffectiveZoom(float baseZoom)
+        {
+            float scale = Mathf.Max(0.5f, GameSettings.UiScale);
+            return Mathf.Clamp(baseZoom * 1.2f / scale, 0.8f, 3.2f);
+        }
 
         /// <summary>
         /// 把一张桌面窗体包成触摸可滚动的浏览视图。
@@ -75,7 +88,8 @@ namespace IronCrown.Game
             Action onBack, string backLabel, bool addBack)
         {
             _window = window;
-            _zoom = Mathf.Max(1f, zoom);
+            _baseZoom = Mathf.Max(1f, zoom);
+            _zoom = EffectiveZoom(_baseZoom);
 
             // ---- 全屏滚动区 ----
             var scrollGo = new GameObject("TouchScroll", typeof(RectTransform), typeof(Image), typeof(ScrollRect));
@@ -194,15 +208,29 @@ namespace IronCrown.Game
         private void LateUpdate()
         {
             if (!_ready) return;
+            // 设置面板里改界面大小时，滚动区域/画布参考分辨率会变；倍率跟着反向补偿，面板不会突然变大变小。
+            RefreshZoom();
             // 参数面板（ContentSizeFitter）切页签时高度会变；每帧读一次矩形，变了就同步 Content。
             ApplyWindowSize(false);
             if (_resetScroll) ResetScroll();
+        }
+
+        private void RefreshZoom()
+        {
+            if (_window == null) return;
+            float z = EffectiveZoom(_baseZoom);
+            if (Mathf.Abs(z - _zoom) < 0.001f) return;
+            _zoom = z;
+            _window.localScale = new Vector3(_zoom, _zoom, 1f);
+            _appliedWindowSize = new Vector2(-1f, -1f);
+            if (_scroll != null) _scroll.StopMovement();
         }
 
         /// <summary>自检/外部强制刷新：重新按当前窗体矩形算 Content，并在尚未定位时回到左上角。</summary>
         public void RefreshLayout()
         {
             if (!_ready) return;
+            RefreshZoom();
             ApplyWindowSize(true);
             if (_resetScroll) ResetScroll();
         }
@@ -215,6 +243,7 @@ namespace IronCrown.Game
         public void OnPanelShown()
         {
             if (!_ready) return;
+            RefreshZoom();
             _resetScroll = true;
             _appliedWindowSize = new Vector2(-1f, -1f);
             ApplyWindowSize(true);

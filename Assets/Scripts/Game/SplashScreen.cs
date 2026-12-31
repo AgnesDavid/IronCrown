@@ -141,17 +141,26 @@ namespace IronCrown.Game
 
             if (touch)
             {
-                // Android：按钮放大到约 44dp；地图编辑是桌面布局工具、教程文案是键鼠手势，先不放在手机上。
-                MakeButton(root, "设  置", new Vector2(-100f, -44f), new Vector2(184f, 96f), font,
-                    UiTheme.SplashButton, 24, () =>
+                // Android：按钮放大到约 44dp。2026-12-31 用户反馈"没有地图编辑器这一选项"：
+                // 三个次级按钮并排（每格 164，三格 + 两处 14 间距 = 520），和上下两行同宽。
+                // 编辑器已补触摸输入（单指绘制、双指平移/缩放），不再只当桌面工具藏起来。
+                MakeButton(root, "设  置", new Vector2(-178f, -44f), new Vector2(164f, 96f), font,
+                    UiTheme.SplashButton, 22, () =>
                     {
                         if (OnOpenSettings != null) OnOpenSettings();
                     }, UiTheme.Ink);
 
-                MakeButton(root, "回  放", new Vector2(100f, -44f), new Vector2(184f, 96f), font,
-                    UiTheme.SplashButton, 24, () =>
+                MakeButton(root, "回  放", new Vector2(0f, -44f), new Vector2(164f, 96f), font,
+                    UiTheme.SplashButton, 22, () =>
                     {
                         if (OnOpenReplays != null) OnOpenReplays();
+                    }, UiTheme.Ink);
+
+                MakeButton(root, "地图编辑", new Vector2(178f, -44f), new Vector2(164f, 96f), font,
+                    UiTheme.SplashButton, 22, () =>
+                    {
+                        if (OnOpenEditor != null) OnOpenEditor();
+                        Close();
                     }, UiTheme.Ink);
 
                 MakeButton(root, "退  出", new Vector2(0f, -176f), new Vector2(520f, 96f), font,

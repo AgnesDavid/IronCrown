@@ -23,6 +23,7 @@ namespace IronCrown.Game
     /// 全部交给 BattleBootstrap —— 以前 SetOpen(false) 在这里自己调，结果关掉编辑器之后
     /// HUD 还是隐藏的、从主菜单进来也回不了主菜单（试玩和退出看起来是同一个死画面）。
     /// </summary>
+    [DefaultExecutionOrder(60)]   // 必须晚于 EventSystem/TouchController：先看清这一指是不是落在 UI 上
     public sealed class MapEditor : MonoBehaviour
     {
         public enum Brush
@@ -118,6 +119,10 @@ namespace IronCrown.Game
         private RectTransform _selectBoxRt;
         private bool _selectDragging, _selectMoved;
         private Vector2 _selectStartScreen;
+        // 触摸编辑（Android，0.322）：单指绘制/选择，双指平移缩放由 TouchController 负责。
+        private int _touchFinger = -1;
+        private bool _touchActive;
+        private Vector2 _touchLast;
         private GameObject _selBarGo;
         private TextMeshProUGUI _selCountText;
         private GameObject _deleteSelectedGo;
@@ -260,6 +265,15 @@ namespace IronCrown.Game
                 }
             }
 
+            if (DeviceInput.IsTouch)
+            {
+                UpdateTouch();
+                UpdateMoveMarker();
+                UpdateSelectionMarkers();
+                UpdateBaseLabels();
+                return;
+            }
+
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
             if (Current == Brush.MoveObject)
             {
@@ -354,6 +368,239 @@ namespace IronCrown.Game
             Vector3 p = ray.GetPoint(enter);
             _world.Map.WorldToCell(p.x, p.z, out cx, out cy);
             return _world.Map.InBounds(cx, cy);
+        }
+
+        // ---------------- 触摸编辑（Android，0.322） ----------------
+
+        private static bool TouchOverUi(int fingerId)
+        {
+            return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject(fingerId);
+        }
+
+        /// <summary>
+        /// 单指：按当前笔刷绘制/选择；双指：本帧不绘制，交给 <see cref="TouchController"/> 做平移/捏合。
+        /// 触摸坐标本质是屏幕坐标，继续复用 TryScreenCell/Paint/BoxSelect 这些鼠标路径的函数。
+        /// </summary>
+        private void UpdateTouch()
+        {
+            int worldTouches = 0;
+            bool found = false;
+            Touch primary = default(Touch);
+            for (int i = 0; i < Input.touchCount; i++)
+            {
+                Touch t = Input.GetTouch(i);
+                if (TouchOverUi(t.fingerId)) continue;
+                worldTouches++;
+                if (t.fingerId == _touchFinger) { primary = t; found = true; }
+            }
+
+            // 第二根手指落下：当前单指动作立刻作废，避免边捏合边在地图上画一串。
+            if (worldTouches >= 2)
+            {
+                CancelTouchGesture();
+                return;
+            }
+
+            if (!found)
+            {
+                if (_touchActive) CancelTouchGesture();
+                for (int i = 0; i < Input.touchCount; i++)
+                {
+                    Touch t = Input.GetTouch(i);
+                    if (t.phase != TouchPhase.Began || TouchOverUi(t.fingerId)) continue;
+                    _touchFinger = t.fingerId;
+                    _touchActive = true;
+                    _touchLast = t.position;
+                    BeginTouch(t.position);
+                    return;
+                }
+                return;
+            }
+
+            if (primary.phase == TouchPhase.Moved || primary.phase == TouchPhase.Stationary)
+            {
+                _touchLast = primary.position;
+                MoveTouch(primary.position);
+            }
+            else if (primary.phase == TouchPhase.Ended || primary.phase == TouchPhase.Canceled)
+            {
+                Vector2 pos = primary.position;
+                bool ended = primary.phase == TouchPhase.Ended;
+                _touchFinger = -1;
+                _touchActive = false;
+                if (ended) EndTouch(pos);
+                else CancelTouchGesture();
+            }
+        }
+
+        private void CancelTouchGesture()
+        {
+            _touchFinger = -1;
+            _touchActive = false;
+            _dragActive = false;
+            _movePressActive = false;
+            if (_selectDragging)
+            {
+                _selectDragging = false;
+                _selectMoved = false;
+                if (_selectBoxGo != null) _selectBoxGo.SetActive(false);
+            }
+        }
+
+        private void BeginTouch(Vector2 pos)
+        {
+            if (Current == Brush.MoveObject)
+            {
+                int px, py;
+                if (TryScreenCell(pos, out px, out py))
+                {
+                    _movePressActive = true;
+                    _movePressWasPick = _moveId < 0;
+                    _movePressX = px;
+                    _movePressY = py;
+                    if (_movePressWasPick) MoveObjectAt(px, py);
+                }
+                else _movePressActive = false;
+            }
+            else if (Current == Brush.RemoveObject)
+            {
+                _selectDragging = true;
+                _selectMoved = false;
+                _selectStartScreen = pos;
+                if (_selectBoxGo != null) _selectBoxGo.SetActive(false);
+            }
+            else if (Current == Brush.UnitPlace || Current == Brush.BuildingPlace)
+            {
+                int px, py;
+                if (TryScreenCell(pos, out px, out py))
+                {
+                    Apply(px, py);
+                    _dragActive = true;
+                    _dragLastX = px;
+                    _dragLastY = py;
+                }
+                else _dragActive = false;
+            }
+            else
+            {
+                Paint(pos);
+            }
+        }
+
+        private void MoveTouch(Vector2 pos)
+        {
+            if (Current == Brush.MoveObject)
+            {
+                // 移动对象在抬手时落位；拖动期间由手指本身标记位置，不改世界。
+                return;
+            }
+            if (Current == Brush.RemoveObject)
+            {
+                if (!_selectDragging) return;
+                float ddx = pos.x - _selectStartScreen.x, ddy = pos.y - _selectStartScreen.y;
+                if (ddx * ddx + ddy * ddy > 36f) _selectMoved = true;
+                if (_selectMoved) UpdateSelectionBox(_selectStartScreen, pos);
+                return;
+            }
+            if (Current == Brush.UnitPlace || Current == Brush.BuildingPlace)
+            {
+                if (!_dragActive) return;
+                int px, py;
+                if (TryScreenCell(pos, out px, out py))
+                {
+                    if (px != _dragLastX || py != _dragLastY)
+                    {
+                        Apply(px, py);
+                        _dragLastX = px;
+                        _dragLastY = py;
+                    }
+                }
+                else _dragActive = false;
+                return;
+            }
+            Paint(pos);
+        }
+
+        private void EndTouch(Vector2 pos)
+        {
+            if (Current == Brush.MoveObject)
+            {
+                if (!_movePressActive) return;
+                _movePressActive = false;
+                int ux, uy;
+                if (TryScreenCell(pos, out ux, out uy) && _moveId >= 0)
+                {
+                    var e = _world.GetEntity(_moveId);
+                    if (e != null && e.Alive)
+                    {
+                        int sx, sy;
+                        _world.Map.WorldToCell(e.X, e.Z, out sx, out sy);
+                        bool targetChanged = ux != sx || uy != sy;
+                        bool dragged = ux != _movePressX || uy != _movePressY;
+                        if (targetChanged || dragged) MoveObjectAt(ux, uy);
+                    }
+                }
+            }
+            else if (Current == Brush.RemoveObject)
+            {
+                if (!_selectDragging) return;
+                _selectDragging = false;
+                if (_selectBoxGo != null) _selectBoxGo.SetActive(false);
+                if (_selectMoved)
+                {
+                    BoxSelect(_selectStartScreen, pos, false);
+                }
+                else
+                {
+                    int cx, cy;
+                    if (TryScreenCell(pos, out cx, out cy)) SelectAtCell(cx, cy, false);
+                }
+                _selectMoved = false;
+                RefreshSelectionUi();
+            }
+            else if (Current == Brush.UnitPlace || Current == Brush.BuildingPlace)
+            {
+                _dragActive = false;
+            }
+        }
+
+        /// <summary>自检用：模拟一次不经过 Input.touches 的单指触摸（0.322 手机编辑器）。</summary>
+        public void DebugTouchTap(Vector2 screen)
+        {
+            _touchFinger = -2;
+            _touchActive = true;
+            BeginTouch(screen);
+            EndTouch(screen);
+            _touchFinger = -1;
+            _touchActive = false;
+            _movePressActive = false;
+            _dragActive = false;
+            if (_selectDragging)
+            {
+                _selectDragging = false;
+                _selectMoved = false;
+                if (_selectBoxGo != null) _selectBoxGo.SetActive(false);
+            }
+        }
+
+        /// <summary>自检用：模拟单指按住拖动（Begin → Move → End）。</summary>
+        public void DebugTouchDrag(Vector2 from, Vector2 to)
+        {
+            _touchFinger = -2;
+            _touchActive = true;
+            BeginTouch(from);
+            MoveTouch(to);
+            EndTouch(to);
+            _touchFinger = -1;
+            _touchActive = false;
+            _movePressActive = false;
+            _dragActive = false;
+            if (_selectDragging)
+            {
+                _selectDragging = false;
+                _selectMoved = false;
+                if (_selectBoxGo != null) _selectBoxGo.SetActive(false);
+            }
         }
 
         // ---------------- 选择 / 删除选中（类似对战界面） ----------------
@@ -1268,11 +1515,61 @@ namespace IronCrown.Game
             var del = MakeButton(selBar.transform, "删除选中", new Vector2(246f, -7f), new Vector2(150f, 42f),
                 DeleteSelectedObjects, 17);
             _deleteSelectedGo = del.transform.parent.gameObject;
+            if (DeviceInput.IsTouch)
+            {
+                // 手机：删除选中是常用操作，选中条和按钮一起放大到约 55dp 高。
+                sbrt.sizeDelta = new Vector2(600f, 96f);
+                _selCountText.fontSize = 24f;
+                _selCountText.rectTransform.anchoredPosition = new Vector2(18f, -14f);
+                _selCountText.rectTransform.sizeDelta = new Vector2(320f, 64f);
+                var delRt = (RectTransform)del.transform.parent;
+                delRt.anchoredPosition = new Vector2(350f, -8f);
+                delRt.sizeDelta = new Vector2(220f, 80f);
+                del.fontSize = 24f;
+            }
             _selBarGo.SetActive(false);
 
             RefreshSlotText();
             RefreshPlaceType();
             RefreshSelectionUi();
+            // 手机编辑器：工具栏按钮沿用桌面的紧凑尺寸（约 24dp），所以把最常用的
+            // 存盘/试玩/退出/看全图 再放一组 160×96（约 55dp 高）的大按钮在右下角。
+            if (DeviceInput.IsTouch) BuildTouchQuickActions(root);
+        }
+
+        private void BuildTouchQuickActions(RectTransform root)
+        {
+            string[] names = { "存盘", "试玩", "退出", "看全图" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                int idx = i;
+                var t = MakeButton(root, names[i], Vector2.zero, new Vector2(160f, 96f), () =>
+                {
+                    if (idx == 0) SaveMap();
+                    else if (idx == 1)
+                    {
+                        var data = MapData.FromWorld(_world);
+                        if (OnPlay != null) OnPlay(data);
+                        else SetOpen(false);
+                    }
+                    else if (idx == 2)
+                    {
+                        if (OnExit != null) OnExit();
+                        else SetOpen(false);
+                    }
+                    else if (OnFit != null) OnFit();
+                }, 24);
+                var rt = (RectTransform)t.transform.parent;
+                rt.name = "Touch." + names[i];
+                rt.anchorMin = new Vector2(1f, 0f);
+                rt.anchorMax = new Vector2(1f, 0f);
+                rt.pivot = new Vector2(1f, 0f);
+                rt.anchoredPosition = new Vector2(-18f - (i % 2) * 168f, 18f + (i / 2) * 104f);
+                rt.sizeDelta = new Vector2(160f, 96f);
+                t.enableAutoSizing = true;
+                t.fontSizeMin = 18f;
+                t.fontSizeMax = 24f;
+            }
         }
 
         private void MakeSlotButton(Transform bar, string label, float x, Action onClick)
@@ -1390,11 +1687,15 @@ namespace IronCrown.Game
             }
             else if (Current == Brush.RemoveObject)
             {
-                _hintText.text = "选择：点击或框选对象，按 Delete 或「删除选中」删除；右键清空选择";
+                _hintText.text = DeviceInput.IsTouch
+                    ? "选择：点按或拖动框选对象，再点「删除选中」；点空白清空选择"
+                    : "选择：点击或框选对象，按 Delete 或「删除选中」删除；右键清空选择";
             }
             else if (Current == Brush.MoveObject)
             {
-                _hintText.text = "移动：点选对象后拖到目标格松手，也可先点选再点目标格；右键取消";
+                _hintText.text = DeviceInput.IsTouch
+                    ? "移动：点选对象后拖到目标格松手，也可先点选再点目标格"
+                    : "移动：点选对象后拖到目标格松手，也可先点选再点目标格；右键取消";
             }
             else
             {

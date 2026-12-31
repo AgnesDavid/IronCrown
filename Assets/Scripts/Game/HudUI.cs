@@ -62,13 +62,18 @@ namespace IronCrown.Game
         private float _fpsWindowValue;
 
         // ---- 触摸 HUD（Android） ----
-        // 桌面那套两行命令条/升级栏在手机上放不下也点不准；触摸模式改为右下角 4×3 命令卡，
-        // 按选中对象切换（部队 / 农民 / 兵营 / 主城 / 无选中），和升级预览里的"情境命令卡"同一思路。
+        // 桌面那套两行命令条/升级栏在手机上放不下也点不准；触摸模式改为右下角 5×3 情境命令卡，
+        // 按选中对象切换（部队 / 农民 / 兵营 / 主城 / 无选中）；0.322 起默认收起，常驻「命令 展开」按钮。
         private const int TouchSlots = 15;
         private const int TouchCols = 5;
         private bool _touchHud;
         private float _topBarH = TopBar.BarHeight;
         private RectTransform _touchCard;
+        private RectTransform _touchCardToggle;
+        private Button _touchCardToggleBtn;
+        private TextMeshProUGUI _touchCardToggleLabel;
+        private bool _touchCardExpanded;
+        private int _touchLastMode = -1;
         private TextMeshProUGUI _touchContextLabel;
         private readonly List<Button> _touchButtons = new List<Button>(TouchSlots);
         private readonly List<TextMeshProUGUI> _touchLabels = new List<TextMeshProUGUI>(TouchSlots);
@@ -267,6 +272,27 @@ namespace IronCrown.Game
         /// </summary>
         public RectTransform SafeAreaRoot { get { return _safeRoot != null ? _safeRoot : _root; } }
 
+        /// <summary>当前 HUD 是否走手机布局（自检/警报定位用）。</summary>
+        public bool IsTouchHud { get { return _touchHud; } }
+
+        /// <summary>右下角命令卡是否处于展开状态（自检用）。</summary>
+        public bool TouchCardExpanded { get { return _touchCardExpanded; } }
+
+        /// <summary>
+        /// 顶栏下面状态区的高度：第一行（空闲农民/人口/兵种统计）始终显示，
+        /// 打开「显示调试信息」后加一行 FPS/寻路。警报横幅、选中面板都按这个高度往下让。
+        /// </summary>
+        public float StatusHeight { get { return GameSettings.ShowDebugInfo ? 58f : 32f; } }
+
+        /// <summary>
+        /// 警报横幅顶边（相对画布顶）；紧跟状态行，不再压住 FPS 那一行。
+        /// 调试行打开时只留 1px，给下面的 AI 情报面板留出位置（AI 面板 -172 起，横幅 44 高）。
+        /// </summary>
+        public float AlertBannerTopY
+        {
+            get { return -(_topBarH + StatusHeight + (GameSettings.ShowDebugInfo ? 1f : 6f)); }
+        }
+
         /// <summary>会盖住头顶标签的 HUD 面板（命令条、顶栏、状态条、训练/选中/AI 面板、升级按钮）。</summary>
         public List<RectTransform> LabelOccluders { get { return _labelOccluders; } }
 
@@ -342,7 +368,14 @@ namespace IronCrown.Game
                 if (_overBg != null) _overBg.gameObject.SetActive(false);
                 if (_aiInfo != null) _aiInfo.Bind(world);
                 RefreshTexts();
-                if (_touchHud) UpdateTouchCard();
+                if (_touchHud)
+                {
+                    // 新一局/换图：命令卡回到"默认收起、只留展开按钮"。
+                    _touchCardExpanded = false;
+                    _touchLastMode = -1;
+                    _touchSig = "";
+                    UpdateTouchCard();
+                }
                 return;
             }
             _built = true;
@@ -692,12 +725,9 @@ namespace IronCrown.Game
             if (v.SpeedButton != null)
             {
                 var speedBtn = v.SpeedButton.GetComponent<Button>();
-                // 手机上不弹 26 高的输入框（手指点不准）：直接给 ×0.5 / ×1 / ×2 / ×4 四档下拉。
-                if (speedBtn != null)
-                {
-                    if (_touchHud) speedBtn.onClick.AddListener(OpenSpeedMenu);
-                    else speedBtn.onClick.AddListener(OpenSpeedEditor);
-                }
+                // 2026-12-31 用户反馈：手机上原来只能从 0.5/1/2/4 四档里选，不能像桌面一样直接输入。
+                // 现在两端都打开输入弹层；触摸版在 BuildSpeedEditor 里改成大输入框 + 快捷档位。
+                if (speedBtn != null) speedBtn.onClick.AddListener(OpenSpeedEditor);
             }
             if (v.QuitButton != null)
                 v.QuitButton.onClick.AddListener(() => { if (OnQuit != null) OnQuit(); });
@@ -1095,6 +1125,8 @@ namespace IronCrown.Game
 
         private GameObject _speedEditPanel;
         private TMP_InputField _speedEditField;
+        private float _speedEditOpenedAt;
+        private bool _speedEditCommitting;
 
         private void OpenSpeedEditor()
         {
@@ -1104,6 +1136,7 @@ namespace IronCrown.Game
 
             _speedEditPanel.SetActive(true);
             _speedEditPanel.transform.SetAsLastSibling();
+            _speedEditOpenedAt = Time.unscaledTime;
             _speedEditField.text = _speedValue.ToString("0.##");
             _speedEditField.ActivateInputField();
             _speedEditField.Select();
@@ -1119,7 +1152,9 @@ namespace IronCrown.Game
         {
             // 注意：挂在 **HUD 根** 上，不能挂在 TopBar 下面 ——
             // 自检按"块的外接矩形"判重叠，弹层挂在 TopBar 里会把顶栏撑大，报"顶栏压住了 AI 面板"。
-            var parent = _root;
+            // 触摸版挂在 SafeArea 根上，刘海/挖孔时输入框不会跑出安全区。
+            bool touch = _touchHud;
+            var parent = touch && _safeRoot != null ? (Transform)_safeRoot : (Transform)_root;
             if (parent == null) return;
 
             var go = new GameObject("SpeedEdit", typeof(RectTransform), typeof(Image));
@@ -1129,8 +1164,10 @@ namespace IronCrown.Game
             rt.anchorMin = new Vector2(1f, 1f);
             rt.anchorMax = new Vector2(1f, 1f);
             rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = new Vector2(-16f, -(TopBar.BarHeight + 6f));
-            rt.sizeDelta = new Vector2(210f, 78f);
+            rt.anchoredPosition = touch
+                ? new Vector2(-18f, -(TopBar.TouchBarHeight + 8f))
+                : new Vector2(-16f, -(TopBar.BarHeight + 6f));
+            rt.sizeDelta = touch ? new Vector2(640f, 270f) : new Vector2(210f, 78f);
 
             var bg = go.GetComponent<Image>();
             bg.sprite = RoundedSprite;
@@ -1139,19 +1176,33 @@ namespace IronCrown.Game
             bg.raycastTarget = true;
 
             var hint = MakeText(go.transform,
-                "倍速 " + GameSettings.SpeedMin.ToString("0.##") + "–" + GameSettings.SpeedMax.ToString("0.##") + " · 回车确认",
-                15, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(10f, -8f), new Vector2(190f, 22f));
+                touch
+                    ? "输入倍速 " + GameSettings.SpeedMin.ToString("0.##") + "–" + GameSettings.SpeedMax.ToString("0.##") + " · 回车/完成确认"
+                    : "倍速 " + GameSettings.SpeedMin.ToString("0.##") + "–" + GameSettings.SpeedMax.ToString("0.##") + " · 回车确认",
+                touch ? 22 : 15, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                touch ? new Vector2(16f, -12f) : new Vector2(10f, -8f),
+                touch ? new Vector2(608f, 34f) : new Vector2(190f, 22f));
             hint.color = UiTheme.InkSoft;
 
             var boxGo = new GameObject("Box", typeof(RectTransform), typeof(Image));
             boxGo.transform.SetParent(go.transform, false);
             var brt = boxGo.GetComponent<RectTransform>();
-            brt.anchorMin = new Vector2(0f, 0f);
-            brt.anchorMax = new Vector2(0f, 0f);
-            brt.pivot = new Vector2(0f, 0f);
-            brt.anchoredPosition = new Vector2(10f, 10f);
-            brt.sizeDelta = new Vector2(190f, 30f);
+            if (touch)
+            {
+                brt.anchorMin = new Vector2(0f, 1f);
+                brt.anchorMax = new Vector2(0f, 1f);
+                brt.pivot = new Vector2(0f, 1f);
+                brt.anchoredPosition = new Vector2(16f, -54f);
+                brt.sizeDelta = new Vector2(608f, 88f);
+            }
+            else
+            {
+                brt.anchorMin = new Vector2(0f, 0f);
+                brt.anchorMax = new Vector2(0f, 0f);
+                brt.pivot = new Vector2(0f, 0f);
+                brt.anchoredPosition = new Vector2(10f, 10f);
+                brt.sizeDelta = new Vector2(190f, 30f);
+            }
 
             var box = boxGo.GetComponent<Image>();
             box.sprite = RoundedSprite;
@@ -1164,12 +1215,12 @@ namespace IronCrown.Game
             var trt = textGo.GetComponent<RectTransform>();
             trt.anchorMin = Vector2.zero;
             trt.anchorMax = Vector2.one;
-            trt.offsetMin = new Vector2(8f, 0f);
-            trt.offsetMax = new Vector2(-8f, 0f);
+            trt.offsetMin = new Vector2(touch ? 14f : 8f, 0f);
+            trt.offsetMax = new Vector2(touch ? -14f : -8f, 0f);
 
             var text = textGo.GetComponent<TextMeshProUGUI>();
             text.font = UiFont.Asset;
-            text.fontSize = 18;
+            text.fontSize = touch ? 40 : 18;
             text.fontStyle = FontStyles.Bold;
             text.color = UiTheme.Ink;
             text.alignment = UiFont.Align(TextAnchor.MiddleRight);
@@ -1179,14 +1230,45 @@ namespace IronCrown.Game
             input.textViewport = trt;
             input.textComponent = text;
             input.fontAsset = UiFont.Asset;
-            input.pointSize = 18;
+            input.pointSize = touch ? 40 : 18;
             input.lineType = TMP_InputField.LineType.SingleLine;
             input.characterLimit = 6;
             input.characterValidation = TMP_InputField.CharacterValidation.Decimal;
+            if (touch) input.contentType = TMP_InputField.ContentType.DecimalNumber;
             input.caretWidth = 2;
             UiTheme.StyleInput(input);
             input.text = _speedValue.ToString("0.##");
             input.onEndEdit.AddListener(CommitSpeedEdit);
+
+            if (touch)
+            {
+                // 快捷档位保留 0.5/1/2/4，但主入口是上面的输入框：可以直接填 3、3.5、8 等任意值。
+                string[] labels = { "×0.5", "×1", "×2", "×4", "确定", "关闭" };
+                for (int i = 0; i < labels.Length; i++)
+                {
+                    int idx = i;
+                    var btn = MakeButton(go.transform, labels[i],
+                        new Vector2(18f + i * 102f, 18f), new Vector2(94f, 80f), () =>
+                        {
+                            if (idx < 4)
+                            {
+                                float[] presets = { 0.5f, 1f, 2f, 4f };
+                                CommitSpeedEdit(presets[idx].ToString("0.##",
+                                    System.Globalization.CultureInfo.InvariantCulture));
+                            }
+                            else if (idx == 4)
+                            {
+                                CommitSpeedEdit(_speedEditField != null ? _speedEditField.text : "");
+                            }
+                            else
+                            {
+                                CloseSpeedEditor();
+                            }
+                        });
+                    btn.fontSize = 22f;
+                    btn.enableAutoSizing = false;
+                }
+            }
 
             _speedEditPanel = go;
             _speedEditField = input;
@@ -1195,6 +1277,7 @@ namespace IronCrown.Game
 
         private void CommitSpeedEdit(string s)
         {
+            if (_speedEditCommitting) return;
             float v;
             if (float.TryParse(s, System.Globalization.NumberStyles.Float,
                                 System.Globalization.CultureInfo.InvariantCulture, out v))
@@ -1203,7 +1286,10 @@ namespace IronCrown.Game
                 if (OnSpeed != null) OnSpeed(v);
             }
 
+            _speedEditCommitting = true;
             if (_speedEditPanel != null) _speedEditPanel.SetActive(false);
+            if (_speedEditField != null) _speedEditField.DeactivateInputField();
+            _speedEditCommitting = false;
         }
 
         /// <summary>点空白处 / Esc 也要关掉输入框（不然它会一直挂在顶栏上）。</summary>
@@ -1216,6 +1302,21 @@ namespace IronCrown.Game
                 _speedEditPanel.SetActive(false);
                 if (_speedEditField != null) _speedEditField.DeactivateInputField();
                 return;
+            }
+
+            // 触摸：点弹层外面收起（Android 上鼠标模拟是关的，不能只看 GetMouseButtonDown）。
+            if (DeviceInput.IsTouch && Time.unscaledTime - _speedEditOpenedAt > 0.15f)
+            {
+                var prt = _speedEditPanel.transform as RectTransform;
+                for (int i = 0; i < Input.touchCount; i++)
+                {
+                    Touch t = Input.GetTouch(i);
+                    if (t.phase != TouchPhase.Began) continue;
+                    if (prt != null && RectTransformUtility.RectangleContainsScreenPoint(prt, t.position, null))
+                        continue;
+                    CloseSpeedEditor();
+                    return;
+                }
             }
 
             if (Input.GetMouseButtonDown(0) && !IsPointerInside(_speedEditPanel, Input.mousePosition))
@@ -1243,8 +1344,10 @@ namespace IronCrown.Game
         public void CloseSpeedEditor()
         {
             if (_speedEditPanel == null) return;
+            _speedEditCommitting = true;
             _speedEditPanel.SetActive(false);
             if (_speedEditField != null) _speedEditField.DeactivateInputField();
+            _speedEditCommitting = false;
         }
 
         private void BuildOverlayText()
@@ -1280,6 +1383,7 @@ namespace IronCrown.Game
             if (_trainPanel != null) AddLabelOccluder((RectTransform)_trainPanel.transform);
             if (_castleTrainPanel != null) AddLabelOccluder((RectTransform)_castleTrainPanel.transform);
             if (_touchCard != null) AddLabelOccluder(_touchCard);
+            if (_touchCardToggle != null) AddLabelOccluder(_touchCardToggle);
             if (_aiInfo != null) AddLabelOccluder(_aiInfo.Root);
             for (int i = 0; i < _upgradeButtons.Count; i++)
                 if (_upgradeButtons[i].Button != null)
@@ -1298,16 +1402,24 @@ namespace IronCrown.Game
         /// </summary>
         public void RefreshDebugInfo()
         {
-            // 手机上隐藏调试行：字体 15 在 1080p 手机只有约 5 毫米，且会压住新增的触摸 HUD。
-            bool show = GameSettings.ShowDebugInfo && !_touchHud;
+            // 2026-12-31：手机上不再吞掉调试行。用户开了「显示调试信息」却看不到 FPS，
+            // 现在触摸 HUD 也显示状态行，字号/宽度在 ApplyTouchLayout 里单独调大。
+            bool show = GameSettings.ShowDebugInfo;
             if (_perfText != null && _perfText.gameObject.activeSelf != show)
                 _perfText.gameObject.SetActive(show);
             if (_statusBackRt != null)
             {
-                float top = -(_touchHud ? TopBar.TouchBarHeight : TopBar.BarHeight) - 2f;
-                float bottom = -(show ? 58f : 32f) - (_touchHud ? TopBar.TouchBarHeight : TopBar.BarHeight);
+                float top = -_topBarH - 2f;
+                float bottom = -StatusHeight - _topBarH;
                 _statusBackRt.offsetMin = new Vector2(0f, bottom);
-                _statusBackRt.offsetMax = new Vector2(-190f, top);
+                // 桌面右侧留 190 给「部队升级」列；触摸模式升级列隐藏，状态条可用到屏幕右边。
+                _statusBackRt.offsetMax = new Vector2(_touchHud ? -14f : -190f, top);
+            }
+            // 触摸时选中面板在左上：它必须排在状态行（空闲农民/FPS）下面，而不是压住状态行。
+            if (_touchHud && _selPanel != null)
+            {
+                var srt = (RectTransform)_selPanel.transform;
+                srt.anchoredPosition = new Vector2(18f, -(StatusHeight + _topBarH + 8f));
             }
         }
 
@@ -2615,7 +2727,8 @@ namespace IronCrown.Game
             rt.anchorMin = new Vector2(1f, 0f);
             rt.anchorMax = new Vector2(1f, 0f);
             rt.pivot = new Vector2(1f, 0f);
-            rt.anchoredPosition = new Vector2(-18f, 18f);
+            // 展开时卡片在常驻「命令」按钮上方，两者不重叠；无选中时卡片默认收起，只留按钮。
+            rt.anchoredPosition = new Vector2(-18f, 124f);
             rt.sizeDelta = new Vector2(592f, 362f);
             var img = go.GetComponent<Image>();
             img.sprite = RoundedSprite;
@@ -2664,6 +2777,34 @@ namespace IronCrown.Game
                 _touchLabels.Add(label);
                 bgo.SetActive(false);
             }
+
+            // 常驻展开按钮：不管有没有选中单位都在右下角。0.321 及以前无选中时虽然也有 13 个按钮，
+            // 但玩家反馈"不选单位右下角就没有面板"（实际是卡片太大、无选中时不容易注意到/想收起）。
+            // 现在默认收起，只留这个 168×96 的「命令 展开」；点开后是无选中的常用命令卡（框选/全军进攻/撤退…）。
+            var tgo = new GameObject("TouchCardToggle", typeof(RectTransform), typeof(Image), typeof(Button));
+            tgo.transform.SetParent(_root, false);
+            var trt = (RectTransform)tgo.transform;
+            trt.anchorMin = new Vector2(1f, 0f);
+            trt.anchorMax = new Vector2(1f, 0f);
+            trt.pivot = new Vector2(1f, 0f);
+            trt.anchoredPosition = new Vector2(-18f, 18f);
+            trt.sizeDelta = new Vector2(168f, 96f);
+            var timg = tgo.GetComponent<Image>();
+            timg.sprite = RoundedSprite;
+            timg.type = Image.Type.Sliced;
+            timg.color = UiTheme.PaperDeep;
+            timg.raycastTarget = true;
+            var tbtn = tgo.GetComponent<Button>();
+            tbtn.targetGraphic = timg;
+            UiTheme.StyleButton(tbtn);
+            tbtn.onClick.AddListener(ToggleTouchCard);
+            _touchCardToggle = trt;
+            _touchCardToggleBtn = tbtn;
+            _touchCardToggleLabel = MakeLabel(tgo.transform, "命令 展开", 24, TextAnchor.MiddleCenter);
+            _touchCardToggleLabel.enableAutoSizing = true;
+            _touchCardToggleLabel.fontSizeMin = 18f;
+            _touchCardToggleLabel.fontSizeMax = 24f;
+            _touchCardToggleLabel.raycastTarget = false;
         }
 
         /// <summary>桌面命令条/升级栏/键位提示在手机上全部隐藏；选中面板挪到左上并放大。</summary>
@@ -2681,9 +2822,29 @@ namespace IronCrown.Game
             var rule = _root.Find("UpgradeRule");
             if (rule != null) rule.gameObject.SetActive(false);
             if (_hintText != null) _hintText.gameObject.SetActive(false);
-            if (_infoText != null) _infoText.gameObject.SetActive(false);
-            if (_perfText != null) _perfText.gameObject.SetActive(false);
-            if (_statusBackRt != null) _statusBackRt.gameObject.SetActive(false);
+
+            // 2026-12-31：触摸 HUD 也保留顶栏下面两行状态字（空闲农民/人口/兵种 + FPS 调试行）。
+            // 以前这里把三块全 SetActive(false)，用户既看不到空闲农民，也看不到 FPS。
+            if (_infoText != null)
+            {
+                _infoText.gameObject.SetActive(true);
+                _infoText.fontSize = 20f;
+                _infoText.enableAutoSizing = true;
+                _infoText.fontSizeMin = 16f;
+                _infoText.fontSizeMax = 20f;
+                _infoText.rectTransform.anchoredPosition = new Vector2(14f, -(_topBarH + 4f));
+                _infoText.rectTransform.sizeDelta = new Vector2(1568f, 28f);
+            }
+            if (_perfText != null)
+            {
+                _perfText.fontSize = 15f;
+                _perfText.enableAutoSizing = true;
+                _perfText.fontSizeMin = 11f;
+                _perfText.fontSizeMax = 15f;
+                _perfText.rectTransform.anchoredPosition = new Vector2(14f, -(_topBarH + 32f));
+                _perfText.rectTransform.sizeDelta = new Vector2(1568f, 24f);
+            }
+            if (_statusBackRt != null) _statusBackRt.gameObject.SetActive(true);
 
             if (_selPanel != null)
             {
@@ -2691,7 +2852,7 @@ namespace IronCrown.Game
                 rt.anchorMin = new Vector2(0f, 1f);
                 rt.anchorMax = new Vector2(0f, 1f);
                 rt.pivot = new Vector2(0f, 1f);
-                rt.anchoredPosition = new Vector2(18f, -(_topBarH + 12f));
+                rt.anchoredPosition = new Vector2(18f, -(StatusHeight + _topBarH + 8f));
                 rt.localScale = Vector3.one * 1.15f;
                 var img = _selPanel.GetComponent<Image>();
                 if (img != null) img.raycastTarget = true;
@@ -2770,6 +2931,14 @@ namespace IronCrown.Game
         {
             if (!_touchHud || _touchCard == null || _world == null || _selection == null) return;
             int mode = TouchModeNow();
+            // 0.322：默认收起，只留常驻「命令 展开」按钮。开始选中/放置（0→非0）时自动展开，
+            // 保留"选中单位就出现对应命令"的旧体验；玩家手动收起后，同一选中状态不再强制弹出。
+            // 放置模式必须保持展开，否则找不到「取消放置」。
+            if (mode == 1) _touchCardExpanded = true;
+            else if (mode != 0 && _touchLastMode == 0) _touchCardExpanded = true;
+            _touchLastMode = mode;
+            ApplyTouchCardVisibility();
+
             string sig = TouchSignature(mode);
             if (sig != _touchSig)
             {
@@ -2792,6 +2961,25 @@ namespace IronCrown.Game
                 bool on = TouchSlotEnabled(i);
                 var b = _touchButtons[i];
                 if (b != null && b.interactable != on) b.interactable = on;
+            }
+        }
+
+        private void ToggleTouchCard()
+        {
+            _touchCardExpanded = !_touchCardExpanded;
+            ApplyTouchCardVisibility();
+            _refresh = 0f;
+        }
+
+        private void ApplyTouchCardVisibility()
+        {
+            bool show = _touchCardExpanded || _touchLastMode == 1;
+            if (_touchCard != null && _touchCard.gameObject.activeSelf != show)
+                _touchCard.gameObject.SetActive(show);
+            if (_touchCardToggleLabel != null)
+            {
+                string want = show ? "命令 收起" : "命令 展开";
+                if (_touchCardToggleLabel.text != want) _touchCardToggleLabel.text = want;
             }
         }
 

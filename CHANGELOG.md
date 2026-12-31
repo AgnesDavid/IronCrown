@@ -9,6 +9,20 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.322 (2026-12-31, 修 0.321 反馈：触摸状态行/FPS/倍速输入/面板缩放/展开按钮/小地图/地图编辑触控 + Windows 警报避让，本地构建/已推 GitHub/已发布 Release v0.9.0.322)
+
+- 触摸 HUD 状态行：0.321 在触摸布局里整块隐藏了 `StatusInfo`/`StatusPerf`/`StatusBackdrop`，且 `RefreshDebugInfo` 写了 `ShowDebugInfo && !_touchHud`，导致手机看不到空闲农民行和 FPS 行；现在两行都显示（信息 20 号、调试 15 号、自动缩字），选中面板下移到状态行以下，状态条右侧不再为升级列留 190。顶栏 5 个资源格在安全区内且数字非空有自检。
+- 安全区：`TryComputeAnchors` 对不足屏幕一半的 `Screen.safeArea`（横屏被报成竖屏等异常）回退全屏；`Apply` 输出 `[安全区] 屏幕…安全区…锚点…` 真机日志；模拟 2400×1080/左右 80px 挖孔下验证资源左缘/主菜单右缘都在安全区内。
+- Windows 警报：横幅从固定 `-94` 改为 `HudUI.AlertBannerTopY`（调试行开 `-121`、关 `-100`，高 46→44），不再压 FPS 行；AI 情报面板 `-146`→`-168`，底边仍离左下选中面板 2px。自检分别在调试行开/关时验证不重叠。
+- 倍速输入：手机顶栏速度按钮改为 640×270 弹层（40 号输入框 0.25–20 + 0.5/1/2/4 快捷 + 确定/关闭），回车/完成/点空白可提交；桌面输入框保留。自检直接输入 7.5、点 ×2 均走 `OnSpeed`。
+- 手机面板缩放：`TouchPanelView` 基准 2.2/2.4/2.2/2.0 → **1.5/1.6/1.5/1.35**（按 120% 界面），`EffectiveZoom = 基准 × 1.2 / UiScale`（80% → 2.25/2.4/2.25/2.025）；物理大小约 36/27/39/40dp，默认 120% 即可正常浏览；回放 1470×1020 放进 1600 视口只纵向滚动。
+- 命令卡：默认收起，右下常驻 168×96「命令 展开」；点开显示无选中 13 个常用按钮；选中/放置自动展开；手动收起后不被刷新弹回；新局复位；卡片移到 `-18,124`。
+- 小地图：触摸按 `200 × 1.2 / UiScale` 反向补偿（120% 外框 212、80% 外框 312，物理大小与 0.320 一致），桌面不变。0.321 变小是界面大小 80% 导致单位变小，不是小地图代码改过。
+- 地图编辑器：启动页恢复入口（设置/回放/地图编辑三枚 164×96）；新增单指绘制/放置/选择/移动触摸路径，双指平移缩放走 `TouchController.EditorMode`；`MapEditor` 执行序 60；Android 返回键退出；右下 160×96 存盘/试玩/退出/看全图、选中条 600×96；触摸提示去掉右键/Delete；工具栏本体仍紧凑。
+- 自检：compile PASS；`UiLayoutCheck` PASS（新增 `[触摸]` 状态行/FPS/资源/倍速/展开/小地图/安全区内容、`[地图编辑器-触摸]`、`[警报]` 开/关断言）；`StartupCheck` PASS；`RenderCheck` PASS；APK `apksigner verify` 退出 0（v1/v2）。
+- 构建：APK `Build\Android\IronCrown.apk` 68,025,685 bytes，SHA-256 `B6902485613F774661D14CC52CED1DFFA33FAC452AEC07768E3C9558B6EEC366`（0.9.0.322 / 322；Android batch 470s，Gradle 276.6s）；Windows zip 79,483,070 bytes / 89 条目，SHA-256 `7C902F57F4E929FEE839C5A102B6E476977DBF0AE04678CB4A6CAB4135AEE05B`（Build.ps1 211s）；Verify **91 files match**；旧 0.321 zip 与 Android Burst 调试目录已删；exe 版本 0.9.0.322。
+- 发布：功能提交随后文档提交；产物挂 [Release v0.9.0.322](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.322)。**Android 未实机**；地图编辑器工具栏仍紧凑；规则与数据页仍桌面行高；F4 小输入格约 22dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑。
+
 ## 0.9.0.321 (2026-12-30, 触控框选/手机面板浏览/安全区容器，本地构建/已推 GitHub/已发布 Release v0.9.0.321)
 
 - 触控框选：`SelectionSystem` 新增 `BoxSelectArmed` 与 `TouchBoxBegin/Update/End`；命令卡「框选」按钮置位后世界单指拖框，抬手选中己方单位（不拖动取消），`BeginPlace` 自动解除；`MobileInput` 记录 `IsBox`、框选时忽略多指/相机手势；`TouchCommandCard` 扩成 **5×3**（15 个 108×96 按钮、卡片 592×362，≈49×44dp@2400×1080/420dpi）。自检真拖框选中 4 个己方单位。

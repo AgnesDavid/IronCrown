@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.321](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.321) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-30
-> **本地最新构建：** 0.9.0.321（Android 触控框选 + 手机面板浏览 + 安全区容器 + Windows 同版本；已推 GitHub、已发布 Release v0.9.0.321；APK 68,015,418 bytes、Windows zip 79,473,227 bytes；详见第二百二十八轮、[Android 可验证范围](docs/Android-可验证范围.md) 与 [Android 构建经验](docs/Android-构建经验-2026-12-30.md)）
+> **最新发布：** [IronCrown v0.9.0.322](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.322) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-31
+> **本地最新构建：** 0.9.0.322（Android 状态行/FPS/倍速输入/展开按钮/面板缩放/小地图补偿/地图编辑器触控 + Windows 警报位置；已推 GitHub、已发布 Release v0.9.0.322；APK 68,025,685 bytes、Windows zip 79,483,070 bytes；详见第二百二十九轮、[Android 可验证范围](docs/Android-可验证范围.md) 与 [Android 构建经验](docs/Android-构建经验-2026-12-30.md)）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -6014,6 +6014,20 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **有意保留的深色**：模态遮罩 Scrim/WindowScrim（不是文字底板）与结算页 ResultBg/ResultCard（独立模式，列为后续 A/B），本轮未动。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
+
+## 第二百二十九轮：修 0.321 反馈（触摸状态行/FPS/倍速输入/面板缩放/展开按钮/小地图/地图编辑触控 + Windows 警报避让），0.9.0.322（2026-12-31，本地构建，已推 GitHub，已发布 Release v0.9.0.322）
+
+- **本轮目标**：按用户 0.321 实机反馈修 7 处——Windows 警报压 FPS；Android 看不到空闲农民/FPS 状态行；倍速只能选 0.5/1/2/4；小地图变小；手机面板 2.2/2.4× 太大只能在 80% 界面下用；右下命令卡无选中时不好找；Android 没有地图编辑器入口。
+- **状态行/FPS**：0.321 的 `HudUI.ApplyTouchLayout` 把 `StatusInfo`/`StatusPerf`/`StatusBackdrop` 整块 `SetActive(false)`，`RefreshDebugInfo` 还写了 `ShowDebugInfo && !_touchHud`——手机永远看不到空闲农民和 FPS。现在触摸 HUD 同样显示两行（信息行 20 号、调试行 15 号、自动缩字），选中面板下移到状态行之下，状态条右侧不留升级列（`-14` 边距）；顶栏资源 5 格另做了"在安全区内/数字非空"自检。安全区增加防呆：`Screen.safeArea` 不足屏幕一半时回退全屏，并在真机日志写 `[安全区] 屏幕…安全区…锚点…`，方便排查"资源栏被裁掉"。
+- **Windows 警报**：横幅从固定 `-94` 改为 `HudUI.AlertBannerTopY` 动态计算（调试行开 `-121`、关 `-100`，高 46→44），紧跟状态行下；AI 情报面板相应从 `-146` 让到 `-168`（底边仍离左下选中面板 2px）。自检分别在调试行开/关时断言"横幅顶 ≤ 状态条底"。
+- **倍速直接输入**：手机顶栏速度按钮不再只弹 0.5/1/2/4 下拉，改为 640×270 弹层：40 号输入框（0.25–20，小数键盘）+ 0.5/1/2/4 快捷 + 确定/关闭；回车/键盘完成或点空白也能提交；桌面沿用原输入框。自检验证直接输入 7.5 与快捷 ×2 都走 `OnSpeed`。
+- **手机面板缩放**：`TouchPanelView` 基准从 2.2/2.4/2.2/2.0 改为 **1.5/1.6/1.5/1.35**（按 120% 界面），并新增 `EffectiveZoom = 基准 × 1.2 / UiScale`：80% 时自动变 2.25/2.4/2.25/2.025，物理大小一致（约 36/27/39/40dp @2400×1080/420dpi）。默认 120% 设置/F4/回放/结算可正常浏览；回放 1470×1020 已放进 1600 视口，只纵向滚动；设置/F4/结算仍需少量横向拖动，和原来 80% 的观感一致。
+- **右下命令卡**：默认收起，右下常驻 **168×96「命令 展开」**；点开即无选中时的 13 个常用按钮（框选/全军进攻/全军撤退/持续进攻/卖粮/卖木/升级等）；选中单位/农民/建筑或进入放置时自动展开，手动收起后不被 0.1 秒刷新强制弹回，新一局复位为收起。命令卡由 `-18,18` 上移到 `-18,124` 给常驻按钮让位；按钮自检默认收起→展开→收起。
+- **小地图**：0.320/0.321 代码都是 200 单位；用户觉得 0.321 小是因为为看面板把界面大小调到了 80%，单位从 1.5px 缩到 1.0px。现在触摸小地图按 `200 × 1.2 / UiScale` 反向补偿：120% 外框 212、80% 外框 312，物理大小与 0.320 一致；桌面不变。
+- **地图编辑器进手机**：启动页恢复「地图编辑」入口（设置/回放/地图编辑三枚 164×96，总宽 520）；`MapEditor` 新增单指触摸路径（绘制/放置/删对象框选/移对象），双指平移缩放交给 `TouchController.EditorMode`；`MapEditor` 执行序 60 晚于 EventSystem，避免点 UI 时又在地图上落笔；Android 返回键退出编辑器（未保存仍二次确认）。右下加 160×96 大按钮（存盘/试玩/退出/看全图）、选中条放大到 600×96、触摸文案去掉右键/Delete；工具栏本体仍沿用桌面紧凑尺寸（约 24–31dp），实机手感待反馈。
+- **自检**：compile PASS；`UiLayoutCheck` PASS（新增 `[触摸]` 状态行/FPS/资源格/倍速输入/展开按钮/小地图 80% 补偿/安全区内容，新增 `[地图编辑器-触摸]`；`[警报]` 开/关调试行都不压状态行）；`StartupCheck` PASS；`RenderCheck` PASS；APK `apksigner verify` 退出 0（v1/v2）。
+- **构建**：Android debug APK `Build\Android\IronCrown.apk` = **68,025,685 bytes**，SHA-256 `B6902485613F774661D14CC52CED1DFFA33FAC452AEC07768E3C9558B6EEC366`（versionName 0.9.0.322 / versionCode 322，arm64/IL2CPP；Android batch 470s，Gradle 276.6s）；Windows `Build\IronCrown-0.9.0.322-win64.zip` = **79,483,070 bytes**、89 条目，SHA-256 `7C902F57F4E929FEE839C5A102B6E476977DBF0AE04678CB4A6CAB4135AEE05B`（Build.ps1 211s）；`Build\SHA256SUMS.txt` Verify **91 files match**；旧 0.321 zip 与 Android Burst 调试目录已删；exe 版本资源 0.9.0.322。
+- **未验证/边界**：Android 真机/模拟器仍未验证；`[安全区]` 日志、顶栏资源格是否真的被用户看到需真机确认；地图编辑器工具栏仍是紧凑布局（只有存盘/试玩/退出/看全图和删除选中放大）；规则与数据页仍桌面行高；F4 小输入格约 22dp；无 AAB/发布签名；Sim 未改，SimBench 未重跑。详见 [Android-可验证范围.md](docs/Android-可验证范围.md) 与 [Android-构建经验-2026-12-30.md](docs/Android-构建经验-2026-12-30.md)。
 
 ## 第二百二十八轮：触控框选 / 手机面板浏览 / 安全区容器，0.9.0.321（2026-12-30，本地构建，已推 GitHub，已发布 Release v0.9.0.321）
 
