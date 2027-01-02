@@ -333,6 +333,8 @@ namespace IronCrown.Game
         {
             if (_root == null) return;
             if (_root.gameObject.activeSelf != visible) _root.gameObject.SetActive(visible);
+            // 手机 AI 情报在独立 Canvas 上；隐藏 HUD 时一并收起，避免切到地图编辑器/主菜单后残留。
+            if (!visible && _aiInfo != null && _aiInfo.IsOpen) _aiInfo.SetOpen(false);
         }
 
         /// <summary>HUD 画布现在是不是可见（诊断用）。</summary>
@@ -2822,7 +2824,7 @@ namespace IronCrown.Game
 
         /// <summary>
         /// 手机对战镜头按钮（0.323）：左下小地图上方 2×2——左转/右转/俯视+/俯视-。
-        /// 触摸没有 Q/E/PageUp/PageDown；小地图按 UiScale 补偿后高度会变，按钮 y 跟着它走（UpdateTouchCameraPadLayout）。
+        /// 触摸没有 Q/E/PageUp/PageDown；按钮始终贴在小地图上方（UpdateTouchCameraPadLayout）。
         /// </summary>
         private void BuildTouchCameraPad()
         {

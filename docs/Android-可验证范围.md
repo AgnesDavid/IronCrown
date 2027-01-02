@@ -1,36 +1,37 @@
 # Android：可验证范围与未实机声明
 
-日期：2026-12-31  
-当前版本：0.9.0.324（Windows x64 与 Android 均已本地构建并发布到 [Release v0.9.0.324](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.324)；**Android 未实机**）
+日期：2027-01-02  
+当前版本：0.9.0.325（Windows x64 与 Android 均已本地构建并发布到 [Release v0.9.0.325](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.325)；**Android 未实机**）
 
 ## 结论
 
 - **已能构建 Android APK**：本机团结 2022.3.62t10 已装 Android Build Support（AndroidPlayer）+ SDK/NDK/OpenJDK，
   `BuildPlayer.BuildAndroidBatch` 用 IL2CPP + ARM64 + 横屏出包。
-- **触控层和手机 HUD 已实现**，并通过编辑器里的 `[触摸]` 布局/点击自检；0.323 补下拉/镜头/规则页；0.324 为 Android 资源点加**专用非实例化着色器 + 逐对象 DrawMesh**（修地图上树/金矿/石矿不显示），规则页补手机触控与电脑↔手机互传说明；
+- **触控层和手机 HUD 已实现**，并通过编辑器里的 `[触摸]` 布局/点击自检；0.323 补下拉/镜头/规则页；0.324 为 Android 资源点加**专用非实例化着色器 + 逐对象 DrawMesh**（修地图上树/金矿/石矿不显示）；0.325 为 Android 高清城墙/农场加 **Standard→glTF 实例化材质兼容**，取消面板/小地图的 UiScale 反向补偿，恢复顶栏 AI 情报入口并改手机全屏页，加入游戏内导入导出（Windows 原生对话框 + Android SAF）与音乐去尾部静默；
 - **但没有真机或模拟器**：启动、触控手感、ARM 性能、GPU/Vulkan、截屏、安装、发热、安全区都**未实机验证**；
 - APK 目前是 **Android Debug 证书签名的 debug 包**（v1/v2 通过 `apksigner`），不是商店发布包；
-- 构建产物在 GitHub Release v0.9.0.324：`IronCrown-0.9.0.324-win64.zip` 与 `IronCrown-0.9.0.324-android-arm64.apk`；源码在 main（0.324 代码与文档同一提交，随后由该提交打 tag）；
+- 构建产物在 GitHub Release v0.9.0.325：`IronCrown-0.9.0.325-win64.zip` 与 `IronCrown-0.9.0.325-android-arm64.apk`；源码在 main（0.325 代码与文档同一提交，随后由该提交打 tag）；
 - Sim 层本轮未改，SimBench 本轮没有重跑。
 
-## 2026-12-31 本轮产物（0.324）
+## 2027-01-02 本轮产物（0.325）
 
 | 项 | 值 |
 |---|---|
-| Android APK | `Build/Android/IronCrown.apk`，**68,233,509 bytes**，SHA-256 `E6B53E794F0BD3A159AD78A40EB29C1221E1204540E40EA2157D86EC4293C56E` |
+| Android APK | `Build/Android/IronCrown.apk`，**68,066,657 bytes**，SHA-256 `74921D9787696A63F5159E5DDC12F2F4CBF7C85F27EF33363B4BA57A6FE464F4` |
 | Android 清单 | `Build/Android/SHA256SUMS.txt` |
 | 包名 | `com.DefaultCompany.IronCrown` |
-| versionName / code | `0.9.0.324` / `324` |
+| versionName / code | `0.9.0.325` / `325` |
 | 架构 | 仅 `arm64-v8a` |
 | 后端 | IL2CPP，托管裁剪 Medium |
 | SDK | min 22 / target 34，compileSdk 34 |
 | 屏幕 | 横屏（`screenOrientation=0xb` USER_LANDSCAPE），`resizeableActivity=false` |
 | 签名 | Android Debug（v1/v2 scheme） |
-| 构建 | Android Gradle 33.1 秒；整次 batch（含着色器/IL2CPP/Gradle）**109 秒**，**未限核/未降优先级** |
-| Windows | `Build/IronCrown-0.9.0.324-win64.zip`，**79,609,163 bytes**，**89 条目**，SHA-256 `EEE8F6EF9DC75B5C400D032A308616E1FD2ADCAB3E77F152F40E99B421D502BB`；exe 版本资源 0.9.0.324；`Build/SHA256SUMS.txt` Verify **91 files match**（Build.ps1 54 秒） |
+| 构建 | Android Gradle 18.7 秒；整次 batch **63 秒**（首次带新 AAR 的试构建 140 秒），未限核/未降优先级 |
+| Windows | `Build/IronCrown-0.9.0.325-win64.zip`，**79,433,330 bytes**，**89 条目**，SHA-256 `F86B38B253EC3AB21171AB5F95422695584AD2249CC3B7D46E839EEC8C8A9CAD`；exe 版本资源 0.9.0.325；`Build/SHA256SUMS.txt` Verify **91 files match**（Build.ps1 74 秒） |
+| 权限/组件 | 仅 `INTERNET`；新增 `com.DefaultCompany.IronCrown.FilePickerActivity`（exported=false，透明次级 Activity，SAF）；主 Activity 仍是 `UnityPlayerActivity`；`Packages/manifest.json` 加回 `com.unity.modules.androidjni` |
 
-Android 构建日志：`Tools/TestResults/android_build_0.324_a.log`；
-Check：`ui_check_0.324_final.log`、`startup_check_0.324_final.log`、`render_check_0.324_final.log`；Android 签名验证 `apksigner_0.324.txt`；Windows 打包 `build_0.324_a.txt`、校验 `verify_0.324_a.txt`。
+Android 构建日志：`Tools/TestResults/android_build_0.325_b.log`；
+Check：`ui_check_0.325_final.log`、`startup_check_0.325_final.log`、`render_check_0.325_final.log`、`audio_check_0.325_final.log`、`hd_building_check_0.325_final.log`；Android 签名验证 `apksigner_0.325.txt`；Windows 打包 `build_0.325_a.txt`、校验 `verify_0.325_a.txt`。
 完整的工具链安装、着色器变体过滤代码、触控/HUD 代码摘录与踩坑：见 [Android-构建经验-2026-12-30.md](Android-构建经验-2026-12-30.md)。
 
 ## 本轮安装的工具链
@@ -145,7 +146,13 @@ Tuanjie.exe -batchmode -nographics -projectPath D:\unity\UnityProjects\IronCrown
   F4 小输入格 ≈22dp 偏小；地图编辑器工具栏本体仍是桌面紧凑尺寸（约 24–31dp），只有 4 个快捷大按钮与选中条放大；
   SafeArea 只做了容器、防呆与锚点自检，未在真机刘海/圆角屏确认实际表现；顶栏资源格是否被用户看到仍待真机日志确认。
 
-## 自检与验证（0.324 实跑）
+## 自检与验证（0.325 实跑；下列 0.324 及以前记录保留作历史）
+
+- 0.325 全量自检：compile（13s）、`UiLayoutCheck`（17s，含 `[导入导出]` PASS、AI 全屏页、缩放不反向补偿、规则页 1550 字且游戏内导入导出说明齐）、`StartupCheck`（13s）、`RenderCheck`（16s）、`AudioCheck`（14s，内置战斗曲 72.07s / 和平曲 158.59s）、`HdBuildingCheck`（14s，Farm 6 个 + Wall 1 个 Standard 材质转 glTF 成功）全部 PASS。
+- 0.325 Android 构建 exit 0（63s，Gradle 18.7s）；`aapt` 核对 `0.9.0.325 / 325`、minSdk 22 / targetSdk 34、arm64-v8a；`aapt dump badging` **只有 `INTERNET` 权限**；清单含 `FilePickerActivity`（exported=false），主 Activity 仍为 `UnityPlayerActivity`；`apksigner verify` v1/v2 退出 0；APK `classes.dex` 含 `FilePickerActivity`；`global-metadata.dat` 含 `PortableFiles`/`MapTransfer`/`ReplayTransfer`/`ProseTouch`/`IronCrownResource`；APK 数据含 `IronCrown/Resource`。
+- 0.325 APK 的两个音乐 `.resource`：battle 2,340,164 bytes（0.324 为 2,533,300）、peace 3,136,496 bytes；Windows `resources.resource` 5,476,660 bytes（0.324 为 5,669,796）。
+- 0.325 Windows 构建 74s；zip 89 条目 / 79,433,330 bytes；`Verify.ps1` **91 files match**；exe 版本 0.9.0.325；旧 0.324 zip 与 Android Burst 调试目录已删。
+- **0.325 未跑**：Android 真机/Windows 原生文件对话框/Android SAF 实际选择与返回；高清城墙/农场需真机切「建筑外观=高清」确认。下面的 0.324 及更早自检细节是历史事实。
 
 - `UiLayoutCheck` PASS（`ui_check_0.324_final.log`）：原有主题/响应式/面板/布局通过；
   `[触摸]`：2400×1080 → 参考 1600×900 缩放 1.20；顶栏 112；按钮 124×96≈57×44dp；普通/农民/放置/选中建筑
@@ -192,11 +199,13 @@ Tuanjie.exe -batchmode -nographics -projectPath D:\unity\UnityProjects\IronCrown
 | 触控点选/平移/捏合/放置手感、UI 触摸穿透 | 未实机；逻辑与几何自检通过 |
 | 运行时实例化变体（Standard / glTF / VatUnit）在 Android GPU 上是否真的画出 | 未实机；保变体资产和构建日志已验证变体存在 |
 | 地图资源点（树/金矿/石矿）在 Android 上是否可见（0.324 修复） | **未实机**；已改成专用 `IronCrown/Resource` 着色器 + 逐对象 `DrawMesh`，APK 已确认包含该着色器；真机看 `[资源]` 日志判断批次/材质 |
+| 高清城墙/农场（0.325 修复） | **未实机**；只有「建筑外观=高清」走 HdBuildings，Android 上把 Farm/Wall 的 FBX Standard 材质转成 glTF/PbrMetallicRoughness（保留实例化）；真机看 `[高清建筑] Android 材质兼容` 日志；其它档位不在此路径 |
+| 游戏内导入导出（0.325） | 逻辑/纯文本校验/重名/BOM/槽位/MapPreset 自检 PASS；Android APK 已确认 `FilePickerActivity` 类、清单条目、仅 INTERNET 权限；**Windows 原生对话框、Android SAF 实际选择/保存/返回未手动验证** |
 | ARM 上 Jobs/Burst/worker、20Hz 模拟 + 渲染帧率 | 未测量 |
 | Vulkan/GLES3 渲染、`supportsInstancing`、GPU 分类、动态画质 | 未实机 |
 | 电量、发热、内存上限、后台挂起/恢复 | 未实机 |
 | 移动端日志/Player JSON 抓取 | 未实机 |
-| 设置/F4/回放/结算/规则页的触控命中与滚动、下拉放大 | 0.323 已实现并自检；0.324 规则页补手机触控/互传内容；**未真机**；F4 小输入格仍偏小 |
+| 设置/F4/回放/结算/规则页的触控命中与滚动、下拉放大 | 0.323 已实现并自检；0.324 规则页补内容；0.325 取消 UiScale 反向补偿、面板缩小约 10%、AI 情报独立全屏页；**未真机**；80% 时物理目标更小，F4 小输入格仍偏小 |
 | 顶栏资源格/空闲农民/FPS 状态行实际可见性 | 代码与自检已确认状态行恢复、资源格在安全区内；**用户实机反馈仍待确认**；真机看 `Player.log` 的 `[安全区]` 行 |
 | 地图编辑器触控与工具栏 | 入口/单指绘制/双指镜头/4 个快捷大按钮已实现并自检；工具栏本体仍紧凑，**未真机** |
 | 手机镜头旋转/俯仰按钮与双指旋转 | 按钮回调、YawTarget、pitch 在自检中验证；实机手感/误触未验证 |
@@ -205,8 +214,9 @@ Tuanjie.exe -batchmode -nographics -projectPath D:\unity\UnityProjects\IronCrown
 ## 下一步
 
 1. 真机安装 `Build/Android/IronCrown.apk`（debug 签名），检查启动、横屏、SafeArea、HUD 布局、顶栏资源/空闲农民/FPS 状态行、
-   倍速输入、命令展开、面板 1.5 倍浏览、**设置下拉放大、镜头按钮/双指旋转、规则页滚动**、小地图、地图编辑器；
-   重点看**地图上的树/金矿/石矿是否出现**，抓 `Player.log` 的 `[资源]` 行（批次数量与材质 shader）与 `[安全区]`、`SystemInfo`、帧率、内存。
+   倍速输入、命令展开、面板浏览、**界面大小 120%/80% 实际缩放、小地图大小、AI 情报全屏页、规则页新内容**、小地图、地图编辑器；
+   重点看**地图上的树/金矿/石矿、高清城墙/农场是否出现**，抓 `adb logcat -s Unity` 的 `[资源]`、`[高清建筑] Android 材质兼容`、`[安全区]`、`SystemInfo`、帧率、内存。
+   同时手动验证回放面板「导入回放/导出」与地图编辑器「导 入/导 出」的 Windows 对话框和 Android SAF 流程。
 2. 根据真机反馈调整手机 HUD/面板的命中/字号；F4 小输入格与地图编辑器工具栏再放大。
 3. 真机性能：20Hz 模拟、Instancing、Vulkan/GLES3、worker/Burst、热稳定性；再考虑 AAB/发布签名。
 4. 复跑 SimBench 与桌面回归（本轮 Sim 未改，但回归基线见 README / 交接文档）。

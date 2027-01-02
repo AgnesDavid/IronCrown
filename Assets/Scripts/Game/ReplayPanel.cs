@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using IronCrown.Sim;
 using TMPro;
 using UnityEngine;
@@ -21,7 +23,9 @@ namespace IronCrown.Game
         private const int MaxRows = Replays.MaxAllowedFiles;
         private const float RowPitch = 56f;
         private const float RowHeight = 46f;
-        private const float RowWidth = 790f;
+        private const float RowWidth = 700f;
+        private const float ExportX = 708f;
+        private const float ExportWidth = 82f;
         private const float DeleteX = 798f;
 
         private GameObject _canvasGo;
@@ -31,11 +35,13 @@ namespace IronCrown.Game
         private ScrollRect _scroll;
         private readonly List<Replays.Entry> _entries = new List<Replays.Entry>();
         private readonly Button[] _rowBtn = new Button[MaxRows];
+        private readonly Button[] _rowExp = new Button[MaxRows];
         private readonly Button[] _rowDel = new Button[MaxRows];
         private readonly TextMeshProUGUI[] _rowText = new TextMeshProUGUI[MaxRows];
         private int _builtRows;
         private TextMeshProUGUI _empty;
         private TextMeshProUGUI _usage;
+        private float _noticeUntil;
 
         /// <summary>点某一行：参数是录像文件路径。由 BattleBootstrap 注入。</summary>
         public Action<string> OnPlay;
@@ -64,10 +70,20 @@ namespace IronCrown.Game
         {
             if (!IsOpen) return;
             if (Input.GetKeyDown(KeyCode.Escape)) SetOpen(false);
+            if (_noticeUntil > 0f && Time.unscaledTime >= _noticeUntil)
+            {
+                _noticeUntil = 0f;
+                if (_usage != null)
+                {
+                    _usage.text = UsageText();
+                    _usage.color = UiTheme.InkSoft;
+                }
+            }
         }
 
-        private void Refresh()
+        public void Refresh()
         {
+            _noticeUntil = 0f;
             int rows = Mathf.Clamp(Replays.MaxFiles, 1, MaxRows);
             _entries.Clear();
             _entries.AddRange(Replays.List(rows));
@@ -77,6 +93,7 @@ namespace IronCrown.Game
             {
                 bool has = i < rows && i < _entries.Count;
                 if (_rowBtn[i] != null) _rowBtn[i].gameObject.SetActive(has);
+                if (_rowExp[i] != null) _rowExp[i].gameObject.SetActive(has);
                 if (_rowDel[i] != null) _rowDel[i].gameObject.SetActive(has);
                 if (!has) continue;
 
@@ -98,15 +115,30 @@ namespace IronCrown.Game
 
             if (_usage != null)
             {
-                int n;
-                long bytes = Replays.Usage(out n);
-                _usage.text = n == 0
-                    ? "还没有录像 —— 打完一局就会出现在这里（可以在设置里关掉录制）"
-                    : "共 " + n + " 份 · " + (bytes < 1024 * 1024
-                        ? (bytes / 1024f).ToString("0.0") + " KB"
-                        : (bytes / (1024f * 1024f)).ToString("0.00") + " MB")
-                      + "　（最多留 " + Replays.MaxFiles + " 份，超了自动删最旧的）";
+                _usage.text = UsageText();
+                _usage.color = UiTheme.InkSoft;
             }
+        }
+
+        private string UsageText()
+        {
+            int n;
+            long bytes = Replays.Usage(out n);
+            return n == 0
+                ? "还没有录像 —— 打完一局就会出现在这里（可以在设置里关掉录制）"
+                : "共 " + n + " 份 · " + (bytes < 1024 * 1024
+                    ? (bytes / 1024f).ToString("0.0") + " KB"
+                    : (bytes / (1024f * 1024f)).ToString("0.00") + " MB")
+                  + "　（最多留 " + Replays.MaxFiles + " 份，超了自动删最旧的）";
+        }
+
+        /// <summary>临时状态覆盖 _usage 行，3 秒后恢复；避免在 680 高面板里再挤一行。</summary>
+        private void ShowNotice(string msg, bool error)
+        {
+            if (_usage == null) return;
+            _usage.text = msg;
+            _usage.color = error ? UiTheme.Bad : UiTheme.Ok;
+            _noticeUntil = Time.unscaledTime + 3f;
         }
 
         private void Play(int index)
@@ -122,6 +154,48 @@ namespace IronCrown.Game
             if (index < 0 || index >= _entries.Count) return;
             Replays.Delete(_entries[index].Path);
             Refresh();
+        }
+
+        /// <summary>0.325：把该行回放另存到用户选的位置（原样导出 .icr 文本）。</summary>
+        private void Export(int index)
+        {
+            if (index < 0 || index >= _entries.Count) return;
+            var e = _entries[index];
+            string text;
+            try
+            {
+                if (!File.Exists(e.Path)) { ShowNotice("导出失败：文件已不存在", true); return; }
+                text = File.ReadAllText(e.Path, Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                ShowNotice("导出失败：" + ex.Message, true);
+                return;
+            }
+            PortableFiles.SaveText("导出回放", e.FileName, ReplayTransfer.Ext, text, (ok, err) =>
+            {
+                if (ok) ShowNotice("已导出：" + e.FileName, false);
+                else if (err != null) ShowNotice("导出失败：" + err, true);
+            });
+        }
+
+        /// <summary>0.325：从外部 .icr 文件导入回放；先校验再落盘，不覆盖同名文件。</summary>
+        private void Import()
+        {
+            PortableFiles.OpenText("导入回放", ReplayTransfer.Ext, (fileName, text, error) =>
+            {
+                if (error != null) { ShowNotice("导入失败：" + error, true); return; }
+                if (text == null) return;
+                string savedPath, importError;
+                if (!ReplayTransfer.ImportText(fileName, text, out savedPath, out importError))
+                {
+                    ShowNotice("导入失败：" + importError, true);
+                    return;
+                }
+                Refresh();
+                ShowNotice("已导入：" + Path.GetFileName(savedPath), false);
+                Debug.Log("[IronCrown] 回放已导入：" + savedPath);
+            });
         }
 
         // ---------------- 建界面 ----------------
@@ -170,8 +244,8 @@ namespace IronCrown.Game
             title.fontStyle = FontStyles.Bold;
             title.color = UiTheme.Heading;
 
-            MakeText(panel.transform, "每局打完自动存一份（设置里可关）。点一行重看，右侧「删」删这一份。", UiTheme.FontBody,
-                     new Vector2(0f, 252f), new Vector2(860f, 30f))
+            MakeText(panel.transform, "每局打完自动存一份（设置里可关）。点一行重看；右侧可导出/删除，下方可导入 .icr。", UiTheme.FontBody,
+                new Vector2(0f, 252f), new Vector2(860f, 30f))
                 .color = UiTheme.InkSoft;
 
             var headRule = new GameObject("HeadRule", typeof(RectTransform), typeof(Image));
@@ -277,6 +351,9 @@ namespace IronCrown.Game
                     Refresh();
                 });
 
+            MakeButton(panel.transform, "导入回放", new Vector2(-330f, -290f), new Vector2(200f, 54f),
+                UiTheme.PaperDeep, UiTheme.FontBody, Import);
+
             MakeButton(panel.transform, "关  闭", new Vector2(90f, -290f), new Vector2(180f, 54f),
                 UiTheme.PaperDeep, UiTheme.FontSubheading, () => SetOpen(false));
 
@@ -310,6 +387,15 @@ namespace IronCrown.Game
                 rowRt.anchorMin = rowRt.anchorMax = new Vector2(0f, 1f);
                 rowRt.pivot = new Vector2(0f, 1f);
                 rowRt.anchoredPosition = new Vector2(0f, y);
+
+                var exp = MakeButton(_content, "导出", new Vector2(ExportX, y), new Vector2(ExportWidth, RowHeight),
+                    UiTheme.PaperDeep, UiTheme.FontBody, () => Export(index));
+                LabelOf(exp).alignment = TextAlignmentOptions.Center;
+                _rowExp[i] = exp;
+                var expRt = (RectTransform)exp.transform;
+                expRt.anchorMin = expRt.anchorMax = new Vector2(0f, 1f);
+                expRt.pivot = new Vector2(0f, 1f);
+                expRt.anchoredPosition = new Vector2(ExportX, y);
 
                 var del = MakeButton(_content, "删", new Vector2(DeleteX, y), new Vector2(70f, RowHeight),
                     UiTheme.Tinted(UiTheme.Bad, 0.30f), UiTheme.FontBody, () => Delete(index));

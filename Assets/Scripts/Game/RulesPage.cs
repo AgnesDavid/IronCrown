@@ -534,11 +534,14 @@ namespace IronCrown.Game
             sb.Append("  电脑：%USERPROFILE%\\AppData\\LocalLow\\DefaultCompany\\IronCrown\\replays 与 custom_maps\n");
             sb.Append("  手机：/storage/emulated/0/Android/data/com.DefaultCompany.IronCrown/files/replays 与 custom_maps\n");
             sb.Append("  回放文件是 *.icr，自定义地图是 mapN.txt（N=槽位 1..100）；names.txt 可带槽位名字\n");
+            sb.Append("  游戏内也支持互传：回放面板「导入回放」+ 每行「导出」；地图编辑器「导 入」「导 出」。\n");
+            sb.Append("  手机用系统文件选择器（无需存储权限），电脑用打开/保存对话框；导出的文件可选保存位置。\n");
             sb.Append("  Android 11+ 的文件管理可能看不到 Android/data，建议用 adb：\n");
             sb.Append("    adb push 文件名.icr /sdcard/Android/data/com.DefaultCompany.IronCrown/files/replays/\n");
             sb.Append("    adb push map1.txt /sdcard/Android/data/com.DefaultCompany.IronCrown/files/custom_maps/\n");
             sb.Append("    adb pull /sdcard/Android/data/com.DefaultCompany.IronCrown/files/replays/ 本地目录\n");
-            sb.Append("  放好后重启游戏或重新打开回放/地图列表；自定义地图按当前方数/人数过滤，不匹配时先切换对局模式。\n");
+            sb.Append("  游戏内导入后立即出现在回放列表/编辑器；用文件管理或 adb 放好后重启游戏或重新打开列表。\n");
+            sb.Append("  自定义地图按当前方数/人数过滤，不匹配时先切换对局模式。\n");
             return sb.ToString();
         }
 

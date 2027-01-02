@@ -104,6 +104,7 @@ namespace IronCrown.EditorTools
             problems += Step(log, "选中面板", SelectionPass(log));
             problems += Step(log, "启动页", SplashPass(log));
             problems += Step(log, "回放", ReplayPass(log));
+            problems += Step(log, "导入导出", TransferPass(log));
             problems += Step(log, "教程", TutorialPass(log));
             problems += Step(log, "参数面板", TuningPassTables(log));
             problems += Step(log, "设置面板", SettingsPass(log));
@@ -157,7 +158,7 @@ namespace IronCrown.EditorTools
 
         /// <summary>
         /// 触摸模式（ForceTouch）在这里真的把 HUD 建出来：
-        ///   顶栏 112 高、资源格/时钟/四个 124×96 按钮两两不重叠（1600 与 1500 宽都量）；
+        ///   顶栏 112 高、资源格/时钟/五个 104×96 按钮（含 AI 情报）两两不重叠（1600 与 1500 宽都量）；
 ///   右下角 5×3 命令卡（按钮 108×96，在 1080p/420dpi 手机上约 49×44dp）；
         ///   无选中 / 选中农民 / 放置 / 选中建筑 四种情境真的点一遍按钮；
         ///   小地图在左下、选中面板在左上，彼此不压。
@@ -241,7 +242,7 @@ namespace IronCrown.EditorTools
                 hud.OnCycleLabels = () => { };
                 UiDropdown.Init(hud.CanvasRoot, hud.Font);
                 var minimap = host.AddComponent<Minimap>();
-                minimap.Init(world, rig, sel, (RectTransform)hud.CanvasRoot, new Vector2(18f, 18f), 200f);
+                minimap.Init(world, rig, sel, (RectTransform)hud.CanvasRoot, new Vector2(18f, 18f), Minimap.TouchBaseSize);
 
                 var root = (RectTransform)hud.CanvasRoot;
                 ForceCanvasSize(root, 1600f, 900f);
@@ -262,7 +263,7 @@ namespace IronCrown.EditorTools
                 var q = Find(root, "Top.退出");
                 if (q != null && q.gameObject.activeSelf) { problems++; log.AppendLine(tag + " 退出按钮应在触摸顶栏隐藏"); }
                 q = Find(root, "Top.AI情报");
-                if (q != null && q.gameObject.activeSelf) { problems++; log.AppendLine(tag + " AI 按钮应在触摸顶栏隐藏"); }
+                if (q == null || !q.gameObject.activeSelf) { problems++; log.AppendLine(tag + " 触摸顶栏应显示 AI 情报按钮"); }
 
                 // ---- 资源栏 / 状态行 / FPS（0.322：手机上也必须看得见）----
                 if (top != null)
@@ -367,7 +368,7 @@ namespace IronCrown.EditorTools
                 string[] topItems =
                 {
                     "Chip.金", "Chip.木", "Chip.食", "Chip.石", "Chip.人",
-                    "Clock", "Peace", "Top.暂停", "Top.速度", "Top.设置", "Top.主菜单",
+                    "Clock", "Peace", "Top.暂停", "Top.速度", "Top.AI情报", "Top.设置", "Top.主菜单",
                 };
                 problems += TouchOverlaps(root, topItems, 1600f, log, tag + " 顶栏(1600)");
                 ForceCanvasSize(root, 1500f, 900f);
@@ -377,13 +378,59 @@ namespace IronCrown.EditorTools
                 if (topButtonSize != null)
                 {
                     float w = topButtonSize.rect.width, h = topButtonSize.rect.height;
-                    if (w < 123f || h < 95f)
+                    if (w < 100f || h < 95f)
                     {
                         problems++;
                         log.AppendLine(tag + " 顶栏按钮太小：" + w.ToString("0") + "×" + h.ToString("0"));
                     }
                     log.AppendLine(tag + " 顶栏按钮 " + w.ToString("0") + "×" + h.ToString("0")
                                    + " 单位 ≈ " + Dp(w).ToString("0") + "×" + Dp(h).ToString("0") + " dp（420dpi/1080p）");
+                }
+
+                // 0.325：手机上 AI 情报不能只靠 F3（没有键盘）。顶栏点开后应进入全屏滚动页，不压 HUD。
+                {
+                    var aiBtnRt = Find(root, "Top.AI情报") as RectTransform;
+                    var aiBtn = aiBtnRt != null ? aiBtnRt.GetComponent<Button>() : null;
+                    if (aiBtn == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 找不到顶栏 AI 情报按钮");
+                    }
+                    else
+                    {
+                        Click(aiBtn);
+                        PumpTouch(host);
+                        var aiCanvas = Find(host.transform, "AiInfoCanvas") as RectTransform;
+                        var aiRoot = Find(host.transform, "AiPanel") as RectTransform;
+                        if (aiCanvas != null) { ForceCanvasSize(aiCanvas, 1600f, 900f); Canvas.ForceUpdateCanvases(); }
+                        var aiView = aiRoot != null ? aiRoot.GetComponent<TouchPanelView>() : null;
+                        if (aiView != null) { aiView.RefreshLayout(); Canvas.ForceUpdateCanvases(); }
+                        if (!hud.AiPanelOpen || aiCanvas == null || !aiCanvas.gameObject.activeSelf
+                            || aiRoot == null || !aiRoot.gameObject.activeSelf || aiView == null)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 点 AI 情报按钮没有打开全屏面板：open=" + hud.AiPanelOpen
+                                + " canvas=" + (aiCanvas != null) + " root=" + (aiRoot != null)
+                                + " view=" + (aiView != null));
+                        }
+                        else
+                        {
+                            problems += TouchPanelWrapChecks(aiCanvas, aiRoot, TouchPanelView.AiZoom,
+                                "AI 情报", true, log, tag);
+                            var aiBack = Find(aiCanvas, "TouchPanelBack") as RectTransform;
+                            if (aiBack != null)
+                            {
+                                Click(aiBack.GetComponent<Button>());
+                                PumpTouch(host);
+                                if (hud.AiPanelOpen || aiCanvas.gameObject.activeSelf)
+                                {
+                                    problems++;
+                                    log.AppendLine(tag + " 点 AI 情报页返回后没有关掉");
+                                }
+                            }
+                            log.AppendLine(tag + " AI 情报：触摸顶栏按钮可打开全屏滚动页，返回可关");
+                        }
+                    }
                 }
 
                 // ---- 倍速直接输入（0.322：手机上不再只有 0.5/1/2/4 四档下拉）----
@@ -648,34 +695,53 @@ namespace IronCrown.EditorTools
                                            + " / 距下 " + (mb.min.y - canvas.yMin).ToString("0"));
                         }
 
-                        // 0.322：界面大小 80% 时小地图反向放大，物理大小保持 0.320 的观感（200 单位 × 120% = 300 单位）。
+                        // 0.325：取消反向补偿。小地图 Canvas 尺寸固定为 TouchBaseSize+12=272；
+                        // “界面大小”通过 CanvasScaler 改变物理尺寸（120% 与 80% 的参考分辨率不同）。
                         int oldUi = GameSettings.UiScaleIndex;
                         GameSettings.UiScaleIndex = 0;
                         PumpTouch(host);
                         var mf80 = Find(root, "MinimapFrame") as RectTransform;
                         float w80 = mf80 != null ? mf80.rect.width : 0f;
-                        if (mf80 == null || Mathf.Abs(w80 - 312f) > 1.5f)
+                        float wantFrame = Minimap.TouchBaseSize + 12f;
+                        if (mf80 == null || Mathf.Abs(w80 - wantFrame) > 1.5f)
                         {
                             problems++;
-                            log.AppendLine(tag + " 80% 界面时小地图没有保持物理大小：外框 " + w80.ToString("0")
-                                + "，应为 312（200+12 的 1.5 倍）");
+                            log.AppendLine(tag + " 80% 界面时小地图外框不对：外框 " + w80.ToString("0")
+                                + "，应为 " + wantFrame.ToString("0") + "（TouchBaseSize+12）");
                         }
                         else
                         {
-                            log.AppendLine(tag + " 小地图 120% 外框 212 / 80% 外框 " + w80.ToString("0")
-                                + "（物理大小一致）");
+                            log.AppendLine(tag + " 小地图外框 " + w80.ToString("0")
+                                + " 单位（TouchBaseSize=" + Minimap.TouchBaseSize.ToString("0")
+                                + "；物理大小随界面大小变化）");
                         }
                         var pad80 = Find(root, "TouchCameraPad") as RectTransform;
-                        if (pad80 == null || Mathf.Abs(pad80.anchoredPosition.y - 340f) > 1.5f)
+                        float wantPadY = 18f + wantFrame + 10f;
+                        if (pad80 == null || Mathf.Abs(pad80.anchoredPosition.y - wantPadY) > 1.5f)
                         {
                             problems++;
-                            log.AppendLine(tag + " 80% 界面时镜头按钮没有跟着小地图下移：y="
-                                + (pad80 != null ? pad80.anchoredPosition.y.ToString("0") : "null") + "，应为 340");
+                            log.AppendLine(tag + " 80% 界面时镜头按钮没有贴在小地图上方：y="
+                                + (pad80 != null ? pad80.anchoredPosition.y.ToString("0") : "null")
+                                + "，应为 " + wantPadY.ToString("0"));
                         }
                         else if (mf80 != null && RectBounds(root, pad80).Intersects(RectBounds(root, mf80)))
                         {
                             problems++;
                             log.AppendLine(tag + " 80% 界面时镜头按钮压住小地图");
+                        }
+                        float m12, m08;
+                        var ref12 = HudUI.ReferenceResolution(2400f, 1080f, 1.2f, out m12);
+                        var ref08 = HudUI.ReferenceResolution(2400f, 1080f, 0.8f, out m08);
+                        if (ref08.x <= ref12.x + 1f || Mathf.Abs(ref12.x - 1600f) > 0.5f)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 界面大小没有改变参考分辨率：120%=" + ref12 + "，80%=" + ref08);
+                        }
+                        else
+                        {
+                            log.AppendLine(tag + " 界面大小：120% 参考 " + ref12.x.ToString("0") + "×"
+                                + ref12.y.ToString("0") + " → 80% 参考 " + ref08.x.ToString("0") + "×"
+                                + ref08.y.ToString("0") + "（物理缩放生效）");
                         }
                         GameSettings.UiScaleIndex = oldUi;
                         PumpTouch(host);
@@ -1126,20 +1192,20 @@ namespace IronCrown.EditorTools
                     {
                         problems += TouchPanelScrollChecks(sWin, "设置", log, tag);
 
-                        // 0.322：42 单位行按 1.5 倍（120% 界面）≈63 单位 ≈36dp；80% 界面时自动换算成 2.25 倍，物理大小不变。
+                        // 0.325：42 单位行按 1.35 倍≈57 单位；界面大小由 CanvasScaler 缩放，不再反向补偿。
                         var row = Find(sWin, "Btn.阴影") as RectTransform;
                         if (row == null)
                         {
                             problems++;
                             log.AppendLine(tag + " 设置面板找不到「阴影」行");
                         }
-                        else if (row.rect.height * settingsZoom < 60f)
+                        else if (row.rect.height * settingsZoom < 54f)
                         {
                             problems++;
                             log.AppendLine(tag + " 设置行触摸后仍太小：" + (row.rect.height * settingsZoom).ToString("0") + " 单位");
                         }
 
-                        // 0.323：设置里的下拉菜单要跟面板一起放大（行高 42×面板倍率、字号 17×面板倍率）。
+                        // 0.325：设置里的下拉菜单要跟面板一起放大（行高 (42-2)×面板倍率、字号 17×面板倍率）。
                         UiDropdown.Init(sCanvas, null);
                         var rowBtn = row != null ? row.GetComponent<Button>() : null;
                         if (rowBtn != null)
@@ -1150,13 +1216,17 @@ namespace IronCrown.EditorTools
                             var dItem = dropRoot != null ? Find(dropRoot, "Item0") as RectTransform : null;
                             var dList = dropRoot != null ? Find(dropRoot, "List") as RectTransform : null;
                             float dFont = dItem != null ? dItem.GetComponentInChildren<TMP_Text>(true).fontSize : 0f;
+                            float wantDropItemH = 40f * settingsZoom;
+                            float wantDropFont = 17f * settingsZoom;
                             if (!UiDropdown.IsOpen || dItem == null || dList == null
-                                || dItem.rect.height < 60f || dFont < 22f)
+                                || dItem.rect.height < wantDropItemH - 2f || dFont < wantDropFont - 2f)
                             {
                                 problems++;
                                 log.AppendLine(tag + " 设置下拉没有随面板放大：open=" + UiDropdown.IsOpen
                                     + " itemH=" + (dItem != null ? dItem.rect.height.ToString("0.0") : "null")
-                                    + " font=" + dFont.ToString("0.0"));
+                                    + " font=" + dFont.ToString("0.0")
+                                    + "，期望 itemH≈" + wantDropItemH.ToString("0.0")
+                                    + " font≈" + wantDropFont.ToString("0.0"));
                             }
                             else
                             {
@@ -1175,25 +1245,27 @@ namespace IronCrown.EditorTools
                             Canvas.ForceUpdateCanvases();
                         }
 
-                        // 0.322：80% 界面大小下不再需要手动迁就——倍率会反向补偿，面板物理大小与 120% 时一致。
+                        // 0.325：取消 80% 反向补偿。界面大小通过 CanvasScaler 缩放；面板 localScale 保持基准倍率，
+                        // 这样玩家改百分比时面板/小地图/文字都会真实变大变小。
                         int oldUiScale = GameSettings.UiScaleIndex;
                         GameSettings.UiScaleIndex = 0;
                         var sView80 = sWin.GetComponent<TouchPanelView>();
                         if (sView80 != null) { sView80.RefreshLayout(); Canvas.ForceUpdateCanvases(); }
                         float want80 = TouchPanelView.EffectiveZoom(TouchPanelView.SettingsZoom);
-                        if (Mathf.Abs(want80 - TouchPanelView.SettingsZoom * 1.5f) > 0.01f
+                        if (Mathf.Abs(want80 - settingsZoom) > 0.001f
                             || Mathf.Abs(sWin.localScale.x - want80) > 0.001f)
                         {
                             problems++;
-                            log.AppendLine(tag + " 80% 界面时面板没有反向放大：zoom="
+                            log.AppendLine(tag + " 80% 界面时面板倍率异常：zoom="
                                 + sWin.localScale.x.ToString("0.000") + "，应为 " + want80.ToString("0.000"));
                         }
                         else
                         {
-                            log.AppendLine(tag + " 界面大小自适应：120% → ×" + settingsZoom.ToString("0.00")
-                                + "，80% → ×" + want80.ToString("0.00") + "（物理大小不变）");
+                            log.AppendLine(tag + " 界面大小缩放：120% → ×" + settingsZoom.ToString("0.00")
+                                + "，80% → ×" + want80.ToString("0.00")
+                                + "（localScale 不反向补偿，CanvasScaler 负责物理缩小）");
                         }
-                        // 80% 时下拉同样按面板倍率 2.25 放大（行高 42×2.25≈94.5、字号 17×2.25≈38）。
+                        // 80% 时下拉仍按面板倍率 1.35 放大（行高 40×1.35=54、字号 23）。
                         if (rowBtn != null)
                         {
                             Click(rowBtn);
@@ -1202,13 +1274,16 @@ namespace IronCrown.EditorTools
                             var dItem = dropRoot != null ? Find(dropRoot, "Item0") as RectTransform : null;
                             float dFont = dItem != null ? dItem.GetComponentInChildren<TMP_Text>(true).fontSize : 0f;
                             float wantItemH = 40f * want80;   // 行容器 42*zoom，Item 高度再减上下各 1*zoom
-                            if (dItem == null || Mathf.Abs(dItem.rect.height - wantItemH) > 2f || dFont < 34f)
+                            float wantFont = 17f * want80;
+                            if (dItem == null || Mathf.Abs(dItem.rect.height - wantItemH) > 2f
+                                || Mathf.Abs(dFont - wantFont) > 2f)
                             {
                                 problems++;
                                 log.AppendLine(tag + " 80% 时下拉没有跟随面板放大：open=" + UiDropdown.IsOpen
                                     + " scale=" + UiDropdown.LastScale.ToString("0.00") + " itemH="
                                     + (dItem != null ? dItem.rect.height.ToString("0.0") : "null")
-                                    + " font=" + dFont.ToString("0.0") + "，期望行高 " + wantItemH.ToString("0.0"));
+                                    + " font=" + dFont.ToString("0.0") + "，期望行高 " + wantItemH.ToString("0.0")
+                                    + " / 字号 " + wantFont.ToString("0.0"));
                             }
                             else
                             {
@@ -1511,8 +1586,8 @@ namespace IronCrown.EditorTools
                     if (bar == null) { problems++; log.AppendLine(tag + " 找不到工具栏 Bar"); }
                     else if (bar.rect.height < 300f) { problems++; log.AppendLine(tag + " 工具栏高度异常：" + bar.rect.height.ToString("0")); }
 
-                    // 手机工具栏沿用桌面紧凑尺寸；存盘/试玩/退出/看全图必须另有 160×96 的大按钮。
-                    string[] quick = { "Touch.存盘", "Touch.试玩", "Touch.退出", "Touch.看全图" };
+                    // 手机工具栏沿用桌面紧凑尺寸；存盘/试玩/退出/看全图/导入/导出 必须另有 160×96 的大按钮。
+                    string[] quick = { "Touch.存盘", "Touch.试玩", "Touch.退出", "Touch.看全图", "Touch.导入", "Touch.导出" };
                     for (int i = 0; i < quick.Length; i++)
                     {
                         var qb = Find(canvas, quick[i]) as RectTransform;
@@ -2236,6 +2311,206 @@ namespace IronCrown.EditorTools
             return problems;
         }
 
+        // ---------------- 10.6b 导入导出纯逻辑（0.325） ----------------
+        /// <summary>
+        /// 地图/回放的校验、空槽位选择、重名、BOM、MapPreset 下标保持、导入/导出命名。
+        /// 不弹系统对话框（原生对话框只能由用户手动验证），全部用临时目录和真实序列化文本测试。
+        /// </summary>
+        private static int TransferPass(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[导入导出]";
+            string mapDir = Path.Combine(Path.GetTempPath(), "ironcrown_uicheck_maps_transfer");
+            string replayDir = Path.Combine(Path.GetTempPath(), "ironcrown_uicheck_replays_transfer");
+            string oldMapDir = CustomMaps.DirOverride;
+            string oldReplayDir = Replays.DirOverride;
+            int oldSlots = CustomMaps.Slots;
+            int oldMapPreset = GameSettings.MapPreset;
+            int oldSides = GameSettings.Sides;
+            int[] oldCounts = (int[])GameSettings.SideCounts.Clone();
+            try
+            {
+                if (Directory.Exists(mapDir)) Directory.Delete(mapDir, true);
+                if (Directory.Exists(replayDir)) Directory.Delete(replayDir, true);
+                CustomMaps.DirOverride = mapDir;
+                Replays.DirOverride = replayDir;
+                CustomMaps.Slots = 4;
+                GameSettings.Sides = 2;
+                GameSettings.SideCounts[0] = 1;
+                GameSettings.SideCounts[1] = 1;
+                GameSettings.SideCounts[2] = 1;
+
+                var map = MapData.FromWorld(World.CreateDefault(64));
+                string mapText = map.Serialize();
+                MapData parsed;
+                string err;
+                if (!MapTransfer.TryParse(mapText, out parsed, out err) || parsed == null || parsed.Size != 64)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 合法地图解析失败：" + err);
+                }
+                if (!MapTransfer.TryParse("\uFEFF" + mapText, out parsed, out err))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 带 BOM 的地图解析失败：" + err);
+                }
+                if (MapTransfer.TryParse("hello", out parsed, out err))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 非地图文件没有被拒绝");
+                }
+                if (MapTransfer.TryParse("IRONCROWNMAP2\nsize 99999999\n", out parsed, out err))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 超大尺寸地图没有被解析前拦截");
+                }
+                else if (err == null || !err.Contains("尺寸"))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 超大尺寸地图的错误提示不对：" + err);
+                }
+
+                // 空槽位：优先当前槽（空），否则第一个空槽；全满返回 0。
+                CustomMaps.Save(2, map);
+                CustomMaps.Save(3, map);
+                if (MapTransfer.NextEmptySlot(1) != 1 || MapTransfer.NextEmptySlot(2) != 1
+                    || MapTransfer.NextEmptySlot(4) != 4)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 空槽位选择不对：" + MapTransfer.NextEmptySlot(1) + "/"
+                        + MapTransfer.NextEmptySlot(2) + "/" + MapTransfer.NextEmptySlot(4));
+                }
+
+                // MapPreset 是列表下标：导入到更靠前的新槽后，原选中的自定义槽位不能漂移。
+                GameSettings.MapPreset = MapLibrary.Count + 1;   // 槽位列表 {2,3} 中的槽位 3
+                int oldSelected = MapTransfer.CaptureSelectedCustomSlot();
+                CustomMaps.Save(1, map);                         // 模拟导入到第一个空槽 1
+                MapTransfer.RestoreSelectedCustomSlot(oldSelected);
+                if (oldSelected != 3 || GameSettings.MapPreset != MapLibrary.Count + 2)
+                {
+                    problems++;
+                    log.AppendLine(tag + " MapPreset 下标没有保持：oldSlot=" + oldSelected
+                        + " MapPreset=" + GameSettings.MapPreset + "（期望 " + (MapLibrary.Count + 2) + "）");
+                }
+
+                CustomMaps.Save(4, map);                         // 1..4 全满
+                if (MapTransfer.NextEmptySlot(2) != 0)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 槽位全满时仍返回空槽：" + MapTransfer.NextEmptySlot(2));
+                }
+
+                string nm = MapTransfer.NameFromFile("测试地图?.txt", "fallback");
+                if (string.IsNullOrEmpty(nm) || nm.Length > 16 || nm.Contains("?") || nm.Contains("/"))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 导入地图名清洗不对：" + nm);
+                }
+                CustomMaps.SetName(1, "测试图");
+                if (MapTransfer.SuggestedExportName(1) != "测试图")
+                {
+                    problems++;
+                    log.AppendLine(tag + " 地图导出建议名不对：" + MapTransfer.SuggestedExportName(1));
+                }
+
+                if (!MapTransfer.CompatibleWithCurrentMode(map))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 1v1 默认地图被判定为与当前模式不兼容");
+                }
+                GameSettings.SideCounts[0] = 2;
+                GameSettings.SideCounts[1] = 2;
+                if (MapTransfer.CompatibleWithCurrentMode(map))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 只有 1 座主城的图被判定为兼容 2v2");
+                }
+                GameSettings.SideCounts[0] = 1;
+                GameSettings.SideCounts[1] = 1;
+
+                // 回放：合法、BOM、重名、非法、内嵌地图与开局规模不匹配。
+                var replay = new Replay();
+                replay.Header.Map = map;
+                replay.Header.PerSide = 1;
+                replay.Header.Duration = 60f;
+                replay.Header.GameOver = true;
+                replay.Header.Winner = Team.Player;
+                string replayText = replay.Serialize();
+                Replay parsedReplay;
+                if (!ReplayTransfer.TryValidate(replayText, out parsedReplay, out err) || parsedReplay == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 合法回放校验失败：" + err);
+                }
+                if (!ReplayTransfer.TryValidate("\uFEFF" + replayText, out parsedReplay, out err))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 带 BOM 回放校验失败：" + err);
+                }
+                if (ReplayTransfer.TryValidate("hello", out parsedReplay, out err))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 非法回放没有被拒绝");
+                }
+                string saved1, saved2, importErr;
+                if (!ReplayTransfer.ImportText("测试回放.icr", replayText, out saved1, out importErr)
+                    || string.IsNullOrEmpty(saved1) || !File.Exists(saved1))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 回放导入失败：" + importErr);
+                }
+                if (!ReplayTransfer.ImportText("测试回放.icr", replayText, out saved2, out importErr)
+                    || string.IsNullOrEmpty(saved2) || saved2 == saved1 || !File.Exists(saved2))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 回放重名导入没有自动改名：" + importErr);
+                }
+                else if (!Path.GetFileName(saved2).Contains("-2"))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 回放重名文件后缀不对：" + Path.GetFileName(saved2));
+                }
+                var listed = Replays.List(10);
+                if (listed.Count != 2)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 回放导入后列表数量不对：" + listed.Count);
+                }
+
+                replay.Header.Sides = 2;
+                replay.Header.SideCounts[0] = 2;
+                replay.Header.SideCounts[1] = 2;
+                replay.Header.SideCounts[2] = 1;
+                if (ReplayTransfer.TryValidate(replay.Serialize(), out parsedReplay, out err))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 内嵌地图覆盖不了开局规模的回放没有被拒绝");
+                }
+
+                if (problems == 0) log.AppendLine(tag + " PASS：地图/回放校验、空槽位、重名、BOM、MapPreset 与导出命名都正常");
+                else log.AppendLine(tag + " FAIL：" + problems + " 个问题");
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine(tag + " 异常：" + e);
+            }
+            finally
+            {
+                CustomMaps.DirOverride = oldMapDir;
+                Replays.DirOverride = oldReplayDir;
+                CustomMaps.Slots = oldSlots;
+                GameSettings.MapPreset = oldMapPreset;
+                GameSettings.Sides = oldSides;
+                for (int i = 0; i < oldCounts.Length && i < GameSettings.SideCounts.Length; i++)
+                    GameSettings.SideCounts[i] = oldCounts[i];
+                GameSettings.Save();
+                try { if (Directory.Exists(mapDir)) Directory.Delete(mapDir, true); } catch { }
+                try { if (Directory.Exists(replayDir)) Directory.Delete(replayDir, true); } catch { }
+            }
+            return problems;
+        }
+
         // ---------------- 10.7 新手教程 ----------------
         /// <summary>
         /// 教程条：能打开、第一步文案非空、「跳过这步」只跳当前一步（2026-12-13 改：
@@ -2462,6 +2737,18 @@ namespace IronCrown.EditorTools
                 string closeName = "Btn.关  闭";
                 var close = Find(win, closeName) as RectTransform;
                 if (close == null) { problems++; log.AppendLine(tag + " 缺「关闭」按钮"); }
+                var importReplay = Find(win, "Btn.导入回放") as RectTransform;
+                if (importReplay == null || importReplay.GetComponent<Button>() == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺「导入回放」按钮");
+                }
+                var exportReplay = Find(win, "Btn.导出") as RectTransform;
+                if (exportReplay == null || exportReplay.GetComponent<Button>() == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺回放行「导出」按钮");
+                }
 
                 // 只量当前活跃的 12 行 × 2 + 清空 + 关闭；内容里的行只要求横向不超出视口，
                 // 纵向超出视口是滚动列表的正常状态。
@@ -2499,10 +2786,10 @@ namespace IronCrown.EditorTools
                     }
                 }
 
-                if (btns.Count != 12 + 12 + 2)
+                if (btns.Count != 12 + 12 + 12 + 3)
                 {
                     problems++;
-                    log.AppendLine(tag + " 按钮数不对：" + btns.Count + "（期望 12 行 + 12 删 + 清空 + 关闭 = 26）");
+                    log.AppendLine(tag + " 按钮数不对：" + btns.Count + "（期望 12 行 + 12 导出 + 12 删 + 清空 + 关闭 + 导入回放 = 39）");
                 }
 
                 // 2026-12-15 玩家截图：列表整块跑到面板右半边。这里钉住"第一列必须贴近视口左缘"。
@@ -2543,7 +2830,7 @@ namespace IronCrown.EditorTools
 
                 problems += CheckTextWidth(go, log, tag + "-录像列表");
 
-                log.AppendLine(tag + " 12 份录像可列出、26 个活跃按钮、右侧滚动条 " + scrollWhy
+                log.AppendLine(tag + " 12 份录像可列出、39 个活跃按钮、右侧滚动条 " + scrollWhy
                                + "；窗体 " + wr.width.ToString("0") + "×" + wr.height.ToString("0")
                                + " 内的按钮无重叠");
             }
@@ -3000,6 +3287,7 @@ namespace IronCrown.EditorTools
                     var rp = RulesPage.Root;
                     string body = "";
                     bool hotkeyDoc = false, touchDoc = false, transferDoc = false, autoGatherDoc = false;
+                    bool gameFileDoc = false;
                     if (rp != null)
                     {
                         var texts = rp.GetComponentsInChildren<TextMeshProUGUI>(true);
@@ -3009,8 +3297,9 @@ namespace IronCrown.EditorTools
                             if (texts[i].text.Contains("快捷键") && texts[i].text.Contains("左键"))
                                 hotkeyDoc = true;
                             if (texts[i].text.Contains("手机触控")) touchDoc = true;
-                            if (texts[i].text.Contains("adb push")) transferDoc = true;
-                            if (texts[i].text.Contains("空闲农民自动采集")) autoGatherDoc = true;
+                    if (texts[i].text.Contains("adb push")) transferDoc = true;
+                    if (texts[i].text.Contains("空闲农民自动采集")) autoGatherDoc = true;
+                    if (texts[i].text.Contains("导入回放") && texts[i].text.Contains("导 出")) gameFileDoc = true;
                         }
                     }
                     bool open = rp != null && rp.activeSelf;
@@ -3039,14 +3328,14 @@ namespace IronCrown.EditorTools
                     }
 
                     bool ok = clicked && open && hasScroll && hasBar && scrollWorks && body.Length > 300
-                              && hotkeyDoc && touchDoc && transferDoc && autoGatherDoc;
+                              && hotkeyDoc && touchDoc && transferDoc && autoGatherDoc && gameFileDoc;
                     if (!ok) problems++;
                     log.AppendLine(tag + " 规则与数据：" + (ok
-                        ? "按钮可点、页面已打开，" + body.Length + " 字、快捷键/手机触控/电脑手机互传/自动采集说明齐、右侧滚动条存在且可滚"
+                        ? "按钮可点、页面已打开，" + body.Length + " 字、快捷键/手机触控/电脑手机互传/游戏内导入导出/自动采集说明齐、右侧滚动条存在且可滚"
                         : "失败（clicked=" + clicked + " open=" + open + " scroll=" + hasScroll + " bar=" + hasBar
                           + " scrollWorks=" + scrollWorks + "(" + scrollWhy + ") 字数=" + body.Length
                           + " 快捷键=" + hotkeyDoc + " 手机触控=" + touchDoc + " 互传=" + transferDoc
-                          + " 自动采集=" + autoGatherDoc + "）"));
+                          + " 自动采集=" + autoGatherDoc + " 导入导出=" + gameFileDoc + "）"));
 
                     RulesPage.Hide();
                     if (rp != null) UnityEngine.Object.DestroyImmediate(rp);
@@ -3217,11 +3506,11 @@ namespace IronCrown.EditorTools
                 }
 
                 var buttons = canvas.GetComponentsInChildren<Button>(true);
-                log.AppendLine(tag + " 按钮 " + buttons.Length + " 个（11 画笔 + 2 尺寸调整 + 7 右侧 + 2 槽位 + 2 主城位）");
-                if (buttons.Length < 25)
+                log.AppendLine(tag + " 按钮 " + buttons.Length + " 个（11 画笔 + 2 尺寸调整 + 7 右侧 + 2 槽位 + 2 主城位 + 导入导出 + 其它）");
+                if (buttons.Length < 27)
                 {
                     problems++;
-                    log.AppendLine(tag + " 按钮数量太少：期望 25，实际 " + buttons.Length);
+                    log.AppendLine(tag + " 按钮数量太少：期望 27，实际 " + buttons.Length);
                 }
 
                 var barNode = Find(canvas, "Bar");
@@ -3628,11 +3917,18 @@ namespace IronCrown.EditorTools
                 var loadBtn = FindButton(canvas, "Bar", "B.读 盘");
                 var playBtn = FindButton(canvas, "Bar", "B.试 玩");
                 var exitBtn = FindButton(canvas, "Bar", "B.退 出");
+                var importBtn = FindButton(canvas, "Bar", "B.导 入");
+                var exportBtn = FindButton(canvas, "Bar", "B.导 出");
 
                 if (saveBtn == null || loadBtn == null || playBtn == null || exitBtn == null)
                 {
                     problems++;
                     log.AppendLine(tag + " 右侧按钮缺失（存盘/读盘/试玩/退出）");
+                }
+                if (importBtn == null || exportBtn == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 导入/导出按钮缺失（B.导 入 / B.导 出）");
                 }
                 else
                 {

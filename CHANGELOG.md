@@ -9,6 +9,16 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.325 (2027-01-02, Android 高清城墙/农场材质兼容/手机 UI 缩放与 AI 情报/游戏内导入导出/战斗音乐去尾部静默，本地构建/已推 GitHub/已发布 Release v0.9.0.325)
+
+- Android 城墙/农场：`HdBuildingCheck` 确认高清建筑只有 Farm(6 个材质) 与 Wall(1 个) 是 FBX 内嵌 `Standard`；Android 上 `HdBuildings` 在构建 Variant 时把它们转成 `glTF/PbrMetallicRoughness`（贴图/颜色/金属/粗糙度/Cull 全搬、`enableInstancing=true`），继续走 `DrawMeshInstanced`，不改逐对象；转换失败自检 FAIL。Windows 保持 Standard。仅「建筑外观=高清」档生效。
+- 手机 UI：`TouchPanelView` 取消 UiScale 反向补偿，倍率 1.35/1.45/1.35/1.22/1.35 + AI 1.4；`Minimap.TouchBaseSize` 200→260 且取消补偿；顶栏恢复 AI 情报按钮（5 个 104×96，AI 情报在手机上改为独立 Canvas 全屏滚动页 + 返回）；修改“界面大小”现在会真实改变面板/小地图/顶栏物理尺寸。`UiLayoutCheck` 更新并新增 AI 全屏页与导入导出检查。
+- 游戏内导入导出：新增 `PortableFiles`（Windows `comdlg32` 原生对话框；Android AAR 透明次级 Activity + SAF，复制到 app 私有目录 + 状态轮询，无需存储权限、不替换主 Activity）、`MapTransfer`、`ReplayTransfer`。地图编辑器加「导 入」「导 出」（桌面第三行 + 手机 3×2 快捷按钮），回放面板每行加「导出」、底部加「导入回放」。校验含 2 MiB/16 MiB 上限、BOM、魔数、尺寸白名单、内嵌地图与开局规模覆盖；地图进第一个空槽并保持 `MapPreset` 下标，回放重名自动 `-2`；不静默覆盖旧图。AAR 源码 `Tools/AndroidPlugin/`，产物 `Assets/Plugins/Android/IronCrownFilePicker.aar`；`Packages/manifest.json` 加回 `com.unity.modules.androidjni`。APK 仅 `INTERNET` 权限，`FilePickerActivity` exported=false，dex 含该类。
+- 音乐：`battle-medieval.mp3` 尾部 7.20 秒低于 -50 dBFS；Blender WAV 中转裁到 72.0 秒 + 0.5 秒余弦淡出（3,158,907→2,882,916 bytes）；构建后 `resources.resource` 5,669,796→5,476,660 bytes；`AudioCheck` 新增内置曲时长检查（battle 72.07 秒、peace 158.59 秒）。和平曲开头/结尾静音未改。
+- 自检：compile / `UiLayoutCheck`（含 `[导入导出]` PASS）/ `StartupCheck` / `RenderCheck` / `AudioCheck` / `HdBuildingCheck` 全 PASS；APK `apksigner verify` v1/v2 退出 0。
+- 构建：Android batch **63s**（Gradle 18.7s；首次带 AAR 140s）；Windows `Build.ps1` **74s**；APK **68,066,657 bytes**，SHA-256 `74921D9787696A63F5159E5DDC12F2F4CBF7C85F27EF33363B4BA57A6FE464F4`（0.9.0.325/325）；Windows zip **79,433,330 bytes** / 89 条目，SHA-256 `F86B38B253EC3AB21171AB5F95422695584AD2249CC3B7D46E839EEC8C8A9CAD`；`Verify.ps1` **91 files match**；旧 0.324 zip 与 Android Burst 调试目录已删；本地原音乐备份在 `backups/Music/battle-medieval.orig.mp3`。
+- 发布：代码+文档同一提交，随后打 tag/Release [v0.9.0.325](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.325)。**未验证**：Android 真机、Windows 原生文件对话框、Android SAF 真实流程；高清城墙/农场需真机 HD 档确认；F4 小输入格、地图编辑器工具栏仍偏小；无 AAB/发布签名；Sim 未改，SimBench 未重跑。性能建议见 `docs/性能优化建议-2027-01-02.md`。
+
 ## 0.9.0.324 (2026-12-31, Android 资源点可见性修复/规则与数据页更新/回放与地图电脑手机互传，本地构建/已推 GitHub/已发布 Release v0.9.0.324)
 
 - Android 资源点：资源点材质从 FBX 克隆 Standard + 运行时实例化，PC 正常但 Android 树/金矿/石矿不可见。新增 `Resources/Shaders/IronCrownResource.shader`（alpha test 表面着色器，不依赖实例化）；Android 上资源材质改用该 shader、关实例化，Gold/Wood/Stone 批次强制逐对象 `Graphics.DrawMesh`；兜底资源材质也关实例化。Windows 保持 Standard + `DrawMeshInstanced`。

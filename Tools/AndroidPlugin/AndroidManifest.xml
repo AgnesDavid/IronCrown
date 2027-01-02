@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.DefaultCompany.IronCrown.filepicker">
+
+    <!-- Declare targetSdk so the manifest merger does not treat this library as an
+         ancient app and implicitly add WRITE_EXTERNAL_STORAGE / READ_PHONE_STATE. -->
+    <uses-sdk android:minSdkVersion="22" android:targetSdkVersion="34" />
+
+    <application>
+        <activity
+            android:name="com.DefaultCompany.IronCrown.FilePickerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>

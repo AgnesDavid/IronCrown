@@ -27,17 +27,19 @@ namespace IronCrown.Game
     public sealed class TouchPanelView : MonoBehaviour
     {
         /// <summary>
-        /// 面板放大基准（按 120% 界面大小算）。2026-12-31 用户反馈 0.321 的 2.2/2.4 倍太大，
-        /// 只有把界面大小改到 80% 才能正常浏览；现在基准改回 80% 时代看到的物理尺寸：
-        /// 设置行 42×1.5、F4 行 30×1.6、回放行 46×1.5、结算按钮 52×1.35（约 36/27/39/40 dp @2400×1080/420dpi）。
-        /// 实际倍率还会按当前界面大小自适应（见 EffectiveZoom），所以 80% / 100% / 120% 看起来一样大。
+        /// 面板放大基准。2026-12-31 用户反馈 0.321 的 2.2/2.4 倍太大，先降到 1.5/1.6/1.5/1.35；
+        /// 2027-01-02 又反馈“还是略大略长”，再整体收约 10%，并取消按界面大小的反向补偿：
+        /// 现在“界面大小”会真实改变面板/微地图/文字大小（之前补偿后用户改百分比看不到变化）。
+        /// 设置 1320×660×1.35、F4 1200×871×1.45、回放 980×680×1.35、结算 1320×800×1.22、规则 980×1.35。
         /// </summary>
-        public const float SettingsZoom = 1.5f;
-        public const float TuningZoom = 1.6f;
-        public const float ReplayZoom = 1.5f;
-        public const float EndZoom = 1.35f;
-        /// <summary>规则与数据页（0.323）：面板 1060 宽 × 1.5 ≈ 1590，正好放进 1600 参考宽。</summary>
-        public const float RulesZoom = 1.5f;
+        public const float SettingsZoom = 1.35f;
+        public const float TuningZoom = 1.45f;
+        public const float ReplayZoom = 1.35f;
+        public const float EndZoom = 1.22f;
+        /// <summary>规则与数据页（0.323）：面板 980 宽 × 1.35 ≈ 1323，比 1600 参考宽留出边距。</summary>
+        public const float RulesZoom = 1.35f;
+        /// <summary>手机 AI 情报：700×462 的卡片按 1.4 倍放进全屏滚动页，约 980×647，不压 HUD。</summary>
+        public const float AiZoom = 1.4f;
 
         private const float BackW = 180f;
         private const float BackH = 96f;
@@ -59,13 +61,12 @@ namespace IronCrown.Game
         public float Zoom { get { return _zoom; } }
 
         /// <summary>
-        /// 把"按 120% 界面大小定的放大基准"换算成当前界面大小下的倍率，让面板的物理大小不随
-        /// 设置里的界面大小 80%/90%/100%/110%/120% 变化（0.321 只乘固定倍数，120% 时大得没法看）。
+        /// 面板相对于 Canvas 的倍率。CanvasScaler 已经按“界面大小”缩放整张画布，
+        /// 这里不再按 UiScale 反向补偿 —— 否则玩家在设置里改 80%/100%/120% 时，面板看起来完全不变。
         /// </summary>
         public static float EffectiveZoom(float baseZoom)
         {
-            float scale = Mathf.Max(0.5f, GameSettings.UiScale);
-            return Mathf.Clamp(baseZoom * 1.2f / scale, 0.8f, 3.2f);
+            return Mathf.Clamp(baseZoom, 0.8f, 3.2f);
         }
 
         /// <summary>
@@ -210,7 +211,8 @@ namespace IronCrown.Game
         private void LateUpdate()
         {
             if (!_ready) return;
-            // 设置面板里改界面大小时，滚动区域/画布参考分辨率会变；倍率跟着反向补偿，面板不会突然变大变小。
+            // 设置面板里改界面大小时，画布参考分辨率会变，面板随 CanvasScaler 一起改变物理大小；
+            // 这里只处理窗体尺寸变化（F4 ContentSizeFitter），不再做反向补偿。
             RefreshZoom();
             // 参数面板（ContentSizeFitter）切页签时高度会变；每帧读一次矩形，变了就同步 Content。
             ApplyWindowSize(false);

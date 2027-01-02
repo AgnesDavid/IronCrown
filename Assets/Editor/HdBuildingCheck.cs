@@ -69,6 +69,7 @@ namespace IronCrown.EditorTools
                     for (int i = 1; i < rs.Length; i++) bb.Encapsulate(rs[i].bounds);
                     float h0 = Mathf.Max(0.05f, bb.size.y);
                     teamMats += CountTeamMaterials(rs);
+                    if (lv == 1) LogMaterials(type, rs);
 
                     // Prefab 底面归一化到 1×1，所以 h0 就是"每 1 米底面对应的高度"；
                     // 运行时按 h0 × 底面 等比放大，比例 = 1，不会变形。
@@ -127,6 +128,60 @@ namespace IronCrown.EditorTools
                         n++;
             }
             return n;
+        }
+
+        /// <summary>
+        /// 0.325：记录高清建筑实际用的 shader/关键字。Android 上城墙和农场曾不可见，
+        /// 而它们恰好是仅有的两个用 FBX 内嵌材质（其余是 glTF 材质）的类型；
+        /// 把 shader 和关键字打出来，才能判断是哪条变体在 Android 被剥掉。
+        /// </summary>
+        private static void LogMaterials(BuildingType type, Renderer[] rs)
+        {
+            for (int i = 0; i < rs.Length; i++)
+            {
+                var mats = rs[i].sharedMaterials;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    var mat = mats[m];
+                    if (mat == null) continue;
+                    string line = "[HD 建筑材质] " + type + " mat=" + mat.name
+                                  + " shader=" + (mat.shader != null ? mat.shader.name : "<null>")
+                                  + " keywords=[" + string.Join(",", mat.shaderKeywords) + "]"
+                                  + " instancing=" + mat.enableInstancing
+                                  + " renderQueue=" + mat.renderQueue
+                                  + " supported=" + (mat.shader != null && mat.shader.isSupported);
+                    if (mat.shader != null && mat.shader.name == "Standard")
+                    {
+                        Vector2 st = mat.GetTextureScale("_MainTex");
+                        Vector2 off = mat.GetTextureOffset("_MainTex");
+                        float cull = mat.HasProperty("_Cull") ? mat.GetFloat("_Cull") : 2f;
+                        line += " uvST=" + st.x.ToString("0.00") + "," + st.y.ToString("0.00")
+                                + " uvOff=" + off.x.ToString("0.00") + "," + off.y.ToString("0.00")
+                                + " cull=" + cull.ToString("0");
+                        if (Mathf.Abs(st.x - 1f) > 0.001f || Mathf.Abs(st.y - 1f) > 0.001f
+                            || Mathf.Abs(off.x) > 0.001f || Mathf.Abs(off.y) > 0.001f)
+                        {
+                            Fail("Standard 材质有非默认贴图变换（Android glTF 转换未搬运）："
+                                 + type + "/" + mat.name);
+                        }
+                        // Android 上 Standard 纹理材质（0.325 城墙/农场）会消失；这里验证转换函数能产出
+                        // 带贴图、带实例化的 glTF 材质。编辑器跑在 Windows，但转换本身是平台无关的。
+                        var safe = HdBuildings.ConvertStandardOpaque(mat);
+                        if (safe == null)
+                        {
+                            Fail("Standard 材质无法转 Android glTF 实例化：" + type + "/" + mat.name);
+                        }
+                        else
+                        {
+                            var tex = safe.GetTexture("baseColorTexture");
+                            line += "  androidGltf=" + safe.shader.name + " instancing=" + safe.enableInstancing
+                                    + " tex=" + (tex != null ? tex.width + "×" + tex.height : "无");
+                            Object.DestroyImmediate(safe);
+                        }
+                    }
+                    Debug.Log(line);
+                }
+            }
         }
 
         private static void Ok(string s) { Debug.Log("[HD 建筑自检] OK   " + s); }

@@ -90,6 +90,9 @@ namespace IronCrown.Game
         private CameraRig _rig;
         private readonly Variant[,] _variants = new Variant[Types, MaxLevel];
         private readonly Dictionary<Material, Material[]> _teamCache = new Dictionary<Material, Material[]>();
+        /// <summary>Android 上把 FBX 内嵌的 Standard 材质换成 glTF 实例化材质的缓存（城墙/农场）。</summary>
+        private readonly Dictionary<Material, Material> _androidSafeCache = new Dictionary<Material, Material>();
+        private int _androidConverted;
         private readonly List<Ghost> _ghosts = new List<Ghost>(16);
         private readonly Plane[] _frustum = new Plane[6];
         private readonly Matrix4x4[] _drawChunk = new Matrix4x4[DrawBatchLimit];
@@ -132,6 +135,10 @@ namespace IronCrown.Game
                     if (lv == 0 && v != null) have++;
                 }
             }
+
+            if (DeviceInput.IsAndroid)
+                Debug.Log("[高清建筑] Android 材质兼容：Standard→glTF " + _androidConverted
+                          + " 个（城墙/农场继续走 DrawMeshInstanced）");
 
             Ready = have >= Types;
             if (!Ready)
@@ -194,6 +201,14 @@ namespace IronCrown.Game
                 {
                     Material src = (mats != null && sm < mats.Length) ? mats[sm] : null;
                     if (src == null) continue;
+                    // 0.325：高清建筑里只有城墙/农场是 FBX 内嵌 Standard 材质（其余是 glTF 材质）。
+                    // Android 上 Standard 纹理材质走 DrawMeshInstanced 会像资源点一样消失；
+                    // 换成我们已经验证能在 Android 实例化的 glTF 材质，不改成逐对象绘制，性能不变。
+                    if (DeviceInput.IsAndroid && src.shader != null && src.shader.name == "Standard")
+                    {
+                        Material safe = AndroidSafeStandard(src);
+                        if (safe != null) src = safe;
+                    }
                     src.enableInstancing = true;
                     parts.Add(new Part
                     {
@@ -246,6 +261,58 @@ namespace IronCrown.Game
                 for (int team = 0; team < TeamCount; team++) v.TeamMatrices[team] = new Matrix4x4[64];
             }
             return v;
+        }
+
+        /// <summary>
+        /// 把不透明的默认 Standard 材质转成 glTF/PbrMetallicRoughness 实例化材质。
+        /// 只用于 Android 的 FBX 内嵌材质（0.325 城墙/农场）；转换失败返回 null，调用方保留原材质。
+        /// 必须在构建 Variant 时调用一次，运行期不再重复创建材质。
+        /// </summary>
+        public static Material ConvertStandardOpaque(Material src)
+        {
+            if (src == null || src.shader == null || src.shader.name != "Standard") return null;
+            // 只碰默认不透明材质；带关键字/混合模式的 Standard 不在这里处理，避免误伤。
+            var kws = src.shaderKeywords;
+            if (kws != null && kws.Length > 0) return null;
+            Shader shader = Shader.Find("glTF/PbrMetallicRoughness");
+            if (shader == null) return null;
+
+            var m = new Material(shader) { name = src.name + "_gltf" };
+            m.enableInstancing = true;
+            Texture tex = src.mainTexture;
+            if (tex == null) tex = src.GetTexture("_MainTex");
+            if (tex != null) m.SetTexture("baseColorTexture", tex);
+            Color c = src.color;
+            m.SetColor("baseColorFactor", new Color(c.r, c.g, c.b, 1f));
+            float metallic = src.HasProperty("_Metallic") ? src.GetFloat("_Metallic") : 0f;
+            float smooth = src.HasProperty("_Glossiness") ? src.GetFloat("_Glossiness") : 0.5f;
+            if (m.HasProperty("metallicFactor")) m.SetFloat("metallicFactor", Mathf.Clamp01(metallic));
+            if (m.HasProperty("roughnessFactor")) m.SetFloat("roughnessFactor", Mathf.Clamp01(1f - smooth));
+            if (m.HasProperty("_CullMode"))
+                m.SetFloat("_CullMode", src.HasProperty("_Cull") ? src.GetFloat("_Cull") : 2f);
+            m.renderQueue = src.renderQueue;
+            return m;
+        }
+
+        private Material AndroidSafeStandard(Material src)
+        {
+            Material cached;
+            if (_androidSafeCache.TryGetValue(src, out cached)) return cached;
+            Material safe = ConvertStandardOpaque(src);
+            _androidSafeCache[src] = safe;
+            if (safe != null)
+            {
+                _androidConverted++;
+                Texture tex = safe.GetTexture("baseColorTexture");
+                Debug.Log("[高清建筑] Android 材质兼容：" + src.name + " Standard → glTF/PbrMetallicRoughness"
+                          + " tex=" + (tex != null ? tex.width + "×" + tex.height : "无") + " instancing=True");
+            }
+            else
+            {
+                Debug.LogWarning("[高清建筑] Android 材质兼容失败，保留 Standard：" + src.name
+                                 + "（可能是带关键字材质或缺少 glTF/PbrMetallicRoughness）");
+            }
+            return safe;
         }
 
         private static Bounds TransformBounds(Bounds local, Matrix4x4 m)

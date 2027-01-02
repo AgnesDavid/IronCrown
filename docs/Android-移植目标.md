@@ -1,4 +1,4 @@
-# Android 移植：可能的目标（2026-12-11；2026-12-30 已开工，0.320–0.324 已出 debug APK）
+# Android 移植：可能的目标（2026-12-11；2026-12-30 已开工，0.320–0.325 已出 debug APK）
 
 > 定位和"联机"一样：**不是计划内的活，是一个可能的目标**。
 > 这份文件只回答两件事：真要做的话需要改什么、哪些地方一定会卡住。
@@ -30,6 +30,11 @@
 > **2026-12-31 0.324**：地图上树/金矿/石矿在 Android 不可见 → 资源点改用专用 `IronCrown/Resource` 表面着色器
 > （不依赖 Standard 实例化变体）+ 逐对象 `Graphics.DrawMesh`，Windows 保持原路径；规则与数据页补自动采集/画面档/手机触控/
 > 电脑↔手机互传说明；新增 [回放与地图-电脑手机互传.md](回放与地图-电脑手机互传.md)；仍**没有真机**；已发布 Release v0.9.0.324。
+>
+> **2027-01-02 0.325**：Android 高清城墙/农场（仅有的两个 FBX 内嵌 Standard 材质）在 HdBuildings 运行时转 glTF/PbrMetallicRoughness
+> 并保留实例化；手机面板/小地图取消 UiScale 反向补偿、小地图 260、顶栏恢复 AI 情报按钮并改独立全屏页；
+> 游戏内导入导出（Windows 原生对话框 / Android SAF 次级 Activity + AAR）接入回放面板和地图编辑器；
+> `Packages/manifest.json` 加回 `com.unity.modules.androidjni`；战斗音乐裁掉尾部静音。仍**没有真机**；已发布 Release v0.9.0.325。
 
 ---
 
@@ -39,9 +44,9 @@
 |---|---|---|
 | Sim（世界/寻路/AI/录像） | ✅ 几乎不动 | 纯 C#，不碰 UnityEngine（除了 Vector3 之类的数学类型），SimBench 已经证明它能在引擎外跑 |
 | 渲染（`DrawMeshInstanced` 批次） | ⚠️ 要真机验证 | GLES3 支持实例化，但部分 Mali/Adreno 老驱动 `SystemInfo.supportsInstancing = false`，代码里有逐次绘制的回退，但 200 单位会掉帧 |
-| 输入 | ⚠️ 0.320–0.324 已有触摸层 | 桌面键鼠路径保留；Android 触摸走 `TouchController` + `SelectionSystem.TouchTap/TouchPlace/TouchBox*`，地图编辑器另走 `MapEditor.UpdateTouch`；0.323 双指旋转 + 左下镜头按钮；未实机 |
+| 输入 | ⚠️ 0.320–0.325 已有触摸层 | 桌面键鼠路径保留；Android 触摸走 `TouchController` + `SelectionSystem.TouchTap/TouchPlace/TouchBox*`，地图编辑器另走 `MapEditor.UpdateTouch`；0.323 双指旋转 + 左下镜头按钮；0.325 文件导入导出走系统 SAF；未实机 |
 | 界面 | ⚠️ 手机 HUD 与主要面板已重排 | 手机默认 120%（1600×900）：大顶栏、状态行（空闲农民/FPS）、5×3 命令卡 + 「命令 展开」、倍速输入、镜头按钮、触摸启动页含地图编辑；设置/F4/回放/结算/规则页全屏滚动/返回、设置下拉随面板放大；F4 小输入格与地图编辑器工具栏仍偏小 |
-| 打包 | ✅ 0.320–0.324 已出 debug APK | 已装 AndroidPlayer + SDK/NDK/OpenJDK（6,903 MB），IL2CPP + ARM64；未真机、未发布签名 |
+| 打包 | ✅ 0.320–0.325 已出 debug APK | 已装 AndroidPlayer + SDK/NDK/OpenJDK（6,903 MB），IL2CPP + ARM64；0.325 起带 `Assets/Plugins/Android/IronCrownFilePicker.aar`（仅 `INTERNET` 权限）；未真机、未发布签名 |
 
 ---
 

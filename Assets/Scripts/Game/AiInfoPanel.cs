@@ -84,6 +84,9 @@ namespace IronCrown.Game
         private GameObject _foePager;
         private TextMeshProUGUI _foePagerText;
         private TextMeshProUGUI _f3Hint;
+        /// <summary>触摸模式下 AI 情报走独立全屏滚动页（0.325），桌面仍在 HUD 上直接浮出。</summary>
+        private GameObject _touchOverlayGo;
+        private TouchPanelView _touchView;
 
         // 资源色跟顶部资源栏共用一张色板（UiTheme.ResourceHex：金 / 木 / 食 / 石 / 人）
         private static readonly string[] ResName = { "金", "木", "食", "石" };
@@ -136,6 +139,7 @@ namespace IronCrown.Game
 
             _f3Hint = MakeLabel(go.transform, font, "F3 隐藏", 15, FontStyles.Normal, UiTheme.InkFaint,
                 PanelW - Pad - 90f, -12f, 90f, 24f, TextAnchor.MiddleRight);
+            if (DeviceInput.IsTouch) _f3Hint.text = "返回 隐藏";
 
             // 对手切换：只在多 AI 的局里出现（1v1 时三个 chip 全部隐藏）
             for (int i = 0; i < _foeChip.Length; i++)
@@ -277,8 +281,53 @@ namespace IronCrown.Game
             _nextActionText.rectTransform.anchoredPosition = new Vector2(Pad + 68f, -408f);
             _nextActionText.rectTransform.sizeDelta = new Vector2(PanelW - Pad - 68f - Pad, 22f);
 
-            go.SetActive(false);
             _root = go;
+            if (DeviceInput.IsTouch)
+            {
+                BuildTouchOverlay(canvas);
+                go.SetActive(false);
+                if (_touchOverlayGo != null) _touchOverlayGo.SetActive(false);
+            }
+            else
+            {
+                go.SetActive(false);
+            }
+        }
+
+        /// <summary>
+        /// 手机上没有 F3，顶栏 AI 情报按钮打开这张 700×462 的卡片会压住左上选中面板。
+        /// 这里给它一个独立的全屏滚动 Canvas（Dim + TouchPanelView + 返回），可读、可滚、不挡 HUD。
+        /// 桌面路径完全不进这里。
+        /// </summary>
+        private void BuildTouchOverlay(Transform hudCanvas)
+        {
+            if (_root == null || hudCanvas == null || hudCanvas.parent == null) return;
+
+            var canvasGo = new GameObject("AiInfoCanvas", typeof(RectTransform));
+            canvasGo.transform.SetParent(hudCanvas.parent, false);
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 150;   // HUD(10) 之上、设置(200)/规则/下拉(400) 之下
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            HudUI.ConfigureScaler(scaler);
+            canvasGo.AddComponent<GraphicRaycaster>();
+            _touchOverlayGo = canvasGo;
+
+            var rootRt = canvasGo.GetComponent<RectTransform>();
+            var dim = new GameObject("Dim", typeof(RectTransform), typeof(Image));
+            dim.transform.SetParent(rootRt, false);
+            var drt = dim.GetComponent<RectTransform>();
+            drt.anchorMin = Vector2.zero;
+            drt.anchorMax = Vector2.one;
+            drt.offsetMin = Vector2.zero;
+            drt.offsetMax = Vector2.zero;
+            var dimImg = dim.GetComponent<Image>();
+            dimImg.color = UiTheme.WindowScrim;
+            dimImg.raycastTarget = true;
+
+            _root.transform.SetParent(rootRt, false);
+            _touchView = TouchPanelView.Wrap(canvasGo.transform, (RectTransform)_root.transform,
+                TouchPanelView.AiZoom, () => SetOpen(false), "返回");
         }
 
         public void Bind(World world)
@@ -295,7 +344,16 @@ namespace IronCrown.Game
         public void SetOpen(bool open)
         {
             _open = open;
-            if (_root != null && _root.activeSelf != open) _root.SetActive(open);
+            if (_touchOverlayGo != null)
+            {
+                if (_touchOverlayGo.activeSelf != open) _touchOverlayGo.SetActive(open);
+                if (_root != null && _root.activeSelf != open) _root.SetActive(open);
+                if (open && _touchView != null) _touchView.OnPanelShown();
+            }
+            else if (_root != null && _root.activeSelf != open)
+            {
+                _root.SetActive(open);
+            }
             if (open) Refresh();
         }
 

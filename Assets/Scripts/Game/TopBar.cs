@@ -238,9 +238,9 @@ namespace IronCrown.Game
         }
 
         /// <summary>
-        /// 触摸模式布局（Android）：顶栏加高到 104，资源格更宽、字 26/17，右上只留
-        /// 暂停/速度/设置/主菜单 四个 124×88 按钮（退出塞进主菜单，AI 情报是调试项）。
-        /// 隐藏按钮不参与布局，但 Bind 仍能拿到引用，HudUI 照旧接回调，不会空引用。
+        /// 触摸模式布局（Android）：顶栏加高到 112，资源格更宽、字 26/17；
+        /// 右上保留 暂停/速度/AI 情报/设置/主菜单 五个 112×96 按钮（退出塞进主菜单）。
+        /// 0.325：手机上 AI 情报按钮不再隐藏，点开走全屏滚动页（见 AiInfoPanel 的触摸覆盖层）。
         /// </summary>
         public static void ApplyTouchLayout(View v)
         {
@@ -279,40 +279,48 @@ namespace IronCrown.Game
             if (v.Clock != null)
             {
                 v.Clock.fontSize = 24f;
-                v.Clock.rectTransform.anchoredPosition = new Vector2(784f, -16f);
-                v.Clock.rectTransform.sizeDelta = new Vector2(160f, 32f);
+                v.Clock.rectTransform.anchoredPosition = new Vector2(782f, -16f);
+                v.Clock.rectTransform.sizeDelta = new Vector2(150f, 32f);
             }
             if (v.Peace != null)
             {
                 v.Peace.fontSize = 20f;
-                v.Peace.rectTransform.anchoredPosition = new Vector2(784f, -58f);
-                v.Peace.rectTransform.sizeDelta = new Vector2(160f, 28f);
+                v.Peace.rectTransform.anchoredPosition = new Vector2(782f, -58f);
+                v.Peace.rectTransform.sizeDelta = new Vector2(150f, 28f);
             }
 
-            // 只留四个：暂停 / 速度 / 设置 / 主菜单；退出和 AI 情报隐藏。
+            // 五个按钮：暂停 / 速度 / AI 情报 / 设置 / 主菜单；退出隐藏。
+            // 每个 104 宽、间距 4：1500 最窄参考宽下最左按钮左缘 946，时钟右缘 932，仍留 14 单位。
             RectTransform pause = v.PauseButton != null ? (RectTransform)v.PauseButton.transform : null;
             RectTransform speed = v.SpeedButton;
+            RectTransform ai = v.AiButton != null ? (RectTransform)v.AiButton.transform : null;
             RectTransform settings = v.SettingsButton != null ? (RectTransform)v.SettingsButton.transform : null;
             RectTransform menu = v.MenuButton != null ? (RectTransform)v.MenuButton.transform : null;
-            if (pause != null) LayoutTopButton(pause, -18f, v.Pause);
-            if (speed != null) LayoutTopButton(speed, -146f, v.Speed);
-            if (settings != null) LayoutTopButton(settings, -274f, null);
-            if (menu != null) LayoutTopButton(menu, -402f, null);
+            if (pause != null) LayoutTopButton(pause, -18f, v.Pause, 104f);
+            if (speed != null) LayoutTopButton(speed, -126f, v.Speed, 104f);
+            if (ai != null)
+            {
+                v.AiButton.gameObject.SetActive(true);
+                LayoutTopButton(ai, -234f, null, 104f);
+                SetLabelFont(ai, 20f);
+            }
+            if (settings != null) LayoutTopButton(settings, -342f, null, 104f);
+            if (menu != null) LayoutTopButton(menu, -450f, null, 104f);
             if (v.QuitButton != null) v.QuitButton.gameObject.SetActive(false);
-            if (v.AiButton != null) v.AiButton.gameObject.SetActive(false);
 
             // 设置/主菜单的文字在子物体 Label 上
             if (settings != null) SetLabelFont(settings, 22f);
             if (menu != null) SetLabelFont(menu, 22f);
         }
 
-        private static void LayoutTopButton(RectTransform rt, float rightX, TextMeshProUGUI label)
+        private static void LayoutTopButton(RectTransform rt, float rightX, TextMeshProUGUI label,
+            float width = 124f)
         {
             rt.anchorMin = new Vector2(1f, 1f);
             rt.anchorMax = new Vector2(1f, 1f);
             rt.pivot = new Vector2(1f, 1f);
             rt.anchoredPosition = new Vector2(rightX, -8f);
-            rt.sizeDelta = new Vector2(124f, 96f);
+            rt.sizeDelta = new Vector2(width, 96f);
             if (label != null) label.fontSize = 22f;
         }
 

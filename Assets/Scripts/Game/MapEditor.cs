@@ -1396,6 +1396,9 @@ namespace IronCrown.Game
             var pickSlot = MakeButton(bar.transform, "选 图", new Vector2(760f, -232f),
                 new Vector2(100f, 42f), ShowSlotPicker, 17);
             _slotPickRt = (RectTransform)pickSlot.transform.parent;
+            // 0.325：游戏内导入/导出（Windows 原生对话框 / Android 系统文件选择器）。
+            MakeButton(bar.transform, "导 入", new Vector2(880f, -232f), new Vector2(100f, 42f), ImportMap, 17);
+            MakeButton(bar.transform, "导 出", new Vector2(990f, -232f), new Vector2(100f, 42f), ExportMap, 17);
 
             // 地图尺寸 + 自定义名字
             _sizeText = MakeLabel(bar.transform, "地图 96×96", 15,
@@ -1539,7 +1542,7 @@ namespace IronCrown.Game
 
         private void BuildTouchQuickActions(RectTransform root)
         {
-            string[] names = { "存盘", "试玩", "退出", "看全图" };
+            string[] names = { "存盘", "试玩", "退出", "看全图", "导入", "导出" };
             for (int i = 0; i < names.Length; i++)
             {
                 int idx = i;
@@ -1557,7 +1560,12 @@ namespace IronCrown.Game
                         if (OnExit != null) OnExit();
                         else SetOpen(false);
                     }
-                    else if (OnFit != null) OnFit();
+                    else if (idx == 3)
+                    {
+                        if (OnFit != null) OnFit();
+                    }
+                    else if (idx == 4) ImportMap();
+                    else ExportMap();
                 }, 24);
                 var rt = (RectTransform)t.transform.parent;
                 rt.name = "Touch." + names[i];
@@ -1931,6 +1939,99 @@ namespace IronCrown.Game
             }
         }
 
+        /// <summary>
+        /// 0.325：从外部文件导入地图。先校验，再存到第一个空槽位；兼容当前模式才切过去，
+        /// 否则只保存不切世界（避免 LoadIntoEditor 失败却被提示成成功）。
+        /// </summary>
+        private void ImportMap()
+        {
+            if (_world == null) return;
+            if (_unsaved && !Confirm("import", "有未保存修改，再点一次导入并替换当前地图")) return;
+            PortableFiles.OpenText("导入地图", MapTransfer.Ext, OnImportMapText);
+        }
+
+        private void OnImportMapText(string fileName, string text, string error)
+        {
+            if (error != null) { SetToast("导入失败：" + error, true); return; }
+            if (text == null) return;   // 取消
+
+            MapData data;
+            string parseError;
+            if (!MapTransfer.TryParse(text, out data, out parseError))
+            {
+                SetToast("导入失败：" + parseError, true);
+                return;
+            }
+
+            int oldSelected = MapTransfer.CaptureSelectedCustomSlot();
+            int target = MapTransfer.NextEmptySlot(Slot);
+            if (target <= 0)
+            {
+                SetToast("导入失败：地图槽位已满，去 F4 调大上限", true);
+                return;
+            }
+            if (!CustomMaps.Save(target, data))
+            {
+                SetToast("导入失败：写盘失败（看日志）", true);
+                return;
+            }
+            string mapName = MapTransfer.NameFromFile(fileName, "导入");
+            CustomMaps.SetName(target, mapName);
+            MapTransfer.RestoreSelectedCustomSlot(oldSelected);
+            Slot = target;
+            _savedSlot = Slot;
+            _unsaved = false;
+            _confirmKey = null;
+
+            bool compatible = MapTransfer.CompatibleWithCurrentMode(data);
+            if (!compatible)
+            {
+                RefreshSlotText();
+                SetToast("已存到槽位 " + Slot + "；当前模式不兼容，切换后可读", true);
+                Debug.Log("[IronCrown] 地图导入（未切世界，模式不兼容）：槽位 " + Slot + "，文件 " + fileName);
+                return;
+            }
+
+            if (OnLoad != null)
+            {
+                World before = _world;
+                OnLoad(data);
+                if (_world == before)
+                {
+                    RefreshSlotText();
+                    SetToast("已存到槽位 " + Slot + "；当前模式读不了这张图", true);
+                    Debug.LogWarning("[IronCrown] 地图导入：已保存到槽位 " + Slot + "，但当前模式无法读取");
+                    return;
+                }
+            }
+            _savedSlot = Slot;
+            _unsaved = false;
+            _confirmKey = null;
+            RefreshSlotText();
+            SetToast("已导入到槽位 " + Slot + "（" + mapName + "）");
+            Debug.Log("[IronCrown] 地图已导入编辑器（槽位 " + Slot + "）：" + CustomMaps.PathFor(Slot));
+        }
+
+        /// <summary>导出当前编辑器世界（含未存盘修改），不改槽位与未存盘状态。</summary>
+        private void ExportMap()
+        {
+            if (_world == null) return;
+            string suggested = MapTransfer.SuggestedExportName(Slot);
+            string text = MapData.FromWorld(_world).Serialize();
+            PortableFiles.SaveText("导出地图", suggested, MapTransfer.Ext, text, (ok, err) =>
+            {
+                if (ok)
+                {
+                    SetToast("已导出：" + suggested + MapTransfer.Ext);
+                    Debug.Log("[IronCrown] 地图已导出：" + suggested + MapTransfer.Ext);
+                }
+                else if (err != null)
+                {
+                    SetToast("导出失败：" + err, true);
+                }
+            });
+        }
+
         private bool Confirm(string key, string message)
         {
             float now = Time.unscaledTime;
@@ -1951,11 +2052,11 @@ namespace IronCrown.Game
             SetToast(message);
         }
 
-        private void SetToast(string msg)
+        private void SetToast(string msg, bool error = false)
         {
             if (_toast == null) return;
             _toast.text = msg;
-            var c = _toast.color;
+            var c = error ? UiTheme.Bad : UiTheme.Ok;
             c.a = 1f;
             _toast.color = c;
             _toastTimer = 3f;

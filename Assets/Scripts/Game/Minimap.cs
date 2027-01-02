@@ -19,13 +19,16 @@ namespace IronCrown.Game
     public sealed class Minimap : MonoBehaviour
     {
         private const float RefreshInterval = 0.1f;
-        /// <summary>触摸小地图基准边长（0.320/0.321 的 200 单位）；按界面大小补偿后物理尺寸不变。</summary>
-        public const float TouchBaseSize = 200f;
+        /// <summary>
+        /// 触摸小地图基准边长。0.320 的 200 单位在手机上偏小（玩家连续反馈）；
+        /// 2027-01-02 提到 260，并取消按 UiScale 的反向补偿，让“界面大小”真的能放大/缩小它。
+        /// </summary>
+        public const float TouchBaseSize = 260f;
 
-        /// <summary>触摸小地图外框（含 12 单位边）在当前界面大小下的尺寸；HUD 镜头按钮按它往下让。</summary>
+        /// <summary>触摸小地图外框（含 12 单位边）的 Canvas 尺寸；HUD 镜头按钮按它往下让。</summary>
         public static float TouchFrameSizeForUiScale(float uiScale)
         {
-            return TouchBaseSize * 1.2f / Mathf.Max(0.8f, uiScale) + 12f;
+            return TouchBaseSize + 12f;
         }
 
         private World _world;
@@ -42,8 +45,6 @@ namespace IronCrown.Game
         private RawImage _view;
         private RectTransform _rect;
         private RectTransform _frameRt;
-        private float _baseSize;
-        private float _appliedFrameSize = -1f;
         private RectTransform _northGo;
         private Texture2D _tex;
         private Color32[] _pixels;
@@ -111,7 +112,6 @@ namespace IronCrown.Game
 
             var frameRt = frame.GetComponent<RectTransform>();
             _frameRt = frameRt;
-            _baseSize = size;
             // 触摸模式放左下角（右下角让给 5×3 命令卡）；桌面仍在右下角。
             frameRt.anchorMin = DeviceInput.IsTouch ? new Vector2(0f, 0f) : new Vector2(1f, 0f);
             frameRt.anchorMax = DeviceInput.IsTouch ? new Vector2(0f, 0f) : new Vector2(1f, 0f);
@@ -245,19 +245,6 @@ namespace IronCrown.Game
         private void UpdateBody()
         {
             if (_world == null || _tex == null) return;
-
-            // 0.322：触摸小地图按界面大小反向补偿（120% 时保持 0.320 的 200 单位）。
-            // 玩家把界面大小调到 80% 时，单位和字会整体变小；小地图若固定 200 会只剩 2/3 物理大小，
-            // 正好对应"0.321 小地图太小"的反馈。这里让它的物理尺寸不随界面大小变化。
-            if (DeviceInput.IsTouch && _frameRt != null)
-            {
-                float want = _baseSize * 1.2f / Mathf.Max(0.8f, GameSettings.UiScale);
-                if (!Mathf.Approximately(want, _appliedFrameSize))
-                {
-                    _appliedFrameSize = want;
-                    _frameRt.sizeDelta = new Vector2(want + 12f, want + 12f);
-                }
-            }
 
             long perfAlert = PerfAudit.Start();
             bool alerting = UpdateAlertGlow();

@@ -239,14 +239,15 @@ namespace IronCrown.Game
         /// 0.323：下拉菜单要跟面板一起放大。设置等面板被 TouchPanelView 放大 zoom 倍时，
         /// 触发器/面板在根 Canvas 里的世界尺寸已经是 zoom 倍；下拉挂在根 Canvas 上，
         /// 所以行高、字号、边距也必须乘 zoom，否则还是桌面 32 高/17 号字。
-        /// 手机上没有 TouchPanelView 的下拉（地图编辑器槽位）按 120% 界面基准放大，80% 时反向补偿。
+        /// 手机上没有 TouchPanelView 的下拉（地图编辑器槽位）按 1.5 倍放大；不再按 UiScale 反向补偿，
+        /// 这样设置里的“界面大小”也会真实改变下拉的物理尺寸。
         /// </summary>
         private static void ApplyScale(RectTransform trigger)
         {
             var view = trigger != null ? trigger.GetComponentInParent<TouchPanelView>() : null;
             if (view != null) _scale = Mathf.Max(1f, view.Zoom);
             else if (DeviceInput.IsTouch)
-                _scale = Mathf.Max(1f, 1.5f * 1.2f / Mathf.Max(0.8f, GameSettings.UiScale));
+                _scale = 1.5f;
             else _scale = 1f;
 
             bool touch = DeviceInput.IsTouch;

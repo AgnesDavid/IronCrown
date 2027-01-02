@@ -159,7 +159,7 @@ handle.color = UiTheme.ScrollHandle;
 - 第二行动态前缀：`SimulationPacing.Dilation < 0.995` 时最前面显示 `模拟 ×实际（设定 ×请求）`（time dilation，0.255 起）；`VisualQualityScaler.Level > 0` 时再前置 `画质Lx`（Auto 档视觉降级，0.256 起）。没有减速/降级时前缀不出现，原调试行内容不变。前缀会加宽第二行，实机 1920/1350 宽度仍需人工看一眼（该行动态文本被宽度检查跳过）。
 - 旧诊断行里的玩家统计已合并为一次遍历，不要恢复成多次 `CountUnits/CountBuildings` 调用。
 
-### 4.10 触摸界面（Android，0.320–0.324）
+### 4.10 触摸界面（Android，0.320–0.325）
 
 - 触摸设备默认界面大小 **120%**（参考 **1600×900**；`GameSettings.DefaultUiScaleIndex`），桌面默认仍 90%。
 - 战斗 HUD 走 `HudUI` 的触摸分支（`DeviceInput.IsTouch`）：
@@ -177,6 +177,7 @@ handle.color = UiTheme.ScrollHandle;
 - **安全区（0.321 引入，0.322 防呆+日志）**：HUD 自己建出的元素全部挂进 `SafeArea` 子节点；小地图/标签/警报挂 `HudUI.SafeAreaRoot`；触摸面板滚动区/返回按钮也收进安全区；桌面/编辑器保持全屏。`SafeAreaFitter` 对不足屏幕一半的安全区回退全屏，并输出 `[安全区]` 日志；Android 仍保留 `androidRenderOutsideSafeArea=0`。
 - **地图编辑器（0.322）**：启动页入口恢复；单指绘制/选择/移动、双指平移缩放（`MapEditor.UpdateTouch` + `TouchController.EditorMode`）；右下 160×96 的存盘/试玩/退出/看全图，选中条 600×96；工具栏本体仍桌面紧凑尺寸。
 - **规则与数据页（0.323 布局，0.324 内容）**：触摸模式全屏 980 宽面板 + `TouchPanelView` 1.5 倍；正文 21、表行 38、表头 42、单元格 19、列宽按 920 等比铺满；整页纵向滚动、右上「返回」；桌面仍 1160×820 + 固定滚动条。0.324 补自动采集/市场/自动列阵/治疗/资源再生/建筑自修/保存回放/画面档，新增「八、手机触控（Android）」，存档页改「九、存档与数据位置（电脑↔手机互传）」并写入 Android 路径与 `adb push/pull`。
+- **缩放与小地图（0.325）**：`TouchPanelView` 取消 UiScale 反向补偿，基准倍率改为设置 1.35 / F4 1.45 / 回放 1.35 / 结算 1.22 / 规则 1.35 / AI 1.4；`Minimap.TouchBaseSize` 200→260 并取消补偿，120% 下外框 272 单位；顶栏改为 5 个 104×96 按钮（含 AI 情报），1500 宽仍不压时钟。**手机 AI 情报**从 HUD 浮层改成独立 `AiInfoCanvas`（sortingOrder 150）+ Dim + `TouchPanelView` 全屏滚动页 + 返回，避免压住左上选中面板；关闭时整个 Canvas 非激活。**游戏内导入导出**按钮：地图编辑器桌面第三行「导 入/导 出」+ 手机右下 3×2 快捷，回放面板每行「导出」+ 底部「导入回放」；手机用系统文件选择器（SAF），电脑用原生打开/保存对话框。0.325 规则页存档段补充游戏内入口。
 - **Android 资源点（0.324）**：资源材质在 Android 上改用 `Resources/Shaders/IronCrownResource.shader`（不依赖实例化），Gold/Wood/Stone 批次逐对象 `Graphics.DrawMesh`；模型缺失时的纯色兜底材质也关实例化。Windows 保持 Standard + 实例化；相关 `[资源]` 日志供真机定位。
 - 所有可点区域必须真正吃掉触摸（顶栏底图/命令卡底/选中面板底/小地图输入层 `raycastTarget=true`），否则点空白会变成世界指令。
 - **仍未覆盖**：F4 小输入格 ≈22dp 偏小；地图编辑器工具栏本体仍是紧凑布局；真机 SafeArea/触屏手感/镜头按钮与双指旋转/顶栏资源格实际可见性未验证。改触摸布局后跑 `UiLayoutCheck` 的 `[触摸]`、`[触摸面板]`、`[地图编辑器-触摸]` 段与 `[警报]` 位置检查。

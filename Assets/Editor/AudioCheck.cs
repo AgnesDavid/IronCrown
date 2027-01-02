@@ -156,6 +156,33 @@ namespace IronCrown.EditorTools
                 log.AppendLine(tag + " 鼓轨没声音，交战档就没东西可加");
             }
 
+            // 0.325：内置曲也检查一下时长。battle-medieval.mp3 尾部原有 7.2 秒静音，
+            // 循环时会出现几秒空档；裁到 72 秒后长度应在 70~73 秒。和平曲保留原长。
+            problems += CheckBundledSongs(log, tag);
+
+            return problems;
+        }
+
+        private static int CheckBundledSongs(StringBuilder log, string tag)
+        {
+            int problems = 0;
+            string[] names = { "Music/battle-medieval", "Music/peace-bards-tale" };
+            float[] minLen = { 70f, 150f };
+            float[] maxLen = { 73f, 165f };
+            for (int i = 0; i < names.Length; i++)
+            {
+                var clip = Resources.Load<AudioClip>(names[i]);
+                if (clip == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 缺内置曲 Resources/" + names[i]);
+                    continue;
+                }
+                bool ok = clip.length >= minLen[i] && clip.length <= maxLen[i];
+                if (!ok) problems++;
+                log.AppendLine(string.Format("  内置曲 {0}：{1:0.00} 秒，{2} Hz，{3} 声道 {4}",
+                    names[i], clip.length, clip.frequency, clip.channels, ok ? "OK" : "长度异常"));
+            }
             return problems;
         }
 

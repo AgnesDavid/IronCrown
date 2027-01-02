@@ -1084,7 +1084,7 @@ namespace IronCrown.Game
             _minimap = GetComponent<Minimap>();
             if (_minimap == null) _minimap = gameObject.AddComponent<Minimap>();
             if (DeviceInput.IsTouch)
-                _minimap.Init(_world, _rig, _selection, _hud.SafeAreaRoot, new Vector2(18f, 18f), 200f);
+                _minimap.Init(_world, _rig, _selection, _hud.SafeAreaRoot, new Vector2(18f, 18f), Minimap.TouchBaseSize);
             else
                 _minimap.Init(_world, _rig, _selection, _hud.SafeAreaRoot, new Vector2(-20f, 26f), 210f);
             if (_labels != null)

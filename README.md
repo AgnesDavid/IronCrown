@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.324](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.324) · Windows zip + Android arm64 APK（debug 签名）· 2026-12-31
-> **本地最新构建：** 0.9.0.324（Android 资源点专用着色器/逐对象绘制 + 规则页内容更新 + 电脑手机回放/地图互传文档；已推 GitHub、已发布 Release v0.9.0.324；APK 68,233,509 bytes、Windows zip 79,609,163 bytes；详见第二百三十一轮、[Android 可验证范围](docs/Android-可验证范围.md)、[回放与地图-电脑手机互传](docs/回放与地图-电脑手机互传.md) 与 [Android 构建经验](docs/Android-构建经验-2026-12-30.md)）
+> **最新发布：** [IronCrown v0.9.0.325](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.325) · Windows zip + Android arm64 APK（debug 签名）· 2027-01-02
+> **本地最新构建：** 0.9.0.325（Android 高清城墙/农场材质兼容 + 手机 UI 缩放/小地图/AI 情报全屏页 + 游戏内导入导出（Windows/Android） + 战斗音乐去尾部静默；已推 GitHub、已发布 Release v0.9.0.325；APK 68,066,657 bytes、Windows zip 79,433,330 bytes；详见第二百三十二轮、[性能优化建议](docs/性能优化建议-2027-01-02.md)、[Android 可验证范围](docs/Android-可验证范围.md) 与 [回放与地图-电脑手机互传](docs/回放与地图-电脑手机互传.md)）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -6014,6 +6014,18 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **有意保留的深色**：模态遮罩 Scrim/WindowScrim（不是文字底板）与结算页 ResultBg/ResultCard（独立模式，列为后续 A/B），本轮未动。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
+
+## 第二百三十二轮：Android 高清城墙/农场修复 / 手机 UI 缩放与 AI 情报 / 游戏内导入导出 / 战斗音乐去静默，0.9.0.325（2027-01-02，本地构建，已推 GitHub，已发布 Release v0.9.0.325）
+
+- **本轮目标**：按用户 0.325 反馈修 Android 高清城墙/农场不可见；手机面板仍略大略长、界面百分比无效、小地图小、AI 情报面板不可见；地图编辑器与回放面板加游戏内导入导出（Windows+Android）；战斗音乐尾部静默；并回答还能做什么优化。
+- **Android 城墙/农场**：`HdBuildingCheck` 证明高清建筑里只有 Farm（6 个材质）与 Wall（1 个）是 FBX 内嵌 `Standard`，其余全部是 glTF。Android 上 `HdBuildings` 在构建 Variant 时把它们转成 `glTF/PbrMetallicRoughness`（贴图/颜色/金属/粗糙度/Cull 全搬，`enableInstancing=true`），继续走 `DrawMeshInstanced`，**不改成逐对象绘制**；转换失败时 `HdBuildingCheck` 直接 FAIL。Windows 保持 Standard 不变。注意：只有「建筑外观=高清」档才走 HdBuildings。
+- **手机 UI**：`TouchPanelView` 取消 UiScale 反向补偿，面板倍率改为 设置 1.35 / F4 1.45 / 回放 1.35 / 结算 1.22 / 规则 1.35 / AI 1.4；`Minimap.TouchBaseSize` 200→260，同样取消补偿 → 在 120% 下小地图外框 272 单位（原 212），且改“界面大小”会真实改变面板/小地图/顶栏的物理尺寸。顶栏恢复 AI 情报按钮（5 个 104×96，时钟/资源不重叠），AI 情报在手机上改为独立 Canvas + 全屏滚动页 + 返回。`UiLayoutCheck` 的 80% 反向补偿断言全部改成“localScale 不补偿 + CanvasScaler 物理缩放”，并新增 AI 全屏页检查。
+- **游戏内导入导出**：新增 `PortableFiles`（Windows `comdlg32` 打开/保存对话框；Android AAR 里的透明次级 Activity + SAF，复制到 app 私有目录、状态文件轮询；无需存储权限、不替换 `UnityPlayerActivity`）、`MapTransfer`、`ReplayTransfer`。地图编辑器加「导 入」「导 出」（桌面第三行 + 手机右下 3×2 快捷按钮），回放面板每行加「导出」、底部加「导入回放」。导入校验：2 MiB/16 MiB 上限、BOM、魔数、尺寸白名单、内嵌地图与开局规模覆盖；地图落到第一个空槽并保持 `MapPreset` 下标，回放自动重名 `-2`；不静默覆盖已有地图。AAR 源码在 `Tools/AndroidPlugin/`，产物 `Assets/Plugins/Android/IronCrownFilePicker.aar`；`Packages/manifest.json` 加回 `com.unity.modules.androidjni`。APK 清单仅 `INTERNET` 权限，`FilePickerActivity` exported=false，dex 已含该类。
+- **战斗音乐**：`battle-medieval.mp3` 尾部有 7.20 秒低于 -50 dBFS 的静音（循环每 79 秒空 7.2 秒）；用 Blender 无窗口走 WAV 中转裁到 72.0 秒 + 0.5 秒余弦淡出（直接 buffer→MP3 会损坏末尾）。文件 3,158,907→2,882,916 bytes，构建后 `resources.resource` 5,669,796→5,476,660 bytes；`AudioCheck` 新增内置曲时长检查（battle 72.07 秒 / peace 158.59 秒）。和平曲开头 2.2 秒 + 结尾 5.05 秒也有静音，本次未改。
+- **自检**：compile / `UiLayoutCheck`（含 `[导入导出]` 纯逻辑 pass、触摸与 AI 全屏页）/ `StartupCheck` / `RenderCheck` / `AudioCheck` / `HdBuildingCheck` 全 PASS；APK `apksigner verify` v1/v2 退出 0。
+- **构建**：Android batch **63 秒**（Gradle 18.7 秒；首次带新 AAR 的 0.325 试构建 140 秒）；Windows `Build.ps1` **74 秒**。APK `Build\Android\IronCrown.apk` = **68,066,657 bytes**，SHA-256 `74921D9787696A63F5159E5DDC12F2F4CBF7C85F27EF33363B4BA57A6FE464F4`（0.9.0.325/325）；Windows `Build\IronCrown-0.9.0.325-win64.zip` = **79,433,330 bytes**、89 条目，SHA-256 `F86B38B253EC3AB21171AB5F95422695584AD2249CC3B7D46E839EEC8C8A9CAD`；`Verify.ps1` **91 files match**；exe 版本 0.9.0.325；旧 0.324 zip 与 Android Burst 调试目录已删。
+- **未验证/边界**：Android 真机、Windows 原生文件对话框、Android SAF 的真实选择/保存与返回流程**未手动验证**；城墙/农场修复需要真机切「建筑外观=高清」确认；Android 80% 时面板/小地图的物理目标会比 120% 小（用户可按需回到 100%/120%）；F4 小输入格、地图编辑器工具栏仍偏小；无 AAB/发布签名；Sim 未改，SimBench 未重跑。性能：本轮 HD 农场/城墙仍走 GPU 实例化，无新增逐对象批次；资源点保持 Android 专用着色器 + 逐对象；手机没有真机性能基线。
+- **发布**：本提交推到 main 后打 tag/Release [v0.9.0.325](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.325)，附件 Windows zip 与 Android APK。
 
 ## 第二百三十一轮：Android 资源点可见性修复 / 规则与数据页更新 / 电脑手机回放地图互传，0.9.0.324（2026-12-31，本地构建，已推 GitHub，已发布 Release v0.9.0.324）
 
