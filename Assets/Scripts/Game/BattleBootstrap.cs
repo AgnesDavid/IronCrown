@@ -55,6 +55,7 @@ namespace IronCrown.Game
         /// <summary>回放中（非 null）：推进的是 ReplayRunner，玩家指令一律不生效。</summary>
         private ReplayRunner _replay;
         private ReplayPanel _replays;
+        private MusicLibraryPanel _musicLibrary;
         private ReplayBanner _replayBanner;
         private Tutorial _tutorial;
 
@@ -1101,7 +1102,7 @@ namespace IronCrown.Game
             if (_sfx == null) _sfx = gameObject.AddComponent<SfxManager>();
             _sfx.Init();
 
-            // 背景音乐：和平用合成分轨，交战优先用玩家自己放进 Music\ 的曲子
+            // 背景音乐：两首内置曲按局势切换；自定义曲走设置里的自定义曲库（0.327 已移除合成音乐）
             _music = GetComponent<MusicPlayer>();
             if (_music == null) _music = gameObject.AddComponent<MusicPlayer>();
             _music.Init();
@@ -1160,6 +1161,11 @@ namespace IronCrown.Game
             _replays.Init(_hud.Font);
             _replays.OnPlay = PlayReplay;
 
+            // 自定义音乐库（0.327）：从设置底部「自定义音乐」打开
+            _musicLibrary = GetComponent<MusicLibraryPanel>();
+            if (_musicLibrary == null) _musicLibrary = gameObject.AddComponent<MusicLibraryPanel>();
+            _musicLibrary.Init(_hud.Font);
+
             _replayBanner = GetComponent<ReplayBanner>();
             if (_replayBanner == null) _replayBanner = gameObject.AddComponent<ReplayBanner>();
             _replayBanner.Init(_hud.Font);
@@ -1200,6 +1206,9 @@ namespace IronCrown.Game
             // 设置里切"画面风格"：重建单位/建筑的网格批次，立刻生效（不用重开一局）
             _settings.OnRenderStyleChanged = ApplyRenderStyle;
             _settings.ApplyAll();
+            _musicLibrary.OnChanged = () => { if (_settings != null) _settings.RefreshAll(); };
+            _musicLibrary.OnClosed = () => { if (_settings != null) _settings.SetOpen(true); };
+            _settings.OnOpenMusic = OpenMusicLibrary;
 
             // 自定义参数面板：玩家自己填数字（起始资源、载重、采集速率、兵种血量…）
             // 参数值同样在 StartupRoutine 开头就 Load 过了（造世界之前），这里只建界面
@@ -1234,6 +1243,12 @@ namespace IronCrown.Game
         {
             if (_settings == null) return;
             _settings.SetOpen(!_settings.IsOpen);
+        }
+
+        private void OpenMusicLibrary()
+        {
+            if (_settings != null) _settings.SetOpen(false);
+            if (_musicLibrary != null) _musicLibrary.SetOpen(true);
         }
 
         /// <summary>

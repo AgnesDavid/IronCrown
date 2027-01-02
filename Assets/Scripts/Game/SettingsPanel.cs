@@ -99,6 +99,9 @@ namespace IronCrown.Game
         /// <summary>点"地图编辑器"时回调（按 E 是同一个入口）。</summary>
         public Action OnOpenEditor;
 
+        /// <summary>点「自定义音乐」时打开 MusicLibraryPanel（0.327）。</summary>
+        public Action OnOpenMusic;
+
         /// <summary>
         /// 画面风格变了：由 BattleBootstrap 注入，重建实例化批次（不用重开一局）。
         /// </summary>
@@ -654,6 +657,12 @@ namespace IronCrown.Game
                     // 挂窗体时页面会跟着窗体的缩放/锚点走，出现过"点了没反应"（其实是画到屏幕外）。
                     Debug.Log("[规则页] 按钮点击");
                     RulesPage.Show(_canvasGo.transform);
+                });
+
+            MakeButton(panel.transform, "自定义音乐", new Vector2(-515f, -274f), new Vector2(180f, 44f),
+                UiTheme.ButtonNeutral, 17, () =>
+                {
+                    if (OnOpenMusic != null) OnOpenMusic();
                 });
 
             MakeButton(panel.transform, "自定义参数", new Vector2(-77f, -274f), new Vector2(200f, 44f),
@@ -1257,7 +1266,7 @@ namespace IronCrown.Game
             limg.raycastTarget = false;
         }
 
-        private void RefreshAll()
+        public void RefreshAll()
         {
             for (int r = 0; r < _rows.Count; r++)
             {

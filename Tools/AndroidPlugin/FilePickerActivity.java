@@ -35,7 +35,9 @@ public class FilePickerActivity extends Activity
     private String dataPath;
     private String namePath;
     private String mime;
-    private static final long MAX_COPY_BYTES = 16L * 1024L * 1024L;
+    private static final long DEFAULT_MAX_COPY_BYTES = 16L * 1024L * 1024L;
+    private static final long HARD_MAX_COPY_BYTES = 64L * 1024L * 1024L;
+    private long maxCopyBytes = DEFAULT_MAX_COPY_BYTES;
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
@@ -54,6 +56,8 @@ public class FilePickerActivity extends Activity
         dataPath = src != null ? src.getStringExtra("path") : null;
         namePath = src != null ? src.getStringExtra("namePath") : null;
         mime = src != null ? src.getStringExtra("mime") : null;
+        long requestedMax = src != null ? src.getLongExtra("maxBytes", 0L) : 0L;
+        if (requestedMax > 0L) maxCopyBytes = Math.min(requestedMax, HARD_MAX_COPY_BYTES);
 
         if ("open".equals(mode))
         {
@@ -96,7 +100,7 @@ public class FilePickerActivity extends Activity
                 InputStream in = getContentResolver().openInputStream(uri);
                 if (in == null) { finishWith("ERR:open failed"); return; }
                 OutputStream out = new FileOutputStream(dataPath);
-                try { copy(in, out); }
+                try { copy(in, out, maxCopyBytes); }
                 finally { closeQuietly(in); closeQuietly(out); }
                 writeDisplayName(uri);
                 finishWith("OK");
@@ -107,7 +111,7 @@ public class FilePickerActivity extends Activity
                 OutputStream out = getContentResolver().openOutputStream(uri, "wt");
                 if (out == null) { finishWith("ERR:save failed"); return; }
                 InputStream in = new FileInputStream(dataPath);
-                try { copy(in, out); }
+                try { copy(in, out, maxCopyBytes); }
                 finally { closeQuietly(in); closeQuietly(out); }
                 finishWith("OK");
             }
@@ -122,7 +126,7 @@ public class FilePickerActivity extends Activity
         }
     }
 
-    private static void copy(InputStream in, OutputStream out) throws IOException
+    private static void copy(InputStream in, OutputStream out, long limit) throws IOException
     {
         byte[] buf = new byte[8192];
         int n;
@@ -130,7 +134,7 @@ public class FilePickerActivity extends Activity
         while ((n = in.read(buf)) > 0)
         {
             total += n;
-            if (total > MAX_COPY_BYTES) throw new IOException("file too large (limit 16 MB)");
+            if (total > limit) throw new IOException("file too large (limit " + (limit / (1024 * 1024)) + " MB)");
             out.write(buf, 0, n);
         }
         out.flush();

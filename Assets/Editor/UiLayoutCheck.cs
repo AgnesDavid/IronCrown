@@ -104,6 +104,7 @@ namespace IronCrown.EditorTools
             problems += Step(log, "选中面板", SelectionPass(log));
             problems += Step(log, "启动页", SplashPass(log));
             problems += Step(log, "回放", ReplayPass(log));
+            problems += Step(log, "自定义音乐", MusicLibraryPass(log));
             problems += Step(log, "导入导出", TransferPass(log));
             problems += Step(log, "教程", TutorialPass(log));
             problems += Step(log, "参数面板", TuningPassTables(log));
@@ -2859,6 +2860,170 @@ namespace IronCrown.EditorTools
             for (int i = 0; i < root.childCount; i++) CollectButtons(root.GetChild(i), outList);
         }
 
+        // ---------------- 10.4b 自定义音乐面板（0.327） ----------------
+        private static int MusicLibraryPass(StringBuilder log)
+        {
+            int problems = 0;
+            const string tag = "[自定义音乐]";
+            string dir = Path.Combine(Path.GetTempPath(), "ironcrown_uicheck_music");
+            string oldDir = CustomMusic.DirOverride;
+            string oldSelected = CustomMusic.SelectedName;
+            int oldMode = GameSettings.MusicMode;
+            var go = new GameObject("UiCheckMusicLibrary");
+            try
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                CustomMusic.DirOverride = dir;
+                CustomMusic.SelectedName = "";
+                for (int i = 0; i < 12; i++)
+                {
+                    string saved, err;
+                    if (!CustomMusic.ImportBytes("Track" + i.ToString("00") + ".mp3",
+                            new byte[] { (byte)(i + 1) }, out saved, out err))
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 预置曲目失败：" + err);
+                    }
+                }
+
+                var panel = go.AddComponent<MusicLibraryPanel>();
+                bool closed = false;
+                panel.OnClosed = () => closed = true;
+                panel.Init(null);
+                panel.SetOpen(true);
+
+                var canvas = Find(go.transform, "MusicLibraryCanvas") as RectTransform;
+                var win = canvas != null ? Find(canvas, "Panel") as RectTransform : null;
+                if (win == null)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 找不到 Panel");
+                    return problems;
+                }
+                ForceCanvasSize(canvas, 1920f, 1080f);
+                Canvas.ForceUpdateCanvases();
+
+                var import = Find(win, "Btn.导入音乐") as RectTransform;
+                var bundled = Find(win, "Btn.改用内置曲") as RectTransform;
+                var close = Find(win, "Btn.关  闭") as RectTransform;
+                if (import == null || import.GetComponent<Button>() == null) { problems++; log.AppendLine(tag + " 缺导入按钮"); }
+                if (bundled == null || bundled.GetComponent<Button>() == null) { problems++; log.AppendLine(tag + " 缺改用内置曲按钮"); }
+                if (close == null || close.GetComponent<Button>() == null) { problems++; log.AppendLine(tag + " 缺关闭按钮"); }
+
+                var scroll = canvas.GetComponentInChildren<ScrollRect>(true);
+                bool scrollOk = scroll != null && scroll.viewport != null && scroll.content != null
+                                && scroll.content.rect.height > scroll.viewport.rect.height + 1f
+                                && scroll.verticalScrollbar != null;
+                if (!scrollOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 12 首曲子应可滚动（scroll=" + (scroll != null) + "）");
+                }
+
+                var row0 = Find(win, "Row0") as RectTransform;
+                var row1 = Find(win, "Row1") as RectTransform;
+                var row0Text = row0 != null ? row0.GetComponentInChildren<TextMeshProUGUI>(true) : null;
+                if (row0 == null || row1 == null || row0Text == null
+                    || !row0Text.text.Contains("Track00.mp3"))
+                {
+                    problems++;
+                    log.AppendLine(tag + " 行没有列出导入曲目：" + (row0Text != null ? row0Text.text : "<无 Row0>"));
+                }
+
+                Click(row0 != null ? row0.GetComponent<Button>() : null);
+                Canvas.ForceUpdateCanvases();
+                string selectedText = row0Text != null ? row0Text.text : "";
+                bool selectedOk = GameSettings.MusicMode == GameSettings.MusicModeCustom
+                                  && CustomMusic.SelectedName == "Track00.mp3"
+                                  && selectedText.StartsWith("当前 · Track00.mp3");
+                if (!selectedOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 点行选用失败：mode=" + GameSettings.MusicMode + " sel="
+                                   + CustomMusic.SelectedName + " text=" + selectedText);
+                }
+
+                Click(bundled != null ? bundled.GetComponent<Button>() : null);
+                Canvas.ForceUpdateCanvases();
+                bool bundledOk = GameSettings.MusicMode == GameSettings.MusicModeBundled;
+                if (!bundledOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 改用内置曲失败：mode=" + GameSettings.MusicMode);
+                }
+
+                Click(row0 != null ? row0.GetComponent<Button>() : null);
+                Canvas.ForceUpdateCanvases();
+                int before = CustomMusic.Count;
+                var del0 = Find(win, "Del0") as RectTransform;
+                Click(del0 != null ? del0.GetComponent<Button>() : null);
+                Canvas.ForceUpdateCanvases();
+                bool deleteOk = CustomMusic.Count == before - 1
+                                && GameSettings.MusicMode == GameSettings.MusicModeCustom
+                                && row0Text != null && row0Text.text.Contains("Track01.mp3");
+                if (!deleteOk)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 删除当前曲后没有自动切到下一首：count=" + CustomMusic.Count
+                                   + " mode=" + GameSettings.MusicMode + " row0="
+                                   + (row0Text != null ? row0Text.text : "?"));
+                }
+
+                Click(close != null ? close.GetComponent<Button>() : null);
+                if (panel.IsOpen || !closed)
+                {
+                    problems++;
+                    log.AppendLine(tag + " 关闭按钮没有关闭/回调（open=" + panel.IsOpen + " closed=" + closed + "）");
+                }
+
+                // 触摸端：同一个面板必须被 TouchPanelView 包成全屏滚动 + 返回。
+                bool oldTouch = DeviceInput.ForceTouch;
+                var touchGo = new GameObject("UiCheckMusicLibraryTouch");
+                try
+                {
+                    DeviceInput.ForceTouch = true;
+                    var touchPanel = touchGo.AddComponent<MusicLibraryPanel>();
+                    touchPanel.Init(null);
+                    touchPanel.SetOpen(true);
+                    var touchView = touchGo.GetComponentInChildren<TouchPanelView>(true);
+                    if (touchView == null)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 触摸模式没有 TouchPanelView 包裹");
+                    }
+                    else if (Mathf.Abs(touchView.Zoom - TouchPanelView.EffectiveZoom(TouchPanelView.ReplayZoom)) > 0.001f)
+                    {
+                        problems++;
+                        log.AppendLine(tag + " 触摸倍率不对：" + touchView.Zoom);
+                    }
+                }
+                finally
+                {
+                    DeviceInput.ForceTouch = oldTouch;
+                    UnityEngine.Object.DestroyImmediate(touchGo);
+                }
+
+                if (problems == 0)
+                    log.AppendLine("[自定义音乐面板] 12 首列表可滚动；点行切自定义、改用内置曲、删除后自动选下一首、关闭回调、触摸包裹都正常");
+            }
+            catch (Exception e)
+            {
+                problems++;
+                log.AppendLine(tag + " 自检崩了：" + e);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                CustomMusic.DirOverride = oldDir;
+                if (string.IsNullOrEmpty(oldSelected)) PlayerPrefs.DeleteKey("IronCrown.Music.CustomSelected");
+                else CustomMusic.SelectedName = oldSelected;
+                PlayerPrefs.Save();
+                GameSettings.MusicMode = oldMode;
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
+            return problems;
+        }
+
         // ---------------- 10.5 启动页 ----------------
 
         /// <summary>
@@ -3117,7 +3282,7 @@ namespace IronCrown.EditorTools
                     }
                 }
 
-                string[] footers = { "规则与数据", "自定义参数", "恢复默认", "关  闭" };
+                string[] footers = { "自定义音乐", "规则与数据", "自定义参数", "恢复默认", "关  闭" };
                 var footerRts = new List<Transform>(footers.Length);
                 for (int i = 0; i < footers.Length; i++)
                 {
@@ -3287,7 +3452,7 @@ namespace IronCrown.EditorTools
                     var rp = RulesPage.Root;
                     string body = "";
                     bool hotkeyDoc = false, touchDoc = false, transferDoc = false, autoGatherDoc = false;
-                    bool gameFileDoc = false;
+                    bool gameFileDoc = false, gameMusicDoc = false;
                     if (rp != null)
                     {
                         var texts = rp.GetComponentsInChildren<TextMeshProUGUI>(true);
@@ -3300,6 +3465,7 @@ namespace IronCrown.EditorTools
                     if (texts[i].text.Contains("adb push")) transferDoc = true;
                     if (texts[i].text.Contains("空闲农民自动采集")) autoGatherDoc = true;
                     if (texts[i].text.Contains("导入回放") && texts[i].text.Contains("导 出")) gameFileDoc = true;
+                    if (texts[i].text.Contains("自定义音乐") && texts[i].text.Contains("32MB")) gameMusicDoc = true;
                         }
                     }
                     bool open = rp != null && rp.activeSelf;
@@ -3328,14 +3494,15 @@ namespace IronCrown.EditorTools
                     }
 
                     bool ok = clicked && open && hasScroll && hasBar && scrollWorks && body.Length > 300
-                              && hotkeyDoc && touchDoc && transferDoc && autoGatherDoc && gameFileDoc;
+                              && hotkeyDoc && touchDoc && transferDoc && autoGatherDoc && gameFileDoc && gameMusicDoc;
                     if (!ok) problems++;
                     log.AppendLine(tag + " 规则与数据：" + (ok
-                        ? "按钮可点、页面已打开，" + body.Length + " 字、快捷键/手机触控/电脑手机互传/游戏内导入导出/自动采集说明齐、右侧滚动条存在且可滚"
+                        ? "按钮可点、页面已打开，" + body.Length + " 字、快捷键/手机触控/电脑手机互传/游戏内导入导出/自定义音乐/自动采集说明齐、右侧滚动条存在且可滚"
                         : "失败（clicked=" + clicked + " open=" + open + " scroll=" + hasScroll + " bar=" + hasBar
                           + " scrollWorks=" + scrollWorks + "(" + scrollWhy + ") 字数=" + body.Length
                           + " 快捷键=" + hotkeyDoc + " 手机触控=" + touchDoc + " 互传=" + transferDoc
-                          + " 自动采集=" + autoGatherDoc + " 导入导出=" + gameFileDoc + "）"));
+                          + " 自动采集=" + autoGatherDoc + " 导入导出=" + gameFileDoc
+                          + " 自定义音乐=" + gameMusicDoc + "）"));
 
                     RulesPage.Hide();
                     if (rp != null) UnityEngine.Object.DestroyImmediate(rp);
@@ -4630,6 +4797,12 @@ namespace IronCrown.EditorTools
                     else
                     {
                         problems += CheckPopupInside(root, volRow, tag + " 音乐", log);
+                        if (UiDropdown.LastItemCount != GameSettings.MusicModeNames.Length)
+                        {
+                            problems++;
+                            log.AppendLine(tag + " 音乐下拉档数不对：实测 " + UiDropdown.LastItemCount
+                                           + "，期望 " + GameSettings.MusicModeNames.Length);
+                        }
 
                         var dropRoot = UiDropdown.CanvasRoot;
                         if (dropRoot != null)

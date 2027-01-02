@@ -1,4 +1,4 @@
-# Android 移植：可能的目标（2026-12-11；2026-12-30 已开工，0.320–0.326 已出 debug APK）
+# Android 移植：可能的目标（2026-12-11；2026-12-30 已开工，0.320–0.327 已出 debug APK）
 
 > 定位和"联机"一样：**不是计划内的活，是一个可能的目标**。
 > 这份文件只回答两件事：真要做的话需要改什么、哪些地方一定会卡住。
@@ -39,6 +39,11 @@
 > **2027-01-02 0.326**：高清资源按当前外观按需初始化（默认非高清不再加载 HdUnits/HdBuildings；切高清补建）；训练栏文本缓存；
 > 新增 `[性能档]` 画质预算日志。实查 0.326 APK 的 QualitySettings 当前档为 **Medium**（Windows 为 Ultra），
 > 修正了“Android 仍按 Ultra 跑”的误读；仍**没有真机**；已发布 Release v0.9.0.326。
+>
+> **2027-01-02 0.327**：移除自合成音乐与 exe 旁 `Music\` 扫描，保留两首 CC0 内置曲；新增自定义音乐库（设置→自定义音乐，
+> SAF/文件对话框导入 mp3/ogg/wav，单首 ≤32 MB、最多 32 首，存 `persistentDataPath/Music`）；新增 5 剑击/2 马嘶/1 箭矢 CC0 战斗音效；
+> 和平曲裁掉头尾静音（158.59→151.48 s）。AAR 复制上限改读 `maxBytes`（音乐导入 32 MB；默认 16 MB、硬上限 64 MB）。
+> **仍没有真机**：SAF 32 MB 实际导入、音频延迟/并发/发热、听感均未验证；0.327 已构建并发布 Release v0.9.0.327。
 
 ---
 
@@ -48,9 +53,9 @@
 |---|---|---|
 | Sim（世界/寻路/AI/录像） | ✅ 几乎不动 | 纯 C#，不碰 UnityEngine（除了 Vector3 之类的数学类型），SimBench 已经证明它能在引擎外跑 |
 | 渲染（`DrawMeshInstanced` 批次） | ⚠️ 要真机验证 | GLES3 支持实例化，但部分 Mali/Adreno 老驱动 `SystemInfo.supportsInstancing = false`，代码里有逐次绘制的回退，但 200 单位会掉帧 |
-| 输入 | ⚠️ 0.320–0.325 已有触摸层 | 桌面键鼠路径保留；Android 触摸走 `TouchController` + `SelectionSystem.TouchTap/TouchPlace/TouchBox*`，地图编辑器另走 `MapEditor.UpdateTouch`；0.323 双指旋转 + 左下镜头按钮；0.325 文件导入导出走系统 SAF；未实机 |
+| 输入 | ⚠️ 0.320–0.327 已有触摸层 | 桌面键鼠路径保留；Android 触摸走 `TouchController` + `SelectionSystem.TouchTap/TouchPlace/TouchBox*`，地图编辑器另走 `MapEditor.UpdateTouch`；0.323 双指旋转 + 左下镜头按钮；0.325 文件导入导出走系统 SAF；0.327 自定义音乐导入走同一 SAF 通道；未实机 |
 | 界面 | ⚠️ 手机 HUD 与主要面板已重排 | 手机默认 120%（1600×900）：大顶栏、状态行（空闲农民/FPS）、5×3 命令卡 + 「命令 展开」、倍速输入、镜头按钮、触摸启动页含地图编辑；设置/F4/回放/结算/规则页全屏滚动/返回、设置下拉随面板放大；F4 小输入格与地图编辑器工具栏仍偏小 |
-| 打包 | ✅ 0.320–0.325 已出 debug APK | 已装 AndroidPlayer + SDK/NDK/OpenJDK（6,903 MB），IL2CPP + ARM64；0.325 起带 `Assets/Plugins/Android/IronCrownFilePicker.aar`（仅 `INTERNET` 权限）；未真机、未发布签名 |
+| 打包 | ✅ 0.320–0.327 已出 debug APK | 已装 AndroidPlayer + SDK/NDK/OpenJDK（6,903 MB），IL2CPP + ARM64；0.325 起带 `Assets/Plugins/Android/IronCrownFilePicker.aar`（仅 `INTERNET` 权限）；未真机、未发布签名 |
 
 ---
 

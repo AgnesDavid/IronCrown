@@ -4,7 +4,7 @@ using UnityEngine;
 namespace IronCrown.Game
 {
     /// <summary>
-    /// 音效：用代码合成 AudioClip（不依赖任何素材），走 3D 空间音源。
+    /// 音效：UI/建造/训练仍用代码合成；战斗碰撞与马嘶用 CC0 录音（0.327）。
     /// 消费 Sim 层抛出的 GameEvent，和逻辑完全解耦。
     /// </summary>
     public sealed class SfxManager : MonoBehaviour
@@ -17,11 +17,19 @@ namespace IronCrown.Game
         private AudioClip _build;
         private AudioClip _train;
         private AudioClip _alert;
+        private AudioClip[] _sword;
+        private AudioClip[] _horse;
+        private AudioClip _arrow;
 
         /// <summary>警报走独立的 2D 音源：出事的建筑在屏幕哪个角落都要一样响。</summary>
         private AudioSource _ui;
 
         private float _hitCooldown;
+        private float _horseCooldown;
+        private float _arrowCooldown;
+        private int _swordIndex;
+        private int _horseIndex;
+        private int _arrowIndex;
 
         public void Init()
         {
@@ -53,6 +61,26 @@ namespace IronCrown.Game
             _build = MakeChime("sfx_build", 520f);
             _train = MakeTone("sfx_train", 700f, 0.08f, 24f, 0.05f);
             _alert = MakeAlarm("sfx_alert");
+
+            // 0.327：CC0 录音战斗音效（来源见 Assets/Resources/Audio/Sfx/CREDITS.md）
+            _sword = new AudioClip[5];
+            int swordOk = 0;
+            for (int i = 0; i < _sword.Length; i++)
+            {
+                _sword[i] = Resources.Load<AudioClip>("Audio/Sfx/sword_clash_" + (i + 1));
+                if (_sword[i] != null) swordOk++;
+            }
+            _horse = new AudioClip[2];
+            int horseOk = 0;
+            for (int i = 0; i < _horse.Length; i++)
+            {
+                _horse[i] = Resources.Load<AudioClip>("Audio/Sfx/horse_neigh_" + (i + 1));
+                if (_horse[i] != null) horseOk++;
+            }
+            _arrow = Resources.Load<AudioClip>("Audio/Sfx/arrow_whoosh");
+            if (swordOk < _sword.Length || horseOk < _horse.Length || _arrow == null)
+                Debug.LogWarning("[音效] 战斗音效素材不齐：剑击 " + swordOk + "/5、马嘶 " + horseOk + "/2、箭矢 "
+                                 + (_arrow != null ? "有" : "缺") + "；缺的会退回合成音或静音");
         }
 
         /// <summary>基地/建筑挨打时的告警音。和空间音效分开，避免远处听不见。</summary>
@@ -66,6 +94,8 @@ namespace IronCrown.Game
         {
             if (_pool == null) return;
             _hitCooldown -= Time.unscaledDeltaTime;
+            _horseCooldown -= Time.unscaledDeltaTime;
+            _arrowCooldown -= Time.unscaledDeltaTime;
 
             for (int i = 0; i < world.Events.Count; i++)
             {
@@ -74,32 +104,100 @@ namespace IronCrown.Game
                 switch (e.Type)
                 {
                     case GameEventType.Attack:
+                        // 0.327：Kind = 攻方 UnitType（Sim 的 GameEvent 元数据，不影响伤害/回放）。
+                        // 弓手只由 ArrowShot 出声；近战用 CC0 剑击；骑兵另有马嘶（独立冷却）。
+                        int atk = e.Kind;
+                        if (atk == (int)UnitType.Archer) break;
                         if (_hitCooldown <= 0f)
                         {
-                            _hitCooldown = 0.05f;
-                            Play(_hit, pos, 0.16f);
+                            if (atk == (int)UnitType.Soldier || atk == (int)UnitType.Spearman
+                                || atk == (int)UnitType.Cavalry)
+                            {
+                                _hitCooldown = 0.07f;
+                                PlaySword(pos);
+                                if (atk == (int)UnitType.Cavalry && _horseCooldown <= 0f)
+                                {
+                                    _horseCooldown = 2.2f;
+                                    PlayHorse(pos, 0.28f, 0.96f);
+                                }
+                            }
+                            else
+                            {
+                                // 农民 / 未知攻方：保留原来的轻打击音，不误播刀剑。
+                                _hitCooldown = 0.08f;
+                                Play(_hit, pos, 0.12f);
+                            }
+                        }
+                        break;
+                    case GameEventType.ArrowShot:
+                        // 箭矢离弦位置在 FromX/FromZ；塔和弓手都走这个事件。
+                        if (_arrowCooldown <= 0f && _arrow != null)
+                        {
+                            _arrowCooldown = 0.08f;
+                            Play(_arrow, new Vector3(e.FromX, 1.3f, e.FromZ), 0.20f,
+                                0.95f + 0.04f * (_arrowIndex++ % 2));
                         }
                         break;
                     case GameEventType.UnitDied:
                         Play(_death, pos, 0.30f);
+                        if (e.Kind == (int)UnitType.Cavalry && _horseCooldown <= 0f)
+                        {
+                            _horseCooldown = 1.4f;
+                            PlayHorse(pos, 0.32f, 0.93f);
+                        }
                         break;
                     case GameEventType.BuildingDone:
                         Play(_build, pos, 0.42f);
                         break;
                     case GameEventType.UnitTrained:
-                        Play(_train, pos, 0.14f);
+                        if (e.Kind == (int)UnitType.Cavalry && _horseCooldown <= 0f)
+                        {
+                            _horseCooldown = 1.5f;
+                            PlayHorse(pos, 0.26f, 1.02f);
+                        }
+                        else
+                        {
+                            Play(_train, pos, 0.14f);
+                        }
                         break;
                 }
             }
         }
 
-        private void Play(AudioClip clip, Vector3 pos, float volume)
+        private void PlaySword(Vector3 pos)
+        {
+            if (_sword == null || _sword.Length == 0)
+            {
+                Play(_hit, pos, 0.14f);
+                return;
+            }
+            int n = _swordIndex++;
+            AudioClip clip = _sword[Mathf.Abs(n) % _sword.Length];
+            if (clip == null)
+            {
+                Play(_hit, pos, 0.14f);
+                return;
+            }
+            Play(clip, pos, 0.24f, 0.94f + 0.03f * (n % 4));
+        }
+
+        private void PlayHorse(Vector3 pos, float volume, float pitch)
+        {
+            if (_horse == null || _horse.Length == 0) return;
+            int n = _horseIndex++;
+            AudioClip clip = _horse[Mathf.Abs(n) % _horse.Length];
+            if (clip == null) return;
+            Play(clip, pos, volume, pitch + 0.02f * (n % 3));
+        }
+
+        private void Play(AudioClip clip, Vector3 pos, float volume, float pitch = 1f)
         {
             if (clip == null) return;
             var src = _pool[_cursor % _pool.Length];
             _cursor++;
             src.transform.position = pos;
             src.volume = volume;
+            src.pitch = pitch;
             src.clip = clip;
             src.Play();
         }

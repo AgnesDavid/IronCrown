@@ -521,21 +521,22 @@ namespace IronCrown.Game
               .Append(CustomMaps.Slots).Append(" 个，F4→其它可调）\n");
             sb.Append("  回放：").Append(Path.Combine(app, "replays")).Append("\\*.icr（最多 ")
               .Append(Replays.MaxFiles).Append(" 份，F4→其它可调）\n");
-            sb.Append("  外部音乐：").Append(Path.Combine(app, "Music")).Append("\\ 或 游戏 exe 同级 Music\\（mp3/ogg/wav）\n");
-            sb.Append("  合成音乐缓存：").Append(Path.Combine(app, "bgm_v1.pcm")).Append("（可删，自动重建）\n");
+            sb.Append("  自定义音乐：").Append(Path.Combine(app, "Music")).Append("\\（mp3/ogg/wav，设置→自定义音乐 导入/选用/删除；单首≤32MB）\n");
+            sb.Append("  内置曲：Resources/Music 两首 CC0 曲；0.327 起不再自合成音乐，也不再自动扫描 exe 同级 Music\\。\n");
             sb.Append("  截图：").Append(Path.Combine(app, "Screenshots")).Append("\\\n");
             sb.Append("  日志：").Append(Path.Combine(app, "Player.log")).Append(" / Player-prev.log\n");
             sb.Append(DeviceInput.IsAndroid
                 ? "  设置/参数/键位：PlayerPrefs（Android 应用私有存储；卸载会清掉）\n"
                 : "  设置/参数/键位：PlayerPrefs（Windows 注册表 HKCU\\Software\\DefaultCompany\\IronCrown）\n");
             sb.Append("  字体资产：Resources/TMP/Kaiti SDF 与 Noto Sans SC SDF（正文字体开关）\n");
-            sb.Append("  release 不带玩家自定义地图、回放、外部音乐和个人设置。\n");
+            sb.Append("  release 不带玩家自定义地图、回放、自定义音乐和个人设置。\n");
             sb.Append("\n<b>电脑与手机互传</b>\n");
             sb.Append("  电脑：%USERPROFILE%\\AppData\\LocalLow\\DefaultCompany\\IronCrown\\replays 与 custom_maps\n");
             sb.Append("  手机：/storage/emulated/0/Android/data/com.DefaultCompany.IronCrown/files/replays 与 custom_maps\n");
             sb.Append("  回放文件是 *.icr，自定义地图是 mapN.txt（N=槽位 1..100）；names.txt 可带槽位名字\n");
             sb.Append("  游戏内也支持互传：回放面板「导入回放」+ 每行「导出」；地图编辑器「导 入」「导 出」。\n");
             sb.Append("  手机用系统文件选择器（无需存储权限），电脑用打开/保存对话框；导出的文件可选保存位置。\n");
+            sb.Append("  自定义音乐用设置里的「自定义音乐」导入，文件在应用数据目录 Music\\；只播当前选用的一首，可随时切回内置曲。\n");
             sb.Append("  Android 11+ 的文件管理可能看不到 Android/data，建议用 adb：\n");
             sb.Append("    adb push 文件名.icr /sdcard/Android/data/com.DefaultCompany.IronCrown/files/replays/\n");
             sb.Append("    adb push map1.txt /sdcard/Android/data/com.DefaultCompany.IronCrown/files/custom_maps/\n");

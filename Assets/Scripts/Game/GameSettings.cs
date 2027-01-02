@@ -78,7 +78,7 @@ namespace IronCrown.Game
         /// 玩家看到的就是"外观设置没保存"。迁移只允许做一次，做完写这个标记。
         /// </summary>
         private const string KSchema = "IronCrown.Settings.Schema";
-        private const int SchemaVersion = 3;
+        private const int SchemaVersion = 4;
 
         /// <summary>主音量 0~1，按 0.1 一档。</summary>
         public static float Volume = 0.8f;
@@ -378,13 +378,24 @@ namespace IronCrown.Game
         public static readonly string[] TerrainLookNames = { "贴图", "贴图 + 青草", "纯色", "团结 Terrain 山体（实验）" };
 
         /// <summary>
-        /// 音乐来源：0 = 自动（合成曲 + `Music\` 文件夹里的曲子）/ 1 = 只用合成曲 /
-        /// 2 = 只用 `Music\` 里的曲子 / 3 = 关闭音乐。
+        /// 音乐来源（0.327 移除自合成音乐后）：0 = 两首内置 CC0 曲（和平/交战），
+        /// 1 = 自定义音乐（只播选中的一首导入曲），2 = 关闭音乐。
         /// <see cref="MusicPlayer"/> 每帧读它，切换立刻生效。
         /// </summary>
-        public static int MusicMode = 0;
+        public const int MusicModeBundled = 0;
+        public const int MusicModeCustom = 1;
+        public const int MusicModeOff = 2;
+        public static int MusicMode = MusicModeBundled;
 
-        public static readonly string[] MusicModeNames = { "自动", "只用合成曲", "只用外部曲子", "只用内置曲", "关闭音乐" };
+        public static readonly string[] MusicModeNames = { "内置曲", "自定义音乐", "关闭音乐" };
+
+        /// <summary>0.327 旧 5 档音乐来源 → 新 3 档；旧 2=只用外部曲，旧 4=关闭。</summary>
+        public static int MapLegacyMusicMode(int oldMode, bool hasCustomTracks)
+        {
+            if (oldMode == 2) return hasCustomTracks ? MusicModeCustom : MusicModeBundled;
+            if (oldMode == 4) return MusicModeOff;
+            return MusicModeBundled;
+        }
 
         public static readonly int[] ModePlayersPerSide = { 1, 2, 3 };
         public static readonly string[] ModeNames = { "1v1", "2v2", "3v3" };
@@ -590,7 +601,17 @@ namespace IronCrown.Game
             int buildStyle = PlayerPrefs.GetInt(KBuildStyle, 0);
             if (schema < 2) buildStyle = IronCrown.Game.BuildingStyle.MigrateLegacyMenu(buildStyle);
             BuildStyle = Mathf.Clamp(buildStyle, 0, BuildStyleNames.Length - 1);
-            MusicMode = Mathf.Clamp(PlayerPrefs.GetInt(KMusicMode, 0), 0, MusicModeNames.Length - 1);
+            int musicMode = PlayerPrefs.GetInt(KMusicMode, MusicModeBundled);
+            if (schema < 4)
+            {
+                // 0.327 之前的旧档：0 自动 / 1 只用合成曲 / 2 只用外部曲子 / 3 只用内置曲 / 4 关闭音乐。
+                // 合成曲已删除：自动/合成/内置都落到内置两首；外部曲有文件才落到自定义，否则回内置；
+                // 关闭保持关闭。注意旧 2 与新的「自定义」数值相同，必须靠 schema 迁移，不能只靠 clamp。
+                int mapped = MapLegacyMusicMode(musicMode, CustomMusic.Count > 0);
+                if (mapped != musicMode) PlayerPrefs.SetInt(KMusicMode, mapped);
+                musicMode = mapped;
+            }
+            MusicMode = Mathf.Clamp(musicMode, 0, MusicModeNames.Length - 1);
             WindowSizeIndex = Mathf.Clamp(PlayerPrefs.GetInt(KWindow, 1), 0, WindowSizeNames.Length - 1);
             // Android 默认 120%（参考分辨率 1600×900）：手机屏幕小，原桌面 90% 的字和按钮
             // 在 1080p 手机上只有几毫米高；120% 仍能让 1320×660 的设置窗、1200×871 的 F4 完整放下。
@@ -698,7 +719,7 @@ namespace IronCrown.Game
             UnitShadowIndex = 0;
             BuildStyle = 0;
             TerrainLook = 0;
-            MusicMode = 0;
+            MusicMode = MusicModeBundled;
             WindowSizeIndex = 1;
             UiScaleIndex = DefaultUiScaleIndex;
             Save();

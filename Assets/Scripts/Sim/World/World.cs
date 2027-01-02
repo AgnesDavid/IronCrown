@@ -1280,7 +1280,8 @@ namespace IronCrown.Sim
             Units.Add(u);
             _byId[u.Id] = u;
             Players[(int)team].Pop += def.Pop;
-            Emit(GameEventType.UnitTrained, x, z, team);
+            // 0.327：带兵种给表现层（马嘶/训练音区分），不改变模拟逻辑。
+            Emit(GameEventType.UnitTrained, x, z, team, (int)type);
             return u;
         }
 
@@ -6231,7 +6232,8 @@ namespace IronCrown.Sim
             }
             if (amount < 1f) amount = 1f;
 
-            if (attacker != null) Emit(GameEventType.Attack, target.X, target.Z, attacker.Team);
+            // 0.327：带攻方兵种给表现层选音效（弓手不播刀剑；骑兵带马嘶）；不改变伤害/状态。
+            if (attacker != null) Emit(GameEventType.Attack, target.X, target.Z, attacker.Team, (int)attacker.Type);
 
             // 弓箭手：额外发一个射箭事件，表现层据此画飞行中的箭
             if (attacker != null && attacker.Type == UnitType.Archer)

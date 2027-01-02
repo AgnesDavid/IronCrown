@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEngine;
@@ -11,7 +12,7 @@ namespace IronCrown.Game
     /// <summary>
     /// 游戏内文件导入/导出（2027-01-02，0.325）。
     ///
-    /// 地图和回放都是 UTF-8 纯文本，所以这里统一交换“文件名 + 文本”：
+    /// 地图/回放是 UTF-8 纯文本，自定义音乐是二进制音频；这里统一交换“文件名 + 文本/字节”：
     ///   - Windows：comdlg32 原生打开/保存对话框（不依赖 WinForms）；
     ///   - Android：启动 IronCrownFilePicker.aar 里的透明 Activity，用系统 SAF
     ///     (ACTION_OPEN_DOCUMENT / ACTION_CREATE_DOCUMENT) 选文件，复制到应用缓存后
@@ -28,12 +29,15 @@ namespace IronCrown.Game
         private sealed class Pending
         {
             public bool Save;
+            public bool Binary;
             public string StatusPath;
             public string DataPath;
             public string NamePath;
             public Action<string, string, string> OnOpen;
+            public Action<string, byte[], string> OnOpenBinary;
             public Action<bool, string> OnSave;
             public float StartedAt;
+            public long MaxBytes;
         }
 
         // 图/回放文件都是文本；.icr 和 .txt 都用 UTF-8 无 BOM 保存，读取时容忍 BOM。
@@ -77,6 +81,51 @@ namespace IronCrown.Game
                 try { text = File.ReadAllText(path, Encoding.UTF8); }
                 catch (Exception e) { onDone(null, null, "读取失败：" + e.Message); return; }
                 onDone(Path.GetFileName(path), text, null);
+#else
+                onDone(null, null, "当前平台不支持系统文件选择");
+#endif
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[文件] 打开失败：" + e.Message);
+                onDone(null, null, "打开失败：" + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// 打开一个二进制文件（0.327 自定义音乐导入用）。onDone(文件名, 字节, 错误)：
+        /// 取消时后两项为 null；错误时字节为 null、错误有值。
+        /// <paramref name="extensions"/> 必须是带点的扩展名（.mp3/.ogg/.wav）；
+        /// <paramref name="maxBytes"/> 上限在读取前检查，避免把超大文件读进内存。
+        /// </summary>
+        public static void OpenBinary(string title, string[] extensions, long maxBytes,
+            Action<string, byte[], string> onDone)
+        {
+            if (onDone == null) return;
+            if (Application.isBatchMode) { onDone(null, null, "自检模式不弹出文件对话框"); return; }
+            string[] exts = NormalizeExtensions(extensions);
+            if (exts.Length == 0) { onDone(null, null, "没有可导入的文件类型"); return; }
+            try
+            {
+#if UNITY_ANDROID
+                PortableFiles inst = EnsureInstance();
+                if (inst == null) { onDone(null, null, "文件选择器初始化失败"); return; }
+                inst.StartAndroid(false, exts[0], null, null, null, null, null, onDone, maxBytes);
+#elif UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                string path = WindowsOpenBinary(title, exts);
+                if (string.IsNullOrEmpty(path)) { onDone(null, null, null); return; }
+                try
+                {
+                    var fi = new FileInfo(path);
+                    if (maxBytes > 0 && fi.Length > maxBytes)
+                    {
+                        onDone(null, null, "文件太大（上限 " + (maxBytes / (1024 * 1024)) + " MB）");
+                        return;
+                    }
+                    byte[] bytes = File.ReadAllBytes(path);
+                    onDone(Path.GetFileName(path), bytes, null);
+                }
+                catch (Exception e) { onDone(null, null, "读取失败：" + e.Message); }
 #else
                 onDone(null, null, "当前平台不支持系统文件选择");
 #endif
@@ -136,6 +185,18 @@ namespace IronCrown.Game
             return e;
         }
 
+        private static string[] NormalizeExtensions(string[] extensions)
+        {
+            var list = new List<string>();
+            if (extensions == null) return list.ToArray();
+            for (int i = 0; i < extensions.Length; i++)
+            {
+                string e = NormalizeExt(extensions[i]);
+                if (!list.Contains(e)) list.Add(e);
+            }
+            return list.ToArray();
+        }
+
         private static string SafeFileName(string name, string ext)
         {
             string n = string.IsNullOrEmpty(name) ? "IronCrown" + ext : name.Trim();
@@ -169,7 +230,8 @@ namespace IronCrown.Game
         }
 
         private void StartAndroid(bool save, string ext, string suggestedName, string unused,
-            string text, Action<string, string, string> onOpen, Action<bool, string> onSave)
+            string text, Action<string, string, string> onOpen, Action<bool, string> onSave,
+            Action<string, byte[], string> onOpenBinary = null, long maxBytes = 0)
         {
             string statusPath = MakeTempPath(".status");
             string dataPath = MakeTempPath(save ? ".out" : ".in" + ext);
@@ -190,12 +252,15 @@ namespace IronCrown.Game
                 _pending = new Pending
                 {
                     Save = save,
+                    Binary = !save && onOpenBinary != null,
                     StatusPath = statusPath,
                     DataPath = dataPath,
                     NamePath = namePath,
                     OnOpen = onOpen,
+                    OnOpenBinary = onOpenBinary,
                     OnSave = onSave,
                     StartedAt = Time.realtimeSinceStartup,
+                    MaxBytes = maxBytes,
                 };
                 using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
                 using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
@@ -210,6 +275,7 @@ namespace IronCrown.Game
                     else intent.Call<AndroidJavaObject>("putExtra", "namePath", namePath);
                     string mime = ext == ".txt" ? "text/plain" : "application/octet-stream";
                     intent.Call<AndroidJavaObject>("putExtra", "mime", mime);
+                    if (maxBytes > 0) intent.Call<AndroidJavaObject>("putExtra", "maxBytes", maxBytes);
                     activity.Call("startActivity", intent);
                 }
                 Debug.Log("[文件] Android 文件选择器已打开：" + (save ? "导出 " + suggestedName : "导入") + " ext=" + ext);
@@ -236,6 +302,7 @@ namespace IronCrown.Game
                 _pending = null;
                 Cleanup(timedOut.StatusPath, timedOut.DataPath, timedOut.NamePath);
                 if (timedOut.OnOpen != null) timedOut.OnOpen(null, null, "等待文件选择器超时");
+                if (timedOut.OnOpenBinary != null) timedOut.OnOpenBinary(null, null, "等待文件选择器超时");
                 if (timedOut.OnSave != null) timedOut.OnSave(false, "等待文件选择器超时");
                 return;
             }
@@ -259,35 +326,70 @@ namespace IronCrown.Game
                 {
                     if (status == "OK")
                     {
-                        string text = null;
-                        Exception readError = null;
-                        try { text = File.ReadAllText(p.DataPath, Encoding.UTF8); }
-                        catch (Exception e) { readError = e; }
-                        if (readError != null)
+                        string name = "";
+                        if (File.Exists(p.NamePath))
                         {
-                            if (p.OnOpen != null) p.OnOpen(null, null, "读取失败：" + readError.Message);
+                            try { name = File.ReadAllText(p.NamePath, Encoding.UTF8).Trim(); } catch { }
                         }
-                        else if (p.OnOpen != null)
+                        // 防止异常文件名带路径；拿不到名字时用导入 + 扩展名。
+                        if (!string.IsNullOrEmpty(name)) name = Path.GetFileName(name);
+                        if (string.IsNullOrEmpty(name)) name = "导入" + Path.GetExtension(p.DataPath);
+
+                        if (p.Binary)
                         {
-                            string name = "";
-                            if (File.Exists(p.NamePath))
+                            byte[] bytes = null;
+                            Exception readError = null;
+                            try { bytes = File.ReadAllBytes(p.DataPath); }
+                            catch (Exception e) { readError = e; }
+                            if (readError != null)
                             {
-                                try { name = File.ReadAllText(p.NamePath, Encoding.UTF8).Trim(); } catch { }
+                                if (p.OnOpenBinary != null)
+                                    p.OnOpenBinary(null, null, "读取失败：" + readError.Message);
                             }
-                            // 防止异常文件名带路径；拿不到名字时用导入 + 扩展名。
-                            if (!string.IsNullOrEmpty(name)) name = Path.GetFileName(name);
-                            if (string.IsNullOrEmpty(name)) name = "导入" + Path.GetExtension(p.DataPath);
-                            p.OnOpen(name, text, null);
+                            else if (p.MaxBytes > 0 && bytes.Length > p.MaxBytes)
+                            {
+                                if (p.OnOpenBinary != null)
+                                    p.OnOpenBinary(null, null, "文件太大（上限 "
+                                        + (p.MaxBytes / (1024 * 1024)) + " MB）");
+                            }
+                            else if (p.OnOpenBinary != null)
+                            {
+                                p.OnOpenBinary(name, bytes, null);
+                            }
+                        }
+                        else
+                        {
+                            string text = null;
+                            Exception readError = null;
+                            try { text = File.ReadAllText(p.DataPath, Encoding.UTF8); }
+                            catch (Exception e) { readError = e; }
+                            if (readError != null)
+                            {
+                                if (p.OnOpen != null) p.OnOpen(null, null, "读取失败：" + readError.Message);
+                            }
+                            else if (p.OnOpen != null)
+                            {
+                                p.OnOpen(name, text, null);
+                            }
                         }
                     }
-                    else if (status == "CANCEL") { if (p.OnOpen != null) p.OnOpen(null, null, null); }
-                    else { if (p.OnOpen != null) p.OnOpen(null, null, status.Substring(4)); }
+                    else if (status == "CANCEL")
+                    {
+                        if (p.OnOpen != null) p.OnOpen(null, null, null);
+                        if (p.OnOpenBinary != null) p.OnOpenBinary(null, null, null);
+                    }
+                    else
+                    {
+                        if (p.OnOpen != null) p.OnOpen(null, null, status.Substring(4));
+                        if (p.OnOpenBinary != null) p.OnOpenBinary(null, null, status.Substring(4));
+                    }
                 }
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[文件] 处理 Android 文件结果失败：" + e.Message);
                 if (p.OnOpen != null) p.OnOpen(null, null, "处理文件失败：" + e.Message);
+                if (p.OnOpenBinary != null) p.OnOpenBinary(null, null, "处理文件失败：" + e.Message);
                 if (p.OnSave != null) p.OnSave(false, "处理文件失败：" + e.Message);
             }
             finally
@@ -372,20 +474,36 @@ namespace IronCrown.Game
             return WindowsDialog(false, title, "IronCrown" + ext, ext);
         }
 
+        private static string WindowsOpenBinary(string title, string[] extensions)
+        {
+            string patterns = "";
+            for (int i = 0; i < extensions.Length; i++)
+            {
+                if (patterns.Length > 0) patterns += ";";
+                patterns += "*" + extensions[i];
+            }
+            string filterStr = "音频文件 (" + patterns + ")\0" + patterns + "\0所有文件 (*.*)\0*.*\0";
+            string first = extensions.Length > 0 ? extensions[0] : ".mp3";
+            return WindowsDialog(false, title, "IronCrown" + first, first, filterStr);
+        }
+
         private static string WindowsSave(string title, string suggestedName, string ext)
         {
             return WindowsDialog(true, title, suggestedName, ext);
         }
 
-        private static string WindowsDialog(bool save, string title, string suggestedName, string ext)
+        private static string WindowsDialog(bool save, string title, string suggestedName, string ext,
+            string filterOverride = null)
         {
             int maxChars = 4096;
             IntPtr filter = IntPtr.Zero, titlePtr = IntPtr.Zero, dirPtr = IntPtr.Zero;
             IntPtr fileBuf = IntPtr.Zero, defExtPtr = IntPtr.Zero;
             try
             {
-                string e = ext.TrimStart('.');
-                string filterStr = "IronCrown (*." + e + ")\0*." + e + "\0所有文件 (*.*)\0*.*\0";
+                string e = string.IsNullOrEmpty(ext) ? "" : ext.TrimStart('.');
+                string filterStr = string.IsNullOrEmpty(filterOverride)
+                    ? "IronCrown (*." + e + ")\0*." + e + "\0所有文件 (*.*)\0*.*\0"
+                    : filterOverride;
                 filter = AllocUnicode(filterStr);
                 titlePtr = AllocUnicode(title ?? (save ? "保存文件" : "打开文件"));
                 string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);

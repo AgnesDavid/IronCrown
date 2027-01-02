@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.326](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.326) · Windows zip + Android arm64 APK（debug 签名）· 2027-01-02
-> **本地最新构建：** 0.9.0.326（高清资源按需初始化 + 训练栏文本缓存 + 纠正 Android 实际画质档/新增画质预算日志；已推 GitHub、已发布 Release v0.9.0.326；APK 68,078,133 bytes、Windows zip 79,434,927 bytes；详见第二百三十三轮、[性能优化建议](docs/性能优化建议-2027-01-02.md)、[Android 可验证范围](docs/Android-可验证范围.md) 与 [交接](docs/交接-新会话必读.md)）
+> **最新发布：** [IronCrown v0.9.0.327](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.327) · Windows zip + Android arm64 APK（debug 签名）· 2027-01-02
+> **本地最新构建：** 0.9.0.327（移除合成音乐、两首内置曲 + 自定义音乐库、CC0 战斗音效、和平曲去头尾静音、文档/skill 瘦身；已推 GitHub、已发布 Release v0.9.0.327；APK 68,130,162 bytes、Windows zip 79,449,972 bytes；详见第二百三十四轮、[音频设计调研](docs/音频设计调研-2027-01-02.md)、[上下文与文档瘦身方案](docs/上下文与文档瘦身方案-2027-01-02.md)、[Android 可验证范围](docs/Android-可验证范围.md) 与 [交接](docs/交接-新会话必读.md)）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -153,7 +153,7 @@ batchmode 可能报 `0x40000015`，先处理那个实例，不要换目录重试
 | **程序集划分** | `IronCrown.Sim`（noEngineReferences）+ `IronCrown.Game`（引用 Sim + UnityEngine.UI） | 两个 `.asmdef` |
 | **战争迷雾** | 96×96 可见/探索纹理 + 一个贴地 quad（1 个 draw call 盖住全图） | `FogOfWar.cs` + `IronCrown/Fog.shader` |
 | **音频** | 代码合成 AudioClip（无素材）+ 8 个 3D AudioSource 池，消费 Sim 的 GameEvent | `SfxManager.cs` |
-| **背景音乐** | 代码合成 16 秒循环（Am–F–C–G），音量跟随设置主音量 | `MusicPlayer.cs` |
+| **背景音乐** | 两首 CC0 内置曲（和平 / 交战）按局势交叉淡化；设置里可切自定义曲库（mp3/ogg/wav，单首循环）或关闭 | `MusicPlayer.cs` / `CustomMusic.cs` / `MusicLibraryPanel.cs` |
 | **粒子** | 一个复用 ParticleSystem，按事件在世界位置 `Emit()` | `ParticleFx.cs` |
 | **程序化动画** | 移动时上下颠簸（无骨骼资源时的替代） | `BattleBootstrap.RenderBatches` |
 
@@ -554,8 +554,12 @@ Tuanjie.exe -batchmode -nographics -projectPath <项目> \
 （`UnitsKilled` / `UnitsLost` / `BuildingsRazed` / `Gathered` / `FoodProduced`），
 **只增不减、不影响模拟**；2v2/3v3 按联盟加总。胜负口径和 `CheckVictory` 一致（同归于尽 = 平局）。
 
-**背景音乐**（`MusicPlayer.cs`）：代码合成的 16 秒循环（Am–F–C–G 四小节、三个音的铺底
-+ 每拍一次低音、`tanh` 软限幅），零音频资源，音量 = 0.3 × 主音量并缓动淡入。
+**背景音乐**（`MusicPlayer.cs`，0.327 重写）：内置两首 CC0 曲 `Resources/Music/peace-bards-tale`（151.48 s）与
+`battle-medieval`（72.07 s），按和平/交战/攻城局势切换并交叉淡化；**0.327 已删除自合成 16 秒循环、`BgmSynth`/`BgmPcmCache`、
+`bgm_v1.pcm` 缓存与 exe 同级 `Music\` 自动扫描**。玩家可在「设置 → 自定义音乐」导入 mp3/ogg/wav
+（存 `persistentDataPath/Music`，最多 32 首、单首 ≤32 MB），选中一首单曲循环或随时切回内置曲；空库/加载失败自动回退内置。
+战斗音效用 8 个 CC0 录音（5 剑击 / 2 马嘶 / 1 箭矢，`Resources/Audio/Sfx`，来源见 `CREDITS.md`），UI/建造/训练/警报仍合成；
+调研、0 A.D. 对照与许可边界见 [`docs/音频设计调研-2027-01-02.md`](docs/音频设计调研-2027-01-02.md)。
 
 **备份与清理**（`Tools\Backup.ps1` / `Tools\Clean.ps1`）：这台机器没有 Git，
 用轮转 zip 快照兜底（实测一份 **0.89 MB**，默认留 10 份）；清理脚本只删
@@ -6014,6 +6018,20 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **有意保留的深色**：模态遮罩 Scrim/WindowScrim（不是文字底板）与结算页 ResultBg/ResultCard（独立模式，列为后续 A/B），本轮未动。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
+
+## 第二百三十四轮：移除合成音乐 / 自定义音乐库 / CC0 战斗音效 / 和平曲裁剪 / 文档瘦身，0.9.0.327（2027-01-02，本地构建，已推 GitHub，已发布 Release v0.9.0.327）
+
+- **本轮目标**：按用户要求去掉自合成音乐，只保留两首内置曲；删除本机外部曲《Croatian Rhapsody》与合成缓存；新增像自定义地图一样可导入/删除的自定义音乐；调研 0 A.D. 等 RTS 战斗音效并落地；裁掉和平曲头尾静音；评估并精简 skill/AGENTS/臃肿文档。
+- **移除合成音乐**：删除 `BgmSynth.cs`、`BgmPcmCache.cs`、PCM 缓存自检与 `StartupCheck.FillCache`；`MusicPlayer` 重写为两首内置 CC0 曲（`Resources/Music/peace-bards-tale`、`battle-medieval`）按和平/交战/攻城切换并交叉淡化；不再扫描 exe 同级 `Music\`，不再生成 `bgm_v1.pcm`。本机用户目录中的 `Music\Croatian Rhapsody.mp3` 与 `bgm_v1.pcm` 已删除（`Music` 空目录保留作自定义曲库）。
+- **自定义音乐**：新增 `CustomMusic`（`persistentDataPath/Music`，mp3/ogg/wav，最多 32 首、单首 ≤32 MB，重名自动 `-2`，选中项持久化）与 `MusicLibraryPanel`（独立 Canvas 206，8 行可见可滚动；点行选用、导入、删除、改用内置曲、关闭；手机走 `TouchPanelView`）。设置底部新增第 5 个按钮「自定义音乐」；导入走 `PortableFiles.OpenBinary`（Windows 原生对话框 / Android SAF，批处理直接拒绝不弹框）；Android AAR 读 `maxBytes`，复制上限默认 16 MB、硬上限 64 MB，音乐导入传 32 MB。设置 `Schema` 3→4，`MusicMode` 改 3 档（内置曲 / 自定义音乐 / 关闭音乐），旧 5 档用 `MapLegacyMusicMode` 迁移（旧 2 有曲→自定义、无曲→内置；旧 4→关闭；其余→内置）。
+- **战斗音效**：新增 8 个 CC0 单声道 WAV（`Resources/Audio/Sfx`：5 剑击、2 马嘶、1 箭矢；OpenGameArt Tinysized SFX、BigSoundBank），来源/许可见 `CREDITS.md`；`SfxManager` 按 Sim 事件播（剑击 0.07 s、箭矢 0.08 s、马嘶按骑兵 2.2/1.4/1.5 s 冷却；UI/建造/训练/警报仍合成），8 个 3D 源池、变体轮换与轻微 pitch。Sim 事件的 `Kind` 仅作表现元数据（不改伤害/状态/回放）；SimBench 默认全流程 PASS（build 3m40s、run 3s）。
+- **调研**：新增 [音频设计调研-2027-01-02.md](docs/音频设计调研-2027-01-02.md)：0 A.D. 用 SoundGroup 多变体（RandOrder/RandPitch/RandGain）+ 3D 声像 + 动画/事件触发，音乐按文明/状态播放列表；其音频是 CC BY-SA 3.0、代码 GPL，**未复用**，只借鉴设计并改用 CC0 录音。
+- **和平曲裁剪**：`peace-bards-tale.mp3` 原 158.59 s，开头 2.22 s / 结尾 5.05 s 低于 -50 dBFS；取 2.20–153.60 s，0.02 s 淡入 + 0.5 s 余弦淡出，192 kbps CBR + 原 ID3，3,810,344→3,635,759 bytes，SHA-256 `927B23C2F80262210656E136796DDA31EC6F4D201D99E0026BEE5D0282069022`；备份 `backups/Music/peace-bards-tale.orig.mp3`（不推送）。Blender 文件层：首可闻 22.5 ms、尾可闻 150.98 s、接缝 0、峰值 0.711；Unity 解码 151.48 s。**未人工试听循环接缝**。
+- **自检**：compile / `AudioCheck`（内置曲 151.48/72.07 s、8/8 音效、自定义库全项）/ `StartupCheck`（音乐档迁移）/ `UiLayoutCheck`（自定义音乐 12 首、点行/回内置/删除/关闭/触摸包裹、规则页含自定义音乐与 32MB）/ `RenderCheck` / `HdBuildingCheck` / `HdUnitCheck` / `HdLazyCheck`（非高清 1 ms、HdUnits 499 ms、HdBuildings 31 ms）全 PASS；SimBench 默认 PASS（日志在 `Tools/TestResults`）。
+- **构建**：Android batch **102 s**（Gradle 35.5 s）；APK **68,130,162 bytes**，SHA-256 `2BCB2CAB0ECFF9822D4502CCA3B88ACDE8FE6B3230069A7D5AD29AD369BD6A04`（0.9.0.327/327；仅 `INTERNET`、`FilePickerActivity` exported=false、v1/v2 debug 签名；metadata 含 `CustomMusic`/`MusicLibraryPanel`/`MapLegacyMusicMode`/`OpenBinary`，旧 `BgmSynth`/`BgmPcmCache` 为 0，资源含 8 个音效与两首内置曲）；Windows `Build.ps1` **57 s**；zip **79,449,972 bytes** / 89 纯文件（正斜杠、无目录条目），SHA-256 `5B8CFD84AB6681FB2FFE5D5DA9ADE94366EF598607C9EE9A14B90C9D08011FD4`；`Verify.ps1` **91 files match**；旧 0.326 zip 与 Android Burst 调试目录已删；exe 版本资源 0.9.0.327。
+- **文档/skill 瘦身**：`AGENTS.md` 8,104→4,569 bytes（事故复盘移到 `AGENTS-casebook.md`）；`tuanjie-engine/SKILL.md` 63,856→14,956 bytes（全文归档到 `references/archive-2027-01-02-before-slim.md`）；交接 348,010→20,380 bytes（旧全文归档到 `docs/archive/交接-至0.326-原文.md`）；新增 [上下文与文档瘦身方案-2027-01-02.md](docs/上下文与文档瘦身方案-2027-01-02.md)（README/CHANGELOG 等后续拆分步骤）。历史内容只归档不删除。
+- **未验证/边界**：Android 真机（SAF 导入 32 MB 音乐、音频延迟/并发/发热、触控、SafeArea、资源 shader）、Windows 原生对话框实际点击、和平曲裁剪后的实际试听/循环接缝、0.327 真机性能均未验证；无 AAB/发布签名；音频后续（按材质命中、音源抢占、ducking、马蹄循环、语音）未做。
+- **发布**：本提交推到 main 后打 tag/Release [v0.9.0.327](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.327)，附件 Windows zip 与 Android APK。
 
 ## 第二百三十三轮：高清资源按需初始化 / 训练栏文本缓存 / 纠正 Android 画质档判断，0.9.0.326（2027-01-02，本地构建，已推 GitHub，已发布 Release v0.9.0.326）
 

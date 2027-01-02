@@ -30,9 +30,10 @@ namespace IronCrown.Sim
         public float FromZ;
 
         /// <summary>
-        /// 事件里带的"是什么"：UnitDied / BuildingDestroyed 是 (int)UnitType / BuildingType，
-        /// NodeDepleted 是 (int)ResType。ArrowShot 里 -1 = 弓箭手、BuildingType.Tower = 箭塔；
-        /// 表现层靠它选模型/箭的起点高度，不用再回头查实体（实体已经被 Cleanup 删了）。
+        /// 事件里带的"是什么"：Attack / UnitTrained / UnitDied 是 (int)UnitType，
+        /// BuildingDestroyed 是 (int)BuildingType，NodeDepleted 是 (int)ResType。
+        /// ArrowShot 里 -1 = 弓箭手、BuildingType.Tower = 箭塔；
+        /// 表现层靠它选模型/箭的起点高度/音效，不用再回头查实体（实体已经被 Cleanup 删了）。
         /// </summary>
         public int Kind;
         /// <summary>建筑等级（UnitDied 不用）。</summary>

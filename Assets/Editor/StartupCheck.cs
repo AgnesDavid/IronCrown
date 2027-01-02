@@ -10,12 +10,13 @@ using UnityEngine;
 namespace IronCrown.EditorTools
 {
     /// <summary>
-    /// 启动链自检（2026-12-04 加）。盯的是两件"玩家一上手就会撞上、但编辑器里看不出来"的事：
+    /// 启动链自检（2026-12-04 加）。盯的是玩家一上手就会撞上、但编辑器里看不出来的启动/设置问题：
     ///
     ///   1. **换地图尺寸不崩**：开局世界固定 96×96，点「开始游戏」会按设置重建（64/96/128 或自定义图）。
     ///      以前 FogOfWar 只换 world 不换贴图，选 128 就 IndexOutOfRangeException，
     ///      异常把按钮回调打断 → 启动页永远关不掉 → 玩家看到的是"点了没反应"。
-    ///   2. **音乐 PCM 缓存能原样读回来**：缓存写坏了不能崩，只能退回现场合成。
+    ///   2. **设置顺序 / 旧档迁移**：Tunables 先 Load 再 LoadSettings；0.327 移除了合成音乐后，
+    ///      旧 MusicMode 必须映射到新的 3 档（内置/自定义/关闭），不能把旧值 2/4 误读。
     ///
     /// 命令行（不开窗口、不建 D3D 设备）：
     ///   Tuanjie.exe -batchmode -nographics -projectPath &lt;项目&gt; \
@@ -36,10 +37,9 @@ namespace IronCrown.EditorTools
             try
             {
                 CheckFogResize();
-                CheckPcmCache();
-                CheckRealCache();
                 CheckBuildingModels();
                 CheckSettingsOrder();
+                CheckMusicModeMapping();
                 CheckSettingsRoundTrip();
                 CheckTunablesRoundTrip();
                 CheckKeyBindingsRoundTrip();
@@ -60,7 +60,7 @@ namespace IronCrown.EditorTools
             }
 
             Debug.Log(_fail == 0
-                ? "[启动自检] PASS：迷雾换图 / PCM 缓存 / 设置顺序 / 全部设置往返 / 自定义参数 / 键位 / 回放参数 / 回放命名 / 性能档都正常"
+                ? "[启动自检] PASS：迷雾换图 / 设置顺序 / 音乐档迁移 / 全部设置往返 / 自定义参数 / 键位 / 回放参数 / 回放命名 / 性能档都正常"
                 : "[启动自检] FAIL：共 " + _fail + " 项");
             EditorApplication.Exit(_fail == 0 ? 0 : 1);
         }
@@ -103,6 +103,30 @@ namespace IronCrown.EditorTools
                 if (had) PlayerPrefs.SetInt(key, saved);
                 else PlayerPrefs.DeleteKey(key);
                 BattleBootstrap.LoadSettingsForStartup();
+            }
+        }
+
+        /// <summary>0.327：旧 5 档音乐来源迁移到新的 3 档（内置/自定义/关闭）。纯映射，不读磁盘。</summary>
+        private static void CheckMusicModeMapping()
+        {
+            bool ok = GameSettings.MusicModeNames.Length == 3
+                   && GameSettings.MusicModeNames[GameSettings.MusicModeBundled] == "内置曲"
+                   && GameSettings.MusicModeNames[GameSettings.MusicModeCustom] == "自定义音乐"
+                   && GameSettings.MusicModeNames[GameSettings.MusicModeOff] == "关闭音乐"
+                   && GameSettings.MapLegacyMusicMode(0, true) == GameSettings.MusicModeBundled
+                   && GameSettings.MapLegacyMusicMode(1, true) == GameSettings.MusicModeBundled
+                   && GameSettings.MapLegacyMusicMode(2, false) == GameSettings.MusicModeBundled
+                   && GameSettings.MapLegacyMusicMode(2, true) == GameSettings.MusicModeCustom
+                   && GameSettings.MapLegacyMusicMode(3, true) == GameSettings.MusicModeBundled
+                   && GameSettings.MapLegacyMusicMode(4, true) == GameSettings.MusicModeOff;
+            if (ok)
+            {
+                Debug.Log("[启动自检] OK   音乐档迁移：旧 0/1/2(空)/3 → 内置曲，旧 2(有曲)/4 → 自定义/关闭");
+            }
+            else
+            {
+                _fail++;
+                Debug.LogError("[启动自检] FAIL 音乐档迁移映射错误");
             }
         }
 
@@ -169,7 +193,7 @@ namespace IronCrown.EditorTools
                 GameSettings.UnitShadowIndex = 2;
                 GameSettings.BuildStyle = 2;
                 GameSettings.TerrainLook = 2;
-                GameSettings.MusicMode = 4;
+                GameSettings.MusicMode = GameSettings.MusicModeOff;
                 GameSettings.WindowSizeIndex = 3;
                 GameSettings.UiScaleIndex = 4;
 
@@ -237,7 +261,7 @@ namespace IronCrown.EditorTools
                 GameSettings.UnitShadowIndex = qSavedUnitShadow;
                 SameInt(bad, "建筑外观", GameSettings.BuildStyle, 2);
                 SameInt(bad, "地形外观", GameSettings.TerrainLook, 2);
-                SameInt(bad, "音乐模式", GameSettings.MusicMode, 4);
+                SameInt(bad, "音乐模式", GameSettings.MusicMode, GameSettings.MusicModeOff);
                 SameInt(bad, "窗口大小", GameSettings.WindowSizeIndex, 3);
                 SameInt(bad, "界面大小", GameSettings.UiScaleIndex, 4);
 
@@ -979,42 +1003,6 @@ namespace IronCrown.EditorTools
         }
 
         /// <summary>
-        /// 只做一件事：把真实的四条分轨合成出来写进缓存，等价于"第一次启动游戏"。
-        /// 之后跑 <see cref="Run"/> 的 <see cref="CheckRealCache"/> 就能校验真实数据，
-        /// 不用为了验证缓存去启动 exe（2026-12-05：启动 GUI 必须先问用户）。
-        /// </summary>
-        public static void FillCache()
-        {
-            try
-            {
-                var data = new float[BgmSynth.LayerCount][];
-                var watch = System.Diagnostics.Stopwatch.StartNew();
-                for (int i = 0; i < data.Length; i++) data[i] = BgmSynth.Render(i);
-
-                bool ok = BgmPcmCache.TrySave(BgmPcmCache.DefaultPath, data);
-                long size = 0;
-                try { size = new FileInfo(BgmPcmCache.DefaultPath).Length; } catch { }
-
-                var back = ok ? BgmPcmCache.TryLoad(BgmPcmCache.DefaultPath) : null;
-                bool good = back != null && back.Length == data.Length;
-                if (good)
-                {
-                    for (int i = 0; i < data.Length && good; i++)
-                        good = back[i] != null && back[i].Length == data[i].Length;
-                }
-
-                Debug.Log(string.Format("[启动自检] 缓存预生成：合成 {0} ms，写入 {1}（{2:N0} 字节），读回 {3}",
-                    watch.ElapsedMilliseconds, ok, size, good ? "一致" : "不一致"));
-                EditorApplication.Exit(ok && good ? 0 : 1);
-            }
-            catch (Exception e)
-            {
-                Debug.LogError("[启动自检] 缓存预生成失败：" + e);
-                EditorApplication.Exit(1);
-            }
-        }
-
-        /// <summary>
         /// 建筑模型：七种建筑都要能由 Kenney 模块拼出一个网格，而且归一化到单位立方体
         /// （渲染时按 (Size, 高度, Size) 再缩放，归一化错了建筑会突然变大/变小）。
         /// </summary>
@@ -1201,80 +1189,6 @@ namespace IronCrown.EditorTools
             finally
             {
                 if (go != null) UnityEngine.Object.DestroyImmediate(go);
-            }
-        }
-
-        // ---------------- 2. PCM 缓存往返 ----------------
-
-        private static void CheckPcmCache()
-        {
-            string path = Path.Combine(Path.GetTempPath(), "ironcrown_bgmcache_" + Guid.NewGuid().ToString("N") + ".pcm");
-            try
-            {
-                const int n = 1200;
-                var data = new float[BgmSynth.LayerCount][];
-                for (int i = 0; i < data.Length; i++)
-                {
-                    data[i] = new float[n];
-                    for (int k = 0; k < n; k++)
-                        data[i][k] = Mathf.Sin(2f * Mathf.PI * (k / 32f) * (i + 1)) * 0.7f;
-                }
-
-                Check(BgmPcmCache.TrySave(path, data), "PCM 缓存写入");
-
-                var back = BgmPcmCache.TryLoad(path);
-                Check(back != null, "PCM 缓存读回");
-                if (back != null)
-                {
-                    Check(back.Length == data.Length, "缓存层数一致（" + back.Length + " / " + data.Length + "）");
-                    float worst = 0f;
-                    for (int i = 0; i < back.Length && i < data.Length; i++)
-                    {
-                        if (back[i] == null || back[i].Length != n) { worst = 9f; break; }
-                        for (int k = 0; k < n; k++)
-                            worst = Mathf.Max(worst, Mathf.Abs(back[i][k] - data[i][k]));
-                    }
-                    // 16 位量化：误差上限 1/65534 ≈ 1.5e-5，留到 1e-4 足够
-                    Check(worst < 1e-4f, "缓存内容一致（最大误差 " + worst.ToString("E2") + "）");
-                }
-
-                // 坏文件必须被拒，而不是让游戏读出噪声
-                var junk = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
-                File.WriteAllBytes(path, junk);
-                Check(BgmPcmCache.TryLoad(path) == null, "坏缓存被拒绝（不崩、退回合成）");
-            }
-            catch (Exception e)
-            {
-                _fail++;
-                Debug.LogError("[启动自检] FAIL PCM 缓存自检抛异常：" + e);
-            }
-            finally
-            {
-                try { if (File.Exists(path)) File.Delete(path); } catch { }
-            }
-        }
-
-        // ---------------- 3. 真缓存（跑过一次游戏之后才有） ----------------
-
-        private static void CheckRealCache()
-        {
-            string path = BgmPcmCache.DefaultPath;
-            if (!File.Exists(path))
-            {
-                Debug.Log("[启动自检] 跳过真缓存：还没生成过 " + path);
-                return;
-            }
-
-            var data = BgmPcmCache.TryLoad(path);
-            Check(data != null, "真缓存能读（" + path + "）");
-            if (data == null) return;
-
-            Check(data.Length == BgmSynth.LayerCount,
-                "真缓存分轨数 " + data.Length + " / " + BgmSynth.LayerCount);
-            for (int i = 0; i < data.Length; i++)
-            {
-                Check(data[i] != null && data[i].Length == BgmSynth.SampleCount,
-                    "真缓存第 " + i + " 条长度 " + (data[i] == null ? -1 : data[i].Length) + " / " + BgmSynth.SampleCount);
             }
         }
 

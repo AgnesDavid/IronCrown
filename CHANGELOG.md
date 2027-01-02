@@ -9,6 +9,18 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.327 (2027-01-02, 移除合成音乐/自定义音乐库/CC0 战斗音效/和平曲裁剪/文档瘦身，本地构建/已推 GitHub/已发布 Release v0.9.0.327)
+
+- **移除合成音乐**：删除 `BgmSynth.cs`/`BgmPcmCache.cs`、PCM 缓存自检与 `StartupCheck.FillCache`；`MusicPlayer` 改为两首内置 CC0 曲（`Resources/Music/peace-bards-tale`、`battle-medieval`）按和平/交战/攻城切换并交叉淡化；不再扫描 exe 同级 `Music\`，不再生成 `bgm_v1.pcm`。本机 `Music\Croatian Rhapsody.mp3` 与 `bgm_v1.pcm` 已删除。
+- **自定义音乐**：`CustomMusic` + `MusicLibraryPanel`（层级 206）；库目录 `persistentDataPath/Music`，mp3/ogg/wav，最多 32 首、单首 ≤32 MB，重名 `-2`；设置底部「自定义音乐」入口；点行选用、导入、删除、改用内置曲；`MusicMode` 3 档（内置曲/自定义音乐/关闭音乐），`Schema` 4，旧 5 档用 `MapLegacyMusicMode` 迁移。导入走 `PortableFiles.OpenBinary`（Windows 对话框/Android SAF；批处理不弹框）；AAR 复制上限读 `maxBytes`（音乐 32 MB；默认 16 MB/硬上限 64 MB）。
+- **战斗音效**：`Resources/Audio/Sfx` 新增 8 个 CC0 单声道 WAV（5 剑击/2 马嘶/1 箭矢；来源见 `CREDITS.md`）；`SfxManager` 按 Sim 事件播，剑击 0.07 s / 箭矢 0.08 s / 马嘶 2.2、1.4、1.5 s 冷却，UI/建造/训练/警报仍合成；Sim 事件 `Kind` 只作表现元数据，SimBench 默认 PASS。
+- **和平曲裁剪**：`peace-bards-tale.mp3` 取 2.20–153.60 s，0.02 s 淡入 + 0.5 s 余弦淡出，192 kbps CBR + 原 ID3，3,810,344→3,635,759 bytes，SHA-256 `927B23C2F80262210656E136796DDA31EC6F4D201D99E0026BEE5D0282069022`；原文件备份 `backups/Music/`（不推送）。首可闻 22.5 ms / 尾 150.98 s / 接缝 0 / 峰值 0.711（文件层；未人工试听）。
+- **调研**：`docs/音频设计调研-2027-01-02.md`（0 A.D. SoundGroup 多变体/3D/状态化音乐；其音频 CC BY-SA 3.0、代码 GPL，未复用）。
+- **文档瘦身**：`AGENTS.md` 8,104→4,569 bytes；`tuanjie-engine/SKILL.md` 63,856→14,956 bytes（旧全文归档）；交接 348,010→20,380 bytes（旧全文归档 `docs/archive/交接-至0.326-原文.md`）；新增 `docs/上下文与文档瘦身方案-2027-01-02.md`。
+- **自检**：compile / `AudioCheck` / `StartupCheck` / `UiLayoutCheck` / `RenderCheck` / `HdBuildingCheck` / `HdUnitCheck` / `HdLazyCheck` 全 PASS；SimBench 默认 PASS。
+- **构建**：Android batch **102 s**（Gradle 35.5 s）；APK **68,130,162 bytes**，SHA-256 `2BCB2CAB0ECFF9822D4502CCA3B88ACDE8FE6B3230069A7D5AD29AD369BD6A04`（0.9.0.327/327；仅 INTERNET、`FilePickerActivity` exported=false、v1/v2 debug 签名）；Windows `Build.ps1` **57 s**；zip **79,449,972 bytes** / 89 纯文件，SHA-256 `5B8CFD84AB6681FB2FFE5D5DA9ADE94366EF598607C9EE9A14B90C9D08011FD4`；`Verify.ps1` **91 files match**；旧 0.326 zip 与 Android Burst 调试目录已删。
+- **未验证**：Android 真机（SAF 32 MB 音乐导入、音频延迟/并发/发热、触控、SafeArea、资源 shader）、Windows 原生对话框实际点击、和平曲试听/循环接缝；无 AAB/发布签名。详见 [音频设计调研](docs/音频设计调研-2027-01-02.md)、[上下文瘦身方案](docs/上下文与文档瘦身方案-2027-01-02.md)、[Android 可验证范围](docs/Android-可验证范围.md)。
+
 ## 0.9.0.326 (2027-01-02, 高清资源按需初始化/训练栏文本缓存/纠正 Android 实际画质档，本地构建/已推 GitHub/已发布 Release v0.9.0.326)
 
 - **画质档实证纠正**：0.325 建议文档误把 Android 当成 Ultra；0.326 构建后直接查 APK/`globalgamemanagers`：**Android `m_CurrentQuality=2` = Medium（1 级联/20m/Low 阴影分辨率/无 MSAA），Windows=5 Ultra（4 级联/150m/High/2× MSAA）**。新增 `PerformanceProfile.QualityBudgetDescription()`，`[性能档] 启动` 日志打印实际画质档与预算；本轮不盲降 Android 画质，先补真机基线。`docs/性能优化建议-2027-01-02.md` 的 P1 依据已更正。
