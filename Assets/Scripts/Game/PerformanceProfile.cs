@@ -727,6 +727,7 @@ namespace IronCrown.Game
             string cli = CommandLineOverrideSummary();
             Debug.Log("[性能档] " + tag + "：" + DescribeCurrent()
                       + "；GPU=" + GpuDescription()
+                      + "；画质=" + QualityBudgetDescription()
                       + "；自定义=" + CustomFilePath
                       + "；最小化/失焦=" + (EffectiveRunInBackground ? "继续" : "暂停")
                       + "；自动减速=" + (EffectiveTimeDilation
@@ -734,6 +735,25 @@ namespace IronCrown.Game
                               GameSettings.SimThrottleMinNames.Length - 1)]
                           : "关")
                       + (cli.Length > 0 ? "；命令行=" + cli : string.Empty));
+        }
+
+        /// <summary>
+        /// 0.326：把当前 QualitySettings 的实际预算写进日志，避免再凭编辑器/Windows 的档位推断 Android。
+        /// 0.325 的 APK 里 QualitySettings.m_CurrentQuality=2（Medium：1 级联/20m/Low 阴影分辨率/无 MSAA），
+        /// Windows 是 5（Ultra：4 级联/150m/2× MSAA）；真机基线先看这一行。
+        /// </summary>
+        public static string QualityBudgetDescription()
+        {
+            int level = 0;
+            if (QualitySettings.names != null && QualitySettings.names.Length > 0)
+                level = Mathf.Clamp(QualitySettings.GetQualityLevel(), 0, QualitySettings.names.Length - 1);
+            string name = QualitySettings.names != null && QualitySettings.names.Length > 0
+                ? QualitySettings.names[level] : "?";
+            string aa = QualitySettings.antiAliasing <= 0 ? "关" : QualitySettings.antiAliasing + "×";
+            return name + "（" + Application.platform + "；级联 " + QualitySettings.shadowCascades
+                   + "，阴影距离 " + QualitySettings.shadowDistance.ToString("0") + "m"
+                   + "，阴影分辨率 " + QualitySettings.shadowResolution
+                   + "，MSAA " + aa + "）";
         }
     }
 

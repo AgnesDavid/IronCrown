@@ -6300,6 +6300,61 @@ namespace IronCrown.EditorTools
             go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
             Canvas.ForceUpdateCanvases();
 
+            // 6) 0.326：训练栏文本缓存。稳定帧不能重复重建字符串；队列/标题/时间变化必须当帧刷新。
+            {
+                world.SetStartResources(Team.Player, 9999, 9999, 9999, 9999);
+                world.Players[(int)Team.Player].PopCap += 200;
+                sel.SelectBuilding(b1.Id);
+                b1.QueueTimer = 1.23f;
+                go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+
+                int buildsAtRest = hud.TrainingTextBuilds;
+                for (int i = 0; i < 5; i++)
+                    go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+                int buildsAfterIdle = hud.TrainingTextBuilds;
+
+                bool okQueue = world.CommandTrain(b1.Id, UnitType.Soldier);
+                b1.QueueTimer = 2.34f;
+                go.SendMessage("Update", SendMessageOptions.DontRequireReceiver);
+                Canvas.ForceUpdateCanvases();
+                int buildsAfterChange = hud.TrainingTextBuilds;
+
+                string cacheTitle = "", cacheQueue = "", cacheTime = "";
+                var pT = Find(root, "TrainPanel");
+                if (pT != null)
+                {
+                    var allTexts = pT.GetComponentsInChildren<TextMeshProUGUI>(true);
+                    for (int i = 0; i < allTexts.Length; i++)
+                    {
+                        string s = allTexts[i].text ?? "";
+                        if (s.Contains("兵营训练")) cacheTitle = s;
+                        else if (s.Contains("队列 ")) cacheQueue = s;
+                        else if (s.Contains(" / ") && s.EndsWith("秒")) cacheTime = s;
+                    }
+                }
+                bool okQueueText = okQueue && cacheQueue.Contains("队列 " + b1.Queue.Count + "/")
+                                   && cacheQueue.Contains("步兵");
+                bool okTitle = cacheTitle.Contains("兵营训练") && cacheTitle.Contains("步兵");
+                bool okTime = cacheTime.Contains("2.3 /");
+                bool okCache = buildsAfterIdle == buildsAtRest && buildsAfterChange > buildsAfterIdle;
+                if (okCache && okQueueText && okTitle && okTime)
+                {
+                    log.AppendLine("[训练面板] 缓存：稳定帧 5 次更新重建 0 次（累计 " + buildsAfterIdle
+                                   + "），加队列/推进计时当帧重建 " + (buildsAfterChange - buildsAfterIdle)
+                                   + " 次；标题/队列/时间即时更新");
+                }
+                else
+                {
+                    problems++;
+                    log.AppendLine("[训练面板] FAIL 缓存/即时刷新：稳定帧 " + buildsAtRest + "→" + buildsAfterIdle
+                                   + "，变化后=" + buildsAfterChange + " okQueue=" + okQueue
+                                   + " 队列=" + okQueueText + " 标题=" + okTitle + " 时间=" + okTime
+                                   + " queueText=「" + cacheQueue + "」 title=「" + cacheTitle + "」 time=「" + cacheTime + "」");
+                }
+            }
+
             return problems;
         }
 

@@ -185,6 +185,35 @@ namespace IronCrown.Game
         private readonly StringBuilder _sb = new StringBuilder(192);
         private readonly StringBuilder _trainQueueSb = new StringBuilder(96);
         private readonly int[] _trainQueueCounts = new int[5];
+        // 0.326：训练栏每帧 Update 都会跑。TMP 对相同文本会早退（不重建网格），但每帧拼字符串
+        // 本身仍会分配 GC。这里只缓存"上一次显示的内容"：标题/队列/十分之一秒/兵营序号变化时
+        // 才重建，界面仍在变化当帧刷新（不做 10Hz 节流）。
+        private string _trainTitleCache;
+        private int _trainTitleId = -1;
+        private int _trainTitleHead = -1;
+        private int _trainTitleOrdinal = -1;
+        private string _trainTimeCache;
+        private int _trainTimeTenths = -1;
+        private int _trainTimeTotalTenths = -1;
+        private readonly List<UnitType> _trainQueueCache = new List<UnitType>(20);
+        private int _trainQueueCacheId = -1;
+        private int _trainQueueCapacity = -1;
+        private string _castleTitleCache;
+        private int _castleTitleHead = -1;
+        private string _castleTimeCache;
+        private int _castleTimeTenths = -1;
+        private int _castleTimeTotalTenths = -1;
+        private string _castleQueueCache;
+        private int _castleQueueCount = -1;
+        private int _castleQueueCapacity = -1;
+        private readonly List<int> _trainOtherCacheId = new List<int>(32);
+        private readonly List<int> _trainOtherCacheCount = new List<int>(32);
+        private readonly List<int> _trainOtherCacheHead = new List<int>(32);
+        private readonly List<int> _trainOtherCacheOrdinal = new List<int>(32);
+        private readonly List<string> _trainOtherCacheText = new List<string>(32);
+        private int _trainTextBuilds;
+        /// <summary>自检/诊断用：训练栏重建字符串的次数（缓存命中时不增加）。</summary>
+        public int TrainingTextBuilds { get { return _trainTextBuilds; } }
 
         private TextMeshProUGUI _placeHint;
         private Image _placeHintBg;
@@ -2361,6 +2390,11 @@ namespace IronCrown.Game
 
                 _trainOtherButtons.Add(btn);
                 _trainOtherLabels.Add(label);
+                _trainOtherCacheId.Add(-1);
+                _trainOtherCacheCount.Add(-1);
+                _trainOtherCacheHead.Add(-2);
+                _trainOtherCacheOrdinal.Add(-1);
+                _trainOtherCacheText.Add(string.Empty);
                 chip.SetActive(false);
             }
 
@@ -2503,10 +2537,36 @@ namespace IronCrown.Game
                 var ct = castle.Queue[0];
                 float ctotal = World.TrainSeconds(castle);
                 float cprog = World.TrainProgress(castle);
-                _castleTrainTitle.text = "主城训练：" + Defs.Unit(ct).Name;
-                _castleTrainTime.text = castle.QueueTimer.ToString("0.0") + " / " + ctotal.ToString("0.0") + " 秒";
+                int cHead = (int)ct;
+                if (_castleTitleCache == null || _castleTitleHead != cHead)
+                {
+                    _castleTitleHead = cHead;
+                    _castleTitleCache = "主城训练：" + Defs.Unit(ct).Name;
+                    _trainTextBuilds++;
+                }
+                _castleTrainTitle.text = _castleTitleCache;
+
+                int cTimer10 = Tenths(castle.QueueTimer);
+                int cTotal10 = Tenths(ctotal);
+                if (_castleTimeCache == null || _castleTimeTenths != cTimer10 || _castleTimeTotalTenths != cTotal10)
+                {
+                    _castleTimeTenths = cTimer10;
+                    _castleTimeTotalTenths = cTotal10;
+                    _castleTimeCache = castle.QueueTimer.ToString("0.0") + " / " + ctotal.ToString("0.0") + " 秒";
+                    _trainTextBuilds++;
+                }
+                _castleTrainTime.text = _castleTimeCache;
                 _castleTrainBar.fillAmount = cprog;
-                _castleTrainQueue.text = "主城队列 " + castle.Queue.Count + "/" + Defs.QueueCapacity;
+
+                int cCap = Defs.QueueCapacity;
+                if (_castleQueueCache == null || _castleQueueCount != castle.Queue.Count || _castleQueueCapacity != cCap)
+                {
+                    _castleQueueCount = castle.Queue.Count;
+                    _castleQueueCapacity = cCap;
+                    _castleQueueCache = "主城队列 " + castle.Queue.Count + "/" + cCap;
+                    _trainTextBuilds++;
+                }
+                _castleTrainQueue.text = _castleQueueCache;
             }
 
             var b = FindProducingBuilding();
@@ -2518,38 +2578,70 @@ namespace IronCrown.Game
             float total = World.TrainSeconds(b);
             float progress = World.TrainProgress(b);
 
-            _trainTitle.text = "兵营训练：" + Defs.Unit(type).Name + "（" + BuildingShortName(b) + "）";
-            _trainTimeText.text = b.QueueTimer.ToString("0.0") + " / " + total.ToString("0.0") + " 秒";
+            int head = (int)type;
+            int ordinal = BarracksOrdinal(b);
+            if (_trainTitleCache == null || _trainTitleId != b.Id || _trainTitleHead != head
+                || _trainTitleOrdinal != ordinal)
+            {
+                _trainTitleId = b.Id;
+                _trainTitleHead = head;
+                _trainTitleOrdinal = ordinal;
+                _trainTitleCache = "兵营训练：" + Defs.Unit(type).Name + "（"
+                                   + (ordinal > 0 ? "兵营" + ordinal : BuildingShortName(b)) + "）";
+                _trainTextBuilds++;
+            }
+            _trainTitle.text = _trainTitleCache;
+
+            int timer10 = Tenths(b.QueueTimer);
+            int total10 = Tenths(total);
+            if (_trainTimeCache == null || _trainTimeTenths != timer10 || _trainTimeTotalTenths != total10)
+            {
+                _trainTimeTenths = timer10;
+                _trainTimeTotalTenths = total10;
+                _trainTimeCache = b.QueueTimer.ToString("0.0") + " / " + total.ToString("0.0") + " 秒";
+                _trainTextBuilds++;
+            }
+            _trainTimeText.text = _trainTimeCache;
             _trainBarFill.fillAmount = progress;
 
             // 队列：**始终**写总数。以前只有一个在造时走 else 分支写"队列：无"，
             // 结果点了"农民"（队列里就 1 个）反而显示无，玩家以为没排上。
-            var q = _trainQueueSb;
-            q.Clear();
-            q.Append("队列 ");
-            q.Append(b.Queue.Count).Append('/').Append(Defs.QueueCapacity);
-            if (b.Queue.Count > 1)
+            int cap = Defs.QueueCapacity;
+            if (_trainQueueCapacity != cap || _trainQueueCacheId != b.Id || !QueueSameAsCache(b.Queue))
             {
-                var counts = _trainQueueCounts;
-                System.Array.Clear(counts, 0, counts.Length);
-                for (int i = 1; i < b.Queue.Count; i++) counts[(int)b.Queue[i]]++;
+                _trainQueueCapacity = cap;
+                _trainQueueCacheId = b.Id;
+                _trainQueueCache.Clear();
+                for (int i = 0; i < b.Queue.Count; i++) _trainQueueCache.Add(b.Queue[i]);
 
-                q.Append("（后面 ");
-                bool first = true;
-                for (int k = 0; k < counts.Length; k++)
+                var q = _trainQueueSb;
+                q.Clear();
+                q.Append("队列 ");
+                q.Append(b.Queue.Count).Append('/').Append(cap);
+                if (b.Queue.Count > 1)
                 {
-                    if (counts[k] <= 0) continue;
-                    if (!first) q.Append("   ");
-                    q.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(counts[k]);
-                    first = false;
+                    var counts = _trainQueueCounts;
+                    System.Array.Clear(counts, 0, counts.Length);
+                    for (int i = 1; i < b.Queue.Count; i++) counts[(int)b.Queue[i]]++;
+
+                    q.Append("（后面 ");
+                    bool first = true;
+                    for (int k = 0; k < counts.Length; k++)
+                    {
+                        if (counts[k] <= 0) continue;
+                        if (!first) q.Append("   ");
+                        q.Append(Defs.Unit((UnitType)k).Name).Append(" ×").Append(counts[k]);
+                        first = false;
+                    }
+                    q.Append("）");
                 }
-                q.Append("）");
+                else
+                {
+                    q.Append("　后面没有排队的");
+                }
+                _trainQueueText.text = q.ToString();
+                _trainTextBuilds++;
             }
-            else
-            {
-                q.Append("　后面没有排队的");
-            }
-            _trainQueueText.text = q.ToString();
 
             UpdateTrainOthers(b.Id);
         }
@@ -2614,9 +2706,23 @@ namespace IronCrown.Game
                 if (!chip.activeSelf) chip.SetActive(true);
 
                 var t = _trainOtherLabels[shown];
-                t.text = b.Queue.Count > 0
-                    ? BuildingShortName(b) + " " + Defs.Unit(b.Queue[0]).Name + "×" + b.Queue.Count
-                    : BuildingShortName(b) + " 空闲";
+                int qcount = b.Queue.Count;
+                int qhead = qcount > 0 ? (int)b.Queue[0] : -1;
+                int qord = BarracksOrdinal(b);
+                if (_trainOtherCacheId[shown] != b.Id || _trainOtherCacheCount[shown] != qcount
+                    || _trainOtherCacheHead[shown] != qhead || _trainOtherCacheOrdinal[shown] != qord)
+                {
+                    string qname = qord > 0 ? "兵营" + qord : BuildingShortName(b);
+                    _trainOtherCacheId[shown] = b.Id;
+                    _trainOtherCacheCount[shown] = qcount;
+                    _trainOtherCacheHead[shown] = qhead;
+                    _trainOtherCacheOrdinal[shown] = qord;
+                    _trainOtherCacheText[shown] = qcount > 0
+                        ? qname + " " + Defs.Unit(b.Queue[0]).Name + "×" + qcount
+                        : qname + " 空闲";
+                    _trainTextBuilds++;
+                }
+                t.text = _trainOtherCacheText[shown];
 
                 shown++;
             }
@@ -2658,19 +2764,40 @@ namespace IronCrown.Game
 
             if (b.Type == BuildingType.Barracks)
             {
-                int n = 0;
-                var list = _world.BuildingsOf(Team.Player, BuildingType.Barracks);
-                for (int i = 0; i < list.Count; i++)
-                {
-                    var x = list[i];
-                    if (!x.Alive) continue;
-                    n++;
-                    if (x.Id == b.Id) return "兵营" + n;
-                }
-                return "兵营";
+                int n = BarracksOrdinal(b);
+                return n > 0 ? "兵营" + n : "兵营";
             }
 
             return string.IsNullOrEmpty(b.Def.Name) ? "建筑" : b.Def.Name;
+        }
+
+        /// <summary>0.326：兵营在存活兵营列表里的 1 起始序号；标题缓存用它判断“兵营 N”有没有变。</summary>
+        private int BarracksOrdinal(Building b)
+        {
+            if (b == null || b.Type != BuildingType.Barracks) return 0;
+            var list = _world.BuildingsOf(Team.Player, BuildingType.Barracks);
+            int n = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var x = list[i];
+                if (!x.Alive) continue;
+                n++;
+                if (x.Id == b.Id) return n;
+            }
+            return 0;
+        }
+
+        private static int Tenths(float value)
+        {
+            return Mathf.RoundToInt(value * 10f);
+        }
+
+        private bool QueueSameAsCache(List<UnitType> queue)
+        {
+            if (_trainQueueCache.Count != queue.Count) return false;
+            for (int i = 0; i < queue.Count; i++)
+                if (_trainQueueCache[i] != queue[i]) return false;
+            return true;
         }
 
         // ---------------- AI 情报面板 ----------------

@@ -1261,6 +1261,7 @@ namespace IronCrown.Game
                 return;
             }
             BuildAssets();
+            EnsureHdRenderersForCurrentStyle();
             if (terrainChanged) RebuildTerrain();
         }
 
@@ -4382,14 +4383,39 @@ namespace IronCrown.Game
             // 地形：网格/材质/GameObject 都复用，这里只重填顶点（2026-12-12 修内存泄漏）
             BuildTerrainMesh();
 
-            EnsureHdUnits();
-            EnsureHdBuildings();
+            EnsureHdRenderersForCurrentStyle();
 
             // 从这一刻起普通 Sim 参数冻结；性能档的 AI 思考间隔是例外，会经 Rule 回放事件中途生效。
             Tunables.FreezeSim = true;
         }
 
         private HdBuildings _hdBuildings;
+        /// <summary>按需初始化日志只打一次，避免每次重开/回放刷屏。</summary>
+        private bool _hdLazyReported;
+
+        /// <summary>
+        /// 0.326：高清渲染器按当前外观按需创建。默认/低配外观（小兵非高清、建筑非高清）下，
+        /// HdUnits.Init 仍会加载 5 个高清兵种、量身高/步频并构建 VAT，HdBuildings.Init 会加载
+        /// 21 个建筑 Prefab 并拆部件 —— 这些资源在非高清档完全用不上。
+        /// 0.325 之前每次 LoadWorld 都无条件初始化；现在只在当前外观确实用到高清时才建，
+        /// 运行中切到高清由 ApplyRenderStyle 再调本方法补建。
+        /// </summary>
+        private void EnsureHdRenderersForCurrentStyle()
+        {
+            if (_world == null) return;
+            bool unitHd = RenderStyle.Clamp(GameSettings.RenderStyle) == RenderStyle.Hd;
+            bool buildHd = EffectiveBuildingStyle() == BuildingStyle.Hd;
+            if (unitHd) EnsureHdUnits();
+            else if (_hdUnits != null) _hdUnits.SetWorld(_world);   // 旧高清场换局时仍重置，避免保留上一局计数/池
+            if (buildHd) EnsureHdBuildings();
+            else if (_hdBuildings != null) _hdBuildings.SetWorld(_world);
+            if (!_hdLazyReported)
+            {
+                _hdLazyReported = true;
+                Debug.Log("[高清] 按需初始化：小兵=" + (unitHd ? "高清（加载 HdUnits）" : "非高清（跳过 HdUnits）")
+                          + "，建筑=" + (buildHd ? "高清（加载 HdBuildings）" : "非高清（跳过 HdBuildings）"));
+            }
+        }
 
         private void EnsureHdBuildings()
         {

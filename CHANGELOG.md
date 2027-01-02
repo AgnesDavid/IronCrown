@@ -9,6 +9,16 @@
 
 - 记录 0 A.D. Petra、OpenRA、Spring RTS 的 AI 可借鉴点，见 docs/AI-开源参考与借鉴.md。
 
+## 0.9.0.326 (2027-01-02, 高清资源按需初始化/训练栏文本缓存/纠正 Android 实际画质档，本地构建/已推 GitHub/已发布 Release v0.9.0.326)
+
+- **画质档实证纠正**：0.325 建议文档误把 Android 当成 Ultra；0.326 构建后直接查 APK/`globalgamemanagers`：**Android `m_CurrentQuality=2` = Medium（1 级联/20m/Low 阴影分辨率/无 MSAA），Windows=5 Ultra（4 级联/150m/High/2× MSAA）**。新增 `PerformanceProfile.QualityBudgetDescription()`，`[性能档] 启动` 日志打印实际画质档与预算；本轮不盲降 Android 画质，先补真机基线。`docs/性能优化建议-2027-01-02.md` 的 P1 依据已更正。
+- **高清资源按需初始化**：`LoadWorld` 不再无条件创建 HdUnits/HdBuildings；新增 `EnsureHdRenderersForCurrentStyle()`，只在当前外观用到高清时创建，运行中切高清由 `ApplyRenderStyle()` 补建，切回非高清保留组件并 `SetWorld` 复位。HdBuildings 探测对象在编辑器批处理里用 `DestroyImmediate`。新增 `HdLazyCheck`：非高清不建组件（0–4 ms）；HdUnits 初始化约 0.34–0.39 s；HdBuildings 约 0.02–0.07 s（编辑器批处理实测，不是真机）；默认/低配玩家进局、重开、回放、编辑器读盘少加载 5 个高清兵种（含 VAT）与 21 个高清建筑 Prefab。**不是 FPS 提升**。
+- **训练栏文本缓存**：`HudUI` 训练面板/主城面板/其他兵营小按钮的标题、时间、队列按缓存键重建；稳定帧不再每帧拼字符串。`UiLayoutCheck`：稳定帧 5 次更新重建 0 次，加队列+推进计时当帧重建 2 次，标题/队列/时间即时刷新；保留 `TrainingTextBuilds` 诊断计数。TMP 赋值与建筑扫描仍在每帧，未测 GC/FPS。
+- **未改**：Android 资源点仍专用 shader + 逐对象 `DrawMesh`；Auto 画质仍 2 档全关阴影、未加中间档；A*/AI/20Hz tick/Sim 未动，SimBench 未重跑。
+- **自检**：compile / `UiLayoutCheck` / `StartupCheck` / `RenderCheck` / `AudioCheck` / `HdBuildingCheck` / `HdUnitCheck` / 新增 `HdLazyCheck` 全 PASS；Android APK `apksigner` v1/v2；仅 `INTERNET` 权限、`FilePickerActivity` exported=false。
+- **构建**：Android batch **79 s**（Gradle 24.3 s）；Windows `Build.ps1` **40 s**；APK **68,078,133 bytes**，SHA-256 `8FC5BA453E09A7C88717EDA496D6EA2274C2C397FC16A832E22512C3CB4B5069`；Windows zip **79,434,927 bytes** / 89 条目，SHA-256 `C2320A00AF8D782568CA8683067CC26146B2FB2511F31569149E80DFC72B4A33`；`Verify.ps1` **91 files match**；旧 0.325 zip 与 Android Burst 调试目录已删。
+- **发布/未验证**：代码+文档同一提交后打 tag/Release [v0.9.0.326](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.326)。**未验证**：Android 真机（内存/进局耗时/帧率/画质）、Windows 原生文件对话框、Android SAF；无 AAB/发布签名；Sim 未改、SimBench 未重跑。
+
 ## 0.9.0.325 (2027-01-02, Android 高清城墙/农场材质兼容/手机 UI 缩放与 AI 情报/游戏内导入导出/战斗音乐去尾部静默，本地构建/已推 GitHub/已发布 Release v0.9.0.325)
 
 - Android 城墙/农场：`HdBuildingCheck` 确认高清建筑只有 Farm(6 个材质) 与 Wall(1 个) 是 FBX 内嵌 `Standard`；Android 上 `HdBuildings` 在构建 Variant 时把它们转成 `glTF/PbrMetallicRoughness`（贴图/颜色/金属/粗糙度/Cull 全搬、`enableInstancing=true`），继续走 `DrawMeshInstanced`，不改逐对象；转换失败自检 FAIL。Windows 保持 Standard。仅「建筑外观=高清」档生效。

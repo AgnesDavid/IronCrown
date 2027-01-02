@@ -229,7 +229,10 @@ namespace IronCrown.Game
             }
 
             probe.SetActive(false);
-            Destroy(probe);
+            // 编辑器自检（无窗口批处理）不是 Play Mode，Destroy 会延迟到下一帧；
+            // 立刻销毁，避免自检里留下未清理的探测对象。
+            if (Application.isPlaying) Destroy(probe);
+            else DestroyImmediate(probe);
             if (parts.Count == 0 || !hasBounds) return null;
 
             var parr = parts.ToArray();

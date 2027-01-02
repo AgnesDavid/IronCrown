@@ -11,8 +11,8 @@
 > **新会话先读** [`docs/交接-新会话必读.md`](docs/交接-新会话必读.md)：当前版本、常用命令、未完成清单、验收基线、GitHub 推送流程都在那一页。
 > 版本号规则与逐版变更见 [`CHANGELOG.md`](CHANGELOG.md)；`ProjectSettings.asset` 的
 > `bundleVersion` 是唯一版本源，`Tools\Build.ps1` 每次构建递增最后一段并写入 exe 版本资源。
-> **最新发布：** [IronCrown v0.9.0.325](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.325) · Windows zip + Android arm64 APK（debug 签名）· 2027-01-02
-> **本地最新构建：** 0.9.0.325（Android 高清城墙/农场材质兼容 + 手机 UI 缩放/小地图/AI 情报全屏页 + 游戏内导入导出（Windows/Android） + 战斗音乐去尾部静默；已推 GitHub、已发布 Release v0.9.0.325；APK 68,066,657 bytes、Windows zip 79,433,330 bytes；详见第二百三十二轮、[性能优化建议](docs/性能优化建议-2027-01-02.md)、[Android 可验证范围](docs/Android-可验证范围.md) 与 [回放与地图-电脑手机互传](docs/回放与地图-电脑手机互传.md)）
+> **最新发布：** [IronCrown v0.9.0.326](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.326) · Windows zip + Android arm64 APK（debug 签名）· 2027-01-02
+> **本地最新构建：** 0.9.0.326（高清资源按需初始化 + 训练栏文本缓存 + 纠正 Android 实际画质档/新增画质预算日志；已推 GitHub、已发布 Release v0.9.0.326；APK 68,078,133 bytes、Windows zip 79,434,927 bytes；详见第二百三十三轮、[性能优化建议](docs/性能优化建议-2027-01-02.md)、[Android 可验证范围](docs/Android-可验证范围.md) 与 [交接](docs/交接-新会话必读.md)）
 > 验收对照见 [docs/验收对照-性能方案.md](docs/验收对照-性能方案.md)；真实 Player 测试与新增的“失焦继续运行”设置见 [docs/实机验证-后台运行与性能A-B-0.272.md](docs/实机验证-后台运行与性能A-B-0.272.md)；固定墙钟采样与 VAT Job 首块见 [docs/实机验证-Job多线程与固定窗口采样-0.276.md](docs/实机验证-Job多线程与固定窗口采样-0.276.md)。
 
 ## 玩法
@@ -6014,6 +6014,18 @@ GPU 实例化的第一版；**需要实机验证观感/性能**。
 - **有意保留的深色**：模态遮罩 Scrim/WindowScrim（不是文字底板）与结算页 ResultBg/ResultCard（独立模式，列为后续 A/B），本轮未动。
 - **验证**：compile PASS；`UiLayoutCheck` PASS；`StartupCheck` PASS；`RenderCheck` PASS；SimBench 默认场景 PASS。Sim 源码未改，未重跑 42 项全套与 maps/bigmap。真实 Player 前台单实例 6 次（splash/f4/settings/ai/hud/labels）全部 exit 0、无残留进程；`final315_labels.png` 是临时把血条文字设为「全部」截的，截后已恢复为原值「关闭」。
 - **构建**：`Build\IronCrown-0.9.0.315-win64.zip` = **71,836,550 bytes**、89 条目、SHA-256 `383ABE97901CDC741AA7F8AB82B439E317D70172141BDDE814AD8DAF8D200221`；`SHA256SUMS` Verify **90 files match**；无 PDB、无 `Build\preview`。0.314 zip 已删除，本地只留 0.315。**未推 GitHub、未发布**，最新 Release 仍是 v0.9.0.307。
+
+## 第二百三十三轮：高清资源按需初始化 / 训练栏文本缓存 / 纠正 Android 画质档判断，0.9.0.326（2027-01-02，本地构建，已推 GitHub，已发布 Release v0.9.0.326）
+
+- **本轮目标**：在 0.325 修复基础上落地有依据的性能优化；先核清 Android 真实画质档，避免按错误前提盲降画质。
+- **先纠正一个前提**：0.325 性能建议里写“QualitySettings 仍是 Ultra（4 级联/150m/2× MSAA）”。0.326 构建后直接核对：**Android APK 的 `QualitySettings.m_CurrentQuality=2`（Medium：1 级联/20m/Low 阴影分辨率/无 MSAA），Windows 构建为 5（Ultra：4 级联/150m/High/2× MSAA）**。因此移动端本来就不是 Ultra，“P1 移动端最大潜在收益”不成立。新增 `PerformanceProfile.QualityBudgetDescription()`，`[性能档] 启动` 日志现在会打印实际档位/级联/阴影距离/阴影分辨率/MSAA/平台，真机先看这一行；本轮不盲降 Android 画质，先补基线。
+- **高清资源按需初始化**：`LoadWorld` 原来每次无条件建 `HdUnits`/`HdBuildings`，而默认外观（小兵精细、建筑纯方块）和 Auto 低配根本不走高清。改为 `EnsureHdRenderersForCurrentStyle()`：仅当前外观用到高清才创建；运行中切到高清由 `ApplyRenderStyle()` 补建；切回非高清保留已建组件并 `SetWorld` 复位。`HdBuildings` 探测对象在编辑器批处理里改用 `DestroyImmediate`。新增 `HdLazyCheck`（无窗口）：非高清不创建高清组件（耗时 0–4 ms）；仅小兵高清时建 HdUnits（**约 0.34–0.39 s**）；再切建筑高清补建 HdBuildings（约 0.02–0.07 s）；切回非高清不重新加载。收益是进局/重开/回放/编辑器读盘少加载 5 个高清兵种（含 VAT 构建）与 21 个高清建筑 Prefab，**不是 FPS 提升**，且未在真机测内存/进局时间。
+- **训练栏文本缓存**：`HudUI` 的训练面板/主城面板/其他兵营小按钮的标题、时间、队列文本改为按“标题/队列/十分之一秒/兵营序号”缓存，变化当帧重建。`UiLayoutCheck` 实测：稳定帧 5 次更新重建 0 次，加队列 + 推进计时当帧重建 2 次，标题/队列/时间即时更新；保留 `TrainingTextBuilds` 诊断计数。TMP 赋值和建筑扫描仍在每帧，未测 GC/FPS 改善。
+- **本轮不碰**：Android 资源点仍是专用 shader + 逐对象 `DrawMesh`（P2）；Auto 画质仍是 2 档全关阴影、未加中间档；A* / AI / 20Hz tick 未改；Sim 未改，SimBench 未重跑。
+- **自检**：compile / `UiLayoutCheck`（含训练缓存断言）/ `StartupCheck` / `RenderCheck` / `AudioCheck` / `HdBuildingCheck` / `HdUnitCheck` / 新增 `HdLazyCheck` 全 PASS；APK `apksigner` v1/v2 通过；权限仍只有 `INTERNET`，`FilePickerActivity` exported=false。
+- **构建**：Android batch **79 s**（Gradle 24.3 s；0.325 为 63 s）；Windows `Build.ps1` **40 s**（编译 37 s）；APK **68,078,133 bytes**，SHA-256 `8FC5BA453E09A7C88717EDA496D6EA2274C2C397FC16A832E22512C3CB4B5069`（0.9.0.326/326）；Windows zip **79,434,927 bytes** / 89 条目，SHA-256 `C2320A00AF8D782568CA8683067CC26146B2FB2511F31569149E80DFC72B4A33`；`Verify.ps1` **91 files match**；zip 条目统一为 `/`（89 纯文件、无目录）；旧 0.325 zip 与 Android Burst 调试目录已删。
+- **未验证/边界**：Android 真机、Windows 原生文件对话框、Android SAF 均未人工验证；`HdLazyCheck` 只在编辑器批处理测初始化耗时/加载，未测真机内存与进局时间；训练缓存只证明字符串重建次数，不是 FPS/GC 全量测量；Android 画质档来自 APK 与构建产物实查，但真机帧率/发热仍无基线。详见 [性能优化建议](docs/性能优化建议-2027-01-02.md)。
+- **发布**：本提交推到 main 后打 tag/Release [v0.9.0.326](https://github.com/AgnesDavid/IronCrown/releases/tag/v0.9.0.326)，附件 Windows zip 与 Android APK。
 
 ## 第二百三十二轮：Android 高清城墙/农场修复 / 手机 UI 缩放与 AI 情报 / 游戏内导入导出 / 战斗音乐去静默，0.9.0.325（2027-01-02，本地构建，已推 GitHub，已发布 Release v0.9.0.325）
 
